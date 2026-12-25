@@ -158,13 +158,20 @@ export function useFeedbackUnread(panelOpen: boolean): FeedbackUnreadApi {
   useEffect(() => {
     let cancelled = false;
     const tick = () => {
-      if (cancelled) return;
+      if (cancelled || document.hidden) return;
       void refresh();
     };
-    const first = window.setTimeout(tick, 1500);
+    const first = window.setTimeout(() => {
+      if (!cancelled) void refresh();
+    }, 1500);
     const iv = window.setInterval(tick, FEEDBACK_POLL_MS);
+    const onVis = () => {
+      if (!cancelled && !document.hidden) void refresh();
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVis);
       window.clearTimeout(first);
       window.clearInterval(iv);
     };

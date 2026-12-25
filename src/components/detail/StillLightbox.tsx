@@ -2,6 +2,7 @@
    全屏深色遮罩 + contain 大图 + 左右循环箭头 + 右上关闭 + 底部计数（3 / 6）。
    键盘 ← → 切换、Esc 关闭；点遮罩空白处关闭（点图片不关）；默认 5s 自动轮播，鼠标悬停暂停。
    图片走 `tmdbImg(path, "original")`（fntvimg 代理，拉了即落盘）。 */
+import "../../styles/41-still-lightbox.css";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { tmdbImg } from "../../lib/images";
@@ -41,10 +42,13 @@ export function StillLightbox({ paths, startIndex = 0, onClose }: Props) {
     };
   }, []);
 
-  // 自动轮播：每 5s 下一张，悬停暂停（仅多于 1 张时）
+  // 自动轮播：每 5s 下一张，悬停或窗口隐藏时暂停（仅多于 1 张时）
   useEffect(() => {
     if (n <= 1 || hover) return;
-    const t = window.setInterval(next, 5000);
+    const t = window.setInterval(() => {
+      if (document.hidden) return;
+      next();
+    }, 5000);
     return () => window.clearInterval(t);
   }, [n, hover, next]);
 

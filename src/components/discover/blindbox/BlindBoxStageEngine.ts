@@ -1,258 +1,49 @@
-/* 拆包舞台物理与渲染引擎（移植自 random-pack-main/src/main.js）
-   封装为独立可销毁的 TypeScript 类：
-   - 240Hz 子步进阻尼弹簧
-   - 18 片袋身圆润侧边切片 + 96 段锯齿撕裂几何 + 12 段卷曲封条
-   - 32 道矢量彩虹流光
-   - Canvas 2D 纸屑、撕口火花与翻牌冲击波
-   - 5 张媒体库盲盒卡螺旋出包、扇形排布、3D 悬停/翻牌、放大检视回调 */
-import type { BlindBoxCardEntry, BlindBoxPackRoll } from "../../../lib/blindBoxDraw";
+/* 拆包舞台物理与渲染引擎（主协调器）
+   类型/弹簧/卡片模板已拆至 blindBoxStageTypes.ts；
+   32 道彩虹流光已拆至 blindBoxLightJet.ts；
+   2D Canvas 纸屑/火花/冲击波已拆至 blindBoxParticles.ts。 */
+import type { BlindBoxPackRoll } from "../../../lib/blindBoxDraw";
 import type { BlindBoxSoundController } from "../../../lib/blindBoxSound";
 import { PACK_COPY, PACK_THEMES, RARITY_VISUALS, type PackTheme } from "./packThemes";
+import { BlindBoxLightJet } from "./blindBoxLightJet";
+import { BlindBoxParticleSystem } from "./blindBoxParticles";
+import {
+  buildMediaCardMarkup,
+  clamp,
+  createSpringGroup,
+  inlineSvgUrl,
+  mirrorPointsX,
+  ORBIT_DURATION,
+  pickOne,
+  polyFromPoints,
+  rand,
+  smoothStep,
+  SpringValue,
+  TEAR_MAX_Y,
+  TEAR_MIN_Y,
+  TEAR_SEGMENTS,
+  type CardObj,
+  type StageElements,
+  type StagePhase,
+  type StageUiSnapshot,
+  type StripSegment,
+} from "./blindBoxStageTypes";
 
-const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
-const rand = (min: number, max: number) => min + Math.random() * (max - min);
-const pickOne = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
-const smoothStep = (a: number, b: number, x: number) => {
-  const k = clamp((x - a) / (b - a), 0, 1);
-  return k * k * (3 - 2 * k);
-};
-
-class SpringValue {
-  x: number;
-  to: number;
-  v = 0;
-  k = 0;
-  c = 0;
-  constructor(initial = 0, response = 0.5, bounce = 0) {
-    this.x = initial;
-    this.to = initial;
-    this.configure(response, bounce);
-  }
-  configure(response: number, bounce = 0) {
-    const omega = (2 * Math.PI) / response;
-    this.k = omega * omega;
-    this.c = (4 * Math.PI * (1 - bounce)) / response;
-    return this;
-  }
-  step(dt: number) {
-    this.v += (this.k * (this.to - this.x) - this.c * this.v) * dt;
-    this.x += this.v * dt;
-  }
-}
-
-type SpringGroup<K extends string> = Record<K, SpringValue>;
-
-function createSpringGroup<K extends string>(
-  initObj: Record<K, number>,
-  response: number,
-  bounce: number,
-): SpringGroup<K> {
-  const out = {} as SpringGroup<K>;
-  for (const k of Object.keys(initObj) as K[]) {
-    out[k] = new SpringValue(initObj[k], response, bounce);
-  }
-  return out;
-}
-
-const polyFromPoints = (pts: number[][]) =>
-  `polygon(${pts.map(([x, y]) => `${(+x).toFixed(2)}% ${(+y).toFixed(2)}%`).join(",")})`;
-const mirrorPointsX = (pts: number[][]) => pts.map(([x, y]) => [100 - x, y]);
-const inlineSvgUrl = (inner: string) =>
-  `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'>${inner}</svg>")`;
-
-const RAINBOW_PALETTE = [
-  "#ff3d6e",
-  "#ff8a3d",
-  "#ffd34d",
-  "#4fd9a0",
-  "#4fb2ff",
-  "#8b6cff",
-  "#ff5cc8",
-];
-const RIBBON_COUNT = 32;
-const JET_ORIGIN_Y = 107.5;
-const JET_SPAN = 1500;
-const JET_TIP = 36;
-const TEAR_BASE_Y = 10.6;
-const TEAR_SEGMENTS = 96;
-const TEAR_MIN_Y = 8.0;
-const TEAR_MAX_Y = 19.5;
-const ORBIT_DURATION = 1.15;
-
-const lightenHex = (hex: string, ratio: number) =>
-  "#" +
-  [1, 3, 5]
-    .map((i) =>
-      Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - ratio) + 255 * ratio)
-        .toString(16)
-        .padStart(2, "0"),
-    )
-    .join("");
-
-function escapeHtml(s: string): string {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function buildCardBackMarkup(): string {
-  return (
-    `<div class="bbox-card-back" aria-hidden="true">` +
-    `<svg class="bbox-card-back-guilloche" viewBox="0 0 200 280" aria-hidden="true">` +
-    `<rect x="14" y="14" width="172" height="252" rx="10" fill="none" stroke="currentColor" stroke-opacity="0.26" stroke-width="0.9"/>` +
-    `<rect x="20" y="20" width="160" height="240" rx="7" fill="none" stroke="currentColor" stroke-opacity="0.14" stroke-width="0.65" stroke-dasharray="2.5 3"/>` +
-    `<path d="M14 34 L34 14 M166 14 L186 34 M14 246 L34 266 M166 266 L186 246" fill="none" stroke="currentColor" stroke-opacity="0.32" stroke-width="0.85"/>` +
-    `<circle cx="100" cy="132" r="64" fill="none" stroke="currentColor" stroke-opacity="0.16" stroke-width="0.7"/>` +
-    `<circle cx="100" cy="132" r="53" fill="none" stroke="currentColor" stroke-opacity="0.26" stroke-width="0.8" stroke-dasharray="2 3.5"/>` +
-    `<ellipse cx="100" cy="132" rx="62" ry="25" transform="rotate(-32 100 132)" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="0.75"/>` +
-    `<ellipse cx="100" cy="132" rx="62" ry="25" transform="rotate(32 100 132)" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="0.75"/>` +
-    `<path d="M100 62 L110 122 L170 132 L110 142 L100 202 L90 142 L30 132 L90 122 Z" fill="currentColor" fill-opacity="0.07" stroke="currentColor" stroke-opacity="0.36" stroke-width="0.85"/>` +
-    `<path d="M100 84 L106 126 L148 132 L106 138 L100 180 L94 138 L52 132 L94 126 Z" fill="none" stroke="currentColor" stroke-opacity="0.28" stroke-width="0.7"/>` +
-    `</svg>` +
-    `<div class="bbox-card-back-crest"><span class="bbox-card-back-gem">◆</span></div>` +
-    `<span class="bbox-card-back-top">ANIBOX · VAULT</span>` +
-    `<span class="bbox-card-back-sub">BLIND BOX CARD</span>` +
-    `</div>`
-  );
-}
-
-function buildMediaCardMarkup(entry: BlindBoxCardEntry): string {
-  const edges =
-    '<i class="bbox-card-edge"></i><i class="bbox-card-edge"></i><i class="bbox-card-edge"></i>';
-  const back = buildCardBackMarkup();
-  const posterSrc = entry.posterUrl || "";
-  const title = escapeHtml(entry.title);
-  const kindLabel = entry.mediaKind === "tv" ? "剧集" : "电影";
-  const statusBadge =
-    entry.source === "trending"
-      ? `<span class="bbox-status-badge trending">热门新剧</span>`
-      : entry.watched
-        ? `<span class="bbox-status-badge watched">已看</span>`
-        : `<span class="bbox-status-badge unwatched">未看</span>`;
-  const ratingBadge =
-    entry.rating !== null
-      ? `<span class="bbox-rating-stamp">★ ${entry.rating.toFixed(1)}</span>`
-      : entry.foilVariant
-        ? `<span class="bbox-rating-stamp">${escapeHtml(entry.foilVariant.label)}</span>`
-        : "";
-  const posterHtml = posterSrc
-    ? `<img class="bbox-poster-img" src="${escapeHtml(posterSrc)}" alt="${title}" draggable="false" />`
-    : `<div class="bbox-poster-fallback"><span>${title.slice(0, 2)}</span></div>`;
-  const serialText =
-    entry.source === "trending"
-      ? "热门榜单 · 未入库"
-      : entry.watched
-        ? "库内重温"
-        : "片库新发现";
-
-  return (
-    edges +
-    back +
-    `<div class="bbox-card-face">` +
-    `${statusBadge}${ratingBadge}` +
-    `<i class="bbox-card-inner-bevel"></i>` +
-    `<div class="bbox-art-window">${posterHtml}<i class="bbox-art-vignette"></i></div>` +
-    `<i class="bbox-foil-holo"></i>` +
-    `<i class="bbox-foil-glare"></i>` +
-    `<i class="bbox-fx-layer"></i>` +
-    `<div class="bbox-card-plaque">` +
-    `<div class="bbox-card-head-row">` +
-    `<b class="bbox-card-title" title="${title}">${title}</b>` +
-    `<span class="bbox-card-tag">${kindLabel}</span>` +
-    `</div>` +
-    `<p class="bbox-card-trait">${escapeHtml(entry.metaLine)}</p>` +
-    `<div class="bbox-card-foot-row">` +
-    `<span class="bbox-card-serial">${serialText}</span>` +
-    `<span class="bbox-card-rarity"><i class="bbox-rarity-gems">${entry.rarityMark}</i> ${entry.rarityLabel}</span>` +
-    `</div>` +
-    `</div>` +
-    `<i class="bbox-foil-clearcoat"></i>` +
-    `</div>`
-  );
-}
-
-export type StagePhase = "enter" | "idle" | "open" | "spread";
-
-export type StageUiSnapshot = {
-  phase: StagePhase;
-  unrevealedCount: number;
-  totalCount: number;
-  hint: string;
-  banner: { kicker: string; title: string } | null;
-  zoomedEntry: BlindBoxCardEntry | null;
-  theme: PackTheme;
-};
-
-type StageElements = {
-  stageEl: HTMLElement;
-  sceneEl: HTMLElement;
-  packEl: HTMLElement;
-  packAuraEl: HTMLElement;
-  tearFlapEl: HTMLElement;
-  grabZoneEl: HTMLButtonElement;
-  groundShadowEl: HTMLElement;
-  lightJetEl: SVGSVGElement;
-  jetAnchorEl: HTMLElement;
-  confettiCanvas: HTMLCanvasElement;
-  bodyLipEl: HTMLElement;
-  editionTagEl: HTMLElement;
-};
-
-type CardObj = {
-  el: HTMLDivElement;
-  entry: BlindBoxCardEntry;
-  idx: number;
-  slot: number;
-  faceEl: HTMLElement;
-  phase: "inside" | "ejected" | "orbit" | "fanned";
-  revealed: boolean;
-  frontShown: boolean;
-  flippedAt: number;
-  hovered: boolean;
-  wasHovered: boolean;
-  elevated: boolean;
-  hx: number;
-  hy: number;
-  depthRank: number;
-  flip: SpringValue;
-  pose: SpringGroup<"x" | "y" | "z" | "rx" | "ry" | "rz" | "s">;
-  fan?: { x: number; y: number; z: number; rz: number; s: number };
-  orbitStart?: number;
-  startX?: number;
-  startY?: number;
-  ejectVy?: number;
-  startRz?: number;
-  ringAngle?: number;
-  endAngle?: number;
-  landAt?: number;
-};
-
-type StripSegment = {
-  el: HTMLDivElement;
-  frontEl: HTMLElement;
-  liningEl: HTMLElement;
-  lipEl: HTMLElement;
-  frontShade: HTMLElement;
-  backShade: HTMLElement;
-  locked: boolean;
-};
+export type { StagePhase, StageUiSnapshot };
 
 export class BlindBoxStageEngine {
   private els: StageElements;
   private sound: BlindBoxSoundController;
   private onUiChange: (snap: StageUiSnapshot) => void;
-  private ctx2d: CanvasRenderingContext2D;
   private pouchFaces: HTMLElement[];
   private gussetSlices: { el: HTMLElement; sideSign: number; defaultTop: number }[] = [];
   private stripSegments: StripSegment[] = [];
+  private lightJet: BlindBoxLightJet;
+  private particles: BlindBoxParticleSystem;
 
   private prefersReducedMotion = false;
   private isCoarsePointer = false;
   private stripSlices = 12;
-  private jetStep = 2.5;
 
   private stageState: StagePhase = "enter";
   private currentTheme: PackTheme = PACK_THEMES[0];
@@ -263,7 +54,6 @@ export class BlindBoxStageEngine {
   private enterTimer: number | null = null;
   private peekAuraTimer: number | null = null;
   private flipTimers: number[] = [];
-  private hasActiveConfetti = false;
   private docVisible = typeof document !== "undefined" ? !document.hidden : true;
   private winFocused =
     typeof document !== "undefined" && typeof document.hasFocus === "function"
@@ -315,42 +105,8 @@ export class BlindBoxStageEngine {
   private tearVertices: number[][] = [];
   private curlTightness = 1;
 
-  private jetEdges: { ox: number; x: number; ux: number; uy: number; phase: number; r: number }[] = [];
-  private jetRibbons: {
-    midX: number;
-    gradX: number;
-    r: number;
-    maxLen: number;
-    color: string;
-    active: boolean;
-    len: number;
-    growth: SpringValue;
-  }[] = [];
-  private jetMotes: {
-    el: SVGCircleElement;
-    bandIdx: number;
-    u: number;
-    v: number;
-    speed: number;
-    radius: number;
-  }[] = [];
-  private bandPaths: SVGPathElement[] = [];
-  private seamPaths: SVGPathElement[] = [];
-  private fadeStops: SVGStopElement[] = [];
-  private jetReach = 0;
-  private jetDrained = false;
-  private jetStartY = 62.5;
-  private jetRadius0 = 45;
-
   private cards: CardObj[] = [];
   private zoomedCard: CardObj | null = null;
-
-  private confettiShapes: Path2D[] = [];
-  private starSparkPath: Path2D;
-  private confettiBits: Record<string, any>[] = [];
-  private sparkParticles: Record<string, any>[] = [];
-  private shockRings: Record<string, any>[] = [];
-  private confettiDirty = false;
 
   private clockSec = 0;
   private lastFrameMs = performance.now();
@@ -376,22 +132,23 @@ export class BlindBoxStageEngine {
     this.els = els;
     this.sound = sound;
     this.onUiChange = onUiChange;
-    this.ctx2d = els.confettiCanvas.getContext("2d")!;
     this.pouchFaces = [...els.packEl.querySelectorAll<HTMLElement>(":scope > .bbox-pouch-face")];
     if (initialTheme) this.currentTheme = initialTheme;
 
     this.prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.isCoarsePointer = window.matchMedia("(pointer: coarse)").matches;
     this.stripSlices = this.isCoarsePointer ? 8 : 12;
-    this.jetStep = this.isCoarsePointer ? 3.5 : 2.5;
 
-    const c0 = new Path2D();
-    c0.arc(0, 0, 4.4, 0, Math.PI * 2);
-    const c1 = new Path2D();
-    c1.roundRect(-3.4, -6, 6.8, 12, 2);
-    const c2 = new Path2D("M0-6 1.3-1.3 6 0 1.3 1.3 0 6-1.3 1.3-6 0-1.3-1.3Z");
-    this.confettiShapes = [c0, c1, c2];
-    this.starSparkPath = new Path2D("M0-7 1.4-1.4 7 0 1.4 1.4 0 7-1.4 1.4-7 0-1.4-1.4Z");
+    this.lightJet = new BlindBoxLightJet(
+      els.lightJetEl,
+      this.prefersReducedMotion,
+      this.isCoarsePointer,
+    );
+    this.particles = new BlindBoxParticleSystem(
+      els.confettiCanvas,
+      this.prefersReducedMotion,
+      this.isCoarsePointer,
+    );
 
     this.buildGussets();
     this.buildStripSegments();
@@ -675,235 +432,6 @@ export class BlindBoxStageEngine {
     }
   }
 
-  private initLightJet() {
-    const colorOffset = Math.floor(rand(0, 7));
-    const unit = this.packWidth / 100;
-    this.jetStartY = 62.5 + (((TEAR_MAX_Y - TEAR_BASE_Y) / 100) * this.packHeight) / unit;
-    this.jetRadius0 = JET_ORIGIN_Y - this.jetStartY;
-
-    this.jetEdges = Array.from({ length: RIBBON_COUNT + 1 }, (_, j) => {
-      const ox = 3 + (94 * j) / RIBBON_COUNT;
-      const x = 50 + ((ox - 50) * this.jetRadius0) / 45;
-      const angle = Math.atan2(x - 50, this.jetRadius0) + rand(-0.012, 0.012);
-      return {
-        ox,
-        x,
-        ux: Math.sin(angle),
-        uy: -Math.cos(angle),
-        phase: j * 0.35 + rand(-0.1, 0.1),
-        r: Math.hypot(x - 50, this.jetRadius0),
-      };
-    });
-
-    this.jetRibbons = Array.from({ length: RIBBON_COUNT }, (_, j) => {
-      const r = (this.jetEdges[j].r + this.jetEdges[j + 1].r) / 2;
-      return {
-        midX: (this.jetEdges[j].ox + this.jetEdges[j + 1].ox) / 2,
-        gradX: (this.jetEdges[j].x + this.jetEdges[j + 1].x) / 2,
-        r,
-        maxLen: 0,
-        color: RAINBOW_PALETTE[(j + colorOffset) % 7],
-        active: false,
-        len: 0,
-        growth: new SpringValue(0, 0.4, this.prefersReducedMotion ? 0 : 0.3),
-      };
-    });
-
-    this.els.lightJetEl.innerHTML = `<defs>
-      <radialGradient id="bboxJetMote"><stop offset=".2" stop-color="#fff"/><stop offset=".45" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-      ${this.jetRibbons
-        .map((b, j) => {
-          const ux = (this.jetEdges[j].ux + this.jetEdges[j + 1].ux) / 2;
-          const uy = (this.jetEdges[j].uy + this.jetEdges[j + 1].uy) / 2;
-          const hotDist = 26 + this.jetStartY - 62.5;
-          return `<linearGradient id="bboxJb${j}" gradientUnits="userSpaceOnUse" x1="${b.gradX.toFixed(2)}" y1="${this.jetStartY}" x2="${(b.gradX + ux * hotDist).toFixed(2)}" y2="${(this.jetStartY + uy * hotDist).toFixed(2)}"><stop stop-color="${lightenHex(b.color, 0.7)}"/><stop offset="1" stop-color="${b.color}"/></linearGradient>`;
-        })
-        .join("")}
-      <radialGradient id="bboxJetFadeGrad" gradientUnits="userSpaceOnUse" cx="50" cy="${this.jetStartY + this.jetRadius0}" r="${JET_SPAN}">
-        <stop stop-color="#fff" stop-opacity="0"/><stop stop-color="#fff"/><stop stop-color="#fff"/><stop stop-color="#fff" stop-opacity="0"/>
-      </radialGradient>
-      <mask id="bboxJetFadeMask" maskUnits="userSpaceOnUse"><rect fill="url(#bboxJetFadeGrad)"/></mask>
-      <filter id="bboxJetBloom" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="2.4"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-    </defs>
-    <g${this.isCoarsePointer ? "" : ' filter="url(#bboxJetBloom)"'}>
-      <g${this.isCoarsePointer ? "" : ' mask="url(#bboxJetFadeMask)"'}>
-        ${this.jetRibbons.map((_, j) => `<path class="bbox-jet-band" fill="url(#bboxJb${j})"/>`).join("")}
-        ${this.isCoarsePointer ? "" : `<g fill="none" stroke="#fff" stroke-opacity=".68" stroke-width=".4">${'<path class="bbox-jet-seam"/>'.repeat(RIBBON_COUNT + 1)}</g>`}
-        ${'<circle class="bbox-jet-spark" fill="url(#bboxJetMote)"/>'.repeat(10)}
-      </g>
-    </g>`;
-
-    this.bandPaths = [...this.els.lightJetEl.querySelectorAll<SVGPathElement>(".bbox-jet-band")];
-    this.seamPaths = [...this.els.lightJetEl.querySelectorAll<SVGPathElement>(".bbox-jet-seam")];
-    this.fadeStops = [
-      ...this.els.lightJetEl.querySelectorAll<SVGStopElement>("#bboxJetFadeGrad stop"),
-    ];
-    this.jetMotes = [
-      ...this.els.lightJetEl.querySelectorAll<SVGCircleElement>(".bbox-jet-spark"),
-    ].map((el) => ({
-      el,
-      bandIdx: -1,
-      u: Math.random(),
-      v: rand(0.2, 0.8),
-      speed: rand(0.3, 0.5),
-      radius: rand(1.6, 3.0),
-    }));
-
-    this.fitLightJetBounds();
-  }
-
-  private fitLightJetBounds() {
-    const unit = this.packWidth / 100;
-    const topRoom =
-      2.5 + (window.innerHeight / 2 - this.packHeight * (0.5 - TEAR_BASE_Y / 100)) / unit;
-    const halfSpanW = Math.min(window.innerWidth / 2 / unit, topRoom * 1.2 + 60) + 20;
-    this.jetReach = this.prefersReducedMotion
-      ? 45 + topRoom * 0.6
-      : (45 + topRoom) * Math.hypot(47 / 45, 1) + JET_TIP + 20;
-    for (const b of this.jetRibbons) b.maxLen = this.jetReach - b.r;
-
-    const bbox = {
-      x: 50 - halfSpanW,
-      y: 32.5 - topRoom,
-      width: 2 * halfSpanW,
-      height: topRoom + 60,
-    };
-    for (const el of this.els.lightJetEl.querySelectorAll(
-      "#bboxJetFadeMask, #bboxJetFadeMask rect, #bboxJetBloom",
-    )) {
-      for (const [k, val] of Object.entries(bbox)) el.setAttribute(k, val.toFixed(1));
-    }
-  }
-
-  private stepLightJet(dt: number) {
-    if (!this.jetRibbons.length) return;
-    const animT = this.prefersReducedMotion ? 0 : this.clockSec;
-    const tipX = this.tearState.dir > 0 ? this.tearState.p.x * 100 : 100 - this.tearState.p.x * 100;
-    const sway = Math.sin(animT * 0.9) * 1.5;
-    const released =
-      !this.prefersReducedMotion && (this.stageState === "open" || this.stageState === "spread");
-    const elapsed = this.clockSec - this.openedAtSec;
-    const unit = this.packWidth / 100;
-    const rzRad = (this.jetAnchorFrozen.rz * Math.PI) / 180;
-    const screenRoof =
-      60 +
-      ((-window.innerHeight / 2 - this.jetAnchorFrozen.y) / Math.cos(rzRad) +
-        this.packHeight * (0.5 - TEAR_BASE_Y / 100)) /
-        unit;
-
-    const fullThrow =
-      ((this.jetStartY + this.jetRadius0 - screenRoof) * this.jetRibbons[0].r) / this.jetRadius0 +
-      JET_TIP +
-      20;
-    const farDist = released
-      ? this.jetReach +
-        (fullThrow - this.jetReach) * (1 - Math.pow(1 - Math.min(1, elapsed / 0.5), 2))
-      : this.jetReach;
-    const tailDist =
-      this.jetRadius0 -
-      5 +
-      (released
-        ? (fullThrow + 21 - this.jetRadius0) * Math.pow(clamp((elapsed - 0.35) / 0.55, 0, 1), 2)
-        : 0);
-    const waveCarry = released ? (45 * elapsed * elapsed) / (elapsed + 0.25) : 0;
-
-    for (const b of this.jetRibbons) {
-      if (
-        this.stageState === "idle" &&
-        this.tearState.p.x > 0 &&
-        (this.tearState.dir > 0 ? b.midX < tipX : b.midX > tipX)
-      ) {
-        b.active = true;
-      }
-      b.growth.to = b.active ? 1 : 0;
-      b.len = b.maxLen * Math.max(0, b.growth.x) + farDist - this.jetReach;
-    }
-
-    if (!this.isCoarsePointer) {
-      [tailDist - 16, tailDist, farDist - JET_TIP, farDist].forEach((val, idx) => {
-        this.fadeStops[idx]?.setAttribute(
-          "offset",
-          clamp(Math.min(val, farDist) / JET_SPAN, 0, 1).toFixed(4),
-        );
-      });
-    }
-
-    const pointAlongEdge = (edgeIdx: number, dist: number) => {
-      const e = this.jetEdges[edgeIdx];
-      const k = Math.min(1, dist / 90);
-      const wave =
-        (0.4 + 2 * k) * Math.sin(((dist - waveCarry) / 22 - animT * 1.4) * Math.PI * 2 + e.phase) +
-        sway * k;
-      return [e.x + e.ux * dist - e.uy * wave, this.jetStartY + e.uy * dist + e.ux * wave];
-    };
-
-    const leadPad = this.isCoarsePointer ? 0 : 20;
-    const maxSide = window.innerWidth / 2 / unit + 14;
-    const snap = (n: number) => Math.round(n * 20) / 20;
-
-    const sampledEdges = this.jetEdges.map((e, j) => {
-      const stopLimit =
-        Math.min((this.jetStartY - screenRoof) / -e.uy, (maxSide - Math.abs(e.x - 50)) / Math.abs(e.ux)) +
-        24;
-      const len = Math.min(
-        Math.max(this.jetRibbons[j - 1]?.len || 0, this.jetRibbons[j]?.len || 0),
-        stopLimit,
-      );
-      const iStart = Math.max(0, Math.floor((tailDist - leadPad - e.r) / this.jetStep));
-      const pts: string[] = [];
-      if (len > iStart * this.jetStep) {
-        for (let i = iStart; ; i++) {
-          const d = Math.min(i * this.jetStep, len);
-          const [px, py] = pointAlongEdge(j, d);
-          pts.push(`${snap(px)} ${snap(py)}`);
-          if (d >= len) break;
-        }
-      }
-      return { iStart, pts };
-    });
-
-    const slicePts = (edgeObj: { iStart: number; pts: string[] }, len: number) =>
-      edgeObj.pts.slice(0, Math.max(0, Math.ceil(len / this.jetStep) - edgeObj.iStart + 1));
-
-    this.jetRibbons.forEach((b, j) => {
-      const leftPts = slicePts(sampledEdges[j], b.len);
-      const rightPts = slicePts(sampledEdges[j + 1], b.len);
-      this.bandPaths[j]?.setAttribute(
-        "d",
-        leftPts.length > 1 && rightPts.length > 1
-          ? `M${leftPts.join("L")}L${rightPts.slice().reverse().join("L")}Z`
-          : "",
-      );
-    });
-
-    this.seamPaths.forEach((el, j) => {
-      el.setAttribute("d", sampledEdges[j].pts.length > 1 ? `M${sampledEdges[j].pts.join("L")}` : "");
-    });
-
-    this.jetDrained = released && elapsed > 0.92;
-
-    const activeIndices = this.jetRibbons.flatMap((b, j) => (b.active ? [j] : []));
-    for (const m of this.jetMotes) {
-      if (!this.prefersReducedMotion) m.u += dt * m.speed;
-      if (m.u > 1 || !this.jetRibbons[m.bandIdx]?.active) {
-        if (m.u > 1) m.u -= 1;
-        if (!activeIndices.length) {
-          m.el.setAttribute("opacity", "0");
-          continue;
-        }
-        m.bandIdx = activeIndices[Math.floor(rand(0, activeIndices.length))];
-      }
-      const len = this.jetRibbons[m.bandIdx].len;
-      const d0 = Math.max(0, tailDist - this.jetEdges[m.bandIdx].r);
-      const dist = d0 + m.u * (len - d0);
-      const [x1, y1] = pointAlongEdge(m.bandIdx, dist);
-      const [x2, y2] = pointAlongEdge(m.bandIdx + 1, dist);
-      m.el.setAttribute("cx", (x1 + (x2 - x1) * m.v).toFixed(2));
-      m.el.setAttribute("cy", (y1 + (y2 - y1) * m.v).toFixed(2));
-      m.el.setAttribute("r", (m.radius * (0.6 + m.u * 0.7)).toFixed(2));
-      m.el.setAttribute("opacity", (Math.sin(Math.PI * m.u) * Math.min(1, len / 20)).toFixed(2));
-    }
-  }
 
   private stageToScreen(x: number, y: number, z = 0): [number, number, number] {
     const persp = 1400 / Math.max(200, 1400 - z);
@@ -935,179 +463,6 @@ export class BlindBoxStageEngine {
     ];
   }
 
-  private preloadConfettiPool(isGodPack = false) {
-    this.confettiBits = [];
-    const count = this.isCoarsePointer ? 100 : isGodPack ? 220 : 170;
-    const colors = isGodPack
-      ? ["#ffd454", "#fff4b8", "#ff66dc", "#5ce6ff", "#a288ff", "#ffffff"]
-      : [...RAINBOW_PALETTE, "#ffffff"];
-    for (let i = 0; i < count; i++) {
-      this.confettiBits.push({ shapeIdx: i % 3, color: colors[i % colors.length] });
-    }
-  }
-
-  private launchConfetti() {
-    this.hasActiveConfetti = this.confettiBits.length > 0;
-    this.confettiBits.forEach((bit, i) => {
-      if (bit.age !== undefined) return;
-      const lx = rand(6, 94);
-      const termVel = 260 + 400 * Math.pow(Math.random(), 1.5);
-      Object.assign(bit, {
-        insidePouch: true,
-        lx,
-        ly: this.tearYAt(lx) + rand(1, 16),
-        lz: rand(4.5, 7.0),
-        upSpeed: rand(900, 2550),
-        spreadAngle:
-          ((lx - 50) / 50 + rand(-0.5, 0.5)) * clamp(window.innerWidth / 1000, 0.5, 1),
-        burstSpeed: rand(520, 2650),
-        rot: rand(0, 360),
-        spin: rand(-700, 700),
-        dragCoeff: 2600 / (termVel * termVel),
-        flutterAmp: rand(900, 2500),
-        driftX: Math.sign(lx - 50) * rand(-180, 880),
-        scale: rand(0.9, 1.85),
-        phase: rand(0, Math.PI * 2),
-        age: i < 48 ? 0 : -rand(0, 0.22),
-        x: 0,
-        y: 0,
-        z: 0,
-      });
-    });
-  }
-
-  private emitScreenSparks(
-    sx: number,
-    sy: number,
-    opts: {
-      count?: number;
-      colors?: string[];
-      speedMin?: number;
-      speedMax?: number;
-      gravity?: number;
-      lifeMin?: number;
-      lifeMax?: number;
-      scaleMin?: number;
-      scaleMax?: number;
-    } = {},
-  ) {
-    if (this.prefersReducedMotion) return;
-    const {
-      count = 12,
-      colors = ["#ffffff"],
-      speedMin = 120,
-      speedMax = 420,
-      gravity = 680,
-      lifeMin = 0.28,
-      lifeMax = 0.62,
-      scaleMin = 0.55,
-      scaleMax = 1.25,
-    } = opts;
-    for (let i = 0; i < count; i++) {
-      const ang = rand(0, Math.PI * 2);
-      const spd = rand(speedMin, speedMax);
-      this.sparkParticles.push({
-        x: sx,
-        y: sy,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - rand(20, 90),
-        gravity,
-        age: 0,
-        life: rand(lifeMin, lifeMax),
-        scale: rand(scaleMin, scaleMax),
-        rot: rand(0, Math.PI * 2),
-        spin: rand(-8, 8),
-        color: pickOne(colors),
-      });
-    }
-  }
-
-  private spawnFlipBurst(cardObj: CardObj) {
-    if (this.prefersReducedMotion) return;
-    const rarity = cardObj.entry.rarity;
-    const vis = RARITY_VISUALS[rarity];
-    if (vis.rank <= 1 && !cardObj.entry.foilVariant) return;
-
-    const [sx, sy, persp] = this.stageToScreen(
-      cardObj.pose.x.x,
-      cardObj.pose.y.x,
-      cardObj.pose.z.x + 24,
-    );
-    const baseRadius = this.packWidth * 0.34 * persp;
-
-    if (rarity === "hidden") {
-      ["#ff5cd6", "#ffd454", "#5ce6ff"].forEach((col, i) => {
-        this.shockRings.push({
-          x: sx,
-          y: sy,
-          r0: baseRadius * 0.35,
-          r1: baseRadius * (2.5 + i * 0.45),
-          age: -i * 0.055,
-          life: 0.58,
-          color: col,
-          width: 4.5 - i * 0.8,
-        });
-      });
-      this.emitScreenSparks(sx, sy, {
-        count: this.isCoarsePointer ? 30 : 52,
-        colors: ["#ffd454", "#ff66dc", "#5ce6ff", "#ffffff", "#a98cff"],
-        speedMin: 180,
-        speedMax: 660,
-        gravity: 520,
-        lifeMin: 0.42,
-        lifeMax: 0.88,
-        scaleMin: 0.8,
-        scaleMax: 1.65,
-      });
-    } else if (rarity === "ur") {
-      ["#ffd454", "#ffffff"].forEach((col, i) => {
-        this.shockRings.push({
-          x: sx,
-          y: sy,
-          r0: baseRadius * 0.35,
-          r1: baseRadius * (2.15 + i * 0.35),
-          age: -i * 0.05,
-          life: 0.5,
-          color: col,
-          width: 4 - i,
-        });
-      });
-      this.emitScreenSparks(sx, sy, {
-        count: this.isCoarsePointer ? 22 : 36,
-        colors: ["#ffd454", "#fff3b0", "#ff9e44", "#ffffff"],
-        speedMin: 160,
-        speedMax: 540,
-        gravity: 560,
-        lifeMin: 0.36,
-        lifeMax: 0.75,
-        scaleMin: 0.7,
-        scaleMax: 1.45,
-      });
-    } else {
-      const col = vis.shockColor || "#5ce6ff";
-      this.shockRings.push({
-        x: sx,
-        y: sy,
-        r0: baseRadius * 0.35,
-        r1: baseRadius * 1.75,
-        age: 0,
-        life: 0.42,
-        color: col,
-        width: 3,
-      });
-      this.emitScreenSparks(sx, sy, {
-        count: rarity === "sr" || rarity === "ssr" ? 22 : 14,
-        colors: [col, "#ffffff"],
-        speedMin: 120,
-        speedMax: 400,
-        gravity: 620,
-        lifeMin: 0.3,
-        lifeMax: 0.6,
-        scaleMin: 0.6,
-        scaleMax: 1.2,
-      });
-    }
-  }
 
   private triggerStageImpact(rarity: string) {
     if (this.prefersReducedMotion) return;
@@ -1131,7 +486,6 @@ export class BlindBoxStageEngine {
 
   public startFreshPack(roll: BlindBoxPackRoll, theme?: PackTheme) {
     this.clearFlipTimers();
-    this.hasActiveConfetti = false;
     for (const c of this.cards) c.el.remove();
     this.cards = [];
     this.zoomedCard = null;
@@ -1179,9 +533,9 @@ export class BlindBoxStageEngine {
     this.els.sceneEl.classList.remove("flat");
 
     this.measureStage();
-    this.initLightJet();
+    this.lightJet.init(this.packWidth, this.packHeight);
     if (!this.prefersReducedMotion) {
-      this.preloadConfettiPool(roll.isGodPack);
+      this.particles.preloadConfettiPool(roll.isGodPack);
       this.sound.call("packArrive");
     }
 
@@ -1261,7 +615,7 @@ export class BlindBoxStageEngine {
     for (let i = 0; i < 4; i++) {
       const [wx, wy, wz] = this.packLocalToStage(rand(18, 82), 8, 8);
       const [sx, sy] = this.stageToScreen(wx, wy, wz);
-      this.emitScreenSparks(sx, sy, {
+      this.particles.emitScreenSparks(sx, sy, {
         count: 4 + maxRank,
         colors: isGodPack
           ? ["#ffd454", "#ff66dc", "#5ce6ff", "#ffffff"]
@@ -1356,14 +710,14 @@ export class BlindBoxStageEngine {
       };
       this.packPose.y.v += 320;
       this.packPose.rz.v -= this.tearState.dir * 40;
-      this.launchConfetti();
+      this.particles.launchConfetti((lx) => this.tearYAt(lx));
 
       const [mx, my] = this.stageToScreen(
         this.packPose.x.x,
         this.packPose.y.x - this.packHeight * 0.34,
         20,
       );
-      this.shockRings.push(
+      this.particles.pushShockRings(
         {
           x: mx,
           y: my,
@@ -1385,7 +739,7 @@ export class BlindBoxStageEngine {
           width: 2.8,
         },
       );
-      this.emitScreenSparks(mx, my, {
+      this.particles.emitScreenSparks(mx, my, {
         count: this.isCoarsePointer ? 22 : 38,
         colors: ["#ffd454", "#ffffff", "#5ce6ff", "#ff66dc", "#4fd9a0"],
         speedMin: 180,
@@ -1472,7 +826,7 @@ export class BlindBoxStageEngine {
     }
 
     this.sound.call("cardFlip", entry.rarity, cardObj.slot);
-    this.spawnFlipBurst(cardObj);
+    this.particles.spawnFlipBurst(cardObj, this.packWidth, (x, y, z) => this.stageToScreen(x, y, z));
     this.triggerStageImpact(entry.rarity);
 
     if (rank >= 4) {
@@ -1806,7 +1160,7 @@ export class BlindBoxStageEngine {
     const onResize = () => {
       if (!window.innerWidth || !window.innerHeight) return;
       this.measureStage();
-      this.fitLightJetBounds();
+      this.lightJet.fitBounds(this.packWidth, this.packHeight);
       if (this.stageState === "idle" && this.tearState.p.x > 0) {
         this.updateTearClips(Math.min(1, this.tearState.p.x));
       }
@@ -1926,7 +1280,7 @@ export class BlindBoxStageEngine {
       this.tearState.xAngle,
       this.squeezeSpring,
       this.jetGlowSpring,
-      ...this.jetRibbons.map((r) => r.growth),
+      ...this.lightJet.getGrowthSprings(),
       ...this.cards.flatMap((c) => [...Object.values(c.pose), c.flip]),
     ];
     const substeps = Math.max(1, Math.ceil(dt * 240));
@@ -1950,7 +1304,7 @@ export class BlindBoxStageEngine {
         this.packPose.y.v += dp * 410;
         this.tearState.zAngle.v += dp * 290;
         this.squeezeSpring.v += dp * 19;
-        for (const b of this.jetRibbons) if (b.active) b.growth.v += dp * 6;
+        this.lightJet.kickActive(dp * 6);
 
         this.sparkCarry += dp * 44;
         const emitCount = Math.min(6, Math.floor(this.sparkCarry));
@@ -1960,7 +1314,7 @@ export class BlindBoxStageEngine {
           const tipY = this.tearYAt(tipX);
           const [wx, wy, wz] = this.packLocalToStage(tipX, tipY, 8);
           const [sx, sy] = this.stageToScreen(wx, wy, wz);
-          this.emitScreenSparks(sx, sy, {
+          this.particles.emitScreenSparks(sx, sy, {
             count: emitCount,
             colors: ["#ffffff", "#dce8ff", "#ffd454", "#5ce6ff", "#ff66dc"],
             speedMin: 70,
@@ -1993,12 +1347,22 @@ export class BlindBoxStageEngine {
       (this.stageState === "idle" && this.tearState.p.x > 0) ||
       ((this.stageState === "open" || this.stageState === "spread") &&
         !this.prefersReducedMotion &&
-        !this.jetDrained)
+        !this.lightJet.drained)
         ? 1
         : 0;
     if (this.jetGlowSpring.x > 0.003 || this.jetGlowSpring.to) {
       this.els.lightJetEl.style.opacity = this.jetGlowSpring.x.toFixed(3);
-      this.stepLightJet(dt);
+      this.lightJet.step(dt, {
+        clockSec: this.clockSec,
+        openedAtSec: this.openedAtSec,
+        stageState: this.stageState,
+        tearDir: this.tearState.dir,
+        tearP: this.tearState.p.x,
+        packWidth: this.packWidth,
+        packHeight: this.packHeight,
+        anchorY: this.jetAnchorFrozen.y,
+        anchorRz: this.jetAnchorFrozen.rz,
+      });
     }
 
     if (this.stripFlight) {
@@ -2250,129 +1614,17 @@ export class BlindBoxStageEngine {
       this.emitUi();
     }
 
-    this.renderParticles(dt);
+    this.particles.render(
+      dt,
+      this.packHeight,
+      (lx) => this.tearYAt(lx),
+      (lx, ly, lz) => this.packLocalToStage(lx, ly, lz),
+    );
     if (this.canRunLoop()) {
       this.rafId = requestAnimationFrame(this.tick);
     }
   };
 
-  private renderParticles(dt: number) {
-    const ctx2d = this.ctx2d;
-    const canvas = this.els.confettiCanvas;
-
-    if (this.confettiDirty) {
-      ctx2d.setTransform(1, 0, 0, 1, 0, 0);
-      ctx2d.clearRect(0, 0, canvas.width, canvas.height);
-      this.confettiDirty = false;
-    }
-
-    const dpr = canvas.width / Math.max(1, window.innerWidth);
-    const originX = window.innerWidth / 2;
-    const originY = window.innerHeight * 0.4;
-    const deg = Math.PI / 180;
-
-    if (this.shockRings.length) {
-      ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-      this.shockRings = this.shockRings.filter((ring) => {
-        ring.age += dt;
-        if (ring.age < 0) return true;
-        const u = ring.age / ring.life;
-        if (u >= 1) return false;
-        const ease = 1 - Math.pow(1 - u, 3);
-        const r = ring.r0 + (ring.r1 - ring.r0) * ease;
-        ctx2d.save();
-        ctx2d.globalAlpha = Math.pow(1 - u, 1.6) * 0.9;
-        ctx2d.strokeStyle = ring.color;
-        ctx2d.lineWidth = Math.max(0.5, ring.width * (1 - u * 0.7));
-        ctx2d.beginPath();
-        ctx2d.arc(ring.x, ring.y, r, 0, Math.PI * 2);
-        ctx2d.stroke();
-        ctx2d.restore();
-        this.confettiDirty = true;
-        return true;
-      });
-    }
-
-    if (this.sparkParticles.length) {
-      ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-      this.sparkParticles = this.sparkParticles.filter((sp) => {
-        sp.age += dt;
-        if (sp.age >= sp.life) return false;
-        sp.vy += sp.gravity * dt;
-        sp.x += sp.vx * dt;
-        sp.y += sp.vy * dt;
-        sp.rot += sp.spin * dt;
-        const u = sp.age / sp.life;
-        const alpha = u < 0.2 ? u / 0.2 : Math.pow(1 - (u - 0.2) / 0.8, 1.4);
-        const s = sp.scale * (1 - u * 0.35);
-        ctx2d.save();
-        ctx2d.translate(sp.x, sp.y);
-        ctx2d.rotate(sp.rot);
-        ctx2d.scale(s, s);
-        ctx2d.globalAlpha = clamp(alpha, 0, 1);
-        ctx2d.fillStyle = sp.color;
-        ctx2d.fill(this.starSparkPath);
-        ctx2d.restore();
-        this.confettiDirty = true;
-        return true;
-      });
-    }
-
-    if (this.hasActiveConfetti && this.confettiBits.length) {
-      let aliveBits = 0;
-      for (const bit of this.confettiBits) {
-        if (bit.age === undefined) continue;
-        aliveBits++;
-        bit.age += dt;
-        if (bit.age < 0) continue;
-
-        if (bit.insidePouch) {
-          bit.ly -= (bit.upSpeed * dt * 100) / this.packHeight;
-          const [wx, wy, wz] = this.packLocalToStage(bit.lx, bit.ly, bit.lz);
-          bit.x = wx;
-          bit.y = wy;
-          bit.z = wz;
-          if (bit.ly < this.tearYAt(bit.lx) - 1) {
-            bit.insidePouch = false;
-            bit.vx = Math.sin(bit.spreadAngle) * bit.burstSpeed + bit.driftX;
-            bit.vy = -Math.cos(bit.spreadAngle) * bit.burstSpeed;
-            bit.vz = rand(-200, 260);
-          }
-        } else {
-          const speed = Math.hypot(bit.vx, bit.vy, bit.vz);
-          const drag = Math.exp(-bit.dragCoeff * speed * dt);
-          bit.vx *= drag;
-          bit.vy = bit.vy * drag + 1650 * dt;
-          bit.vz *= drag;
-          bit.x += (bit.vx + Math.sin(bit.age * 7 + bit.phase) * bit.flutterAmp * 0.14) * dt;
-          bit.y += bit.vy * dt;
-          bit.z += bit.vz * dt;
-        }
-
-        bit.rot += bit.spin * dt;
-        const persp = 1400 / Math.max(200, 1400 - bit.z);
-        const sx = originX + bit.x * persp;
-        const sy = originY + (window.innerHeight * 0.1 + bit.y) * persp;
-        if (sy > window.innerHeight + 60) {
-          bit.age = undefined;
-          continue;
-        }
-
-        const scale = bit.scale * persp;
-        const flipY = Math.cos(bit.age * 9 + bit.phase);
-        ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx2d.translate(sx, sy);
-        ctx2d.rotate(bit.rot * deg);
-        ctx2d.scale(scale, scale * (0.25 + 0.75 * Math.abs(flipY)));
-        ctx2d.globalAlpha = clamp(1 - Math.max(0, bit.age - 3.6) / 1.2, 0, 1);
-        ctx2d.fillStyle = bit.color;
-        ctx2d.fill(this.confettiShapes[bit.shapeIdx]);
-        this.confettiDirty = true;
-      }
-      ctx2d.globalAlpha = 1;
-      if (aliveBits === 0) this.hasActiveConfetti = false;
-    }
-  }
 
   public destroy() {
     this.destroyed = true;
@@ -2392,17 +1644,7 @@ export class BlindBoxStageEngine {
     this.gussetSlices = [];
     for (const seg of this.stripSegments) seg.el.remove();
     this.stripSegments = [];
-    this.els.lightJetEl.innerHTML = "";
-    this.bandPaths = [];
-    this.seamPaths = [];
-    this.fadeStops = [];
-    this.jetMotes = [];
-    this.confettiBits = [];
-    this.sparkParticles = [];
-    this.shockRings = [];
-    this.hasActiveConfetti = false;
-    // 主动归零全屏 2D Canvas 物理尺寸以立即回收大块 GPU/内存后备缓冲区
-    this.els.confettiCanvas.width = 0;
-    this.els.confettiCanvas.height = 0;
+    this.lightJet.destroy();
+    this.particles.destroy();
   }
 }

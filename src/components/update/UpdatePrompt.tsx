@@ -227,10 +227,21 @@ export function UpdatePrompt({
         speed: Number.isFinite(speed) && speed > 0 ? speed : 0,
       });
     };
-    const u2 = listen("patch-progress", onPatchProgress);
+    let cancelled = false;
+    let unlistenPatch: (() => void) | null = null;
+    listen("patch-progress", onPatchProgress)
+      .then((f) => {
+        if (cancelled) {
+          f();
+        } else {
+          unlistenPatch = f;
+        }
+      })
+      .catch(() => {});
     return () => {
+      cancelled = true;
       unsub();
-      u2.then((f) => f()).catch(() => {});
+      unlistenPatch?.();
     };
   }, [targetVer]);
 

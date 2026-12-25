@@ -305,12 +305,15 @@ export function MovieHeroEditorial({
     };
   }, []);
 
-  // 自动轮换：4s 一张；悬停暂停；尊重「减弱动态效果」
+  // 自动轮换：4.5s 一张；悬停暂停；尊重「减弱动态效果」；窗口隐藏时暂停空转
   useEffect(() => {
     if (slides.length <= 1 || reduce) return;
     if (hovered) return;
     /* fpk style3 AUTO_DELAY = 4500（照抄） */
-    const t = window.setInterval(() => setSlideIdx((i) => (i + 1) % slides.length), 4500);
+    const t = window.setInterval(() => {
+      if (document.hidden) return;
+      setSlideIdx((i) => (i + 1) % slides.length);
+    }, 4500);
     autoRef.current = t;
     return () => window.clearInterval(t);
   }, [slides.length, slideKey, hovered, reduce]);

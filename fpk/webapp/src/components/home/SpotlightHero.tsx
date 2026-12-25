@@ -49,6 +49,19 @@ const BG_SPRING_MS = 960;
 /** 旧前景幽灵退场回收时长（ms，覆盖水波扫过左侧竖屏封面 480ms 延迟 + 220ms 退场） */
 const EXIT_GHOST_MS = 760;
 
+const prefetchedDomImgs = new Set<string>();
+function prefetchDomImage(url: string) {
+  if (!url || typeof Image === "undefined" || prefetchedDomImgs.has(url)) return;
+  if (prefetchedDomImgs.size >= 48) {
+    const oldest = prefetchedDomImgs.values().next().value;
+    if (oldest) prefetchedDomImgs.delete(oldest);
+  }
+  prefetchedDomImgs.add(url);
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
+}
+
 type StageSnapshot = {
   key: number;
   dir: 1 | -1;
@@ -60,6 +73,8 @@ type StageSnapshot = {
   playTitle: string;
   playSub: string;
   playProgressPct: number;
+  lockedHeight?: number;
+  lockedWidth?: number;
 };
 
 function buildSnapshot(
@@ -149,6 +164,8 @@ export function SpotlightHero({
   // 切换瞬间保留一份旧前景快照，顺切换方向利落抽离与新前景弹簧入场形成无缝交接
   const [exiting, setExiting] = useState<StageSnapshot | null>(null);
   const exitTimerRef = useRef<number | null>(null);
+  const lastSwapAtRef = useRef<number>(0);
+  const curCardRef = useRef<HTMLElement | null>(null);
   const [infoHover, setInfoHover] = useState(false);
   const [dockHover, setDockHover] = useState(false);
   const [docHidden, setDocHidden] = useState(
@@ -201,10 +218,20 @@ export function SpotlightHero({
       setSlideDir(dir);
       setHasSwapped(true);
 
-      // 非减弱动效模式下，生成旧前景幽灵层顺向抽离
+      // 非减弱动效模式下，生成旧前景幽灵层顺向抽离，并锁定切走瞬间的实测宽高（贴底锚定，0px 上下跳动）；
+      // 若连续快切时上一张新片尚未显影（< 360ms），保留正在退场的可见快照避免把隐形新片闪出来。
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
       if (!reduced && items[idx]) {
-        const ghost = buildSnapshot(copyKey, dir, items[idx], logos, posters, meta, resumeMap, visualReady);
-        setExiting(ghost);
+        const keepCurrentGhost = exitTimerRef.current != null && now - lastSwapAtRef.current < 360;
+        if (!keepCurrentGhost) {
+          const ghost = buildSnapshot(copyKey, dir, items[idx], logos, posters, meta, resumeMap, visualReady);
+          const curEl = curCardRef.current;
+          if (curEl) {
+            if (curEl.offsetHeight > 0) ghost.lockedHeight = curEl.offsetHeight;
+            if (curEl.offsetWidth > 0) ghost.lockedWidth = curEl.offsetWidth;
+          }
+          setExiting(ghost);
+        }
         if (exitTimerRef.current != null) window.clearTimeout(exitTimerRef.current);
         exitTimerRef.current = window.setTimeout(() => {
           setExiting(null);
@@ -213,6 +240,7 @@ export function SpotlightHero({
       } else {
         setExiting(null);
       }
+      lastSwapAtRef.current = now;
 
       setIdx(target);
       setCopyKey((k) => k + 1);
@@ -266,14 +294,19 @@ export function SpotlightHero({
     onActiveSrc?.(activeSrc || null);
   }, [activeSrc, onActiveSrc]);
 
-  // 后台预热当前页前后相邻剧照，确保 WebGL 水波纹切页 0ms 命中纹理
+  // 后台预热当前页前后相邻剧照、透明 Logo 与竖版海报，确保水波纹切页与前景入场 0ms 命中且不因解码撑高跳动
   useEffect(() => {
     if (n < 2) return;
-    const nextUrl = backdropOf(items[(idx + 1) % n]);
-    const prevUrl = backdropOf(items[(idx - 1 + n) % n]);
-    if (nextUrl) prefetchRippleImage(nextUrl);
-    if (prevUrl) prefetchRippleImage(prevUrl);
-  }, [idx, n, items, backdropOf]);
+    const neighbors = [items[(idx + 1) % n], items[(idx - 1 + n) % n]];
+    for (const it of neighbors) {
+      if (!it) continue;
+      const bdUrl = backdropOf(it);
+      if (bdUrl) prefetchRippleImage(bdUrl);
+      if (logos[it.guid]) prefetchDomImage(imgUrl(logos[it.guid]));
+      const rawPoster = posters?.[it.guid] || (visualReady ? it.poster || "" : "");
+      if (rawPoster) prefetchDomImage(imgUrl(rawPoster));
+    }
+  }, [idx, n, items, backdropOf, logos, posters, visualReady]);
 
   useEffect(() => {
     onActiveItem?.(activeItem ?? null);
@@ -314,11 +347,18 @@ export function SpotlightHero({
 
   const renderStageBody = (snap: StageSnapshot, isGhost: boolean) => (
     <article
+      ref={isGhost ? undefined : curCardRef}
       key={`${isGhost ? "ghost" : "cur"}-${snap.key}`}
       className={`sphot-stage-card${snap.posterSrc ? " has-poster" : ""}${
         isGhost ? " is-exiting" : hasSwapped ? " is-entering" : " is-initial"
       }`}
-      style={{ "--sphot-dir": snap.dir } as CSSProperties}
+      style={
+        {
+          "--sphot-dir": snap.dir,
+          ...(isGhost && snap.lockedHeight ? { height: `${snap.lockedHeight}px` } : null),
+          ...(isGhost && snap.lockedWidth ? { width: `${snap.lockedWidth}px` } : null),
+        } as CSSProperties
+      }
       aria-hidden={isGhost || undefined}
     >
       {snap.posterSrc && (

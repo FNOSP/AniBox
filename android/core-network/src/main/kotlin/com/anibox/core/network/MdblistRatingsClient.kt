@@ -33,7 +33,7 @@ class MdblistRatingsClient(
     private val secret: String = "",
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    private val http = OkHttpClient.Builder()
+    private val http = SharedHttpClient.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()

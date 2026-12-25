@@ -293,17 +293,7 @@ class DandanplayClient(
     }
 
     private fun buildHttpClient(): OkHttpClient {
-        val trustAll = arrayOf<TrustManager>(
-            object : X509TrustManager {
-                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-            },
-        )
-        val ssl = SSLContext.getInstance("TLS").apply { init(null, trustAll, SecureRandom()) }
-        return OkHttpClient.Builder()
-            .sslSocketFactory(ssl.socketFactory, trustAll[0] as X509TrustManager)
-            .hostnameVerifier { _, _ -> true }
+        return SharedHttpClient.newInsecureBuilder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .build()

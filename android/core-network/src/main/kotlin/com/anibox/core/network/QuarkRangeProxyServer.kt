@@ -107,13 +107,7 @@ internal object QuarkRangeProxyServer {
     private val clientPool: ExecutorService = Executors.newCachedThreadPool()
     private val chunkPool: ExecutorService = Executors.newCachedThreadPool()
 
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .dispatcher(
-            Dispatcher().apply {
-                maxRequests = 64
-                maxRequestsPerHost = 16
-            },
-        )
+    private val httpClient: OkHttpClient = SharedHttpClient.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS)

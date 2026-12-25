@@ -43,6 +43,7 @@ class ExoPlayerEngine(
     context: Context,
     private val onStateSnapshot: (ExoSnapshot) -> Unit,
     private val onFallbackToMpv: (request: PlaybackRequest, resumeSec: Double, reason: String) -> Unit,
+    private val onPositionTick: (positionSec: Double, durationSec: Double) -> Unit = { _, _ -> },
 ) {
     data class ExoSnapshot(
         val isLoading: Boolean = false,
@@ -89,9 +90,9 @@ class ExoPlayerEngine(
             val isBuffering = p.playbackState == Player.STATE_BUFFERING
             val posSec = p.currentPosition.coerceAtLeast(0L) / 1000.0
             val durSec = p.duration.takeIf { it != C.TIME_UNSET && it > 0L }?.let { it / 1000.0 } ?: 0.0
+            onPositionTick(posSec, durSec)
             emitSnapshot(
                 currentSnapshot.copy(
-                    positionSec = posSec,
                     durationSec = durSec,
                     isPlaying = isPlaying,
                     isBuffering = isBuffering,
@@ -425,9 +426,11 @@ class ExoPlayerEngine(
 
     fun seekTo(positionSec: Double) {
         runOnMain {
-            val targetMs = (positionSec.coerceAtLeast(0.0) * 1000.0).toLong()
+            val nextPos = positionSec.coerceAtLeast(0.0)
+            val targetMs = (nextPos * 1000.0).toLong()
             player?.seekTo(targetMs)
-            emitSnapshot(currentSnapshot.copy(positionSec = positionSec.coerceAtLeast(0.0)))
+            onPositionTick(nextPos, currentSnapshot.durationSec)
+            emitSnapshot(currentSnapshot.copy(positionSec = nextPos))
         }
     }
 
@@ -438,7 +441,9 @@ class ExoPlayerEngine(
             val durMs = p.duration
             val clamped = if (durMs != C.TIME_UNSET && durMs > 0L) nextMs.coerceAtMost(durMs) else nextMs
             p.seekTo(clamped)
-            emitSnapshot(currentSnapshot.copy(positionSec = clamped / 1000.0))
+            val sec = clamped / 1000.0
+            onPositionTick(sec, currentSnapshot.durationSec)
+            emitSnapshot(currentSnapshot.copy(positionSec = sec))
         }
     }
 

@@ -15,8 +15,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Mutex};
+use tokio::sync::oneshot;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// [lc-2233] mpv IPC 读线程是否「管道里有数据才读」。
@@ -253,7 +253,7 @@ pub struct MpvSession {
     /// IPC 写端（JSON 行）
     tx: Arc<Mutex<Option<IpcStream>>>,
     /// request_id → 回包等待者
-    pending: Arc<Mutex<HashMap<u64, std_mpsc::Sender<Value>>>>,
+    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>,
     next_id: Arc<AtomicU64>,
     pub pid: Arc<Mutex<Option<u32>>>,
     /// [lc-093] 「App 全屏状态 → mpv fullscreen 属性」镜像的期望值。
@@ -982,7 +982,7 @@ impl MpvSession {
         }
 
         let tx = Arc::new(Mutex::new(Some(file)));
-        let pending: Arc<Mutex<HashMap<u64, std_mpsc::Sender<Value>>>> =
+        let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let next_id = Arc::new(AtomicU64::new(1));
         let pid_slot = Arc::new(Mutex::new(pid));
@@ -1002,7 +1002,7 @@ impl MpvSession {
         {
             let read_file = tx
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .as_ref()
                 .and_then(|f| f.try_clone().ok())
                 .ok_or_else(|| "IPC 管道复制失败".to_string())?;
@@ -1121,14 +1121,17 @@ impl MpvSession {
                                     + "\n";
                                 write_from_reader(&tx, &line);
                                 // [nas-subtitle] 同步标题槽：字幕自动挂载按此做剧集防错配匹配。
-                                *title_slot2.lock().unwrap() = Some(t.to_string());
+                                *title_slot2.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(t.to_string());
                                 // [lc-2108] 同步期望标题（file-loaded 兜底与后续换集都用它）
                                 *title_hint2.lock().unwrap_or_else(|e| e.into_inner()) =
                                     Some(t.to_string());
                             }
                             continue;
                         }
-                        if let Some(tx) = pending2.lock().unwrap().remove(&rid) {
+                        if let Some(tx) =
+                            pending2.lock().unwrap_or_else(|e| e.into_inner()).remove(&rid)
+                        {
                             let _ = tx.send(v);
                         }
                         continue;
@@ -1143,13 +1146,14 @@ impl MpvSession {
                     if ev != "property-change" {
                         match ev {
                             "start-file" => {
-                                *load_started2.lock().unwrap() = Some(std::time::Instant::now());
+                                *load_started2.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(std::time::Instant::now());
                                 let _ = app2.emit("mpv-load", json!({ "phase": "start" }));
                             }
                             "file-loaded" => {
                                 let took = load_started2
                                     .lock()
-                                    .unwrap()
+                                    .unwrap_or_else(|e| e.into_inner())
                                     .take()
                                     .map(|t| t.elapsed().as_millis())
                                     .unwrap_or(0);
@@ -1238,7 +1242,7 @@ impl MpvSession {
                                     //    WebView 被整块裁掉，页面 HTML 一律不可见，只有 mpv 画的才看得见。
                                     //    同时发送 `stop keep-playlist` 立即中止 mpv 在多集 M3U 中遇到
                                     //    单集错误后自动顺延跳播后续剧集的行为（保留列表供用户手动选集）。
-                                    let mut g = tx.lock().unwrap();
+                                    let mut g = tx.lock().unwrap_or_else(|e| e.into_inner());
                                     if let Some(f) = g.as_mut() {
                                         let stop_line = json!({
                                             "command": ["stop", "keep-playlist"]
@@ -1367,15 +1371,19 @@ impl MpvSession {
                             if let Some(url_now) = v.get("data").and_then(|x| x.as_str()) {
                                 let tx_sub = Arc::clone(&tx_subtitle);
                                 let writer: crate::nas_subtitle::IpcWriter = Arc::new(move |line: &str| {
-                                    let mut g = tx_sub.lock().unwrap();
+                                    let mut g = tx_sub.lock().unwrap_or_else(|e| e.into_inner());
                                     if let Some(f) = g.as_mut() {
                                         let _ = f.write_all(line.as_bytes());
                                         let _ = f.flush();
                                     }
                                 });
                                 let slot = Arc::clone(&title_slot);
-                                let title_get: crate::nas_subtitle::TitleGetter =
-                                    Arc::new(move || slot.lock().unwrap().clone().unwrap_or_default());
+                                let title_get: crate::nas_subtitle::TitleGetter = Arc::new(move || {
+                                    slot.lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .clone()
+                                        .unwrap_or_default()
+                                });
                                 // [lc-1803] 字幕记忆挂载（用户手选下载的，晚于 NAS 自动挂载后挂为主轨）
                                 {
                                     let writer2 = Arc::clone(&writer) as crate::nas_subtitle::IpcWriter;
@@ -1713,7 +1721,7 @@ impl MpvSession {
                             crate::mpv_integrated::set_fullscreen(on);
                         }
                         let mirrored = {
-                            let mut g = fs_expect2.lock().unwrap();
+                            let mut g = fs_expect2.lock().unwrap_or_else(|e| e.into_inner());
                             let hit = *g == Some(on);
                             *g = None; // 命中与否都清掉，避免过期期望吞掉后续的真实用户操作
                             hit
@@ -1744,6 +1752,8 @@ impl MpvSession {
                 // `end-file`，若不在这里补一个「结束」事件，前端最后一小段进度就永远不会 flush。
                 // 统一走 `mpv-load {phase:"ended"}`（前端在 ended 里结算进度；重复结算幂等）。
                 // [progress] 同时由 Rust 直接落盘一次（App 正在退出时前端 invoke 可能来不及）。
+                // 立即清空所有未完成的请求回包通道，避免等待者空等 5s 超时
+                pending2.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 crate::fnos_progress::flush_on_exit(app2.clone());
                 // [speed] mpv 退出：把最后一次调速立即落盘（防抖线程可能被进程一起带走）。
                 crate::playback_speed::flush(&app2);
@@ -1792,7 +1802,7 @@ impl MpvSession {
         // 交给 blocking 池后：最多占一个池线程，executor 与其它命令完全不受影响；
         // mpv 一腾出手就会读走数据，write 自然完成。
         let _ = tokio::task::spawn_blocking(move || {
-            let mut guard = tx.lock().unwrap();
+            let mut guard = tx.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(f) = guard.as_mut() {
                 let _ = f.write_all(line.as_bytes());
                 let _ = f.flush();
@@ -1801,18 +1811,21 @@ impl MpvSession {
         .await;
     }
 
-    /// 发一条命令（JSON 数组）并等回包（5s 超时）
+    /// 发一条命令（JSON 数组）并等回包（5s 异步超时，不阻塞 Tokio executor 工作线程）
     pub async fn command(&self, cmd: Value) -> Result<Value, String> {
         let rid = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let (tx, rx) = std_mpsc::channel();
-        self.pending.lock().unwrap().insert(rid, tx);
+        let (tx, rx) = oneshot::channel();
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(rid, tx);
         // [lc-2233] 写管道挪到 blocking 线程（与 command_no_reply 同口径）：
         // 同步句柄的写虽已由门控读消除长期阻塞，但任何一次写短暂等待都不该
         // 占住 async executor 线程。
         let line = json!({ "command": cmd, "request_id": rid }).to_string() + "\n";
         let wtx = Arc::clone(&self.tx);
         let wrote: Result<(), String> = tokio::task::spawn_blocking(move || {
-            let mut guard = wtx.lock().unwrap();
+            let mut guard = wtx.lock().unwrap_or_else(|e| e.into_inner());
             let Some(f) = guard.as_mut() else {
                 return Err("mpv 进程已退出".to_string());
             };
@@ -1823,11 +1836,14 @@ impl MpvSession {
         .await
         .unwrap_or_else(|e| Err(format!("写 IPC 任务失败: {e}")));
         if let Err(e) = wrote {
-            self.pending.lock().unwrap().remove(&rid);
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&rid);
             return Err(e);
         }
-        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
-            Ok(v) => {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), rx).await {
+            Ok(Ok(v)) => {
                 let err = v.get("error").and_then(|e| e.as_str()).unwrap_or("success");
                 if err == "success" {
                     Ok(v)
@@ -1835,8 +1851,18 @@ impl MpvSession {
                     Err(err.to_string())
                 }
             }
+            Ok(Err(_)) => {
+                self.pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&rid);
+                Err("mpv IPC 通道已关闭".into())
+            }
             Err(_) => {
-                self.pending.lock().unwrap().remove(&rid);
+                self.pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&rid);
                 Err("mpv 响应超时".into())
             }
         }
@@ -1844,7 +1870,7 @@ impl MpvSession {
 
     /// 进程是否已退出
     pub async fn is_dead(&self) -> bool {
-        let pid = *self.pid.lock().unwrap();
+        let pid = *self.pid.lock().unwrap_or_else(|e| e.into_inner());
         match pid {
             // [lc-1900] 不再 spawn tasklist：关机阶段 CreateProcess 会以 0xc0000142 失败并
             // 弹出「tasklist.exe - Application Error」模态框，反而把系统关机拖住。
@@ -1863,19 +1889,19 @@ impl MpvSession {
     /// 该属性是 uosc 底栏「极简 / 完整」双形态的判据；嵌入窗下它只是状态标记，不动窗口几何。
     /// 写入前先记下期望值，观测线程据此识别「这是自己写的」而不回声给前端。
     pub async fn set_ui_fullscreen(&self, on: bool) -> Result<(), String> {
-        *self.fs_expect.lock().unwrap() = Some(on);
+        *self.fs_expect.lock().unwrap_or_else(|e| e.into_inner()) = Some(on);
         let r = self
             .command(json!(["set", "fullscreen", if on { "yes" } else { "no" }]))
             .await;
         if r.is_err() {
-            *self.fs_expect.lock().unwrap() = None; // 写失败 → 清掉期望，别吞后续真实事件
+            *self.fs_expect.lock().unwrap_or_else(|e| e.into_inner()) = None; // 写失败 → 清掉期望，别吞后续真实事件
         }
         r.map(|_| ())
     }
 
     /// 退出 mpv 并销毁内嵌子窗
     pub async fn shutdown(&self) {
-        let pid_now = *self.pid.lock().unwrap();
+        let pid_now = *self.pid.lock().unwrap_or_else(|e| e.into_inner());
         // [lc-1900] 会话正在结束（Windows 关机/注销）：连 IPC quit 都不发（最坏会卡 5s 等回包），
         // 直接 TerminateProcess 收掉，避免系统判「本程序阻止关机」。
         if crate::winproc::session_ending() {
@@ -1883,7 +1909,7 @@ impl MpvSession {
                 crate::winproc::terminate(pid);
                 crate::winproc::untrack(pid);
             }
-            *self.tx.lock().unwrap() = None;
+            *self.tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
             return;
         }
         let _ = self.command(json!(["quit"])).await;
@@ -1943,7 +1969,7 @@ impl MpvSession {
             // 已收掉：从「退出时必须收掉」的名单里移除。
             crate::winproc::untrack(pid);
         }
-        *self.tx.lock().unwrap() = None;
+        *self.tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 

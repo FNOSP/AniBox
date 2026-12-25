@@ -12,6 +12,7 @@
 //!   5. B 站 Cookie（复用 `bili_account_status`）
 //!   6. 当前播放上下文（play-meta 里的标题/季/集）
 
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -19,6 +20,20 @@ use tauri::{AppHandle, State};
 
 use crate::AppState;
 use crate::danmaku::{client, effective_bases, matching};
+
+fn diagnose_http_client() -> Result<&'static reqwest::Client, String> {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(c) = C.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(4))
+        .pool_idle_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = C.set(built);
+    C.get().ok_or_else(|| "弹幕诊断 HTTP 客户端未初始化".to_string())
+}
 
 /// 单项检查的网络超时上限（避免界面卡死）。
 const ITEM_TIMEOUT: Duration = Duration::from_secs(5);
@@ -131,7 +146,7 @@ async fn probe_search(bases: &[String], keyword: &str, deadline: Instant) -> Pro
     if bases.is_empty() {
         return Probe::unreachable(keyword, "未配置自建源地址".into());
     }
-    let client = match reqwest::Client::builder().build() {
+    let client = match diagnose_http_client() {
         Ok(c) => c,
         Err(e) => return Probe::unreachable(keyword, format!("构造请求失败: {e}")),
     };
@@ -390,10 +405,7 @@ async fn check_shim() -> Value {
             t,
         );
     }
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(3))
-        .build()
-    {
+    let client = match diagnose_http_client() {
         Ok(c) => c,
         Err(e) => {
             return item(
@@ -407,6 +419,7 @@ async fn check_shim() -> Value {
     };
     match client
         .get(format!("http://127.0.0.1:{port}/health"))
+        .timeout(Duration::from_secs(3))
         .send()
         .await
     {

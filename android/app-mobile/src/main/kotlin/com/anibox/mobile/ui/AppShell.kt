@@ -70,6 +70,8 @@ import com.anibox.mobile.ui.novel.NovelVolume
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.detail.DetailScreen
 import com.anibox.mobile.ui.home.HomeScreen
+import com.anibox.mobile.ui.iptv.IptvPlayContext
+import com.anibox.mobile.ui.iptv.IptvRepository
 import com.anibox.mobile.ui.library.LibraryDetailScreen
 import com.anibox.mobile.ui.library.LibraryScreen
 import com.anibox.mobile.ui.person.PersonScreen
@@ -78,6 +80,7 @@ import com.anibox.mobile.tvbox.OnlinePlayContext
 import com.anibox.mobile.ui.profile.MobileReleaseResult
 import com.anibox.mobile.ui.profile.MobileUpdateChecker
 import com.anibox.mobile.ui.profile.MobileUpdatePromptDialog
+import com.anibox.mobile.ui.profile.NasServiceStore
 import com.anibox.mobile.ui.profile.PlaybackCrashRecovery
 import com.anibox.mobile.ui.profile.PlayerCrashGuard
 import com.anibox.mobile.ui.profile.PlayerPrefConfig
@@ -160,6 +163,7 @@ private sealed interface AppRoute {
         val fromStart: Boolean = false,
         val directRequest: PlaybackRequest? = null,
         val onlinePlayContext: OnlinePlayContext? = null,
+        val iptvPlayContext: IptvPlayContext? = null,
         val returnToDiagnosticsLab: Boolean = false,
         val backTo: AppRoute = Main,
         val launchId: Long = System.nanoTime(),
@@ -228,6 +232,7 @@ fun AppShell(
     var detailRefreshSignal by remember { mutableIntStateOf(0) }
     var discoverScrollToTopSignal by remember { mutableIntStateOf(0) }
     var discoverRefreshSignal by remember { mutableIntStateOf(0) }
+    var openNasSettingsSignal by remember { mutableIntStateOf(0) }
     var reopenDiagnosticsLab by remember { mutableStateOf(false) }
     var profileSubPageOpen by remember { mutableStateOf(false) }
     var pendingUpdatePrompt by remember { mutableStateOf<MobileReleaseResult?>(null) }
@@ -249,6 +254,14 @@ fun AppShell(
         route !is AppRoute.Player &&
         activeConnAlertKey != null &&
         dismissedConnKey != activeConnAlertKey
+
+    LaunchedEffect(Unit) {
+        IptvRepository.ensureHydrated(context)
+        val nasCfg = NasServiceStore(context).load()
+        if (nasCfg.isPairedReady() && nasCfg.useIptv) {
+            IptvRepository.syncFromNas(context, force = false, overrideConfig = nasCfg)
+        }
+    }
 
     LaunchedEffect(Unit) {
         delay(300)
@@ -486,6 +499,28 @@ fun AppShell(
                                     backTo = AppRoute.Main,
                                 )
                             },
+                            onPlayIptv = { iptvCtx ->
+                                val ch = iptvCtx.currentChannel
+                                if (ch != null) {
+                                    val req = PlaybackRequest(
+                                        url = ch.urlAt(iptvCtx.lineIndex),
+                                        title = ch.name,
+                                        userAgent = "AniBox/1.0",
+                                        initialShader = ShaderPreset.OFF,
+                                        isLive = true,
+                                    )
+                                    route = AppRoute.Player(
+                                        targetGuid = null,
+                                        directRequest = req,
+                                        iptvPlayContext = iptvCtx,
+                                        backTo = AppRoute.Main,
+                                    )
+                                }
+                            },
+                            onOpenNasSettings = {
+                                currentTab = MainTab.PROFILE
+                                openNasSettingsSignal++
+                            },
                         )
                         }
 
@@ -544,6 +579,7 @@ fun AppShell(
                             },
                             reopenDiagnosticsLab = reopenDiagnosticsLab,
                             onConsumeReopenDiagnosticsLab = { reopenDiagnosticsLab = false },
+                            openNasSettingsSignal = openNasSettingsSignal,
                             onOpenDetail = { itemGuid ->
                                 route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
                             },
@@ -765,6 +801,7 @@ fun AppShell(
                         fromStart = playerRoute.fromStart,
                         directRequest = playerRoute.directRequest,
                         onlinePlayContext = playerRoute.onlinePlayContext,
+                        iptvPlayContext = playerRoute.iptvPlayContext,
                         defaultShader = playerPrefs.defaultShader,
                         autoAnimeShaderEnabled = playerPrefs.autoAnimeShaderEnabled,
                         isInPipMode = isInPipMode,

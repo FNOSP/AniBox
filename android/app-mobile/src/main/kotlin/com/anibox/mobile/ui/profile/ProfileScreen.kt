@@ -147,6 +147,7 @@ fun ProfileScreen(
     onOpenDirectPlayer: (PlaybackRequest) -> Unit = {},
     reopenDiagnosticsLab: Boolean = false,
     onConsumeReopenDiagnosticsLab: () -> Unit = {},
+    openNasSettingsSignal: Int = 0,
     onOpenDetail: (String) -> Unit = {},
     onSubPageOpenChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -210,6 +211,11 @@ fun ProfileScreen(
             onConsumeReopenDiagnosticsLab()
         }
     }
+    LaunchedEffect(openNasSettingsSignal) {
+        if (openNasSettingsSignal > 0) {
+            showNasServicePage = true
+        }
+    }
     var showShaderDialog by remember { mutableStateOf(false) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
     var showSponsorDialog by remember { mutableStateOf(false) }
@@ -219,7 +225,8 @@ fun ProfileScreen(
 
     val hasAnySubPageOpen = showFnAccountPage || showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
         showPlatformDialog || showTvboxDialog || showDanmakuDialog || showOfflineDialog || showSettingsDialog ||
-        showPlaybackSettingsPage || showSubtitleApiPage || showDeviceShellPage || showBackupDialog ||
+        showPlaybackSettingsPage || showSubtitleApiPage || showNasServicePage || showNasSmartSkipPage ||
+        showDeviceShellPage || showBackupDialog ||
         showDiagnosticsLab || showShaderDialog || showFeedbackDialog ||
         showSponsorDialog || showUpdateDialog || showPrivacyDialog || showAboutDialog
     LaunchedEffect(hasAnySubPageOpen) {

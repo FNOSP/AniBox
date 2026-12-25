@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -58,6 +59,7 @@ private data class SideTabSpec(
 
 private val DISCOVER_SIDE_TABS = listOf(
     SideTabSpec(DiscoverTab.FLOW, Icons.Rounded.AutoAwesome),
+    SideTabSpec(DiscoverTab.IPTV, Icons.Rounded.LiveTv),
     SideTabSpec(DiscoverTab.CALENDAR, Icons.Rounded.CalendarMonth),
     SideTabSpec(DiscoverTab.SEARCH, Icons.Rounded.Search),
 )

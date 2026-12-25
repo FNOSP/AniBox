@@ -26371,3 +26371,15 @@ esourcespp.asar`
   4. 补齐登录链路用户名 `.trim()`（`login`、`relogin`、`LoginPage.tsx`）并在登录页密码框内嵌 `pqoqubbw/icons` 动态 `Eye`/`EyeOff` 可见性切换开关（`LoginPage.tsx` + `10-login.css`，兼容 `prefers-reduced-motion`）
 - 主要文件：`src-tauri/src/lib.rs`、`src-tauri/src/fnapi.rs`、`src/components/login/LoginPage.tsx`、`src/styles/10-login.css`
 - 验证：`npx tsc --noEmit` 通过；`cargo test --lib` 定向 7 项与 `fnapi::lc1993_tests` 全部 PASS
+
+
+## lc-3065
+
+- 时间：2026-12-25 11:39
+- 摘要：
+  1. 新增 `potplayer_track` 模块（`src-tauri/src/potplayer_track.rs`）：为本机 PotPlayer 整季/多视频播放建立会话集映射表，结合「Win32 窗口标题严格边界最长匹配（支持 `S1E1`/`S1E10` 防误撞与百分号解码）」+「本地 HTTP Relay 活跃流追踪（忽略 `HEAD` 与 <256 KiB 元数据探针，单连接单次触发防旧连接尾包覆盖）」双通道实时识别当前播放集，并引入切集过渡期防串集护栏 `SwitchGuard`
+  2. 修复 `player.rs` 与 `lib.rs` 中 PotPlayer 切集后主页进度仍停留在首播集的缺陷：`play_item` 整季面板追加同步登记各集元数据；`spawn_potplayer_watcher` 首次就绪补发 `id=13` 校正真实单集 `itemGuid`，检测到用户手动上下集/列表选集/片尾自动连播后先结算上一集、解除片尾冻结 `ended_sent`、切换 `fnos_progress` 跟踪集与本地 `history.json` 集号、过滤切集瞬间上一集残留读数并按 mpv 同款协议向前端推送切集事件；窗口关闭时补齐 `flush_on_exit` 与 `ipc-closed` 结束信号
+  3. 加固 `fnos_progress.rs` 与 `history.rs`：暴露 `current_session`、`parse_item_guid` 与 `history::update_episode`，并在 `report_episode` / `flush_on_exit` 成功回传飞牛后广播 `watch-progress` 驱动首页「继续观看」刷新
+  4. 加固前端 `src/hooks/usePlaybackProgress.ts`：`mpv-load { phase: "start" }` 支持携带可选 `guid` / `source` 恢复因片尾停留超时被 `finalize()` 清空的会话键，确保片尾久停后再切下一集仍能正常上报飞牛并更新主页进度
+- 主要文件：`src-tauri/src/potplayer_track.rs`（新增）、`src-tauri/src/player.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/fnos_progress.rs`、`src-tauri/src/history.rs`、`src/hooks/usePlaybackProgress.ts`
+- 验证：`npx tsc --noEmit` 通过；`cargo test -- --test-threads=1 potplayer_track fnos_progress::tests player::tests` 34/34 PASS（含本地 HTTP Relay 切集端到端验证）

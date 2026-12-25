@@ -73,6 +73,8 @@ import com.anibox.core.network.TmdbLogoClient
 import com.anibox.core.network.TraktCommentItem
 import com.anibox.core.network.TraktCommentsClient
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.app.LocalAppContainer
+import com.anibox.mobile.data.DetailContentLoader
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.LogoUrlCache
 import com.anibox.mobile.ui.components.liquidGlassSurface
@@ -104,13 +106,22 @@ fun DetailScreen(
 
     val palette = AniBoxColors.palette
     val context = LocalContext.current
+    val appContainer = LocalAppContainer.current
     val ratingPref by RatingDisplayPrefStore.observe(context).collectAsState()
     val artworkPrefStore = remember(context) { DetailArtworkPrefStore(context) }
-    val tmdbLogoClient = remember { TmdbLogoClient(BuildConfig.FNTV_TMDB_SECRET) }
-    val bgmClient = remember { BgmDetailClient(BuildConfig.FNTV_BGM_SECRET) }
-    val mdblistClient = remember { MdblistRatingsClient(BuildConfig.FNTV_BGM_SECRET) }
-    val traktCommentsClient = remember { TraktCommentsClient(BuildConfig.FNTV_BGM_SECRET) }
-    val communityClient = remember { CommunityClient() }
+    val detailLoader = remember(appContainer, repository, context) {
+        appContainer?.detailContentLoader ?: DetailContentLoader(
+            appContext = context.applicationContext,
+            mediaRepository = repository,
+            tmdbLogoClient = TmdbLogoClient(BuildConfig.FNTV_TMDB_SECRET),
+            bgmDetailClient = BgmDetailClient(BuildConfig.FNTV_BGM_SECRET),
+            mdblistClient = MdblistRatingsClient(BuildConfig.FNTV_BGM_SECRET),
+            traktCommentsClient = TraktCommentsClient(BuildConfig.FNTV_BGM_SECRET),
+            communityClient = CommunityClient(),
+        )
+    }
+    val tmdbLogoClient = detailLoader.tmdbLogoClient
+    val communityClient = detailLoader.communityClient
     val isDiscoverOnly = seedItem != null || itemGuid.startsWith("discover-")
 
     var detail by remember(itemGuid) { mutableStateOf<FnMediaItem?>(seedItem) }
@@ -158,110 +169,69 @@ fun DetailScreen(
         loadingDetail = seedItem == null
         errorMsg = null
         runCatching {
-            val item = seedItem ?: repository.fetchItemDetail(session, itemGuid)
-            detail = item
-            val resolvedLogo = item?.logoPath?.takeIf { it.isNotBlank() }
-                ?: LogoUrlCache.get(
-                    context = context,
-                    guid = itemGuid,
-                    title = item?.title,
-                    isMovie = item?.type == "Movie",
-                    year = item?.releaseYear.orEmpty(),
-                )
-            if (!resolvedLogo.isNullOrBlank()) {
-                logoUrl = resolvedLogo
-                LogoUrlCache.put(
-                    context = context,
-                    logoUrl = resolvedLogo,
-                    guid = itemGuid,
-                    title = item?.title,
-                    isMovie = item?.type == "Movie",
-                    year = item?.releaseYear.orEmpty(),
-                )
-            }
-            val isPersonalOrLive = item?.type in setOf("Video", "LiveChannel", "Directory", "Folder")
-            if (!isDiscoverOnly && item != null && item.type == "Video" && item.parentGuid.isNotBlank()) {
-                // 个人类型视频：提前加载当前整个文件夹内的全部视频，进入播放器即可选集与自动连播
-                val folderVideos = runCatching { repository.fetchFolderVideos(session, item.parentGuid) }
-                    .getOrDefault(emptyList())
-                if (folderVideos.isNotEmpty()) {
-                    episodes = folderVideos
-                }
-            } else if (!isDiscoverOnly && item != null && item.type != "Movie" && !isPersonalOrLive) {
-                val seasonList = runCatching { repository.fetchSeasons(session, item.guid) }
-                    .getOrDefault(emptyList())
-                seasons = seasonList
-                selectedSeason = seasonList.firstOrNull()
-            }
-            if (item != null && !isPersonalOrLive && tmdbLogoClient.isConfigured) {
-                loadingExtras = true
-                val extras = tmdbLogoClient.fetchDetailExtras(
-                    title = item.title,
-                    isMovie = item.type == "Movie",
-                    year = item.releaseYear,
-                )
-                tmdbExtras = extras
-                if (!extras?.logoUrl.isNullOrBlank()) {
-                    if (logoUrl.isNullOrBlank()) {
-                        logoUrl = extras?.logoUrl
+            detailLoader.loadInitial(
+                itemGuid = itemGuid,
+                session = session,
+                seedItem = seedItem,
+                isDiscoverOnly = isDiscoverOnly,
+                onDetailReady = { item, resolvedLogo ->
+                    detail = item
+                    if (!resolvedLogo.isNullOrBlank()) {
+                        logoUrl = resolvedLogo
                     }
-                    LogoUrlCache.put(
-                        context = context,
-                        logoUrl = extras?.logoUrl,
-                        guid = itemGuid,
-                        title = item.title,
-                        isMovie = item.type == "Movie",
-                        year = item.releaseYear,
-                    )
-                }
-                loadingExtras = false
-            }
-            if (item != null && item.type != "Movie" && !isPersonalOrLive) {
-                loadingBgm = true
-                val bgmHint = itemGuid.removePrefix("discover-bgm-").toIntOrNull() ?: 0
-                bgmSummary = bgmClient.fetchWorkSummary(title = item.title, bgmIdHint = bgmHint)
-                loadingBgm = false
-            }
+                    loadingDetail = false
+                },
+                onFolderEpisodesReady = { folderVideos ->
+                    episodes = folderVideos
+                },
+                onSeasonsReady = { seasonList ->
+                    seasons = seasonList
+                    selectedSeason = seasonList.firstOrNull()
+                },
+                onExtrasLoading = { loadingExtras = it },
+                onExtrasReady = { extras, extraLogo ->
+                    tmdbExtras = extras
+                    if (!extraLogo.isNullOrBlank() && logoUrl.isNullOrBlank()) {
+                        logoUrl = extraLogo
+                    }
+                },
+                onBgmLoading = { loadingBgm = it },
+                onBgmReady = { bgmSummary = it },
+            )
         }.onFailure { err ->
             errorMsg = err.message ?: "详情加载失败"
         }
         loadingDetail = false
     }
 
-    // 拉取 MDBList 多平台聚合评分（TMDB / IMDb / 烂番茄 / Letterboxd / Trakt）
+    // 并发拉取 MDBList 多平台评分、Trakt 影评与 AniBox 社区摘要，合并一次性回写
     LaunchedEffect(itemGuid, tmdbExtras?.tmdbId, detail?.type) {
-        val tid = tmdbExtras?.tmdbId
-            ?: itemGuid.removePrefix("discover-").toIntOrNull()
-            ?: 0
-        if (tid > 0 && mdblistClient.isConfigured) {
-            val isMovie = detail?.type == "Movie"
-            multiRatings = mdblistClient.fetchRatings(tmdbId = tid, isMovie = isMovie)
-        } else {
-            multiRatings = emptyList()
-        }
-    }
-
-    // 拉取 Trakt 热门公开影评（免登录，走自建镜像边缘缓存）
-    LaunchedEffect(itemGuid, tmdbExtras?.tmdbId, detail?.type) {
-        val tid = tmdbExtras?.tmdbId
-            ?: itemGuid.removePrefix("discover-").toIntOrNull()
-            ?: 0
-        if (tid > 0 && traktCommentsClient.isConfigured) {
-            val isMovie = detail?.type == "Movie"
-            traktComments = traktCommentsClient.fetchComments(tmdbId = tid, isMovie = isMovie)
-        } else {
-            traktComments = emptyList()
-        }
-    }
-
-    // 拉取 AniBox 社区站内评分与讨论列表
-    LaunchedEffect(itemGuid, tmdbExtras?.tmdbId, detail?.type, communityReloadTick) {
         val tid = tmdbExtras?.tmdbId
             ?: itemGuid.removePrefix("discover-").toIntOrNull()
             ?: 0
         if (tid > 0) {
-            val mt = if (detail?.type == "Movie") "movie" else "tv"
-            communitySummary = communityClient.fetchWorkSummary(mt, tid)
+            val isMovie = detail?.type == "Movie"
+            val supp = detailLoader.loadSupplemental(tmdbId = tid, isMovie = isMovie)
+            multiRatings = supp.multiRatings
+            traktComments = supp.traktComments
+            communitySummary = supp.communitySummary
+        } else {
+            multiRatings = emptyList()
+            traktComments = emptyList()
+        }
+    }
+
+    // 用户提交新评后局部刷新 AniBox 社区讨论
+    LaunchedEffect(communityReloadTick) {
+        if (communityReloadTick <= 0) return@LaunchedEffect
+        val tid = tmdbExtras?.tmdbId
+            ?: itemGuid.removePrefix("discover-").toIntOrNull()
+            ?: 0
+        if (tid > 0) {
+            communitySummary = detailLoader.loadCommunitySummary(
+                tmdbId = tid,
+                isMovie = detail?.type == "Movie",
+            )
         }
     }
 
@@ -332,17 +302,21 @@ fun DetailScreen(
         }
     }
 
-    val effectiveEpisodes = episodes.map { ep ->
-        val progOv = com.anibox.mobile.ui.components.MediaActionStateBus.progressOverrides[ep.guid]
-        val watchedOv = com.anibox.mobile.ui.components.MediaActionStateBus.watchedOverrides[ep.guid]
-        if (progOv == null && watchedOv == null) {
-            ep
-        } else {
-            ep.copy(
-                watchedSec = progOv?.watchedSec ?: ep.watchedSec,
-                durationSec = progOv?.durationSec ?: ep.durationSec,
-                watched = watchedOv ?: ep.watched,
-            )
+    val progressOverrides = com.anibox.mobile.ui.components.MediaActionStateBus.progressOverrides
+    val watchedOverrides = com.anibox.mobile.ui.components.MediaActionStateBus.watchedOverrides
+    val effectiveEpisodes = remember(episodes, progressOverrides.size, watchedOverrides.size) {
+        episodes.map { ep ->
+            val progOv = progressOverrides[ep.guid]
+            val watchedOv = watchedOverrides[ep.guid]
+            if (progOv == null && watchedOv == null) {
+                ep
+            } else {
+                ep.copy(
+                    watchedSec = progOv?.watchedSec ?: ep.watchedSec,
+                    durationSec = progOv?.durationSec ?: ep.durationSec,
+                    watched = watchedOv ?: ep.watched,
+                )
+            }
         }
     }
 

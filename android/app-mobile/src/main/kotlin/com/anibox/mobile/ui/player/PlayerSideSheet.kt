@@ -25,6 +25,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -369,9 +371,10 @@ fun PlayerSideSheet(
 
                 PlayerPanelSheet.SKIP -> {
                     item {
+                        val livePosSec by controller.playbackPositionSec.collectAsState()
                         PlayerSkipSheetContent(
                             config = skipConfig,
-                            positionSec = playerState.positionSec,
+                            positionSec = livePosSec,
                             durationSec = playerState.durationSec,
                             onUpdateConfig = onUpdateSkipConfig,
                             onSkipIntroNow = onSkipIntroNow,

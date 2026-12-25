@@ -1,10 +1,7 @@
 package com.anibox.mobile.ui.home
 
-import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -13,33 +10,22 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import com.anibox.core.model.FnHomeData
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.network.MdblistRatingsClient
-import com.anibox.core.network.MultiRatingItem
-import com.anibox.core.network.TmdbHeroEnrich
 import com.anibox.core.network.TmdbLogoClient
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.app.LocalAppContainer
 import com.anibox.mobile.auth.LocalFnConnectionManager
-import com.anibox.mobile.ui.components.LogoUrlCache
+import com.anibox.mobile.data.HomeFeedRepository
+import com.anibox.mobile.device.DeviceShellPrefStore
+import com.anibox.mobile.ui.components.PullRefreshFeedback
 import com.anibox.mobile.ui.home.styles.HomeShowcaseData
 import com.anibox.mobile.ui.home.styles.HomeShowcaseLayout
-import com.anibox.mobile.ui.home.styles.HomeStyle
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-
-private object HomeMemoryCache {
-    var cacheKey: String? = null
-    var data: FnHomeData? = null
-    var heroRatings: Map<String, List<MultiRatingItem>> = emptyMap()
-    var heroEnrich: Map<String, TmdbHeroEnrich> = emptyMap()
-}
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun HomeScreen(
@@ -60,138 +46,59 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val appContainer = LocalAppContainer.current
     val connectionManager = LocalFnConnectionManager.current
     val routeSwitchTick = connectionManager?.routeSwitchTick?.collectAsState()?.value ?: 0
 
-    // 使用账号级稳定缓存 key：同一账号在内网/外网切换时保留现有画面不闪白
-    val cacheKey = if (session != null) "${session.accountCacheKey}|${session.token}" else null
-    var homeData by remember(cacheKey) {
-        mutableStateOf(if (cacheKey != null && HomeMemoryCache.cacheKey == cacheKey) HomeMemoryCache.data else null)
+    val feedRepo = remember(appContainer, repository, context) {
+        appContainer?.homeFeedRepository ?: HomeFeedRepository(
+            appContext = context.applicationContext,
+            mediaRepository = repository,
+            tmdbLogoClient = TmdbLogoClient(BuildConfig.FNTV_TMDB_SECRET),
+            mdblistClient = MdblistRatingsClient(BuildConfig.FNTV_BGM_SECRET),
+        )
     }
-    var heroRatings by remember(cacheKey) {
-        mutableStateOf(if (cacheKey != null && HomeMemoryCache.cacheKey == cacheKey) HomeMemoryCache.heroRatings else emptyMap())
-    }
-    var heroEnrich by remember(cacheKey) {
-        mutableStateOf(if (cacheKey != null && HomeMemoryCache.cacheKey == cacheKey) HomeMemoryCache.heroEnrich else emptyMap())
-    }
-    val tmdbLogoClient = remember { TmdbLogoClient(BuildConfig.FNTV_TMDB_SECRET) }
-    val mdblistClient = remember { MdblistRatingsClient(BuildConfig.FNTV_BGM_SECRET) }
+
+    val cacheKey = feedRepo.cacheKeyFor(session)
+    var snapshot by remember(cacheKey) { mutableStateOf(feedRepo.peekCache(cacheKey)) }
+    val deviceShellConfig by DeviceShellPrefStore.state.collectAsState()
     var pullRefreshTick by remember { mutableIntStateOf(0) }
     var isRefreshing by remember { mutableStateOf(false) }
-    var initialLoadDone by remember(cacheKey) {
-        mutableStateOf(cacheKey != null && HomeMemoryCache.cacheKey == cacheKey && HomeMemoryCache.data != null)
+    var refreshFeedback by remember { mutableStateOf(PullRefreshFeedback.NONE) }
+    var initialLoadDone by remember(cacheKey) { mutableStateOf(snapshot != null) }
+
+    LaunchedEffect(Unit) {
+        DeviceShellPrefStore.ensureLoaded(context)
     }
 
     LaunchedEffect(session?.server, session?.token, refreshSignal, pullRefreshTick, routeSwitchTick) {
         if (session == null) {
-            HomeMemoryCache.cacheKey = null
-            HomeMemoryCache.data = null
-            HomeMemoryCache.heroRatings = emptyMap()
-            HomeMemoryCache.heroEnrich = emptyMap()
-            homeData = null
-            heroRatings = emptyMap()
-            heroEnrich = emptyMap()
+            feedRepo.clearCache()
+            snapshot = null
             isRefreshing = false
             initialLoadDone = false
             return@LaunchedEffect
         }
         try {
-            repository.loadHomeData(session)
+            feedRepo.loadBaseHomeData(session)
                 .onFailure { err ->
-                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    if (err is CancellationException) throw err
                     connectionManager?.reportFailure(session, err)
+                    if (pullRefreshTick > 0) refreshFeedback = PullRefreshFeedback.ERROR
                 }
-                .onSuccess { rawData ->
+                .onSuccess { baseSnap ->
                     connectionManager?.reportSuccess(session)
-                    // 同步 0ms 从磁盘/内存 LogoUrlCache 预填已缓存透明 Logo，首帧直接渲染不闪烁
-                    val prefilledHeroes = rawData.heroItems.map { hero ->
-                        val isMovie = hero.type == "Movie"
-                        val cachedLogo = hero.logoPath?.takeIf { it.isNotBlank() }
-                            ?: LogoUrlCache.get(context, guid = hero.guid, title = hero.title, isMovie = isMovie, year = hero.releaseYear)
-                        if (cachedLogo != null) {
-                            LogoUrlCache.put(context, cachedLogo, guid = hero.guid, title = hero.title, isMovie = isMovie, year = hero.releaseYear)
-                            hero.copy(logoPath = cachedLogo)
-                        } else {
-                            hero
-                        }
-                    }
-                    val data = rawData.copy(heroItems = prefilledHeroes)
-                    homeData = data
-                    HomeMemoryCache.cacheKey = cacheKey
-                    HomeMemoryCache.data = data
+                    if (pullRefreshTick > 0) refreshFeedback = PullRefreshFeedback.SUCCESS
+                    snapshot = baseSnap
                     initialLoadDone = true
-
-                    // 后台并发补拉 TMDB 透明 Logo、状态/集数与 MDBList 评分：单条合并更新，避免连续触发多次整树重组
-                    Log.d("AniBoxLogo", "configured=${tmdbLogoClient.isConfigured} heroCount=${data.heroItems.size}")
-                    Log.d(
-                        "AniBoxHeroOrder",
-                        data.heroItems.mapIndexed { idx, h ->
-                            "[$idx] ${h.title} (${h.type}, ${h.releaseYear})"
-                        }.joinToString(" | "),
-                    )
-                    if (tmdbLogoClient.isConfigured && data.heroItems.isNotEmpty()) {
-                        kotlinx.coroutines.supervisorScope {
-                            data.heroItems.forEach { hero ->
-                                launch {
-                                    val isMovie = hero.type == "Movie"
-                                    val enrich = tmdbLogoClient.fetchHeroEnrich(
-                                        title = hero.title,
-                                        isMovie = isMovie,
-                                        year = hero.releaseYear,
-                                        tmdbIdHint = hero.tmdbId,
-                                    )
-                                    Log.d(
-                                        "AniBoxLogo",
-                                        "title=${hero.title} hit=${enrich.logoUrl != null} tmdbId=${enrich.tmdbId} status=${enrich.statusLabel} eps=${enrich.episodeCount}",
-                                    )
-                                    val tid = enrich.tmdbId
-                                    val ratings = if (tid != null && tid > 0 && mdblistClient.isConfigured) {
-                                        mdblistClient.fetchRatings(tmdbId = tid, isMovie = isMovie)
-                                    } else {
-                                        emptyList()
-                                    }
-                                    if (!enrich.logoUrl.isNullOrBlank()) {
-                                        LogoUrlCache.put(
-                                            context = context,
-                                            logoUrl = enrich.logoUrl,
-                                            guid = hero.guid,
-                                            title = hero.title,
-                                            isMovie = isMovie,
-                                            year = hero.releaseYear,
-                                        )
-                                        val cur = homeData
-                                        if (cur != null && cur.heroItems.any { it.guid == hero.guid && it.logoPath != enrich.logoUrl }) {
-                                            val next = cur.copy(
-                                                heroItems = cur.heroItems.map { item ->
-                                                    if (item.guid == hero.guid && item.logoPath != enrich.logoUrl) {
-                                                        item.copy(logoPath = enrich.logoUrl)
-                                                    } else {
-                                                        item
-                                                    }
-                                                },
-                                            )
-                                            homeData = next
-                                            HomeMemoryCache.data = next
-                                        }
-                                    }
-                                    val prevEnrich = heroEnrich[hero.guid]
-                                    if (prevEnrich != enrich) {
-                                        val nextEnrich = heroEnrich + (hero.guid to enrich)
-                                        heroEnrich = nextEnrich
-                                        HomeMemoryCache.heroEnrich = nextEnrich
-                                    }
-                                    if (ratings.isNotEmpty() && heroRatings[hero.guid] != ratings) {
-                                        val nextRatings = heroRatings + (hero.guid to ratings)
-                                        heroRatings = nextRatings
-                                        HomeMemoryCache.heroRatings = nextRatings
-                                    }
-                                }
-                            }
-                        }
+                    // 并发批量聚合 TMDB 透明 Logo / 状态与 MDBList 评分，一次性回写（1 次重组替代 20+ 次重组风暴）
+                    val enriched = feedRepo.enrichHeroesBatch(baseSnap)
+                    if (enriched != null) {
+                        snapshot = enriched
                     }
                 }
         } catch (err: Exception) {
-            if (err is kotlinx.coroutines.CancellationException) throw err
+            if (err is CancellationException) throw err
             connectionManager?.reportFailure(session, err)
         } finally {
             isRefreshing = false
@@ -199,8 +106,12 @@ fun HomeScreen(
         }
     }
 
-    val feed = remember(homeData, heroRatings, heroEnrich) {
-        HomeShowcaseData.fromFnHomeData(homeData, heroRatings, heroEnrich)
+    val feed = remember(snapshot) {
+        HomeShowcaseData.fromFnHomeData(
+            snapshot?.data,
+            snapshot?.heroRatings.orEmpty(),
+            snapshot?.heroEnrich.orEmpty(),
+        )
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -211,19 +122,21 @@ fun HomeScreen(
                 onOpenLogin = onOpenLogin,
                 onJumpToDiscover = onJumpToDiscover,
             )
-        } else if (homeData == null && !initialLoadDone) {
+        } else if (snapshot == null && !initialLoadDone) {
             HomeLoadingSkeleton(modifier = Modifier.fillMaxSize())
         } else {
             HomeShowcaseLayout(
-                style = HomeStyle.PORTRAIT_FULL,
+                style = deviceShellConfig.homeStyle,
                 feed = feed,
                 repository = repository,
                 session = session,
                 scrollToTopSignal = scrollToTopSignal,
                 isRefreshing = isRefreshing,
+                refreshFeedback = refreshFeedback,
                 autoPlayActive = isActive,
                 onRefresh = {
                     if (!isRefreshing) {
+                        refreshFeedback = PullRefreshFeedback.NONE
                         isRefreshing = true
                         pullRefreshTick++
                     }

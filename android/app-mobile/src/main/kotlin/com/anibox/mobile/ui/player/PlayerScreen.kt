@@ -93,14 +93,14 @@ import com.anibox.core.player.PlaybackEngineMode
 import com.anibox.mobile.ui.components.MediaActionStateBus
 import com.anibox.mobile.ui.components.rememberAppStarted
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.app.AppBackgroundScope
 import com.anibox.mobile.player.BackgroundAudioService
 import com.anibox.mobile.player.DanmakuOverlay
 import com.anibox.mobile.player.DanmakuView
 import com.anibox.mobile.tvbox.MobileTvboxEngine
 import com.anibox.mobile.tvbox.OnlinePlayContext
 import com.anibox.mobile.tvbox.OnlineSourceSessionCache
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -291,12 +291,12 @@ fun FullPlayerScreen(
             //    避免 stopIfGeneration 先把 positionSec 清零导致退出进度丢失。
             val exitInfo = activePlayInfo
             val exitState = controller.state.value
-            val exitPos = exitState.positionSec
+            val exitPos = controller.currentPositionSec
             val exitDur = exitState.durationSec
             if (exitInfo != null && !exitInfo.isLive && exitPos > 1.0 && exitDur > 1.0) {
                 MediaActionStateBus.recordProgress(exitInfo.itemGuid, exitPos, exitDur)
                 if (session != null && repository != null) {
-                    CoroutineScope(Dispatchers.IO).launch {
+                    AppBackgroundScope.launchIo {
                         repository.reportPlayProgress(session, exitInfo, exitPos, exitDur)
                             .onSuccess { onProgressReported() }
                     }
@@ -311,7 +311,7 @@ fun FullPlayerScreen(
             controller.pause()
             val quitLink = activeTranscodePlayLink
             activeTranscodePlayLink = null
-            CoroutineScope(Dispatchers.IO).launch {
+            AppBackgroundScope.launchIo {
                 runCatching { controller.stopIfGeneration(exitGen) }
                 if (!quitLink.isNullOrBlank() && session != null && repository != null) {
                     repository.quitTranscodeSession(session, quitLink)
@@ -511,7 +511,7 @@ fun FullPlayerScreen(
             PlayerPipHelper.disableAutoEnter(activity)
             if (!isExiting) {
                 val exitGen = controller.currentGeneration()
-                CoroutineScope(Dispatchers.IO).launch {
+                AppBackgroundScope.launchIo {
                     runCatching { controller.stopIfGeneration(exitGen) }
                 }
                 val win = activity?.window
@@ -560,7 +560,7 @@ fun FullPlayerScreen(
         val targetEp = ctx.episodes.getOrNull(targetIndex) ?: return
         if (ctx.directStreamMode && activeOnlineIndex >= 0 && activeOnlineIndex != targetIndex) {
             val prevSt = controller.state.value
-            ctx.onProgressUpdate?.invoke(activeOnlineIndex, prevSt.positionSec, prevSt.durationSec)
+            ctx.onProgressUpdate?.invoke(activeOnlineIndex, controller.currentPositionSec, prevSt.durationSec)
         }
         activeOnlineIndex = targetIndex
         seriesTitle = ctx.workTitle
@@ -1027,7 +1027,7 @@ fun FullPlayerScreen(
         onlinePlayContext?.danmakuDirectUrlAt(activeOnlineIndex)
     }
 
-    // 真实弹幕自动匹配：离线缓存 -> 已记忆匹配 -> 红果短剧原生直链（零误匹配） -> 常规剧名+集号并发拉取
+    // 真实弹幕自动匹配：委派给独立领域服务 DanmakuAutoMatcher（离线缓存 -> 记忆 -> 红果原生 -> 多源并发）
     LaunchedEffect(
         currentGuid,
         activeDirectRequest?.url,
@@ -1052,197 +1052,40 @@ fun FullPlayerScreen(
             danmakuMatchTitle = ""
             return@LaunchedEffect
         }
-        val directUrl = activeDirectRequest?.url.orEmpty()
-        if (directUrl.startsWith("file://") || directUrl.startsWith("/")) {
-            val offlineDmPath = com.anibox.mobile.offline.OfflineCacheManager.findOfflineDanmakuPath(context, directUrl)
-            if (!offlineDmPath.isNullOrBlank()) {
-                val localItems = com.anibox.mobile.offline.OfflineCacheManager.loadOfflineDanmaku(offlineDmPath)
-                if (localItems.isNotEmpty()) {
-                    danmakuItems = localItems
-                    danmakuStatus = "离线弹幕 (${localItems.size} 条)"
-                    danmakuMatchTitle = activeDirectRequest?.title.orEmpty()
-                    return@LaunchedEffect
-                }
-            }
-        }
-        val savedMatch = danmakuMatchMemoryStore.load(activeKey)
-        if (savedMatch != null && savedMatch.episodeId > 0L) {
-            danmakuItems = emptyList()
-            danmakuStatus = "正在恢复已记忆弹幕..."
-            danmakuMatchTitle = listOf(savedMatch.animeTitle, savedMatch.episodeTitle)
-                .filter { it.isNotBlank() }
-                .joinToString("  ")
-            val targetClient = if (savedMatch.sourceBaseUrl.isNotBlank()) {
-                DandanplayClient(
-                    appId = "",
-                    appSecret = "",
-                    baseUrl = savedMatch.sourceBaseUrl,
-                    token = savedMatch.sourceToken,
-                    sourceName = savedMatch.sourceName,
-                )
-            } else {
-                dandanplayClient
-            }
-            val restored = runCatching {
-                targetClient.fetchCommentsByEpisodeId(
-                    episodeId = savedMatch.episodeId,
-                    animeTitle = savedMatch.animeTitle,
-                    episodeTitle = savedMatch.episodeTitle,
-                )
-            }.getOrNull()
-            if (restored != null && restored.items.isNotEmpty()) {
-                manualMatchedKey = activeKey
-                danmakuItems = restored.items.toList()
-                danmakuStatus = "${restored.statusNote}（已记忆）"
-                danmakuMatchTitle = listOf(restored.animeTitle, restored.episodeTitle)
-                    .filter { it.isNotBlank() }
-                    .joinToString("  ")
-                return@LaunchedEffect
-            }
-        }
-
-        val enabledCustom = buildList {
-            nasServiceStore.effectiveDanmakuSource()?.let { nasSrc ->
-                add(nasSrc)
-            }
-            danmakuSourceSettings.customSources
-                .filter { it.enabled && it.baseUrl.isNotBlank() }
-                .forEach { src ->
-                    if (none { it.baseUrl.trimEnd('/') == src.baseUrl.trimEnd('/') }) {
-                        add(src)
-                    }
-                }
-        }
-
-        // 红果短剧原生弹幕直拉：将当前集 seriesId + vid 直发至 NAS 内置 danmu_api 的 hongguo 源，绕过剧名搜名与 SOURCE_ORDER 限制
-        if (!activeDirectDanmakuUrl.isNullOrBlank()) {
-            danmakuItems = emptyList()
-            danmakuStatus = "正在拉取红果弹幕..."
-            danmakuMatchTitle = ""
-            val epLabel = episodeTag.ifBlank { "第 $activeEpisodeNum 集" }
-            val displayMatchTitle = listOf(seriesTitle, epLabel).filter { it.isNotBlank() }.joinToString("  ")
-            if (enabledCustom.isNotEmpty()) {
-                var emptyConfirmed = false
-                for (src in enabledCustom) {
-                    val res = runCatching {
-                        DandanplayClient(
-                            appId = "",
-                            appSecret = "",
-                            baseUrl = src.baseUrl,
-                            token = src.token,
-                            sourceName = src.name,
-                        ).fetchCommentsByUrl(
-                            videoUrl = activeDirectDanmakuUrl,
-                            animeTitle = seriesTitle,
-                            episodeTitle = epLabel,
-                        )
-                    }.getOrNull()
-                    if (manualMatchedKey != null && manualMatchedKey == activeKey) {
-                        return@LaunchedEffect
-                    }
-                    if (res != null && res.items.isNotEmpty()) {
-                        danmakuItems = res.items
-                        danmakuStatus = "已加载 ${res.items.size} 条弹幕（红果）"
-                        danmakuMatchTitle = displayMatchTitle
-                        Log.i("AniBoxDanmaku", "direct hongguo url=${activeDirectDanmakuUrl.take(96)} -> total=${res.items.size} via=${src.name}")
-                        return@LaunchedEffect
-                    }
-                    if (res != null && res.statusNote == "该集暂无弹幕") {
-                        emptyConfirmed = true
-                    }
-                }
-                if (emptyConfirmed) {
-                    danmakuStatus = "该集暂无弹幕"
-                    danmakuMatchTitle = displayMatchTitle
-                    Log.i("AniBoxDanmaku", "direct hongguo url=${activeDirectDanmakuUrl.take(96)} -> empty")
-                    return@LaunchedEffect
-                }
-            }
-        }
-
-        val queryTitle = cleanSeriesQuery(seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() })
-        if (queryTitle.isBlank()) return@LaunchedEffect
-        danmakuItems = emptyList()
-        danmakuStatus = "正在匹配弹幕..."
-        danmakuMatchTitle = ""
-
-        val (primaryRes, customResults) = coroutineScope {
-            val primaryDeferred = async {
-                runCatching {
-                    dandanplayClient.fetchDanmakuForEpisode(
-                        seriesTitle = queryTitle,
-                        episodeNumber = activeEpisodeNum,
-                        seasonNumber = activeSeasonNum,
-                    )
-                }.getOrNull()
-            }
-            val customDeferreds = enabledCustom.map { src ->
-                async {
-                    runCatching {
-                        DandanplayClient(
-                            appId = "",
-                            appSecret = "",
-                            baseUrl = src.baseUrl,
-                            token = src.token,
-                            sourceName = src.name,
-                        ).fetchDanmakuForEpisode(
-                            seriesTitle = queryTitle,
-                            episodeNumber = activeEpisodeNum,
-                            seasonNumber = activeSeasonNum,
-                        )
-                    }.getOrNull()
-                }
-            }
-            primaryDeferred.await() to customDeferreds.awaitAll().filterNotNull()
-        }
+        val outcome = com.anibox.mobile.player.DanmakuAutoMatcher.match(
+            context = context,
+            request = com.anibox.mobile.player.DanmakuAutoMatchRequest(
+                activeKey = activeKey,
+                directUrl = activeDirectRequest?.url.orEmpty(),
+                directTitle = activeDirectRequest?.title.orEmpty(),
+                directDanmakuUrl = activeDirectDanmakuUrl,
+                queryTitle = cleanSeriesQuery(seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() }),
+                seriesTitle = seriesTitle,
+                episodeTag = episodeTag,
+                seasonNum = activeSeasonNum,
+                episodeNum = activeEpisodeNum,
+            ),
+            dandanplayClient = dandanplayClient,
+            matchMemoryStore = danmakuMatchMemoryStore,
+            nasServiceStore = nasServiceStore,
+            danmakuSourceSettings = danmakuSourceSettings,
+            onStageStatus = { st, title ->
+                danmakuItems = emptyList()
+                danmakuStatus = st
+                danmakuMatchTitle = title
+            },
+        ) ?: return@LaunchedEffect
 
         // 若在自动匹配请求期间用户已手动选定弹幕，放弃本次自动结果，绝不覆写
         if (manualMatchedKey != null && manualMatchedKey == activeKey) {
             return@LaunchedEffect
         }
-
-        val mergedMap = LinkedHashMap<String, DanmakuItem>()
-        primaryRes?.items.orEmpty().forEach { item ->
-            val key = "${(item.timeSec * 2).toInt()}|${item.text}"
-            mergedMap.putIfAbsent(key, item)
+        if (outcome.lockManualKey) {
+            manualMatchedKey = activeKey
         }
-        var customCount = 0
-        customResults.forEach { cr ->
-            cr.items.forEach { item ->
-                val key = "${(item.timeSec * 2).toInt()}|${item.text}"
-                if (mergedMap.putIfAbsent(key, item) == null) {
-                    customCount++
-                }
-            }
-        }
-        val mergedList = mergedMap.values.sortedBy { it.timeSec }
-        danmakuItems = mergedList
-        val primaryCount = primaryRes?.items?.size ?: 0
-        danmakuStatus = when {
-            mergedList.isNotEmpty() && primaryCount == 0 && customCount > 0 ->
-                "已加载 ${mergedList.size} 条弹幕（自建源）"
-            mergedList.isNotEmpty() && customCount > 0 ->
-                "已加载 ${mergedList.size} 条弹幕（含自建源 +$customCount）"
-            mergedList.isNotEmpty() ->
-                "已加载 ${mergedList.size} 条弹幕"
-            !activeDirectDanmakuUrl.isNullOrBlank() && enabledCustom.isEmpty() ->
-                "需开启 NAS 弹幕源"
-            else -> {
-                val customNote = customResults.firstOrNull { it.statusNote.isNotBlank() }?.statusNote.orEmpty()
-                val primaryNote = primaryRes?.statusNote.orEmpty()
-                when {
-                    customNote.isNotBlank() && (primaryNote.isBlank() || primaryNote == "弹幕凭据未配置") -> customNote
-                    primaryNote.isNotBlank() -> primaryNote
-                    else -> "未匹配到弹幕"
-                }
-            }
-        }
-        val matchSrc = primaryRes?.takeIf { it.animeTitle.isNotBlank() }
-            ?: customResults.firstOrNull { it.animeTitle.isNotBlank() }
-        danmakuMatchTitle = listOf(matchSrc?.animeTitle.orEmpty(), matchSrc?.episodeTitle.orEmpty())
-            .filter { it.isNotBlank() }
-            .joinToString("  ")
-        Log.i("AniBoxDanmaku", "match query=$queryTitle S${activeSeasonNum}E${activeEpisodeNum} -> total=${mergedList.size} custom=+$customCount")
+        danmakuItems = outcome.items
+        danmakuStatus = outcome.statusText
+        danmakuMatchTitle = outcome.matchTitle
     }
 
     // 直链短剧播放中每 5 秒回写当前集播放进度（切后台暂停时自动停机，杜绝 cached 态唤醒写盘）
@@ -1253,8 +1096,9 @@ fun FullPlayerScreen(
         while (true) {
             delay(5_000L)
             val s = controller.state.value
-            if (s.isPlaying && s.positionSec > 1.0 && activeOnlineIndex >= 0) {
-                ctx.onProgressUpdate.invoke(activeOnlineIndex, s.positionSec, s.durationSec)
+            val pos = controller.currentPositionSec
+            if (s.isPlaying && pos > 1.0 && activeOnlineIndex >= 0) {
+                ctx.onProgressUpdate.invoke(activeOnlineIndex, pos, s.durationSec)
             }
         }
     }
@@ -1266,9 +1110,10 @@ fun FullPlayerScreen(
         while (true) {
             delay(10_000L)
             val s = controller.state.value
-            if (s.isPlaying && s.positionSec > 1.0 && s.durationSec > 1.0) {
-                MediaActionStateBus.recordProgress(info.itemGuid, s.positionSec, s.durationSec)
-                repository.reportPlayProgress(session, info, s.positionSec, s.durationSec)
+            val pos = controller.currentPositionSec
+            if (s.isPlaying && pos > 1.0 && s.durationSec > 1.0) {
+                MediaActionStateBus.recordProgress(info.itemGuid, pos, s.durationSec)
+                repository.reportPlayProgress(session, info, pos, s.durationSec)
                     .onSuccess { onProgressReported() }
             }
         }
@@ -1279,10 +1124,11 @@ fun FullPlayerScreen(
         onDispose {
             val info = activePlayInfo
             val s = controller.state.value
-            if (info != null && !info.isLive && session != null && repository != null && s.positionSec > 1.0 && s.durationSec > 1.0) {
-                MediaActionStateBus.recordProgress(info.itemGuid, s.positionSec, s.durationSec)
-                CoroutineScope(Dispatchers.IO).launch {
-                    repository.reportPlayProgress(session, info, s.positionSec, s.durationSec)
+            val pos = controller.currentPositionSec
+            if (info != null && !info.isLive && session != null && repository != null && pos > 1.0 && s.durationSec > 1.0) {
+                MediaActionStateBus.recordProgress(info.itemGuid, pos, s.durationSec)
+                AppBackgroundScope.launchIo {
+                    repository.reportPlayProgress(session, info, pos, s.durationSec)
                         .onSuccess { onProgressReported() }
                 }
             }
@@ -1296,6 +1142,9 @@ fun FullPlayerScreen(
     val nextEpisode = remember(episodes, currentIndex) {
         if (currentIndex >= 0 && currentIndex + 1 < episodes.size) episodes[currentIndex + 1] else null
     }
+    val latestNextEpisode by rememberUpdatedState(nextEpisode)
+    val latestOnlinePlayContext by rememberUpdatedState(onlinePlayContext)
+    val latestActiveOnlineIndex by rememberUpdatedState(activeOnlineIndex)
 
     // 系统级媒体联动：音频焦点管理 + 耳机/蓝牙断开自动暂停 + MediaSession 蓝牙线控
     val systemHooks = remember(controller) {
@@ -1305,13 +1154,14 @@ fun FullPlayerScreen(
             onPause = { controller.pause() },
             onSeekToSec = { sec -> controller.seekTo(sec) },
             onSkipNext = {
-                if (onlinePlayContext != null) {
-                    val nextIdx = activeOnlineIndex + 1
-                    if (nextIdx in onlinePlayContext.episodes.indices) {
+                val ctx = latestOnlinePlayContext
+                if (ctx != null) {
+                    val nextIdx = latestActiveOnlineIndex + 1
+                    if (nextIdx in ctx.episodes.indices) {
                         switchOnlineEpisode(nextIdx)
                     }
                 } else {
-                    nextEpisode?.let { currentGuid = it.guid }
+                    latestNextEpisode?.let { currentGuid = it.guid }
                 }
             },
             isCurrentlyPlaying = { controller.state.value.isPlaying },
@@ -1328,8 +1178,9 @@ fun FullPlayerScreen(
             val ctx = onlinePlayContext
             if (ctx != null && ctx.directStreamMode && activeOnlineIndex >= 0) {
                 val s = controller.state.value
-                if (s.positionSec > 1.0) {
-                    ctx.onProgressUpdate?.invoke(activeOnlineIndex, s.positionSec, s.durationSec)
+                val pos = controller.currentPositionSec
+                if (pos > 1.0) {
+                    ctx.onProgressUpdate?.invoke(activeOnlineIndex, pos, s.durationSec)
                 }
             }
         }
@@ -1351,7 +1202,7 @@ fun FullPlayerScreen(
         }
         systemHooks.updatePlaybackState(
             isPlaying = state.isPlaying,
-            positionSec = state.positionSec,
+            positionSec = controller.currentPositionSec,
             speed = state.speed,
             hasNext = hasNext,
         )
@@ -1470,9 +1321,8 @@ fun FullPlayerScreen(
         }
     }
 
-    // 播放中实时落实「自动跳过片头区间 [introStartSec, introEndSec]」与「自动跳过片尾区间 [outroStartSec, outroEndSec]」
+    // 播放中实时落实「自动跳过片头/片尾区间」：单协程订阅节流后的 playbackPositionSec，彻底避免每帧取消重建 LaunchedEffect
     LaunchedEffect(
-        state.positionSec,
         state.durationSec,
         state.isPlaying,
         skipConfig,
@@ -1484,42 +1334,45 @@ fun FullPlayerScreen(
         if (loadedMediaKey != guid) return@LaunchedEffect
         if (!state.isPlaying || state.durationSec < 30.0) return@LaunchedEffect
         if (!skipConfig.enabled || !skipConfig.autoSkip) return@LaunchedEffect
+        if (!skipConfig.hasIntro && !skipConfig.hasOutro) return@LaunchedEffect
 
-        if (skipConfig.hasIntro && introSkippedForGuid != guid) {
-            val startIntro = maxOf(0.5, skipConfig.introStartSec.toDouble())
-            val endIntro = skipConfig.introEndSec.toDouble()
-            if (state.positionSec >= startIntro && state.positionSec < endIntro - 1.5 && endIntro < state.durationSec - 10.0) {
-                introSkippedForGuid = guid
-                controller.seekTo(endIntro)
-                skipToast = "已自动跳过片头 (${formatPlayerTime(endIntro)})"
-                return@LaunchedEffect
+        controller.playbackPositionSec.collect { posSec ->
+            if (skipConfig.hasIntro && introSkippedForGuid != guid) {
+                val startIntro = maxOf(0.5, skipConfig.introStartSec.toDouble())
+                val endIntro = skipConfig.introEndSec.toDouble()
+                if (posSec >= startIntro && posSec < endIntro - 1.5 && endIntro < state.durationSec - 10.0) {
+                    introSkippedForGuid = guid
+                    controller.seekTo(endIntro)
+                    skipToast = "已自动跳过片头 (${formatPlayerTime(endIntro)})"
+                    return@collect
+                }
             }
-        }
 
-        if (skipConfig.hasOutro && outroSkippedForGuid != guid) {
-            val startOutro = skipConfig.outroStartSec.toDouble()
-            val endOutro = if (skipConfig.outroEndSec > skipConfig.outroStartSec) {
-                skipConfig.outroEndSec.toDouble().coerceAtMost(state.durationSec)
-            } else {
-                state.durationSec
-            }
-            if (startOutro > 30.0 && state.positionSec >= startOutro && state.positionSec < endOutro - 1.0) {
-                outroSkippedForGuid = guid
-                val next = nextEpisode
-                if (endOutro >= state.durationSec - 5.0 && next != null) {
-                    skipToast = if (next.seasonNumber == 0) {
-                        "已跳过片尾，即将播放：${next.title.ifBlank { "下一个视频" }}"
-                    } else {
-                        "已跳过片尾，即将播放第 ${next.episodeNumber} 集"
-                    }
-                    loadedMediaKey = null
-                    controller.prepareForSwitch()
-                    currentGuid = next.guid
-                } else if (endOutro < state.durationSec - 3.0) {
-                    controller.seekTo(endOutro)
-                    skipToast = "已跳过片尾 (${formatPlayerTime(endOutro)})"
+            if (skipConfig.hasOutro && outroSkippedForGuid != guid) {
+                val startOutro = skipConfig.outroStartSec.toDouble()
+                val endOutro = if (skipConfig.outroEndSec > skipConfig.outroStartSec) {
+                    skipConfig.outroEndSec.toDouble().coerceAtMost(state.durationSec)
                 } else {
-                    skipToast = "已到达片尾"
+                    state.durationSec
+                }
+                if (startOutro > 30.0 && posSec >= startOutro && posSec < endOutro - 1.0) {
+                    outroSkippedForGuid = guid
+                    val next = nextEpisode
+                    if (endOutro >= state.durationSec - 5.0 && next != null) {
+                        skipToast = if (next.seasonNumber == 0) {
+                            "已跳过片尾，即将播放：${next.title.ifBlank { "下一个视频" }}"
+                        } else {
+                            "已跳过片尾，即将播放第 ${next.episodeNumber} 集"
+                        }
+                        loadedMediaKey = null
+                        controller.prepareForSwitch()
+                        currentGuid = next.guid
+                    } else if (endOutro < state.durationSec - 3.0) {
+                        controller.seekTo(endOutro)
+                        skipToast = "已跳过片尾 (${formatPlayerTime(endOutro)})"
+                    } else {
+                        skipToast = "已到达片尾"
+                    }
                 }
             }
         }
@@ -1530,103 +1383,22 @@ fun FullPlayerScreen(
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        // 1. 底层渲染 Surface（退出过渡期立即移除 SurfaceView，防止硬件层晚释放残留黑洞；
-        //    ExoPlayer 直通模式下按 aspectMode 与视频宽高比精确控制 SurfaceView 尺寸，支持适应/铺满/16:9/拉伸）
+        // 1. 底层渲染 Surface（独立子组件，隔离高频进度状态）
         if (!isExiting) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
-                    .onGloballyPositioned { coords ->
-                        if (isInPipMode) return@onGloballyPositioned
-                        val b = coords.boundsInWindow()
-                        val rect = Rect(
-                            b.left.toInt(),
-                            b.top.toInt(),
-                            b.right.toInt(),
-                            b.bottom.toInt(),
-                        )
-                        if (!rect.isEmpty && rect != videoBoundsRect) {
-                            videoBoundsRect = rect
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                val surfaceModifier = if (state.activeEngine == PlaybackEngineMode.EXOPLAYER) {
-                    val cW = maxWidth.value.coerceAtLeast(1f)
-                    val cH = maxHeight.value.coerceAtLeast(1f)
-                    val containerRatio = cW / cH
-                    val videoRatio = if (state.videoWidth > 0 && state.videoHeight > 0) {
-                        state.videoWidth.toFloat() / state.videoHeight.toFloat()
-                    } else {
-                        16f / 9f
+            PlayerVideoSurface(
+                controller = controller,
+                activeEngine = state.activeEngine,
+                aspectMode = state.aspectMode,
+                videoWidth = state.videoWidth,
+                videoHeight = state.videoHeight,
+                isInPipMode = isInPipMode,
+                onSurfaceRef = { surfaceViewRef = it },
+                onVideoBoundsChanged = { rect ->
+                    if (rect != videoBoundsRect) {
+                        videoBoundsRect = rect
                     }
-                    when (state.aspectMode) {
-                        VideoAspectMode.STRETCH -> Modifier.fillMaxSize()
-                        VideoAspectMode.FIT -> {
-                            if (videoRatio > containerRatio) {
-                                Modifier.requiredSize(width = maxWidth, height = (cW / videoRatio).dp)
-                            } else {
-                                Modifier.requiredSize(width = (cH * videoRatio).dp, height = maxHeight)
-                            }
-                        }
-                        VideoAspectMode.FILL -> {
-                            // 使用 requiredSize 突破父容器 maxWidth/maxHeight 限制，配合外层 clipToBounds 实现等比放大裁切铺满
-                            if (videoRatio > containerRatio) {
-                                Modifier.requiredSize(width = (cH * videoRatio).dp, height = maxHeight)
-                            } else {
-                                Modifier.requiredSize(width = maxWidth, height = (cW / videoRatio).dp)
-                            }
-                        }
-                        VideoAspectMode.RATIO_16_9 -> {
-                            val r169 = 16f / 9f
-                            if (r169 > containerRatio) {
-                                Modifier.requiredSize(width = maxWidth, height = (cW / r169).dp)
-                            } else {
-                                Modifier.requiredSize(width = (cH * r169).dp, height = maxHeight)
-                            }
-                        }
-                        VideoAspectMode.RATIO_4_3 -> {
-                            val r43 = 4f / 3f
-                            if (r43 > containerRatio) {
-                                Modifier.requiredSize(width = maxWidth, height = (cW / r43).dp)
-                            } else {
-                                Modifier.requiredSize(width = (cH * r43).dp, height = maxHeight)
-                            }
-                        }
-                    }
-                } else {
-                    Modifier.fillMaxSize()
-                }
-                AndroidView(
-                    modifier = surfaceModifier,
-                    factory = { ctx ->
-                        SurfaceView(ctx).apply {
-                            isClickable = false
-                            isFocusable = false
-                            surfaceViewRef = this
-                            holder.addCallback(object : SurfaceHolder.Callback {
-                                override fun surfaceCreated(holder: SurfaceHolder) {
-                                    controller.attachSurface(holder.surface, width, height)
-                                }
-
-                                override fun surfaceChanged(
-                                    holder: SurfaceHolder,
-                                    format: Int,
-                                    width: Int,
-                                    height: Int,
-                                ) {
-                                    controller.setSurfaceSize(width, height)
-                                }
-
-                                override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                    controller.detachSurface()
-                                }
-                            })
-                        }
-                    },
-                )
-            }
+                },
+            )
         }
 
         // 2. 弹幕覆盖层（画中画小窗模式下同步渲染，自动按小窗比例缩小字号并收敛到上半区，清爽不遮挡）
@@ -1652,7 +1424,7 @@ fun FullPlayerScreen(
         }
         DanmakuOverlay(
             items = filteredDanmaku,
-            positionSec = state.positionSec,
+            positionFlow = controller.playbackPositionSec,
             isPlaying = state.isPlaying,
             config = effectiveDanmakuConfig,
             playbackSpeed = state.speed,
@@ -1684,7 +1456,7 @@ fun FullPlayerScreen(
                 locked = screenLocked,
                 sheetOpen = activeSheet != null,
                 gesturesEnabled = playerPref.gesturesEnabled,
-                positionSec = state.positionSec,
+                positionProvider = { controller.currentPositionSec },
                 durationSec = state.durationSec,
                 longPressSpeed = playerPref.longPressSpeed,
                 seekStepSeconds = playerPref.seekStepSeconds,
@@ -1723,274 +1495,66 @@ fun FullPlayerScreen(
             )
         }
 
-        // 4. 居中加载/缓冲或错误悬浮面板（小窗模式下仅保留极简转圈，避免文字/按钮挤占小窗）
-        val activeError = loadErrorText ?: state.error
-        if (!isInPipMode && activeError != null && !state.isLoading && !state.isBuffering) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 32.dp)
-                    .mpvGlassPanel(cornerRadius = 18.dp, baseColor = Color(0xCC17181C))
-                    .padding(horizontal = 22.dp, vertical = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = activeError,
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 3,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        // 4. 加载/缓冲/错误居中悬浮面板
+        PlayerCenterStatusOverlay(
+            isInPipMode = isInPipMode,
+            activeError = loadErrorText ?: state.error,
+            isLoading = state.isLoading,
+            isBuffering = state.isBuffering,
+            statusText = statusText,
+            showSwitchRoute = loadErrorIsNetwork && session != null,
+            onBack = {
+                controller.stop()
+                onBack()
+            },
+            onSwitchRoute = {
+                val switched = connectionManager?.switchToAlternate()
+                if (switched != null) {
+                    loadErrorText = null
+                    loadErrorIsNetwork = false
+                    retryTick++
+                } else {
+                    showRouteConfig = true
+                }
+            },
+            onRetry = {
+                loadErrorText = null
+                loadErrorIsNetwork = false
+                retryTick++
+            },
+        )
+
+        // 4b~5b. 跳过提示 / 截图分享 / 左置画中画 / 右置锁屏按钮
+        PlayerFloatingToastsAndSideButtons(
+            context = context,
+            isInPipMode = isInPipMode,
+            controlsVisible = controlsVisible,
+            screenLocked = screenLocked,
+            hasActiveSheet = activeSheet != null,
+            skipToast = skipToast,
+            screenshotToast = screenshotToast,
+            onDismissScreenshotToast = { screenshotToast = null },
+            onEnterPip = {
+                controlsVisible = false
+                activeSheet = null
+                hudOverlayVisible = false
+                PlayerPipHelper.enterPipSafely(
+                    activity = activity,
+                    videoWidth = state.videoWidth,
+                    videoHeight = state.videoHeight,
+                    isPlaying = state.isPlaying,
+                    sourceRectHint = videoBoundsRect,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .clickable {
-                                controller.stop()
-                                onBack()
-                            }
-                            .padding(horizontal = 18.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = "返回",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    if (loadErrorIsNetwork && session != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
-                                .background(Color(0xFF2E6BE6))
-                                .clickable {
-                                    val switched = connectionManager?.switchToAlternate()
-                                    if (switched != null) {
-                                        loadErrorText = null
-                                        loadErrorIsNetwork = false
-                                        retryTick++
-                                    } else {
-                                        showRouteConfig = true
-                                    }
-                                }
-                                .padding(horizontal = 18.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                text = "切换线路",
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
-                            .background(Color.White)
-                            .clickable {
-                                loadErrorText = null
-                                loadErrorIsNetwork = false
-                                retryTick++
-                            }
-                            .padding(horizontal = 18.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = "重试",
-                            color = Color(0xFF141820),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
-        } else if (state.isLoading || state.isBuffering || statusText != null) {
-            if (isInPipMode) {
-                CircularProgressIndicator(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(22.dp),
-                    color = Color.White,
-                    strokeWidth = 2.dp,
-                )
-            } else {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .mpvGlassPanel(cornerRadius = 999.dp, baseColor = Color(0xBA17181C))
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                    )
-                    Text(
-                        text = if (state.isBuffering) "正在缓冲..." else (statusText ?: "正在加载视频..."),
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
-        }
-
-        // 4b. 跳过片头/片尾轻量提示胶囊（左上角浮现，2.6s 自动淡出）
-        AnimatedVisibility(
-            visible = !isInPipMode && skipToast != null,
-            enter = fadeIn(animationSpec = tween(durationMillis = 220)) +
-                slideInVertically(
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                    initialOffsetY = { -it / 3 },
-                ),
-            exit = fadeOut(animationSpec = tween(durationMillis = 180, easing = FastOutLinearInEasing)),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .displayCutoutPadding()
-                .padding(start = 20.dp, top = 68.dp),
-        ) {
-            skipToast?.let { toastText ->
-                Row(
-                    modifier = Modifier
-                        .mpvGlassPanel(cornerRadius = 12.dp, baseColor = Color(0xEB12151C))
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = null,
-                        tint = Color(0xFF7EC8FF),
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = toastText,
-                        color = Color(0xFFF5F7FA),
-                        style = TextStyle(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.2.sp,
-                            fontFeatureSettings = "tnum",
-                        ),
-                    )
-                }
-            }
-        }
-
-        // 4c. 带弹幕截图完成提示胶囊（含一键分享）
-        AnimatedVisibility(
-            visible = !isInPipMode && screenshotToast != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .displayCutoutPadding()
-                .padding(top = 72.dp),
-        ) {
-            screenshotToast?.let { shot ->
-                Row(
-                    modifier = Modifier
-                        .mpvGlassPanel(cornerRadius = 999.dp, baseColor = Color(0xEB141720))
-                        .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = if (shot.withDanmaku) "截图已保存（含弹幕）" else "截图已保存至相册",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    shot.uri?.let { uri ->
-                        Box(
-                            modifier = Modifier
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
-                                .background(PlayerGlassTokens.SeekFg.copy(alpha = 0.24f))
-                                .clickable {
-                                    screenshotToast = null
-                                    PlayerScreenshotHelper.shareScreenshot(context, uri)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = "分享",
-                                color = PlayerGlassTokens.SeekFg,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 5a. 中间左置（与锁屏按钮镜像对称）：画中画（PiP）按钮
-        AnimatedVisibility(
-            visible = !isInPipMode && controlsVisible && !screenLocked && activeSheet == null,
-            enter = fadeIn(tween(140, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(110, easing = FastOutLinearInEasing)),
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .displayCutoutPadding()
-                .padding(start = 18.dp),
-        ) {
-            MpvControlButton(
-                onClick = {
-                    controlsVisible = false
+            },
+            onToggleLock = {
+                screenLocked = !screenLocked
+                if (screenLocked) {
                     activeSheet = null
-                    hudOverlayVisible = false
-                    PlayerPipHelper.enterPipSafely(
-                        activity = activity,
-                        videoWidth = state.videoWidth,
-                        videoHeight = state.videoHeight,
-                        isPlaying = state.isPlaying,
-                        sourceRectHint = videoBoundsRect,
-                    )
-                },
-                size = 42.dp,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PictureInPictureAlt,
-                    contentDescription = "画中画",
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-
-        // 5b. 中间部分（居中右置）锁定/解锁按钮
-        AnimatedVisibility(
-            visible = !isInPipMode && controlsVisible && activeSheet == null,
-            enter = fadeIn(tween(140, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(110, easing = FastOutLinearInEasing)),
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .displayCutoutPadding()
-                .padding(end = 18.dp),
-        ) {
-            MpvControlButton(
-                onClick = {
-                    screenLocked = !screenLocked
-                    if (screenLocked) {
-                        activeSheet = null
-                    }
-                    controlsVisible = true
-                    interactionTick++
-                },
-                size = 42.dp,
-            ) {
-                Icon(
-                    imageVector = if (screenLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                    contentDescription = if (screenLocked) "解锁屏幕" else "锁定屏幕",
-                    tint = if (screenLocked) PlayerGlassTokens.SeekFg else Color.White,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
+                }
+                controlsVisible = true
+                interactionTick++
+            },
+        )
 
         // 6. 顶部无框透明栏：返回 - 第几季第几集 - 集标题 | 最右：旋转屏幕 - 省略号
         AnimatedVisibility(
@@ -2055,36 +1619,19 @@ fun FullPlayerScreen(
                 qualityBundle.options.firstOrNull { it.id == activeQualityId }?.shortLabel ?: "原画"
             }
             val isFnVod = activePlayInfo != null && activePlayInfo?.isLive != true && activeDirectRequest == null
-            val durForSeekMark = state.durationSec
-            val seekIntroRange = if (durForSeekMark > 1.0 && skipConfig.hasIntro) {
-                val s = (skipConfig.introStartSec / durForSeekMark).toFloat().coerceIn(0f, 1f)
-                val e = (skipConfig.introEndSec / durForSeekMark).toFloat().coerceIn(0f, 1f)
-                if (e > s) s..e else null
-            } else {
-                null
-            }
-            val seekOutroRange = if (durForSeekMark > 1.0 && skipConfig.hasOutro) {
-                val endSec = if (skipConfig.outroEndSec > skipConfig.outroStartSec) {
-                    skipConfig.outroEndSec.toDouble().coerceAtMost(durForSeekMark)
-                } else {
-                    durForSeekMark
-                }
-                val s = (skipConfig.outroStartSec / durForSeekMark).toFloat().coerceIn(0f, 1f)
-                val e = (endSec / durForSeekMark).toFloat().coerceIn(0f, 1f)
-                if (e > s) s..e else null
-            } else {
-                null
+            val skipRanges = remember(state.durationSec, skipConfig) {
+                computeSkipRanges(state.durationSec, skipConfig)
             }
             PlayerBottomPanel(
-                positionSec = state.positionSec,
+                positionFlow = controller.playbackPositionSec,
                 durationSec = state.durationSec,
                 isPlaying = state.isPlaying,
                 speed = state.speed,
                 shaderPreset = state.shaderPreset,
                 danmakuEnabled = danmakuConfig.enabled,
                 skipActive = skipConfig.isActive,
-                introRange = seekIntroRange,
-                outroRange = seekOutroRange,
+                introRange = skipRanges.introRange,
+                outroRange = skipRanges.outroRange,
                 hasVersions = isFnVod && mediaVersions.isNotEmpty(),
                 showBitrate = isFnVod,
                 bitrateLabel = activeQualityShort,
@@ -2369,7 +1916,7 @@ fun FullPlayerScreen(
                         } else if (ver.mediaGuid == activeMediaGuid && activeQualityId == "original") {
                             activeSheet = null
                         } else {
-                            val resumePos = state.positionSec.coerceAtLeast(0.0)
+                            val resumePos = controller.currentPositionSec.coerceAtLeast(0.0)
                             val verIdx = mediaVersions.indexOfFirst { it.mediaGuid == ver.mediaGuid }.coerceAtLeast(0)
                             preferredVersionHint = PreferredVersionHint(
                                 resolution = ver.resolution,
@@ -2440,7 +1987,7 @@ fun FullPlayerScreen(
                         if (info == null || session == null || repository == null || opt.id == activeQualityId) {
                             activeSheet = null
                         } else {
-                            val resumePos = state.positionSec.coerceAtLeast(0.0)
+                            val resumePos = controller.currentPositionSec.coerceAtLeast(0.0)
                             if (opt.isOriginal) {
                                 val oldLink = activeTranscodePlayLink
                                 activeTranscodePlayLink = null
@@ -2581,54 +2128,5 @@ fun FullPlayerScreen(
                 onDismiss = { showRouteConfig = false },
             )
         }
-    }
-}
-
-private data class PreferredVersionHint(
-    val resolution: String,
-    val hdr: String,
-    val codec: String,
-    val isStrm: Boolean,
-    val index: Int,
-)
-
-/** 在多版本剧集切集/自动连播时，按用户首集所选版本的特征匹配下一集的对应版本 mediaGuid */
-private fun matchPreferredMediaGuid(
-    versions: List<FnMediaVersion>,
-    hint: PreferredVersionHint,
-): String? {
-    if (versions.size <= 1) return versions.firstOrNull()?.mediaGuid
-    val scored = versions.mapIndexed { idx, ver ->
-        var score = 0
-        if (hint.isStrm == ver.isStrm) score += 20
-        if (hint.resolution.isNotBlank() && ver.resolution.equals(hint.resolution, ignoreCase = true)) score += 30
-        if (hint.hdr.isNotBlank() && ver.hdr.equals(hint.hdr, ignoreCase = true)) score += 15
-        if (hint.codec.isNotBlank() && ver.codec.equals(hint.codec, ignoreCase = true)) score += 10
-        if (idx == hint.index) score += 5
-        ver to score
-    }.maxByOrNull { it.second }
-    return scored?.first?.mediaGuid
-}
-
-private fun cleanSeriesQuery(raw: String): String {
-    return raw.trim()
-        .replace(Regex("\\s*[·•]\\s*.*$"), "")
-        .replace(Regex("\\s*第\\s*\\d+\\s*[集话話].*$"), "")
-        .replace(Regex("\\s*S\\d+E\\d+.*$", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("\\s*[（(]\\s*(?:19|20)\\d{2}\\s*[)）]\\s*$"), "")
-        .trim()
-}
-
-private fun cleanEpisodeTitle(rawTitle: String, episodeNumber: Int): String {
-    val clean = rawTitle.trim()
-    if (clean.isBlank()) return ""
-    val compact = clean.replace(" ", "")
-    if (episodeNumber > 0 && (compact == "第${episodeNumber}集" || compact.equals("Episode$episodeNumber", true))) {
-        return ""
-    }
-    return if (episodeNumber > 0 && compact.startsWith("第${episodeNumber}集")) {
-        clean.replaceFirst(Regex("^第\\s*$episodeNumber\\s*集\\s*"), "").trim()
-    } else {
-        clean
     }
 }

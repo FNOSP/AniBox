@@ -363,15 +363,15 @@ mod tests {
         assert!(v.network.trust_env);
         assert_eq!(v.ai.base_url, "https://api.deepseek.com/v1");
         assert_eq!(v.scrape.sites.len(), SITE_DEFS.len());
-        assert!(v.scrape.sites[0].id == "r18dev");
+        assert_eq!(v.scrape.sites[0].id, "javbus");
     }
 
     #[test]
     fn engine_order_respects_settings() {
         let mut v = JavSettings::default();
-        // 停掉 r18dev 后，有码站点的首选变成 jav321
+        // 停掉 javbus 与 r18dev 后，有码站点的首选变成 jav321
         v.scrape.sites.iter_mut().for_each(|s| {
-            if s.id == "r18dev" {
+            if s.id == "javbus" || s.id == "r18dev" {
                 s.enabled = false;
             }
         });

@@ -232,25 +232,36 @@ pub fn normalize_server(input: &str) -> String {
     s
 }
 
+fn shared_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        // x-trim-client 头缺失时服务端会隐藏 IPTV 媒体库（飞鲸 auth_interceptor 同坑）
+        let mut extra = reqwest::header::HeaderMap::new();
+        extra.insert("x-trim-client", reqwest::header::HeaderValue::from_static("web"));
+        extra.insert(
+            "x-trim-client-version",
+            reqwest::header::HeaderValue::from_static("616"),
+        );
+        // 飞牛 NAS 请求始终直连，绕过系统代理：避免 Clash 等本地代理劫持 Tailscale(100.64.0.0/10)/内网 IP 返回 HTTP 502。
+        // 复用全局连接池（reqwest::Client 内部为 Arc）：避免每次请求重建 TLS/连接池，显著降低首屏并发延迟与内存抖动。
+        reqwest::Client::builder()
+            .no_proxy()
+            .danger_accept_invalid_certs(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(8))
+            .timeout(std::time::Duration::from_secs(20))
+            .pool_idle_timeout(std::time::Duration::from_secs(60))
+            .pool_max_idle_per_host(8)
+            .default_headers(extra)
+            .build()
+            .expect("reqwest client build")
+    })
+}
+
 pub fn new_client() -> FnClient {
-    // x-trim-client 头缺失时服务端会隐藏 IPTV 媒体库（飞鲸 auth_interceptor 同坑）
-    let mut extra = reqwest::header::HeaderMap::new();
-    extra.insert("x-trim-client", reqwest::header::HeaderValue::from_static("web"));
-    extra.insert(
-        "x-trim-client-version",
-        reqwest::header::HeaderValue::from_static("616"),
-    );
-    // 飞牛 NAS 请求始终直连，绕过系统代理：避免 Clash 等本地代理劫持 Tailscale(100.64.0.0/10)/内网 IP 返回 HTTP 502。
-    let http = reqwest::Client::builder()
-        .no_proxy()
-        .danger_accept_invalid_certs(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(8))
-        .timeout(std::time::Duration::from_secs(20))
-        .default_headers(extra)
-        .build()
-        .expect("reqwest client build");
-    FnClient { http }
+    FnClient {
+        http: shared_http_client().clone(),
+    }
 }
 
 /// 拆绝对 Location 为 (base, path)；相对 Location 返回 (base, location)

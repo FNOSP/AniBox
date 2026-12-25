@@ -236,7 +236,8 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
             .filter_map(|s| {
                 let sc = sched_map.get(&(s.media_type.clone(), s.tmdb_id))?;
                 let rd = sc.get("releaseDate").and_then(|v| v.as_str()).unwrap_or("");
-                let year = if rd.len() >= 4 { &rd[..4] } else { "" };
+                let year: String = rd.chars().take(4).collect();
+                let year = if year.chars().count() >= 4 { year } else { String::new() };
                 Some(json!({
                     "traktId": 0,
                     "tmdbId": s.tmdb_id,
@@ -577,7 +578,8 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
         }
         if let Some(sc) = sched_map.get(&(sub.media_type.clone(), sub.tmdb_id)) {
             let rd = sc.get("releaseDate").and_then(|v| v.as_str()).unwrap_or("");
-            let year = if rd.len() >= 4 { &rd[..4] } else { "" };
+            let year: String = rd.chars().take(4).collect();
+            let year = if year.chars().count() >= 4 { year } else { String::new() };
             watchlist.push(json!({
                 "traktId": 0,
                 "tmdbId": sub.tmdb_id,

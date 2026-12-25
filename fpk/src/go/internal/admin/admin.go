@@ -26,6 +26,7 @@ import (
 type Info struct {
 	Version      string // 应用版本（与 manifest version 保持一致）
 	VersionNotes string // 当前版本更新说明（从 manifest changelog 提取当前版条目）
+	BuildTime    string // FPK 构建时间（RFC3339，打包期编译注入）
 	VarDir       string // TRIM_PKGVAR，运行时目录（anibox.log 所在）
 	Upstream     string // 回环上游地址（如 http://127.0.0.1:5666）
 	Injector     *inject.Injector
@@ -201,6 +202,7 @@ func StatusAPI(cfg *config.Config, info Info) http.HandlerFunc {
 		resp := map[string]any{
 			"version":             info.Version,
 			"version_notes":       info.VersionNotes,
+			"build_time":          info.BuildTime,
 			"upstream_ok":         upstreamOK,
 			"enhancement_enabled": cfg.Get().EnhancementEnabled,
 			"gateway":             u,

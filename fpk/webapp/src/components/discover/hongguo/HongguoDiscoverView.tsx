@@ -32,6 +32,7 @@ import {
 import { showAppToast } from "../../../lib/metaApply";
 import { HongguoDetailModal } from "./HongguoDetailModal";
 import { HongguoContinueRail, HongguoHistoryView } from "./HongguoHistorySection";
+import type { SettingsTabKey } from "../../../pages/SettingsPage";
 import {
   clearHongguoRecents,
   loadHongguoFavs,
@@ -73,7 +74,7 @@ export function HongguoDiscoverView({
 }: {
   active: boolean;
   onPlaySession: (session: WebDirectPlaySession) => void;
-  onOpenSettings?: () => void;
+  onOpenSettings?: (tab?: SettingsTabKey) => void;
 }) {
   const [status, setStatus] = useState<BuiltinDuanjuStatusInfo | null>(null);
   const [mode, setMode] = useState<HongguoFeedMode>("recommend");
@@ -581,9 +582,13 @@ export function HongguoDiscoverView({
                 <span>刷新状态</span>
               </button>
               {onOpenSettings && (
-                <button type="button" className="hg-tool-btn" onClick={onOpenSettings}>
+                <button
+                  type="button"
+                  className="hg-tool-btn"
+                  onClick={() => onOpenSettings("duanju-engine")}
+                >
                   <IcoSettings size={14} />
-                  <span>NAS 服务设置</span>
+                  <span>短剧源引擎设置</span>
                 </button>
               )}
             </div>

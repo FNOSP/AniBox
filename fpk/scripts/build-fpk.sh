@@ -50,7 +50,11 @@ read_secret() { # $1=环境变量名 $2=文件路径 $3=文件内键名
 
 TMDB_SECRET="$(read_secret FNTV_TMDB_SECRET "$REPO_ROOT/secrets/tmdb-mirror/.secret.local" FNTV_TMDB_SECRET)"
 BGM_SECRET="$(read_secret FNTV_BGM_SECRET "$REPO_ROOT/secrets/bgm-mirror/.secret.local" FNTV_BGM_SECRET)"
+MANIFEST_VER="$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*//p' "$ROOT/manifest" | head -n 1 | tr -d '\r\n ')"
+BUILD_TIME="$(date +"%Y-%m-%dT%H:%M:%S%z" 2>/dev/null || true)"
 LDFLAGS=""
+[ -n "$MANIFEST_VER" ] && LDFLAGS="$LDFLAGS -X main.buildVersion=$MANIFEST_VER"
+[ -n "$BUILD_TIME" ] && LDFLAGS="$LDFLAGS -X main.buildTime=$BUILD_TIME"
 [ -n "$TMDB_SECRET" ] && LDFLAGS="$LDFLAGS -X fntvplus/internal/mirror.TMDBSecret=$TMDB_SECRET"
 [ -n "$BGM_SECRET" ] && LDFLAGS="$LDFLAGS -X fntvplus/internal/mirror.BGMSecret=$BGM_SECRET"
 LDFLAGS="${LDFLAGS# }"

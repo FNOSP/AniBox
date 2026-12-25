@@ -31,6 +31,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -63,6 +64,7 @@ func main() {
 	//   侧栏左下角与设置面板「关于」显示 "vdev"（用户报障）。改为多路兜底，见 resolveAppVersion。
 	appVersion := resolveAppVersion(*versionFlag, *destDir)
 	appVersionNotes := resolveAppVersionNotes(*destDir, appVersion)
+	appBuildTime := resolveBuildTime(buildTime)
 
 	cfgPath := filepath.Join(*etcDir, "config.json")
 	cfg, err := config.Load(cfgPath)
@@ -128,6 +130,7 @@ func main() {
 		DestDir:      *destDir,
 		Version:      appVersion,
 		VersionNotes: appVersionNotes,
+		BuildTime:    appBuildTime,
 		SelfPort:     tcpPortNum,
 	})
 	defer srv.Close()
@@ -376,9 +379,34 @@ func resolveUpstream(flagVal string) (*url.URL, error) {
 	return u, err
 }
 
-// buildVersion 由打包器编译时注入（-ldflags "-X main.buildVersion=<manifest version>"），
-// 是最后一层兜底：正常安装环境优先取 fnOS 注入的 TRIM_APPVER 或磁盘上的 manifest。
-var buildVersion = ""
+// buildVersion / buildTime 由打包器编译时注入（-ldflags "-X main.buildVersion=<manifest version> -X main.buildTime=<RFC3339>"）。
+var (
+	buildVersion = ""
+	buildTime    = ""
+)
+
+// resolveBuildTime 解析 FPK 构建时间（RFC3339）：
+//  1. 编译期注入的 buildTime（FPK 打包精确时间戳）
+//  2. Go 二进制内嵌 vcs.time（本地源码直编兜底）
+//  3. 当前可执行文件修改时间 ModTime（最后兜底）
+func resolveBuildTime(injected string) string {
+	if s := strings.TrimSpace(injected); s != "" {
+		return s
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, kv := range bi.Settings {
+			if kv.Key == "vcs.time" && strings.TrimSpace(kv.Value) != "" {
+				return strings.TrimSpace(kv.Value)
+			}
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		if st, err := os.Stat(exe); err == nil && !st.ModTime().IsZero() {
+			return st.ModTime().Format(time.RFC3339)
+		}
+	}
+	return ""
+}
 
 // resolveAppVersion 解析应用版本号（侧栏 / 设置面板「关于」 / 管理页展示用）。
 //

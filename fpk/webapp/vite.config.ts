@@ -14,10 +14,14 @@ const fpkTarget = process.env.FPK_DEV_TARGET || "http://100.66.1.2:22350";
 // 全是绝对路径 /app/anibox/... 与 /v/...，照常命中 proxy 转发，不受 base 影响。
 // prod：vite build 固定产出 /app/anibox/web/ 前缀（Go embed 托管，见 internal/webapp）。
 const isDev = !!process.env.FPK_DEV;
+const fpkBuildTime = (process.env.FPK_BUILD_TIME || new Date().toISOString()).trim();
 
 export default defineConfig({
   base: isDev ? "/" : "/app/anibox/web/",
   root: ".",
+  define: {
+    __FPK_BUILD_TIME__: JSON.stringify(fpkBuildTime),
+  },
   plugins: [react()],
   resolve: {
     alias: {

@@ -13,6 +13,7 @@ import { PolarisDiscoverFlow } from "./polaris/PolarisDiscoverFlow";
 import { TrackingPane } from "./tracking/TrackingPane";
 import { CommunityPage } from "../community/CommunityPage";
 import { BgmCalendarItem, MediaItem, TmdbDiscoverItem } from "../../types";
+import type { SettingsTabKey } from "../../pages/SettingsPage";
 
 const TAB_STORAGE_KEY = "anibox.discover.tab";
 const MODE_STORAGE_KEY = "anibox.discover.mode";
@@ -58,7 +59,7 @@ export function DiscoverView({
   onOpenLib: (item: MediaItem) => void;
   onRequireLogin: () => void;
   onPlayDuanju?: (session: WebDirectPlaySession) => void;
-  onOpenSettings?: () => void;
+  onOpenSettings?: (tab?: SettingsTabKey) => void;
 }) {
   const [tab, setTab] = useState<DiscoverTabKey>(readInitialTab);
   const [mode, setMode] = useState<DiscoverMode>(readInitialMode);

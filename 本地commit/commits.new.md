@@ -26405,3 +26405,15 @@ esourcespp.asar`
   3. 补齐 MPV 进度条片头片尾高亮标记（本地 `third_party/fntv-mpv` 脚本）：`smart_skip` 通过 `user-data/smart-skip/ranges` 发布有效 `intro` / `outro` 区间（含命名章节延迟到达与异步回填即时刷新），主力皮肤 `modernz.lua`（主进度条 + 底部常驻迷你条，非 local 函数避开 Lua 200 local 上限）与备用皮肤 `uosc/elements/Timeline.lua` 均高亮绘制 `#76AC32` 区间带与 `#A7E85A` 端点刻度
 - 主要文件：仓内 `src-tauri/src/config.rs`、`src-tauri/src/lib.rs`、`src/types.ts`、`src/components/settings/SettingsPanel.tsx`；本地随包脚本（不入库）`third_party/fntv-mpv/portable_config/scripts/smart_skip/{main,menu,options}.lua`、`third_party/fntv-mpv/portable_config/script-opts/smart_skip.conf`、`third_party/fntv-mpv/portable_config/scripts/modernz.lua`、`third_party/fntv-mpv/portable_config/scripts/uosc/elements/Timeline.lua`
 - 验证：`npx tsc --noEmit` PASS；`cargo test --lib get_settings_covers_every_set_settings_key` & `smart_skip_show_button_roundtrip_preserves_other_keys` PASS；`cargo check --lib` PASS；真实 `mpv.exe` 端到端 11 项行为断言与 ModernZ OSC 渲染零报错 PASS
+
+
+## lc-3068
+
+- 时间：2026-12-25 13:02
+- 摘要：
+  1. 后端反代彻底剔除内置弹幕引擎原生 HTML 控制台（`fpk/src/go/internal/bridge/danmu_builtin.go`）：拦截 `/danmu-api/`、`/<TOKEN>`、`/<ADMIN_TOKEN>` 及上游意外返回的 `text/html` 响应（浏览器 302 跳转 `/app/anibox/web/`，非 HTML 返回 410），保留 `/api/v2/*`、`/danmaku`、`?name=` 及 `/api/v1/danmu/*` 外部数据接口完全可用
+  2. 新增后端安全管理代理与全量 `.env` 持久化接口（`danmu_builtin.go` / `danmu_builtin_config.go`）：`/app/anibox/api/bridge/danmu-builtin/admin/*` 自动注入服务端托管的 `ADMIN_TOKEN` 并对 `/api/config` 脱敏防泄露，管理员写操作自动回写同步 `$TRIM_PKGVAR/danmu_api.env` 防 FPK 升级丢配置；新增 `/env` 支持多行值序列化与批量原子保存/删键恢复默认，同时补充网关非管理员 403 权限守卫
+  3. 前端全新设计 Web 端设置页「弹幕引擎」独立一级分类工作台（`fpk/webapp/src/components/settings/danmuEngine/*` + `fpk/webapp/src/lib/builtinDanmu/*`），彻底移除「原生后台」外链并将原后台全部详情完整重构进设置页：引擎运行态与接口总览、6 大分类全量环境变量配置（可视化 25 源查询排序与多源合并组构建、优选平台排序、内嵌 B 站扫码与 Cookie 有效性检测、AI/NipaPlay 连通测试、远程映射刷新、8 项精细化缓存清理、JSON 配置导入导出）、自动/手动匹配测试与弹幕预览导出、永久收藏与定时刷新、本地弹幕单文件/批量上传管理、局域网弹幕推送、请求记录与完整接口流水线诊断、实时分类日志监控
+  4. 新增独立样式模块 `fpk/webapp/src/styles/66-danmu-engine.css`（遵循 Apple 分组双栏风格、Radix 语义令牌、3 档字号 ≥12px、`pqoqubbw/icons` 动态图标、深浅主题与 `prefers-reduced-motion`），并精简 `NasServicesSection.tsx` 为摘要状态行 + 一键直达「弹幕引擎」详情页
+- 主要文件：`fpk/src/go/internal/bridge/danmu_builtin.go`、`fpk/src/go/internal/bridge/danmu_builtin_config.go`、`fpk/webapp/src/lib/builtinDanmu/{types,catalog,api,logParser}.ts`、`fpk/webapp/src/components/settings/danmuEngine/{DanmuEngineSection,EngineConfigTab,SourceOrderEditor,CacheClearModal,EngineTestTab,EngineLocalDanmuTab,EnginePushTab,EngineRecordsTab,EngineLogsTab}.tsx`、`fpk/webapp/src/pages/SettingsPage.tsx`、`fpk/webapp/src/components/settings/NasServicesSection.tsx`、`fpk/webapp/src/styles/66-danmu-engine.css`
+- 验证：`go test -v -run TestBuiltinDanmu ./internal/bridge/...` 3/3 PASS；`go build ./cmd/fntvplus` 通过；Web 端 `npm run build`（`tsc --noEmit` + `vite build`）0 错误通过

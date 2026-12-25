@@ -11,6 +11,7 @@
 //!   - 明文访问码只作为内存参数，不写日志、不拼进 URL。
 
 use base64::Engine;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const MAX_REDIRECTS: usize = 5;
@@ -60,13 +61,16 @@ pub async fn establish(base_url: &str, access_code: &str) -> Result<String, Acce
     let mut current = url::Url::parse(&initial)
         .map_err(|_| network("访问码验证地址无效"))?;
 
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .danger_accept_invalid_certs(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_millis(VERIFY_TIMEOUT_MS))
-        .build()
-        .map_err(|e| network(format!("访问码验证客户端初始化失败: {e}")))?;
+    static VERIFY_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    let client = VERIFY_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .no_proxy()
+            .danger_accept_invalid_certs(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_millis(VERIFY_TIMEOUT_MS))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
 
     let encoded = encode_access_code(code);
     // 官方中继子域（{fnId}.fnos.net）走 FN Connect 隧道，网关要求 `mode=relay`；

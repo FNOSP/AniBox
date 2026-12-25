@@ -15,6 +15,7 @@
 //! 所以：**一次拿一整天**（最多 4 页 × 50）、按天缓存。
 
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::disk_cache;
@@ -63,10 +64,15 @@ query ($y: Int, $s: MediaSeason, $p: Int) {
 const SEASON_MAX_PAGES: usize = 2;
 
 fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(REQ_TIMEOUT_SECS))
-        .build()
-        .expect("anilist client build")
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(REQ_TIMEOUT_SECS))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
+        .clone()
 }
 
 /// 某一天的放送表：`[start, end)` 为**本地时区**的 Unix 秒（**前端算好传进来** —— 不在 Rust 侧碰时区）。

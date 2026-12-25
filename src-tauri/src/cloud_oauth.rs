@@ -432,7 +432,7 @@ async fn webview_oauth_code(
            项目里其它登录窗口（pixiv / fnid）也都没用 incognito，同一套模式。 */
         .on_navigation(move |u| {
             if let Some(result) = callback_code(u.as_str(), &nav_state, &nav_host) {
-                if let Some(s) = nav_tx.lock().unwrap().take() {
+                if let Some(s) = nav_tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     let _ = s.send(result);
                 }
                 return false;
@@ -448,7 +448,7 @@ async fn webview_oauth_code(
     window.on_window_event(move |e| {
         if matches!(e, tauri::WindowEvent::Destroyed) {
             let _ = &label_for_close;
-            if let Some(s) = close_tx.lock().unwrap().take() {
+            if let Some(s) = close_tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 let _ = s.send(Err("授权窗口已关闭".into()));
             }
         }

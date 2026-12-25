@@ -380,7 +380,7 @@ pub async fn aliyun_oauth_login(app: tauri::AppHandle) -> Result<Value, String> 
            项目里其它登录窗口（pixiv / fnid）也都没用 incognito，同一套模式。 */
         .on_navigation(move |u| {
             if let Some(result) = callback_code(u.as_str(), &nav_state) {
-                if let Some(s) = nav_tx.lock().unwrap().take() {
+                if let Some(s) = nav_tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     let _ = s.send(result);
                 }
                 // 拦下这次导航：不真的去加载 callback 页（那页对我们没意义）
@@ -396,7 +396,7 @@ pub async fn aliyun_oauth_login(app: tauri::AppHandle) -> Result<Value, String> 
     let win_for_close = window.clone();
     window.on_window_event(move |e| {
         if matches!(e, tauri::WindowEvent::Destroyed) {
-            if let Some(s) = close_tx.lock().unwrap().take() {
+            if let Some(s) = close_tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 let _ = s.send(Err("登录窗口已关闭".into()));
             }
         }

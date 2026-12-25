@@ -20,6 +20,7 @@
 
 use base64::Engine as _;
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 
 /// 抓取用的 UA：与 TVBox 客户端一致（该站按 UA 分流，浏览器 UA 只会拿到导航页）。
 const TVBOX_UA: &str = "okhttp/3.12.0";
@@ -27,13 +28,18 @@ const TVBOX_UA: &str = "okhttp/3.12.0";
 const MAX_CONFIG_BYTES: usize = 8 * 1024 * 1024;
 
 fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .user_agent(TVBOX_UA)
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(25))
-        .build()
-        .map_err(|e| format!("HTTP 客户端初始化失败: {e}"))
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    Ok(CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .danger_accept_invalid_certs(true)
+                .user_agent(TVBOX_UA)
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(25))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
+        .clone())
 }
 
 /// 归一化用户填的链接：裸主机补 `http://`，只接受 http(s)。

@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 
 /// T4 选集引用前缀：把 `(flag, raw_id)` 无损打包进 episode.url，resolve 阶段拆回。
 const T4_PLAY_PREFIX: &str = "t4play://";
@@ -39,12 +40,17 @@ pub struct T4PlayResult {
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("HTTP 客户端初始化失败: {e}"))
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    Ok(CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .danger_accept_invalid_certs(true)
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(20))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
+        .clone())
 }
 
 /// 打包 T4 选集 `(flag, id)` 为不透明引用串。

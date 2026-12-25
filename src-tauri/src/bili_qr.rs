@@ -11,6 +11,7 @@
 //!
 //! 安全：Cookie 只用于落盘，**绝不写日志**；返回体里也不回显 Cookie 内容。
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -34,10 +35,15 @@ const WANTED_COOKIES: &[&str] = &[
 ];
 
 fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(|e| format!("构造请求失败: {e}"))
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    Ok(CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(12))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
+        .clone())
 }
 
 /// 把登录跳转 URL 渲染成 SVG data URI。

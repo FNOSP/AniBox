@@ -85,6 +85,12 @@ export const ScrollRow = memo(function ScrollRow({
     };
   }, [syncBounds, syncLayout]);
 
+  // 卡片列表异步到达或增减时（如继续观看移除/刷新），不拆装监听器，仅单帧刷新边界与箭头基准高度
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => syncLayout());
+    return () => window.cancelAnimationFrame(id);
+  }, [children, syncLayout]);
+
   const page = (dir: -1 | 1) => {
     const el = boxRef.current;
     if (!el) return;

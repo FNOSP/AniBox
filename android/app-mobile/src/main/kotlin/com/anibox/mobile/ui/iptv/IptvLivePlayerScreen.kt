@@ -30,10 +30,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -82,6 +85,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -503,14 +508,12 @@ fun IptvLivePlayerScreen(
             )
         }
 
-        // 7. 底部直播透明控制栏
+        // 7. 底部直播透明控制栏（渐变铺满全宽，内部取对称安全边距确保中控严格物理居中）
         AnimatedVisibility(
             visible = !isInPipMode && controlsVisible && !showChannelDrawer,
             enter = fadeIn(tween(150)) + slideInVertically(tween(160)) { it / 3 },
             exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) { it / 3 },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .displayCutoutPadding(),
+            modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             LivePlayerBottomBar(
                 isRadio = activeChannel?.isRadio == true,
@@ -809,60 +812,110 @@ private fun LivePlayerBottomBar(
     onRefreshStream: () -> Unit,
     onOpenChannels: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.4f to Color(0x45000000),
-                    1f to Color(0xAD000000),
-                ),
-            )
-            .padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        // 左侧：LIVE 脉动标识 + 重连刷新
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color.White.copy(alpha = 0.14f))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFE5484D).copy(alpha = livePulse)),
-                )
-                Text(
-                    text = if (isRadio) "FM 直播" else "LIVE",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            MpvControlButton(onClick = onRefreshStream, size = 36.dp) {
-                AniBoxAnimatedIcon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "重新连接",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val cutout = WindowInsets.displayCutout
+    // 单侧挖孔屏横屏时左右取对称安全边距，防止中间三枚播控按钮相对屏幕中轴偏移
+    val horizontalSafePadding = with(density) {
+        maxOf(
+            cutout.getLeft(this, layoutDirection),
+            cutout.getRight(this, layoutDirection),
+        ).toDp()
+    } + 20.dp
+    val bottomSafePadding = with(density) { cutout.getBottom(this).toDp() } + 16.dp
 
-        // 中部：上一台 / 播放暂停 / 下一台
+    val liveBadge: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .height(32.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White.copy(alpha = 0.14f))
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFE5484D).copy(alpha = livePulse)),
+            )
+            Text(
+                text = if (isRadio) "FM 直播" else "LIVE",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+
+    val refreshBtn: @Composable () -> Unit = {
+        MpvControlButton(onClick = onRefreshStream, size = 36.dp) {
+            AniBoxAnimatedIcon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = "重新连接",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+
+    val aspectBtn: @Composable () -> Unit = {
+        MpvControlButton(onClick = onCycleAspect, size = 36.dp) {
+            AniBoxAnimatedIcon(
+                imageVector = Icons.Rounded.AspectRatio,
+                contentDescription = "画面比例 ${aspectMode.label}",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+
+    val favoriteBtn: @Composable () -> Unit = {
+        MpvControlButton(onClick = onToggleFavorite, size = 36.dp) {
+            AniBoxAnimatedIcon(
+                imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                contentDescription = if (isFavorite) "取消收藏" else "收藏",
+                tint = if (isFavorite) Color(0xFFFFB224) else Color.White,
+                triggerKey = isFavorite,
+                style = IconMotionStyle.HEARTBEAT,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+
+    val channelPill: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .height(32.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White.copy(alpha = 0.16f))
+                .clickable(onClick = onOpenChannels)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            AniBoxAnimatedIcon(
+                imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                contentDescription = "频道列表",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = "频道",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+
+    val centerTransport: @Composable () -> Unit = {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (hasMultipleChannels) {
                 MpvControlButton(onClick = onPrev, size = 38.dp) {
@@ -893,51 +946,76 @@ private fun LivePlayerBottomBar(
                 }
             }
         }
+    }
 
-        // 右侧：画面比例 / 收藏 / 频道列表
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MpvControlButton(onClick = onCycleAspect, size = 36.dp) {
-                AniBoxAnimatedIcon(
-                    imageVector = Icons.Rounded.AspectRatio,
-                    contentDescription = "画面比例 ${aspectMode.label}",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            MpvControlButton(onClick = onToggleFavorite, size = 36.dp) {
-                AniBoxAnimatedIcon(
-                    imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                    contentDescription = if (isFavorite) "取消收藏" else "收藏",
-                    tint = if (isFavorite) Color(0xFFFFB224) else Color.White,
-                    triggerKey = isFavorite,
-                    style = IconMotionStyle.HEARTBEAT,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.4f to Color(0x45000000),
+                    1f to Color(0xAD000000),
+                ),
+            )
+            .padding(
+                start = horizontalSafePadding,
+                end = horizontalSafePadding,
+                top = 26.dp,
+                bottom = bottomSafePadding,
+            ),
+    ) {
+        if (maxWidth >= 480.dp) {
+            // 横屏 / 平板：左右对称 weight(1f) 均匀分配辅助按钮，中间三枚核心播控严格几何居中
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .clickable(onClick = onOpenChannels)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                AniBoxAnimatedIcon(
-                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                    contentDescription = "频道列表",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "频道",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
+                ) {
+                    liveBadge()
+                    refreshBtn()
+                    aspectBtn()
+                }
+
+                Box(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    centerTransport()
+                }
+
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                ) {
+                    favoriteBtn()
+                    channelPill()
+                }
+            }
+        } else {
+            // 竖屏窄屏：上行三枚核心播控严格居中，下行辅助操作均匀铺开防挤压
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                centerTransport()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    liveBadge()
+                    refreshBtn()
+                    aspectBtn()
+                    favoriteBtn()
+                    channelPill()
+                }
             }
         }
     }

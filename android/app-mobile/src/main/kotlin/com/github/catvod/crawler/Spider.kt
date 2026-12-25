@@ -2,6 +2,7 @@ package com.github.catvod.crawler
 
 import android.content.Context
 import android.util.Log
+import com.anibox.core.network.SharedHttpClient
 import okhttp3.OkHttpClient
 
 /**
@@ -62,7 +63,7 @@ abstract class Spider {
 
     companion object {
         @JvmStatic
-        fun client(): OkHttpClient = OkHttpClient()
+        fun client(): OkHttpClient = SharedHttpClient.base
 
         @JvmStatic
         fun safeDns(): okhttp3.Dns = okhttp3.Dns.SYSTEM

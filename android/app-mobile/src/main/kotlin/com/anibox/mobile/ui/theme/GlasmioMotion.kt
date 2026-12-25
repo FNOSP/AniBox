@@ -194,16 +194,20 @@ fun TransparentRefreshIndicator(
     val visible = isRefreshing || progress > 0.04f
     if (!visible) return
 
-    val infinite = rememberInfiniteTransition(label = "transparentRefreshSpin")
-    val spinAngle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 820, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "refreshSpinDeg",
-    )
+    // 仅在真正处于刷新态时才启用无限旋转，且在 graphicsLayer 延迟读取，拉动与刷新过程零重组
+    val spinAngleState = if (isRefreshing) {
+        rememberInfiniteTransition(label = "transparentRefreshSpin").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 820, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "refreshSpinDeg",
+        )
+    } else {
+        null
+    }
 
     val alpha = if (isRefreshing) 1f else (progress / 0.85f).coerceIn(0f, 1f)
     val scale = if (isRefreshing) 1f else (0.55f + 0.45f * progress.coerceAtMost(1f))
@@ -227,7 +231,7 @@ fun TransparentRefreshIndicator(
             modifier = Modifier
                 .size(22.dp)
                 .graphicsLayer {
-                    rotationZ = if (isRefreshing) spinAngle else progress * 260f
+                    rotationZ = spinAngleState?.value ?: (progress * 260f)
                 },
         )
     }

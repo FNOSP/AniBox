@@ -1,16 +1,17 @@
 package com.anibox.mobile.ui.profile
 
 import android.content.Context
+import com.anibox.mobile.app.ImageMemoryCacheRegistry
 import com.anibox.mobile.ui.components.FnImageMemoryCache
 import java.io.File
 
 /**
- * 海报缓存精准统计与清理工具：
- * 仅作用于海报磁盘目录（img_disk_7d、img_http_cache）与内存 LRU 缓存（FnImageMemoryCache），
+ * 海报与台标缓存精准统计与清理工具：
+ * 统一作用于海报与台标磁盘目录（img_disk_7d、img_http_cache、iptv-logos）与全部注册内存 LRU 缓存，
  * 不误删诊断日志包（diagnostics/）与安装包缓存（updates/）。
  */
 object PosterCacheManager {
-    private val POSTER_CACHE_DIRS = listOf("img_disk_7d", "img_http_cache")
+    private val POSTER_CACHE_DIRS = listOf("img_disk_7d", "img_http_cache", "iptv-logos")
 
     fun computePosterCacheBytes(context: Context): Long {
         val base = context.applicationContext.cacheDir ?: return 0L
@@ -21,6 +22,7 @@ object PosterCacheManager {
 
     fun clearPosterCache(context: Context): Long {
         FnImageMemoryCache.clear()
+        ImageMemoryCacheRegistry.clearAll()
         val base = context.applicationContext.cacheDir ?: return 0L
         val before = computePosterCacheBytes(context)
         POSTER_CACHE_DIRS.forEach { name ->

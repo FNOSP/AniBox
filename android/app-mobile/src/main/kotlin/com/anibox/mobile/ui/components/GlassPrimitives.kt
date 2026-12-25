@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -40,88 +41,65 @@ fun AtmosphereBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val palette = AniBoxColors.palette
+    val isDark = AniBoxColors.palette.isDark
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(if (palette.isDark) Color(0xFF141C2B) else Color(0xFFE7EFFC)),
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            // 1. 左上柔和青蓝弥散光
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF5EC8E8).copy(alpha = if (palette.isDark) 0.34f else 0.36f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.18f, size.height * 0.16f),
-                    radius = size.width * 0.95f,
-                ),
-                radius = size.width * 0.95f,
-                center = Offset(size.width * 0.18f, size.height * 0.16f),
-            )
-            // 2. 右上品牌蓝紫弥散光
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF7B8FE8).copy(alpha = if (palette.isDark) 0.38f else 0.32f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.82f, size.height * 0.24f),
-                    radius = size.width * 1.05f,
-                ),
-                radius = size.width * 1.05f,
-                center = Offset(size.width * 0.82f, size.height * 0.24f),
-            )
-            // 3. 中部柔紫粉光晕
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFFC77BD8).copy(alpha = if (palette.isDark) 0.22f else 0.24f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.32f, size.height * 0.56f),
-                    radius = size.width * 0.92f,
-                ),
-                radius = size.width * 0.92f,
-                center = Offset(size.width * 0.32f, size.height * 0.56f),
-            )
-            // 4. 右下暖粉/深紫光晕
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFFF58EB5).copy(alpha = if (palette.isDark) 0.18f else 0.22f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.85f, size.height * 0.78f),
-                    radius = size.width * 0.95f,
-                ),
-                radius = size.width * 0.95f,
-                center = Offset(size.width * 0.85f, size.height * 0.78f),
-            )
-        }
-        // 整屏柔和半透明玻璃雾罩（与首页 HomeShowcaseLayout.kt:186-198 逐字节一致）
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    if (palette.isDark) {
-                        Brush.verticalGradient(
-                            0f to Color(0x66162033),
-                            0.45f to Color(0x94131B2B),
-                            1f to Color(0xBA0F1624),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            0f to Color(0x6AEBF2FC),
-                            0.45f to Color(0x9CEEF3FA),
-                            1f to Color(0xBCE8EEF9),
-                        )
-                    }
-                ),
-        )
-        content()
-    }
+            .background(if (isDark) Color(0xFF141C2B) else Color(0xFFE7EFFC))
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val c1 = Offset(w * 0.18f, h * 0.16f)
+                val r1 = w * 0.95f
+                val b1 = Brush.radialGradient(
+                    colors = listOf(Color(0xFF5EC8E8).copy(alpha = if (isDark) 0.34f else 0.36f), Color.Transparent),
+                    center = c1,
+                    radius = r1,
+                )
+                val c2 = Offset(w * 0.82f, h * 0.24f)
+                val r2 = w * 1.05f
+                val b2 = Brush.radialGradient(
+                    colors = listOf(Color(0xFF7B8FE8).copy(alpha = if (isDark) 0.38f else 0.32f), Color.Transparent),
+                    center = c2,
+                    radius = r2,
+                )
+                val c3 = Offset(w * 0.32f, h * 0.56f)
+                val r3 = w * 0.92f
+                val b3 = Brush.radialGradient(
+                    colors = listOf(Color(0xFFC77BD8).copy(alpha = if (isDark) 0.22f else 0.24f), Color.Transparent),
+                    center = c3,
+                    radius = r3,
+                )
+                val c4 = Offset(w * 0.85f, h * 0.78f)
+                val r4 = w * 0.95f
+                val b4 = Brush.radialGradient(
+                    colors = listOf(Color(0xFFF58EB5).copy(alpha = if (isDark) 0.18f else 0.22f), Color.Transparent),
+                    center = c4,
+                    radius = r4,
+                )
+                val veilBrush = if (isDark) {
+                    Brush.verticalGradient(
+                        0f to Color(0x66162033),
+                        0.45f to Color(0x94131B2B),
+                        1f to Color(0xBA0F1624),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0f to Color(0x6AEBF2FC),
+                        0.45f to Color(0x9CEEF3FA),
+                        1f to Color(0xBCE8EEF9),
+                    )
+                }
+                onDrawBehind {
+                    drawCircle(brush = b1, radius = r1, center = c1)
+                    drawCircle(brush = b2, radius = r2, center = c2)
+                    drawCircle(brush = b3, radius = r3, center = c3)
+                    drawCircle(brush = b4, radius = r4, center = c4)
+                    drawRect(brush = veilBrush)
+                }
+            },
+        content = content,
+    )
 }
 
 /**

@@ -98,7 +98,7 @@ fun DetailTabsSection(
             contentPadding = PaddingValues(horizontal = AniBoxSpace.lg),
             horizontalArrangement = Arrangement.spacedBy(AniBoxSpace.xl),
         ) {
-            items(DetailInfoTab.entries) { tab ->
+            items(DetailInfoTab.entries, key = { it.name }) { tab ->
                 val selected = tab == activeTab
                 val textColor by animateColorAsState(
                     targetValue = if (selected) palette.text0 else palette.text2,
@@ -415,7 +415,7 @@ private fun ReviewsSection(
 
         if (extras.genres.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(extras.genres) { g ->
+                items(extras.genres, key = { it }) { g ->
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(AniBoxRadius.sm))

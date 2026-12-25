@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,8 +78,9 @@ fun IptvQuickWatchRail(
 ) {
     if (channels.isEmpty()) return
     val palette = AniBoxColors.palette
+    // 延迟到 6dp 小红点的 graphicsLayer 中读取，杜绝整条 LazyRow 与全部频道卡片 60~120fps 重组
     val pulseTransition = rememberInfiniteTransition(label = "iptv_live_dot")
-    val livePulse by pulseTransition.animateFloat(
+    val livePulseState = pulseTransition.animateFloat(
         initialValue = 0.45f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -107,7 +110,7 @@ fun IptvQuickWatchRail(
                 IptvRecentScreenCard(
                     channel = ch,
                     isFavorite = isFav,
-                    liveDotAlpha = livePulse,
+                    liveDotAlphaState = livePulseState,
                     onClick = { onPlay(ch) },
                     onLongClick = { onLongClick(ch) },
                     onToggleFavorite = { onToggleFavorite(ch) },
@@ -122,7 +125,7 @@ fun IptvQuickWatchRail(
 private fun IptvRecentScreenCard(
     channel: IptvChannel,
     isFavorite: Boolean,
-    liveDotAlpha: Float,
+    liveDotAlphaState: State<Float>,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -186,8 +189,9 @@ private fun IptvRecentScreenCard(
             Box(
                 modifier = Modifier
                     .size(6.dp)
+                    .graphicsLayer { alpha = liveDotAlphaState.value }
                     .clip(CircleShape)
-                    .background(Color(0xFFE5484D).copy(alpha = liveDotAlpha)),
+                    .background(Color(0xFFE5484D)),
             )
             Text(
                 text = if (channel.isRadio) "FM" else "LIVE",

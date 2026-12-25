@@ -19,10 +19,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import com.anibox.core.network.SharedHttpClient
 import com.anibox.mobile.ui.components.FnImageMemoryCache
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,7 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 private val duanjuImgClient: OkHttpClient by lazy {
-    OkHttpClient.Builder()
+    SharedHttpClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -82,21 +83,22 @@ internal fun DuanjuCoverImage(
         }
     }
 
-    val alpha by animateFloatAsState(
-        targetValue = if (bitmap != null) 1f else 0f,
+    val imgBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+    val alphaState = animateFloatAsState(
+        targetValue = if (imgBitmap != null) 1f else 0f,
         animationSpec = tween(durationMillis = 180),
         label = "duanjuCoverFade",
     )
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        if (bitmap != null) {
+        if (imgBitmap != null) {
             Image(
-                bitmap = bitmap!!.asImageBitmap(),
+                bitmap = imgBitmap,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(alpha),
+                    .graphicsLayer { alpha = alphaState.value },
             )
         } else {
             Icon(

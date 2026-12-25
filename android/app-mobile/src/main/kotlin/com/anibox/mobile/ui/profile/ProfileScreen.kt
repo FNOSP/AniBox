@@ -91,16 +91,21 @@ import com.anibox.core.model.FnSession
 import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.network.AniBoxAccountClient
+import com.anibox.core.network.AniBoxAccountSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.app.LocalAppContainer
 import com.anibox.mobile.auth.PrivacyNoticeDialog
 import com.anibox.mobile.ui.library.BgmSessionPrefs
 import com.anibox.mobile.ui.library.TraktSessionPrefs
+import com.anibox.mobile.ui.player.DanmakuConfig
 import com.anibox.mobile.ui.player.DanmakuConfigStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -154,13 +159,16 @@ fun ProfileScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val appContainer = LocalAppContainer.current
     val palette = AniBoxColors.palette
     val scope = rememberCoroutineScope()
 
     val danmakuStore = remember(context) { DanmakuConfigStore(context) }
     val danmakuSourceStore = remember(context) { DanmakuSourceStore(context) }
     val accountStore = remember(context) { AniBoxAccountStore(context) }
-    val accountClient = remember { AniBoxAccountClient(bgmSecret = BuildConfig.FNTV_BGM_SECRET) }
+    val accountClient = remember(appContainer) {
+        appContainer?.aniBoxAccountClient ?: AniBoxAccountClient(bgmSecret = BuildConfig.FNTV_BGM_SECRET)
+    }
     val historyStore = remember(context) { WatchHistoryStore(context) }
     val feedbackStore = remember(context) { FeedbackLocalStore(context) }
     val traktPrefs = remember(context) { TraktSessionPrefs(context) }
@@ -170,16 +178,16 @@ fun ProfileScreen(
     val uiPerfConfig by UiPerformancePrefStore.observe(context).collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
-    var aniboxAccount by remember { mutableStateOf(accountStore.load()) }
-    var danmakuConfig by remember { mutableStateOf(danmakuStore.load()) }
-    var danmakuSources by remember { mutableStateOf(danmakuSourceStore.load()) }
-    var subtitleApiConfig by remember { mutableStateOf(subtitleApiStore.load()) }
-    var nasServiceConfig by remember { mutableStateOf(nasServiceStore.load()) }
+    var aniboxAccount by remember { mutableStateOf<AniBoxAccountSession?>(null) }
+    var danmakuConfig by remember { mutableStateOf(DanmakuConfig()) }
+    var danmakuSources by remember { mutableStateOf(DanmakuSourceSettings()) }
+    var subtitleApiConfig by remember { mutableStateOf(SubtitleApiConfig()) }
+    var nasServiceConfig by remember { mutableStateOf(NasServiceConfig()) }
     var watchHistory by remember { mutableStateOf<List<FnMediaItem>>(emptyList()) }
     var historyLoading by remember { mutableStateOf(false) }
-    var watchRatings by remember { mutableStateOf(historyStore.loadAllRatings()) }
-    var feedbackCount by remember { mutableIntStateOf(feedbackStore.loadTickets().size) }
-    var updateResult by remember { mutableStateOf(MobileUpdateChecker.loadCached(context)) }
+    var watchRatings by remember { mutableStateOf<Map<String, WatchRatingEntry>>(emptyMap()) }
+    var feedbackCount by remember { mutableIntStateOf(0) }
+    var updateResult by remember { mutableStateOf<MobileReleaseResult?>(null) }
     var posterCacheBytes by remember { mutableLongStateOf(0L) }
     var posterCacheClearedHint by remember { mutableStateOf<String?>(null) }
 
@@ -200,10 +208,53 @@ fun ProfileScreen(
     var showNasSmartSkipPage by remember { mutableStateOf(false) }
     var showDeviceShellPage by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
-    var crashUnreadCount by remember { mutableIntStateOf(CrashHistoryStore.unreadCount(context)) }
-    val offlineTasks by com.anibox.mobile.offline.OfflineCacheManager.tasks.collectAsState()
+    var crashUnreadCount by remember { mutableIntStateOf(0) }
+    // 仅订阅离线摘要字符串并 distinctUntilChanged，杜绝下载期间每 280ms 进度字节刷新触发 1303 行 ProfileScreen 整页重组
+    val offlineSummaryFlow = remember {
+        com.anibox.mobile.offline.OfflineCacheManager.tasks
+            .map { tasks ->
+                val done = tasks.count { it.status == com.anibox.mobile.offline.OfflineDownloadStatus.COMPLETED }
+                val active = tasks.count {
+                    it.status == com.anibox.mobile.offline.OfflineDownloadStatus.DOWNLOADING ||
+                        it.status == com.anibox.mobile.offline.OfflineDownloadStatus.QUEUED
+                }
+                when {
+                    active > 0 -> "下载中 $active"
+                    done > 0 -> "$done 集"
+                    else -> null
+                }
+            }
+            .distinctUntilChanged()
+    }
+    val offlineSummary by offlineSummaryFlow.collectAsState(initial = null)
+    // 统一在 IO 线程批量初始化全部本地配置 Store 与缓存统计，消除切换「我的」Tab 首帧主线程 IO 掉帧
     LaunchedEffect(Unit) {
-        com.anibox.mobile.offline.OfflineCacheManager.ensureInitialized(context)
+        withContext(Dispatchers.IO) {
+            val loadedAccount = accountStore.load()
+            val loadedDanmaku = danmakuStore.load()
+            val loadedDanmakuSrc = danmakuSourceStore.load()
+            val loadedSubApi = subtitleApiStore.load()
+            val loadedNas = nasServiceStore.load()
+            val loadedRatings = historyStore.loadAllRatings()
+            val loadedFbCount = feedbackStore.loadTickets().size
+            val loadedCachedUpdate = MobileUpdateChecker.loadCached(context)
+            val loadedCrashUnread = CrashHistoryStore.unreadCount(context)
+            com.anibox.mobile.offline.OfflineCacheManager.ensureInitialized(context)
+            val loadedCacheBytes = PosterCacheManager.computePosterCacheBytes(context)
+            withContext(Dispatchers.Main) {
+                aniboxAccount = loadedAccount
+                danmakuConfig = loadedDanmaku
+                danmakuSources = loadedDanmakuSrc
+                subtitleApiConfig = loadedSubApi
+                nasServiceConfig = loadedNas
+                watchRatings = loadedRatings
+                feedbackCount = loadedFbCount
+                updateResult = loadedCachedUpdate
+                crashUnreadCount = loadedCrashUnread
+                posterCacheBytes = loadedCacheBytes
+            }
+        }
+        MobileUpdateChecker.check(context, force = false).onSuccess { updateResult = it }
     }
     var showDiagnosticsLab by remember { mutableStateOf(false) }
     LaunchedEffect(reopenDiagnosticsLab) {
@@ -242,13 +293,6 @@ fun ProfileScreen(
             watchHistory = runCatching { repo.fetchWatchHistory(s) }.getOrDefault(emptyList())
             historyLoading = false
         }
-    }
-
-    LaunchedEffect(Unit) {
-        posterCacheBytes = withContext(Dispatchers.IO) {
-            PosterCacheManager.computePosterCacheBytes(context)
-        }
-        MobileUpdateChecker.check(context, force = false).onSuccess { updateResult = it }
     }
 
     LaunchedEffect(session?.token, session?.server) {
@@ -320,18 +364,6 @@ fun ProfileScreen(
         if (playerPrefs.defaultShader != ShaderPreset.OFF) {
             append(" / ")
             append(playerPrefs.defaultShader.displayName)
-        }
-    }
-    val offlineSummary = run {
-        val done = offlineTasks.count { it.status == com.anibox.mobile.offline.OfflineDownloadStatus.COMPLETED }
-        val active = offlineTasks.count {
-            it.status == com.anibox.mobile.offline.OfflineDownloadStatus.DOWNLOADING ||
-                it.status == com.anibox.mobile.offline.OfflineDownloadStatus.QUEUED
-        }
-        when {
-            active > 0 -> "下载中 $active"
-            done > 0 -> "$done 集"
-            else -> null
         }
     }
     fun clearPosterCacheNow() {

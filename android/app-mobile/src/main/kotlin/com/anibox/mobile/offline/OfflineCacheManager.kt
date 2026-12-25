@@ -11,17 +11,23 @@ import com.anibox.core.model.FnSession
 import com.anibox.core.network.DandanplayClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.device.AniBoxHaptics
+import com.anibox.mobile.device.HapticEvent
 import com.anibox.mobile.ui.profile.DanmakuSourceStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.anibox.core.network.SharedHttpClient
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -42,7 +48,7 @@ object OfflineCacheManager {
     private const val MANIFEST_FILE = "manifest.json"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient: OkHttpClient = SharedHttpClient.newInsecureBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -56,12 +62,21 @@ object OfflineCacheManager {
     val settings: StateFlow<OfflineCacheSettings> = _settings.asStateFlow()
 
     private val runningJobs = ConcurrentHashMap<String, Job>()
+    private val activeCalls = ConcurrentHashMap<String, Call>()
+    private val manifestLock = Any()
     @Volatile
     private var initialized = false
     @Volatile
     private var lastSession: FnSession? = null
     @Volatile
     private var lastRepository: FnMediaRepository? = null
+
+    suspend fun ensureInitializedAsync(context: Context) {
+        if (initialized) return
+        withContext(Dispatchers.IO) {
+            ensureInitialized(context)
+        }
+    }
 
     fun ensureInitialized(context: Context) {
         if (initialized) return
@@ -139,6 +154,7 @@ object OfflineCacheManager {
 
     fun pauseTask(context: Context, guid: String) {
         ensureInitialized(context)
+        activeCalls.remove(guid)?.cancel()
         runningJobs.remove(guid)?.cancel()
         mutateTask(context.applicationContext, guid) {
             it.copy(
@@ -169,6 +185,7 @@ object OfflineCacheManager {
     fun deleteTask(context: Context, guid: String) {
         ensureInitialized(context)
         val appCtx = context.applicationContext
+        activeCalls.remove(guid)?.cancel()
         runningJobs.remove(guid)?.cancel()
         val target = _tasks.value.firstOrNull { it.guid == guid }
         if (target != null) {
@@ -176,15 +193,19 @@ object OfflineCacheManager {
             runCatching { File("${target.localVideoPath}.part").delete() }
             runCatching { File(target.localDanmakuPath).delete() }
         }
-        val next = _tasks.value.filterNot { it.guid == guid }
-        _tasks.value = next
-        persistManifest(appCtx, next)
+        var snapshot: List<OfflineCacheTask> = emptyList()
+        _tasks.update { list ->
+            list.filterNot { it.guid == guid }.also { snapshot = it }
+        }
+        persistManifest(appCtx, snapshot)
         scheduleNext(appCtx)
     }
 
     fun clearAll(context: Context) {
         ensureInitialized(context)
         val appCtx = context.applicationContext
+        activeCalls.values.forEach { it.cancel() }
+        activeCalls.clear()
         runningJobs.values.forEach { it.cancel() }
         runningJobs.clear()
         _tasks.value.forEach { task ->
@@ -261,6 +282,9 @@ object OfflineCacheManager {
             runningJobs[task.guid] = job
             job.invokeOnCompletion {
                 runningJobs.remove(task.guid)
+                if (runningJobs.isEmpty()) {
+                    OfflineDownloadService.stop(appCtx)
+                }
                 scheduleNext(appCtx)
             }
         }
@@ -315,84 +339,165 @@ object OfflineCacheManager {
             val partFile = File("${task.localVideoPath}.part")
             val existingBytes = if (partFile.isFile) partFile.length() else 0L
 
-            val reqBuilder = Request.Builder().url(playInfo.streamUrl)
-            playInfo.headers.forEach { (k, v) ->
-                if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
-            }
-            if (existingBytes > 0L) {
-                reqBuilder.header("Range", "bytes=$existingBytes-")
-            }
+            OfflineDownloadService.updateProgress(
+                context = appCtx,
+                title = task.displayName,
+                progress = (task.progressFraction * 100f).toInt(),
+                activeCount = runningJobs.size.coerceAtLeast(1),
+                speedText = "",
+            )
 
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful && resp.code != 206) {
-                    throw IllegalStateException("下载请求失败 HTTP ${resp.code}")
+            if (HlsOfflineDownloader.isHlsUrl(playInfo.streamUrl)) {
+                HlsOfflineDownloader.downloadAndMerge(
+                    client = httpClient,
+                    playlistUrl = playInfo.streamUrl,
+                    headers = playInfo.headers,
+                    outputPartFile = partFile,
+                ) { downloaded, estTotal, speed ->
+                    mutateTask(appCtx, guid, persist = false) {
+                        it.copy(
+                            downloadedBytes = downloaded,
+                            totalBytes = estTotal,
+                            speedBytesPerSec = speed,
+                        )
+                    }
+                    val pct = if (estTotal > 0L) ((downloaded * 100L) / estTotal).toInt() else 0
+                    OfflineDownloadService.updateProgress(
+                        context = appCtx,
+                        title = task.displayName,
+                        progress = pct,
+                        activeCount = runningJobs.size.coerceAtLeast(1),
+                        speedText = if (speed > 0L) "${formatCacheBytes(speed)}/s" else "",
+                    )
                 }
-                val isResume = resp.code == 206 && existingBytes > 0L
-                val body = resp.body ?: throw IllegalStateException("空响应体")
-                val contentLen = body.contentLength()
-                val totalLen = when {
-                    isResume && contentLen > 0L -> existingBytes + contentLen
-                    contentLen > 0L -> contentLen
-                    else -> task.totalBytes
+            } else {
+                val reqBuilder = Request.Builder().url(playInfo.streamUrl)
+                playInfo.headers.forEach { (k, v) ->
+                    if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+                }
+                if (existingBytes > 0L) {
+                    reqBuilder.header("Range", "bytes=$existingBytes-")
                 }
 
-                var downloaded = if (isResume) existingBytes else 0L
-                var lastReportMs = System.currentTimeMillis()
-                var lastReportBytes = downloaded
-
-                FileOutputStream(partFile, isResume).use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    val input = body.byteStream()
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read < 0) break
-                        out.write(buf, 0, read)
-                        downloaded += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastReportMs >= 280L) {
-                            val dt = (now - lastReportMs).coerceAtLeast(1L)
-                            val speed = ((downloaded - lastReportBytes) * 1000L) / dt
-                            lastReportMs = now
-                            lastReportBytes = downloaded
+                val call = httpClient.newCall(reqBuilder.build())
+                activeCalls[guid] = call
+                try {
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful && resp.code != 206) {
+                        throw IllegalStateException("下载请求失败 HTTP ${resp.code}")
+                    }
+                    val contentType = resp.header("Content-Type")
+                    if (HlsOfflineDownloader.isHlsUrl(playInfo.streamUrl, contentType)) {
+                        resp.close()
+                        HlsOfflineDownloader.downloadAndMerge(
+                            client = httpClient,
+                            playlistUrl = playInfo.streamUrl,
+                            headers = playInfo.headers,
+                            outputPartFile = partFile,
+                        ) { downloaded, estTotal, speed ->
                             mutateTask(appCtx, guid, persist = false) {
                                 it.copy(
                                     downloadedBytes = downloaded,
-                                    totalBytes = totalLen.coerceAtLeast(downloaded),
-                                    speedBytesPerSec = speed.coerceAtLeast(0L),
+                                    totalBytes = estTotal,
+                                    speedBytesPerSec = speed,
                                 )
                             }
                         }
+                    } else {
+                        val isResume = resp.code == 206 && existingBytes > 0L
+                        val body = resp.body ?: throw IllegalStateException("空响应体")
+                        val contentLen = body.contentLength()
+                        val totalLen = when {
+                            isResume && contentLen > 0L -> existingBytes + contentLen
+                            contentLen > 0L -> contentLen
+                            else -> task.totalBytes
+                        }
+
+                        var downloaded = if (isResume) existingBytes else 0L
+                        var lastReportMs = System.currentTimeMillis()
+                        var lastReportBytes = downloaded
+
+                        FileOutputStream(partFile, isResume).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            val input = body.byteStream()
+                            while (true) {
+                                kotlin.coroutines.coroutineContext.ensureActive()
+                                val read = input.read(buf)
+                                if (read < 0) break
+                                out.write(buf, 0, read)
+                                downloaded += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastReportMs >= 280L) {
+                                    val dt = (now - lastReportMs).coerceAtLeast(1L)
+                                    val speed = ((downloaded - lastReportBytes) * 1000L) / dt
+                                    lastReportMs = now
+                                    lastReportBytes = downloaded
+                                    val totalClamped = totalLen.coerceAtLeast(downloaded)
+                                    mutateTask(appCtx, guid, persist = false) {
+                                        it.copy(
+                                            downloadedBytes = downloaded,
+                                            totalBytes = totalClamped,
+                                            speedBytesPerSec = speed.coerceAtLeast(0L),
+                                        )
+                                    }
+                                    val pct = if (totalClamped > 0L) ((downloaded * 100L) / totalClamped).toInt() else 0
+                                    OfflineDownloadService.updateProgress(
+                                        context = appCtx,
+                                        title = task.displayName,
+                                        progress = pct,
+                                        activeCount = runningJobs.size.coerceAtLeast(1),
+                                        speedText = if (speed > 0L) "${formatCacheBytes(speed)}/s" else "",
+                                    )
+                                }
+                            }
+                            out.flush()
+                        }
                     }
-                    out.flush()
                 }
-
-                if (finalFile.exists()) finalFile.delete()
-                if (!partFile.renameTo(finalFile)) {
-                    partFile.copyTo(finalFile, overwrite = true)
-                    partFile.delete()
-                }
-
-                danmakuJob.join()
-                mutateTask(appCtx, guid, persist = true) {
-                    it.copy(
-                        downloadedBytes = finalFile.length(),
-                        totalBytes = finalFile.length(),
-                        speedBytesPerSec = 0L,
-                        status = OfflineDownloadStatus.COMPLETED,
-                        error = "",
-                    )
+                } finally {
+                    activeCalls.remove(guid, call)
                 }
             }
+
+            // 落盘前校验文件头与完整性，防止缓存到错误页或截断文件
+            when (val validation = MediaPayloadValidator.validate(partFile)) {
+                is MediaPayloadValidator.ValidationResult.Invalid -> {
+                    runCatching { partFile.delete() }
+                    throw IllegalStateException(validation.reason)
+                }
+                MediaPayloadValidator.ValidationResult.Valid -> Unit
+            }
+
+            if (finalFile.exists()) finalFile.delete()
+            if (!partFile.renameTo(finalFile)) {
+                partFile.copyTo(finalFile, overwrite = true)
+                partFile.delete()
+            }
+
+            danmakuJob.join()
+            mutateTask(appCtx, guid, persist = true) {
+                it.copy(
+                    downloadedBytes = finalFile.length(),
+                    totalBytes = finalFile.length(),
+                    speedBytesPerSec = 0L,
+                    status = OfflineDownloadStatus.COMPLETED,
+                    error = "",
+                )
+            }
+            OfflineDownloadService.notifyComplete(appCtx, task.displayName, success = true)
+            AniBoxHaptics.trigger(appCtx, HapticEvent.DOWNLOAD_COMPLETE)
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
+            val errMsg = t.message?.take(60) ?: "缓存失败"
             mutateTask(appCtx, guid, persist = true) {
                 it.copy(
                     status = OfflineDownloadStatus.FAILED,
                     speedBytesPerSec = 0L,
-                    error = t.message?.take(60) ?: "缓存失败",
+                    error = errMsg,
                 )
             }
+            OfflineDownloadService.notifyComplete(appCtx, task.displayName, success = false, detail = errMsg)
         }
     }
 
@@ -455,34 +560,44 @@ object OfflineCacheManager {
         persist: Boolean = true,
         transform: (OfflineCacheTask) -> OfflineCacheTask,
     ) {
-        val next = _tasks.value.map { if (it.guid == guid) transform(it) else it }
-        _tasks.value = next
-        if (persist) persistManifest(appCtx, next)
+        var snapshot: List<OfflineCacheTask> = emptyList()
+        _tasks.update { list ->
+            list.map { if (it.guid == guid) transform(it) else it }.also { snapshot = it }
+        }
+        if (persist) persistManifest(appCtx, snapshot)
     }
 
     private fun persistManifest(appCtx: Context, list: List<OfflineCacheTask>) {
-        runCatching {
-            val dir = File(appCtx.filesDir, "offline_cache").apply { mkdirs() }
-            val arr = JSONArray()
-            list.forEach { t ->
-                val obj = JSONObject()
-                obj.put("guid", t.guid)
-                obj.put("seriesTitle", t.seriesTitle)
-                obj.put("episodeTitle", t.episodeTitle)
-                obj.put("seasonNumber", t.seasonNumber)
-                obj.put("episodeNumber", t.episodeNumber)
-                obj.put("posterPath", t.posterPath ?: "")
-                obj.put("localVideoPath", t.localVideoPath)
-                obj.put("localDanmakuPath", t.localDanmakuPath)
-                obj.put("danmakuCount", t.danmakuCount)
-                obj.put("downloadedBytes", t.downloadedBytes)
-                obj.put("totalBytes", t.totalBytes)
-                obj.put("status", t.status.name)
-                obj.put("error", t.error)
-                obj.put("createdAtMs", t.createdAtMs)
-                arr.put(obj)
+        synchronized(manifestLock) {
+            runCatching {
+                val dir = File(appCtx.filesDir, "offline_cache").apply { mkdirs() }
+                val arr = JSONArray()
+                list.forEach { t ->
+                    val obj = JSONObject()
+                    obj.put("guid", t.guid)
+                    obj.put("seriesTitle", t.seriesTitle)
+                    obj.put("episodeTitle", t.episodeTitle)
+                    obj.put("seasonNumber", t.seasonNumber)
+                    obj.put("episodeNumber", t.episodeNumber)
+                    obj.put("posterPath", t.posterPath ?: "")
+                    obj.put("localVideoPath", t.localVideoPath)
+                    obj.put("localDanmakuPath", t.localDanmakuPath)
+                    obj.put("danmakuCount", t.danmakuCount)
+                    obj.put("downloadedBytes", t.downloadedBytes)
+                    obj.put("totalBytes", t.totalBytes)
+                    obj.put("status", t.status.name)
+                    obj.put("error", t.error)
+                    obj.put("createdAtMs", t.createdAtMs)
+                    arr.put(obj)
+                }
+                val target = File(dir, MANIFEST_FILE)
+                val tmp = File(dir, "$MANIFEST_FILE.tmp")
+                tmp.writeText(arr.toString(), Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(arr.toString(), Charsets.UTF_8)
+                    tmp.delete()
+                }
             }
-            File(dir, MANIFEST_FILE).writeText(arr.toString(), Charsets.UTF_8)
         }
     }
 

@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ColorFilter
@@ -53,46 +56,62 @@ fun BoxEmblemOrb(
     gazeOffset: Offset = Offset.Zero,
 ) {
     val context = LocalContext.current
-    val assets = remember(context) {
-        fun load(name: String): ImageBitmap? = runCatching {
-            context.assets.open("box-emblem/$name").use { stream ->
-                BitmapFactory.decodeStream(stream)?.asImageBitmap()
-            }
-        }.getOrNull()
-
-        BoxEmblemCache.apply {
-            if (body == null) body = load("body.webp")
-            if (eye0 == null) eye0 = load("eye0.webp")
-            if (eye1 == null) eye1 = load("eye1.webp")
-            if (mouth == null) mouth = load("mouth.webp")
-            if (ouch == null) ouch = load("ouch.webp")
-            if (sweat == null) sweat = load("sweat.webp")
+    var assetsReady by remember { mutableStateOf(BoxEmblemCache.body != null) }
+    LaunchedEffect(context) {
+        if (BoxEmblemCache.body != null) {
+            assetsReady = true
+            return@LaunchedEffect
         }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            fun load(name: String): ImageBitmap? = runCatching {
+                context.assets.open("box-emblem/$name").use { stream ->
+                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                }
+            }.getOrNull()
+
+            BoxEmblemCache.apply {
+                if (body == null) body = load("body.webp")
+                if (eye0 == null) eye0 = load("eye0.webp")
+                if (eye1 == null) eye1 = load("eye1.webp")
+                if (mouth == null) mouth = load("mouth.webp")
+                if (ouch == null) ouch = load("ouch.webp")
+                if (sweat == null) sweat = load("sweat.webp")
+            }
+        }
+        assetsReady = true
+    }
+    val assets = remember(assetsReady) { BoxEmblemCache }
+
+    val isAppStarted = rememberAppStarted()
+    // 退至后台或非对应状态时自动停机：正常态不空转 90ms 高频颤抖，受压态不空转漂浮动画
+    val floatY = if (!stressed && isAppStarted) {
+        rememberInfiniteTransition(label = "orb_idle").animateFloat(
+            initialValue = -2.2f,
+            targetValue = 2.2f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "orb_float",
+        )
+    } else {
+        null
+    }
+    val winceJitter = if (stressed && isAppStarted) {
+        rememberInfiniteTransition(label = "orb_wince_group").animateFloat(
+            initialValue = -1.6f,
+            targetValue = 1.6f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(90),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "orb_wince",
+        )
+    } else {
+        null
     }
 
-    val infinite = rememberInfiniteTransition(label = "orb_idle")
-    val floatY = infinite.animateFloat(
-        initialValue = -2.2f,
-        targetValue = 2.2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "orb_float",
-    )
-    // 被抓住 / 撕拉时的 90ms 颤抖（对应桌面端 .held 抖动）
-    val winceJitter = infinite.animateFloat(
-        initialValue = -1.6f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(90),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "orb_wince",
-    )
-
     // 2.2~5.5s 随机眨眼，25% 概率连眨两下（对齐 orbFace.ts；退至后台自动停机）
-    val isAppStarted = rememberAppStarted()
     val blinkScale = remember { Animatable(1f) }
     LaunchedEffect(stressed, isAppStarted) {
         if (stressed || !isAppStarted) {
@@ -120,8 +139,8 @@ fun BoxEmblemOrb(
 
     BoxWithConstraints(
         modifier = modifier.graphicsLayer {
-            translationY = if (stressed) 0f else floatY.value
-            translationX = if (stressed) winceJitter.value else 0f
+            translationY = if (stressed) 0f else (floatY?.value ?: 0f)
+            translationX = if (stressed) (winceJitter?.value ?: 0f) else 0f
             scaleX = if (stressed) 1.03f else 1f
             scaleY = if (stressed) 0.96f else 1f
         },

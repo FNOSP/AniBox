@@ -47,10 +47,47 @@ function copyDirFiltered(src, dst, skipNames = new Set()) {
   }
 }
 
+function installStreamExtension() {
+  const srcExt = path.join(__dirname, "danmu-stream-api.js");
+  const dstExt = path.join(OUT_DIR, "danmu_api", "apis", "stream-search-api.js");
+  const serverPath = path.join(OUT_DIR, "danmu_api", "server.js");
+  if (!fs.existsSync(srcExt) || !fs.existsSync(serverPath)) return;
+
+  fs.mkdirSync(path.dirname(dstExt), { recursive: true });
+  fs.copyFileSync(srcExt, dstExt);
+
+  let serverSrc = fs.readFileSync(serverPath, "utf8");
+  const importLine = "import { handleStreamRequest } from './apis/stream-search-api.js';";
+  if (!serverSrc.includes(importLine)) {
+    const anchor = "import { handleRequestWithTrace } from './worker.js';";
+    if (serverSrc.includes(anchor)) {
+      serverSrc = serverSrc.replace(anchor, `${anchor}\n${importLine}`);
+    } else {
+      serverSrc = `${importLine}\n${serverSrc}`;
+    }
+  }
+  const hookMarker = "/* anibox-stream-hook */";
+  if (!serverSrc.includes(hookMarker)) {
+    const handlerAnchor = "return http.createServer(async (req, res) => {\n    try {";
+    const handlerAnchorCRLF = "return http.createServer(async (req, res) => {\r\n    try {";
+    const replacement =
+      "return http.createServer(async (req, res) => {\n    try {\n      " +
+      `${hookMarker} if (await handleStreamRequest(req, res, process.env)) return;`;
+    if (serverSrc.includes(handlerAnchor)) {
+      serverSrc = serverSrc.replace(handlerAnchor, replacement);
+    } else if (serverSrc.includes(handlerAnchorCRLF)) {
+      serverSrc = serverSrc.replace(handlerAnchorCRLF, replacement);
+    }
+  }
+  fs.writeFileSync(serverPath, serverSrc, "utf8");
+  console.log(`[stage-danmu-api] 已同步渐进流式聚合扩展 -> ${dstExt}`);
+}
+
 function main() {
   const readyMarker = path.join(OUT_DIR, "danmu_api", "server.js");
   const nodeModulesDir = path.join(OUT_DIR, "node_modules");
   if (!FORCE && fs.existsSync(readyMarker) && fs.existsSync(nodeModulesDir)) {
+    installStreamExtension();
     console.log(`[stage-danmu-api] 已就绪：${OUT_DIR}（传 --force 可重新同步）`);
     return;
   }
@@ -117,6 +154,7 @@ function main() {
 
   // 清理多余缓存文件
   fs.rmSync(path.join(OUT_DIR, "package-lock.json"), { force: true });
+  installStreamExtension();
   console.log(`[stage-danmu-api] 完成：${OUT_DIR}`);
 }
 

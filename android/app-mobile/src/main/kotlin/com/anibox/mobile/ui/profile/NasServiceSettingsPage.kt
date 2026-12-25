@@ -196,9 +196,14 @@ fun NasServiceSettingsPage(
                                             } else {
                                                 "直播未启动"
                                             }
+                                            val djSummary = if (r.duanju) {
+                                                "短剧=运行中${r.duanjuVersion.takeIf { it.isNotBlank() }?.let { "(v$it)" }.orEmpty()}"
+                                            } else {
+                                                "短剧=未启动"
+                                            }
                                             statusError = false
                                             statusText =
-                                                "激活成功 / v${r.serverVersion.ifBlank { "1.5.80" }} / 弹幕=${if (r.danmuApi) "运行中" else "未启动"} / $iptvSummary"
+                                                "激活成功 / v${r.serverVersion.ifBlank { "1.5.81" }} / 弹幕=${if (r.danmuApi) "运行中" else "未启动"} / $iptvSummary / $djSummary"
                                         }.onFailure { e ->
                                             statusError = true
                                             statusText = e.message ?: "连接失败"
@@ -236,8 +241,8 @@ fun NasServiceSettingsPage(
             SettingsSectionTitle("功能联动")
             SettingsGroupCard {
                 NasToggleRow(
-                    title = "自动接入 NAS 直播源（IPTV）",
-                    subtitle = "配对后自动获取 NAS 直播源并接入发现页",
+                    title = "自动接入 NAS IPTV",
+                    subtitle = "配对后自动获取 NAS IPTV 源并接入发现页",
                     checked = config.useIptv,
                     onCheckedChange = { on ->
                         val next = config.copy(useIptv = on)
@@ -248,6 +253,12 @@ fun NasServiceSettingsPage(
                             }
                         }
                     },
+                )
+                NasToggleRow(
+                    title = "自动接入 NAS 红果短剧",
+                    subtitle = "通过 NAS 内置红果短剧引擎接入发现页「短剧」并支持连播",
+                    checked = config.useDuanju,
+                    onCheckedChange = { persist(config.copy(useDuanju = it)) },
                 )
                 NasToggleRow(
                     title = "共享 NAS 内置多平台弹幕源",

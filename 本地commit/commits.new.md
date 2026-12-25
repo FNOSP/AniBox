@@ -26523,3 +26523,35 @@ esourcespp.asar`
   3. 清理旧版「短剧」与「IPTV」链路及旧版源设置（`SourcePane.tsx`、`SourcesTab.tsx`、`NasServiceTab.tsx`、`SettingsPanel.tsx`）：保留旧版发现检索双栏（TMDB / Trakt + BGM）但剔除「IPTV」与「短剧」两枚标签及旧声明，切换按钮文案统一为「高级检索」；设置页「源」移除旧版「IPTV 直播」与「短剧」子标签；设置页「NAS 服务」新增「自动接入 NAS 直播源（IPTV）」开关、引擎运行态回显、一键接口诊断并在保存/激活时实时广播刷新发现页
 - 主要文件：`src-tauri/src/{config,nas_service,nas_iptv,iptv,player,lib}.rs`、`src/App.tsx`、`src/components/discover/{DiscoverTabs,DiscoverView,SourcePane}.tsx`、`src/components/discover/iptv/{types,storage,IptvGuideCard,IptvChannelCard,DiscoverIptvView}.tsx`、`src/components/settings/{NasServiceTab,SettingsPanel}.tsx`、`src/components/settings/sources/SourcesTab.tsx`、`src/styles/{57-discover-hub,79-discover-iptv,index}.css`、`本地commit/commits.new.md`
 - 验证：`npx tsc --noEmit && npm run build` 0 错误通过；`cargo test --lib nas_iptv` 3/3 PASS；`cargo test --lib nas_service` 1/1 PASS；`cargo test --lib iptv::tests` 14/14 PASS（1 ignored）；`cargo test --lib config::tests` 全绿；静态规范检查新增前端与样式零中点、零 Emoji、零 `lucide-react` 直引
+
+
+
+## lc-3078
+
+- 时间：2026-12-25 16:50
+- 摘要：
+  1. FPK 打包链路集成 `sunnysky123/hongguo-web`（`fpk/scripts/stage-hongguo-api.mjs`、`fpk/tools/buildfpk/main.go`、`fpk/.gitignore`）：从上游拉取纯 JS 零依赖 `hongguo-web`（v1.4.8，MIT）至 `fpk/app/hongguo_api/`，剔除原生 `web/` 与测试脚本，幂等注入 `HONGGUO_KEYS_FILE` / `HONGGUO_DATA_DIR` 持久化钩子，保证覆盖升级不丢 `device_id` 与本地密钥
+  2. Go 后端内置托管与上游自动热更新引擎（`duanju_builtin.go`、`duanju_updater.go`、`bridge.go`、`webapp_invoke.go`、`client_auth.go`、`proxy.go`）：复用飞牛 `nodejs_v22` 默认开启托管 `127.0.0.1:22353` 子进程，数据与视频缓存落盘 `$TRIM_PKGVAR/hongguo_api_data`、自动注入本机 `ffmpeg` 支持 ByteVC2/VVC 转码，Go 反代透明持有并注入内部 `x-api-key` 且白名单屏蔽 `/ui`、`/admin/*`、`/api-key` 等内部路径；新增纯 Go 零 Python 依赖上游内核热更新引擎（每日自动检查 + 手动一键更新，GitHub API/重定向与多加速镜像拉取源码归档 → 独立临时端口实测冒烟搜索/选集/解密取流 `ftyp` 头 → 原子切换与备份 → 启动失败自动回滚）；对外开放 ABK1_ 跨端接口 `/api/v1/duanju/*`（透传 Range/206）并在 `/api/v1/server/version` 广播短剧能力
+  3. 飞牛 Web 端设置、发现页与播放器复用（`builtinDuanjuApi.ts`、`NasServicesSection.tsx`、`DiscoverTabs.tsx`、`DiscoverView.tsx`、`hongguo/{types,storage,HongguoDetailModal,HongguoDiscoverView}.tsx`、`79-hongguo-discover.css`、`57-discover-hub.css`、`PlaybackManager.ts`、`PlayerPage.tsx`、`App.tsx`）：设置页「NAS 服务」新增红果短剧引擎控制卡（启停/重启/自动上游更新开关/手动检查与热更新/回滚/清理缓存）；发现页顶层升级为五分区并将「直播 IPTV」简化为「IPTV」、右侧新增「短剧」分区，复用现有 mpv 风格网页播放器直链连播与下一集 `/prewarm` 预热；升级 `fpk/manifest` 至 `1.5.81` 并打出双架构包
+- 主要文件：`fpk/scripts/stage-hongguo-api.mjs`、`fpk/tools/buildfpk/main.go`、`fpk/manifest`、`fpk/src/go/internal/bridge/{duanju_builtin,duanju_updater,bridge,webapp_invoke,client_auth}.go`、`fpk/src/go/internal/proxy/proxy.go`、`fpk/webapp/src/lib/builtinDuanjuApi.ts`、`fpk/webapp/src/components/discover/{DiscoverTabs,DiscoverView}.tsx`、`fpk/webapp/src/components/discover/hongguo/*`、`fpk/webapp/src/components/settings/NasServicesSection.tsx`、`fpk/webapp/src/player/{PlaybackManager,PlayerPage}.ts*`、`fpk/webapp/src/App.tsx`
+- 验证：Go 单测 4/4 PASS + `linux/amd64` & `linux/arm64` 双架构编译通过；WebApp `tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.81` 产出 `D:\GitHub\AniBox\release\AniBox-1.5.81-all.fpk`（47,204,625 B，SHA-256 `9CC5E1FEE0A78EB2A5EB68A6DB0ACA7F992D76BE05101C0F58FE7F2D6AF939DD`），5 项密钥与 6 项功能二进制标记校验全通过
+
+
+## lc-3079
+
+- 时间：2026-12-25 16:51
+- 摘要：
+  1. PC 桌面端 Rust 后端改接 NAS 红果短剧链路（`src-tauri/src/{config,nas_service,nas_duanju,lib,mpv,player}.rs`）：新增 `nas_service_use_duanju`（默认开启）并在激活探测同步读取 `/api/v1/server/version` 短剧能力；新建 `nas_duanju.rs` 实现 ABK1_ 签名代理 `/api/v1/duanju/*`（Rust 侧改写封面为 NAS 代理 URL，前端零接触明文授权码）、复用内置 `mpv` 竖屏播放（`player::launch`）、后台 `/prewarm` 预热下一集与 `mpv.rs` `eof-reached` 自动连播队列
+  2. PC 桌面端发现页与 NAS 设置联动（`src/components/discover/{DiscoverTabs,DiscoverView}.tsx`、`src/components/discover/duanju/{types,storage,DuanjuDetailModal,DiscoverDuanjuView}.tsx`、`src/components/settings/NasServiceTab.tsx`、`src/styles/{57-discover-hub,80-discover-duanju,index}.css`）：发现页顶层「直播 IPTV」去掉“直播”改为「IPTV」并在其右侧直接新增「短剧」分区（5 列对称滑块），以 NAS 短剧替代原维护成本高的本地 DLL 方案，监听 `nas-duanju-eof` 自动连播下一集；NAS 设置页新增短剧联动开关并同步更新状态回显
+- 主要文件：`src-tauri/src/{config,nas_service,nas_duanju,lib,mpv,player}.rs`、`src/components/discover/{DiscoverTabs,DiscoverView}.tsx`、`src/components/discover/duanju/*`、`src/components/settings/NasServiceTab.tsx`、`src/styles/{57-discover-hub,80-discover-duanju,index}.css`
+- 验证：`npx tsc --noEmit && npm run build` 0 错误通过（730ms）；`cargo check` 0 错误 0 警告通过
+
+
+## lc-3080
+
+- 时间：2026-12-25 16:52
+- 摘要：
+  1. Android 手机端接入 NAS 红果短剧链路与发现页分区（`ui/duanju/{DuanjuModels,DuanjuRepository,DuanjuCoverImage,DiscoverDuanjuContent}.kt`、`NasServiceStore.kt`、`NasServiceSettingsPage.kt`、`LibraryScreen.kt`、`DiscoverSideTabRail.kt`）：`NasServiceConfig` 新增 `useDuanju`（默认开启）并复用 ABK1_ 签名请求 `/api/v1/duanju/*`；发现页将「直播 IPTV」改为「IPTV」并在右侧紧邻新增「短剧」分区（手机可收起胶囊与平板侧栏同步生效），支持榜单/今日上新/分类库/搜索/分享链接解析/收藏/最近看与 30 集分组选集
+  2. 复用现有全屏手势播放器（`OnlineSourceSessionCache.kt`、`PlayerScreen.kt`、`AppShell.kt`）：为 `OnlinePlayContext` 增加 `directStreamMode`、`onPrewarmNext` 与 `onEpisodeSwitched` 可选扩展，短剧直接复用 `FullPlayerScreen` 全套播放手势、倍速、锁定、PiP、右侧选集抽屉、播完自动连播与下一集后台 `/prewarm` 预热，避免增大主播放器复杂度触发 ART 校验异常
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/duanju/*`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/{NasServiceStore,NasServiceSettingsPage}.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/{LibraryScreen,DiscoverSideTabRail}.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/OnlineSourceSessionCache.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`本地commit/commits.new.md`
+- 验证：`:app-mobile:assembleDebug` 编译通过（`v1.32` Build 142，未升版）；归档产物 `D:\GitHub\AniBox\release\AniBox-1.32.apk`（52,288,869 B，SHA-256 `D33C3A0C1EAC32AA9732C9626899E334C0144C0C75AF3FB3C2A29DFCF34D0EBD`）；已安装并冷启动拉起模拟器 `127.0.0.1:16416`（`127.0.0.1:16384` 未启动），全量 ART 字节码验证 `cmd package compile -m verify -f com.anibox.mobile` 返回 `Success`，logcat 零崩溃、零 `VerifyError`

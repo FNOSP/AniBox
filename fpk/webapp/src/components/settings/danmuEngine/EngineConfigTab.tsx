@@ -285,8 +285,8 @@ export function EngineConfigTab({
       });
       setDraft({});
       setDeletedKeys(new Set());
-      // 给 chokidar 留短暂热重载缓冲后再拉一次最新配置快照
-      await new Promise((r) => window.setTimeout(r, 380));
+      // Go 后端已在返回前同步触发运行中引擎的 /api/env/set|del 即时热重载，短暂缓冲后拉最新快照
+      await new Promise((r) => window.setTimeout(r, 120));
       await onReload();
       showAppToast(running ? "配置已保存并热生效" : "配置已保存至持久化文件");
     } catch (e) {
@@ -330,7 +330,7 @@ export function EngineConfigTab({
       await saveEngineEnvBatch({ set: entries });
       setDraft({});
       setDeletedKeys(new Set());
-      await new Promise((r) => window.setTimeout(r, 380));
+      await new Promise((r) => window.setTimeout(r, 120));
       await onReload();
       const suffix =
         skippedMasked.length > 0 ? `（跳过 ${skippedMasked.length} 项脱敏值）` : "";

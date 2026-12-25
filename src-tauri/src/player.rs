@@ -25,6 +25,27 @@ use tauri::{AppHandle, Emitter, Manager};
 /// relay 监听端口。刻意避开 22346（Go 代理）与 22347（弹幕 shim）。
 pub const RELAY_PORT: u16 = 22349;
 
+/// PotPlayer 本地流转发复用 HTTP 客户端（所有 HLS/TS 分片与 Range 请求复用连接池，
+/// 避免单场电影数百个 TS 分片反复重建 TLS 证书库与握手；不设总超时以支持长片流式转发）。
+fn relay_http_client() -> Result<&'static reqwest::Client, String> {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(c) = C.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::limited(10))
+        // [lc-1749] 口径对齐：webrs 的 http() 与 mpv/ffmpeg 默认都不校验证书，
+        // 在线源 CDN 常见自签/过期证书 —— relay 若校验，就会出现「mpv 能播、
+        // PotPlayer 502(证书错误)」的分叉。只留连接超时，**不设总超时**。
+        .danger_accept_invalid_certs(true)
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .pool_idle_timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = C.set(built);
+    C.get().ok_or_else(|| "relay HTTP 客户端未初始化".to_string())
+}
+
 /// PotPlayer 常见安装位置（按优先级）。
 const POTPLAYER_CANDIDATES: [&str; 2] = [
     r"C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe",
@@ -858,7 +879,9 @@ pub fn spawn_push_qualities(app: &AppHandle, cfg: &crate::config::Config, item_g
     let url = crate::proxy::qualities_url(cfg, item_guid);
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
-        let client = reqwest::Client::new();
+        let Ok(client) = crate::proxy::shared_client() else {
+            return;
+        };
         let resp = match client.get(&url).timeout(std::time::Duration::from_secs(8)).send().await {
             Ok(r) => r,
             Err(e) => {
@@ -1468,7 +1491,7 @@ pub async fn switch_quality(
         "kbps",
         cfg.server
     ));
-    let client = reqwest::Client::new();
+    let client = crate::proxy::shared_client()?;
     let resp = client
         .post(&url)
         .json(&body)
@@ -2312,19 +2335,10 @@ async fn handle_relay_conn(mut stream: tokio::net::TcpStream) {
         return;
     }
 
-    let client = match reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(10))
-        // [lc-1749] 口径对齐：webrs 的 http() 与 mpv/ffmpeg 默认都不校验证书，
-        // 在线源 CDN 常见自签/过期证书 —— relay 若校验，就会出现「mpv 能播、
-        // PotPlayer 502(证书错误)」的分叉。只留连接超时，**不设总超时**（正片
-        // 可能要连续转发数小时）。
-        .danger_accept_invalid_certs(true)
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .build()
-    {
+    let client = match relay_http_client() {
         Ok(c) => c,
         Err(e) => {
-            let _ = write_plain(&mut stream, 502, "Bad Gateway", e.to_string().as_bytes()).await;
+            let _ = write_plain(&mut stream, 502, "Bad Gateway", e.as_bytes()).await;
             return;
         }
     };

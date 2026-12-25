@@ -451,10 +451,10 @@ pub async fn nas_iptv_debug(
 }
 
 async fn probe_stream_bps(url: &str, custom_ua: Option<&str>, custom_ref: Option<&str>) -> u64 {
-    let Ok(c) = crate::nas_service::build_http_client(Duration::from_secs(5)) else {
+    let Ok(c) = crate::nas_service::shared_http_client() else {
         return 0;
     };
-    let mut req = c.get(url);
+    let mut req = c.get(url).timeout(Duration::from_secs(5));
     if let Some(ua) = custom_ua.map(str::trim).filter(|s| !s.is_empty()) {
         req = req.header("user-agent", ua);
     } else {
@@ -491,7 +491,10 @@ async fn probe_stream_bps(url: &str, custom_ua: Option<&str>, custom_ref: Option
         return 0;
     };
     let t1 = Instant::now();
-    let mut seg_req = c.get(full.as_str()).header("Range", "bytes=0-131071");
+    let mut seg_req = c
+        .get(full.as_str())
+        .timeout(Duration::from_secs(5))
+        .header("Range", "bytes=0-131071");
     if let Some(ua) = custom_ua.map(str::trim).filter(|s| !s.is_empty()) {
         seg_req = seg_req.header("user-agent", ua);
     } else {

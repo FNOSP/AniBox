@@ -312,13 +312,20 @@ struct ApiEnvelope<T> {
 
 // ───────────────────────── HTTP 签名请求核心 ─────────────────────────
 
-pub(crate) fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(timeout)
+/// 局域网 NAS 服务复用 HTTP 客户端（无系统代理、允许自签证书）；超时由各请求通过 `.timeout(...)` 指定。
+pub(crate) fn shared_http_client() -> Result<&'static reqwest::Client, String> {
+    static C: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(c) = C.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
         .no_proxy()
+        .pool_idle_timeout(Duration::from_secs(60))
         .build()
-        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))
+        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+    let _ = C.set(built);
+    C.get().ok_or_else(|| "NAS HTTP 客户端未初始化".to_string())
 }
 
 pub(crate) async fn signed_request<T: for<'de> Deserialize<'de>>(
@@ -369,11 +376,12 @@ pub(crate) async fn signed_request<T: for<'de> Deserialize<'de>>(
         }
     }
 
-    let client = build_http_client(timeout)?;
+    let client = shared_http_client()?;
     let mut req = match method.to_uppercase().as_str() {
         "POST" => client.post(&full_url),
         _ => client.get(&full_url),
-    };
+    }
+    .timeout(timeout);
     req = req
         .header("X-Anibox-Auth", auth_header)
         .header("X-Anibox-Instance-Id", instance_id);
@@ -910,7 +918,8 @@ pub async fn nas_service_debug_danmu(
         });
     }
 
-    let client = build_http_client(Duration::from_secs(15))?;
+    let client = shared_http_client()?;
+    let debug_timeout = Duration::from_secs(15);
 
     // 第 1 跳：search/anime
     let t1 = std::time::Instant::now();
@@ -921,7 +930,7 @@ pub async fn nas_service_debug_danmu(
     );
     let mut picked_anime_id: Option<i64> = None;
     let mut picked_anime_title = String::new();
-    match client.get(&search_url).send().await {
+    match client.get(&search_url).timeout(debug_timeout).send().await {
         Err(e) => {
             steps.push(NasDanmuDebugStep {
                 step: "1. 搜索番剧 (search/anime)".into(),
@@ -997,7 +1006,7 @@ pub async fn nas_service_debug_danmu(
     let bangumi_url = format!("{}/api/v2/bangumi/{}", nas_base.trim_end_matches('/'), anime_id);
     let mut picked_ep_id: Option<i64> = None;
     let mut picked_ep_title = String::new();
-    match client.get(&bangumi_url).send().await {
+    match client.get(&bangumi_url).timeout(debug_timeout).send().await {
         Err(e) => {
             steps.push(NasDanmuDebugStep {
                 step: "2. 获取分集 (bangumi)".into(),
@@ -1079,7 +1088,7 @@ pub async fn nas_service_debug_danmu(
         ep_id
     );
     let mut final_ok = false;
-    match client.get(&comment_url).send().await {
+    match client.get(&comment_url).timeout(debug_timeout).send().await {
         Err(e) => {
             steps.push(NasDanmuDebugStep {
                 step: "3. 拉取弹幕 (comment)".into(),

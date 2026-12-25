@@ -974,6 +974,9 @@ mod tests {
         assert!(!bin_p.exists(), "0 字节 .bin 文件应被自动清理");
         assert!(!meta_p.exists(), "0 字节 .meta 文件应被自动清理");
 
-        let _ = std::fs::remove_dir_all(&fallback_dir);
+        // 仅当 STORE 未使用本测试目录时才清理，避免并行测试共享 OnceLock<Store> 时误删正在使用的缓存根
+        if root != fallback_dir {
+            let _ = std::fs::remove_dir_all(&fallback_dir);
+        }
     }
 }

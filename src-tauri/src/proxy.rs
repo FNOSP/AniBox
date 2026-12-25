@@ -3,12 +3,28 @@
 
 use serde_json::Value;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::OnceLock;
 
 pub const PROXY_PORT: u16 = 22346;
 const PROXY_FALLBACK_PORT: u16 = 22348;
 const EXPECTED_PROXY_VER: &str = "20261221-quark-v6";
 
 static ACTIVE_PROXY_PORT: AtomicU16 = AtomicU16::new(PROXY_PORT);
+
+/// 复用本地 Go 代理探测与播放控制连接池，避免每次起播/健康检查重建客户端。
+pub(crate) fn shared_client() -> Result<&'static reqwest::Client, String> {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(c) = C.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
+        .no_proxy()
+        .pool_idle_timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| format!("构建代理客户端失败: {e}"))?;
+    let _ = C.set(built);
+    C.get().ok_or_else(|| "代理客户端未初始化".to_string())
+}
 
 pub fn active_port() -> u16 {
     ACTIVE_PROXY_PORT.load(Ordering::Relaxed)
@@ -22,15 +38,16 @@ async fn is_expected_proxy(port: u16) -> bool {
     if !port_ready(port) {
         return false;
     }
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(1200))
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return false,
+    let Ok(client) = shared_client() else {
+        return false;
     };
     let url = format!("http://127.0.0.1:{port}/api/v1/health");
-    let Ok(resp) = client.get(&url).send().await else {
+    let Ok(resp) = client
+        .get(&url)
+        .timeout(std::time::Duration::from_millis(1200))
+        .send()
+        .await
+    else {
         return false;
     };
     if !resp.status().is_success() {
@@ -148,12 +165,10 @@ pub async fn ensure(
 /// 这里先用 reqwest 探一次：非 2xx 直接把代理给的 msg/正文原文抛出来当错误文案；
 /// 2xx 则只是读了响应头就丢弃连接（顺带把代理/连接预热了，代价一个网络缓冲）。
 pub async fn probe(url: &str) -> Result<(), String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("构建探测客户端失败: {e}"))?;
+    let client = shared_client()?;
     let resp = client
         .get(url)
+        .timeout(std::time::Duration::from_secs(20))
         // 只探首字节（206/200 均算成功），避免对 115/网盘额外拉起一条整文件下载连接触发并发风控
         .header("Range", "bytes=0-0")
         .send()

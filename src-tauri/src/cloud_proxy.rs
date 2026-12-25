@@ -66,6 +66,24 @@ fn proxy_port() -> &'static AtomicU16 {
     P.get_or_init(|| AtomicU16::new(0))
 }
 
+/// 网盘流媒体上游复用 HTTP 客户端：所有 Range 分片/seek 复用 TCP/TLS 连接池，
+/// 避免每次拖动进度条或拉取分片都重建 TLS 根证书库与连接池（不设总超时以支持长片流式转发）。
+fn upstream_client() -> Result<&'static reqwest::Client, String> {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(c) = C.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .danger_accept_invalid_certs(true)
+        .connect_timeout(Duration::from_secs(10))
+        .pool_idle_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = C.set(built);
+    C.get().ok_or_else(|| "上游 HTTP 客户端未初始化".to_string())
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -262,7 +280,12 @@ async fn handle_conn(mut stream: tokio::net::TcpStream) {
         return;
     };
     let id = rest.split('/').next().unwrap_or("").to_string();
-    let Some(s) = sessions().lock().unwrap().get(&id).cloned() else {
+    let Some(s) = sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .cloned()
+    else {
         let _ = write_head(&mut stream, 404, "Not Found", &[], b"cloud session expired").await;
         return;
     };
@@ -279,7 +302,7 @@ async fn fetch_upstream(
 ) -> Result<reqwest::Response, String> {
     let mut renewed = force_renew;
     if !renewed {
-        let exp = *s.exp_at_ms.lock().unwrap();
+        let exp = *s.exp_at_ms.lock().unwrap_or_else(|e| e.into_inner());
         if exp != u64::MAX && now_ms() + RENEW_MARGIN_MS > exp {
             renewed = true;
         }
@@ -287,14 +310,9 @@ async fn fetch_upstream(
     if renewed {
         renew(s).await?;
     }
-    let url = s.url.lock().unwrap().clone();
-    let mut req = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .danger_accept_invalid_certs(true)
-        .connect_timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?
-        .get(&url);
+    let client = upstream_client()?;
+    let url = s.url.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut req = client.get(&url);
     if !s.referer.is_empty() {
         req = req.header("Referer", &s.referer);
     }
@@ -316,14 +334,8 @@ async fn fetch_upstream(
             s.provider
         ));
         renew(s).await?;
-        let url = s.url.lock().unwrap().clone();
-        let mut req2 = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .danger_accept_invalid_certs(true)
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| e.to_string())?
-            .get(&url);
+        let url = s.url.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut req2 = client.get(&url);
         if !s.referer.is_empty() {
             req2 = req2.header("Referer", &s.referer);
         }
@@ -345,7 +357,7 @@ async fn fetch_upstream(
 /// 无需 AppHandle —— accept 循环里拿不到）。
 async fn renew(s: &CloudSession) -> Result<(), String> {
     // WebDAV/永不过期的会话不需要重签
-    if *s.exp_at_ms.lock().unwrap() == u64::MAX {
+    if *s.exp_at_ms.lock().unwrap_or_else(|e| e.into_inner()) == u64::MAX {
         return Ok(());
     }
     if s.renew_lock.swap(true, Ordering::SeqCst) {
@@ -360,8 +372,8 @@ async fn renew(s: &CloudSession) -> Result<(), String> {
     }
     let r = async {
         let (url, ..) = crate::cloud::resolve_play_for_renew(&s.provider, &s.file_id).await?;
-        *s.url.lock().unwrap() = url;
-        *s.exp_at_ms.lock().unwrap() = now_ms() + URL_TTL_MS;
+        *s.url.lock().unwrap_or_else(|e| e.into_inner()) = url;
+        *s.exp_at_ms.lock().unwrap_or_else(|e| e.into_inner()) = now_ms() + URL_TTL_MS;
         crate::libmpv::trace(&format!(
             "[cloud-proxy] 直链已续签（{}，播放中换链）",
             s.provider

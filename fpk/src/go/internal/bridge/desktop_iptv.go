@@ -15,14 +15,9 @@ import (
 	"fntvplus/internal/mirror"
 )
 
-const iptvDefaultSource = "https://iptv.690075.xyz/interface.m3u"
-
-// iptvDefaultSources 返回内置默认直播源：仅官方构建（含准入密钥）提供自建源，
-// 第三方 fork 构建返回空列表（可由用户在设置中自行配置自定义源）。
+// iptvDefaultSources 历史 CF 托管静态快照（iptv.690075.xyz）已停更退役，
+// 现由内置 akiralereal/iptv 动态引擎统一提供 800+ 实时频道，不再拉取旧静态官方源。
 func iptvDefaultSources() []string {
-	if mirror.HasOfficialServiceAccess() {
-		return []string{iptvDefaultSource}
-	}
 	return nil
 }
 
@@ -204,22 +199,11 @@ func (b *Bridge) iptvSources() ([]string, bool) {
 }
 
 func (b *Bridge) iptvCmdChannelsGet() (any, error) {
-	// 优先使用内置动态 IPTV 引擎的清洗测活快照
-	if b.iptvEngine != nil {
-		b.ensureIptvEngineLoaded()
-		b.iptvEngine.mu.RLock()
-		cfg := b.iptvEngine.cfg
-		snap := b.iptvEngine.snapshot
-		b.iptvEngine.mu.RUnlock()
-		if cfg.Enabled {
-			if snap == nil || len(snap.Groups) == 0 {
-				if synced, err := b.RunIptvSync("startup", true); err == nil && synced != nil {
-					snap = synced
-				}
-			}
-			if snap != nil && len(snap.Groups) > 0 {
-				useWebRelay := cfg.RelayMode == "web_only" || cfg.RelayMode == "all"
-				return b.buildIptvChannelsPayloadForWeb(snap, useWebRelay), nil
+	// 优先消费内置 akiralereal/iptv 引擎生成的最新全量频道（全代理模式 relay=2 确保浏览器直接播）
+	if b.builtinIptv != nil && b.BuiltinIptvLocalBase() != "" {
+		if data, err := b.fetchBuiltinIptvParsedChannels("/iptv", "2"); err == nil {
+			if gs, ok := data["groups"].([]map[string]any); ok && len(gs) > 0 {
+				return data, nil
 			}
 		}
 	}

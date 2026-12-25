@@ -457,18 +457,19 @@ func (b *Bridge) handleV1ServerVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	danmuSt := b.BuiltinDanmuStatus()
-	iptvSt := b.IptvEngineStatusSnapshot()
+	iptvSt := b.BuiltinIptvStatusSnapshot()
 	writeClientAPIJSON(w, map[string]any{
-		"server":       "AniBox-NAS",
-		"version":      b.version,
-		"protocol":     "ABK1",
-		"ffmpeg":       findFfmpegBinary() != "",
-		"smartSkip":    true,
-		"danmuApi":     danmuSt.Running,
-		"iptv":         iptvSt.Enabled,
-		"iptvChannels": iptvSt.Stats.ChannelsCount,
-		"iptvEndpoint": "/iptv/playlist.m3u",
-		"serverTime":   time.Now().UnixMilli(),
+		"server":          "AniBox-NAS",
+		"version":         b.version,
+		"protocol":        "ABK1",
+		"ffmpeg":          findFfmpegBinary() != "",
+		"smartSkip":       true,
+		"danmuApi":        danmuSt.Running,
+		"iptv":            iptvSt.Running,
+		"iptvVersion":     iptvSt.Version,
+		"iptvEndpoint":    "/iptv/interface.m3u",
+		"iptvEpgEndpoint": "/iptv/playback.xml",
+		"serverTime":      time.Now().UnixMilli(),
 	})
 }
 

@@ -1,8 +1,10 @@
-// components/discover/duanju/DiscoverDuanjuView.tsx —— PC 桌面端发现页「短剧」主视图（经 ABK1_ 链路直连 NAS 红果引擎）。
+// components/discover/duanju/DiscoverDuanjuView.tsx —— PC 桌面端发现页「短剧」主视图（折叠分类栏 + 继续观看 + 观看记录 + 经 ABK1_ 链路直连 NAS 红果引擎）。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  ChevronDown as IcoChevronDown,
+  Clock as IcoClock,
   Film as IcoFilm,
   Link2 as IcoLink,
   RefreshCw as IcoRefresh,
@@ -14,10 +16,13 @@ import {
 import { useRefresh } from "../../../hooks/useRefresh";
 import { showAppToast } from "../../../lib/metaApply";
 import { DuanjuDetailModal } from "./DuanjuDetailModal";
+import { DuanjuContinueRail, DuanjuHistoryView } from "./DuanjuHistorySection";
 import {
+  clearDuanjuRecents,
   loadDuanjuFavs,
   loadDuanjuRecents,
   pushDuanjuRecent,
+  removeDuanjuRecent,
   saveDuanjuFavs,
   updateDuanjuRecentEpisode,
 } from "./storage";
@@ -29,6 +34,7 @@ import {
   type DuanjuGenre,
   type NasDuanjuDramaItem,
   type NasDuanjuEpisodeItem,
+  type NasDuanjuEpisodesResp,
   type NasDuanjuFilterRow,
   type NasDuanjuStatusResp,
   type StoredNasDuanju,
@@ -40,8 +46,8 @@ const FEED_TABS: { id: DuanjuFeedMode; label: string }[] = [
   { id: "new", label: "新剧" },
   { id: "latest", label: "今日上新" },
   { id: "browse", label: "分类库" },
+  { id: "recent", label: "观看记录" },
   { id: "fav", label: "收藏" },
-  { id: "recent", label: "最近看" },
 ];
 
 const GENRES: { id: DuanjuGenre; label: string }[] = [
@@ -64,12 +70,14 @@ export function DiscoverDuanjuView({
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [queryInput, setQueryInput] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
+  const [tabsOpen, setTabsOpen] = useState(false);
   const [items, setItems] = useState<NasDuanjuDramaItem[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [nextOffset, setNextOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [playingBusy, setPlayingBusy] = useState(false);
+  const [resumingId, setResumingId] = useState<string | null>(null);
   const [err, setErr] = useState("");
 
   const [shareOpen, setShareOpen] = useState(false);
@@ -91,6 +99,11 @@ export function DiscoverDuanjuView({
     return m;
   }, [recents]);
 
+  const activeFilterCount = useMemo(
+    () => Object.values(filters).filter((v) => Boolean(v && v.trim())).length,
+    [filters],
+  );
+
   // 监听内置 mpv 播完事件，自动无缝连播下一集
   useEffect(() => {
     let disposed = false;
@@ -100,12 +113,13 @@ export function DiscoverDuanjuView({
         showAppToast(`自动连播下一集失败：${String(e)}`);
       });
     });
-    const unPlay = listen<{ seriesId?: string; index?: number }>("nas-duanju-playing", (e) => {
+    const unPlay = listen<{ seriesId?: string; index?: number; epNo?: number }>("nas-duanju-playing", (e) => {
       if (disposed) return;
       const sid = e.payload?.seriesId;
       const idx = e.payload?.index;
       if (sid && typeof idx === "number") {
-        setRecents(updateDuanjuRecentEpisode(sid, idx));
+        const epNo = e.payload?.epNo ?? idx + 1;
+        setRecents(updateDuanjuRecentEpisode(sid, idx, `第 ${epNo} 集`));
       }
     });
     return () => {
@@ -282,11 +296,13 @@ export function DiscoverDuanjuView({
     metaTitle: string,
     episodes: NasDuanjuEpisodeItem[],
     index: number,
+    startSecs = 0,
   ) => {
     if (!episodes.length || playingBusy) return;
     const safeIdx = Math.max(0, Math.min(index, episodes.length - 1));
     setPlayingBusy(true);
     try {
+      const ep = episodes[safeIdx];
       const nextRecents = pushDuanjuRecent({
         series_id: drama.series_id,
         title: metaTitle || drama.title,
@@ -295,25 +311,53 @@ export function DiscoverDuanjuView({
         episode_count: episodes.length,
         score: drama.score != null ? String(drama.score) : undefined,
         lastEpIndex: safeIdx,
+        lastEpTitle: formatEpTitle(ep, safeIdx),
       });
       setRecents(nextRecents);
 
       await invoke("nas_duanju_play", {
         seriesId: drama.series_id,
         seriesTitle: metaTitle || drama.title,
-        episodes: episodes.map((ep, i) => ({
-          index: ep.index > 0 ? ep.index : i + 1,
-          vid: ep.vid,
-          title: formatEpTitle(ep, i),
-          duration: Number(ep.duration || 0),
+        episodes: episodes.map((item, i) => ({
+          index: item.index > 0 ? item.index : i + 1,
+          vid: item.vid,
+          title: formatEpTitle(item, i),
+          duration: Number(item.duration || 0),
         })),
         index: safeIdx,
+        startSecs: startSecs > 3 ? startSecs : undefined,
       });
       setActiveDrama(null);
     } catch (e) {
       showAppToast(`起播失败：${String(e)}`);
     } finally {
       setPlayingBusy(false);
+    }
+  };
+
+  const handleResumeRecent = async (rec: StoredNasDuanju) => {
+    if (resumingId || playingBusy) return;
+    setResumingId(rec.series_id);
+    try {
+      const res = await invoke<NasDuanjuEpisodesResp>("nas_duanju_api", {
+        path: "/episodes",
+        query: { series_id: rec.series_id },
+      });
+      const eps = Array.isArray(res?.episodes) ? res.episodes : [];
+      if (!eps.length) {
+        showAppToast("暂无可播放剧集");
+        return;
+      }
+      const idx = Math.max(0, Math.min(rec.lastEpIndex ?? 0, eps.length - 1));
+      const startSec =
+        (rec.lastPositionSec ?? 0) > 3 && (!rec.lastDurationSec || (rec.lastPositionSec ?? 0) < rec.lastDurationSec - 5)
+          ? Number(rec.lastPositionSec)
+          : 0;
+      await handlePlayEpisode(rec, String(res?.meta?.title || rec.title), eps, idx, startSec);
+    } catch (e) {
+      showAppToast(String(e));
+    } finally {
+      setResumingId(null);
     }
   };
 
@@ -359,30 +403,36 @@ export function DiscoverDuanjuView({
     return items;
   }, [mode, favs, recents, items]);
 
+  const currentTabLabel = useMemo(() => {
+    if (submittedQuery.trim()) return "搜索";
+    const base = FEED_TABS.find((t) => t.id === mode)?.label ?? "推荐";
+    if (mode === "browse" && activeFilterCount > 0) return `${base} ${activeFilterCount}`;
+    return base;
+  }, [mode, submittedQuery, activeFilterCount]);
+
   const showGuide = nasStatus !== null && nasStatus.status !== "ready" && mode !== "fav" && mode !== "recent";
 
   return (
     <div className="hg-root">
       <div className="hg-toolbar">
-        <div className="hg-tabs" role="tablist" aria-label="短剧分类">
-          {FEED_TABS.map((t) => {
-            const on = !submittedQuery && mode === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                className={`hg-chip${on ? " on" : ""}`}
-                onClick={() => {
-                  setSubmittedQuery("");
-                  setMode(t.id);
-                }}
-              >
-                {t.label}
-              </button>
-            );
-          })}
+        <div className="hg-toolbar-left">
+          <button
+            type="button"
+            className={`hg-fold-trigger${tabsOpen ? " on" : ""}`}
+            aria-expanded={tabsOpen}
+            onClick={() => {
+              setTabsOpen((v) => !v);
+              setShareOpen(false);
+            }}
+          >
+            <span>{currentTabLabel}</span>
+            <IcoChevronDown size={14} className={`hg-fold-chev${tabsOpen ? " open" : ""}`} />
+          </button>
+          {!submittedQuery && (mode === "latest" || mode === "browse") && !tabsOpen && (
+            <span className="hg-active-pill">
+              {GENRES.find((g) => g.id === genre)?.label}
+            </span>
+          )}
         </div>
 
         <div className="hg-actions">
@@ -391,6 +441,7 @@ export function DiscoverDuanjuView({
             onSubmit={(e) => {
               e.preventDefault();
               setSubmittedQuery(queryInput.trim());
+              setTabsOpen(false);
             }}
           >
             <IcoSearch size={14} />
@@ -418,8 +469,26 @@ export function DiscoverDuanjuView({
 
           <button
             type="button"
+            className={`hg-tool-btn${!submittedQuery && mode === "recent" ? " on" : ""}`}
+            onClick={() => {
+              setSubmittedQuery("");
+              setTabsOpen(false);
+              setShareOpen(false);
+              setMode((cur) => (cur === "recent" ? "recommend" : "recent"));
+            }}
+            title="观看记录"
+          >
+            <IcoClock size={14} />
+            <span>记录{recents.length > 0 ? ` ${recents.length}` : ""}</span>
+          </button>
+
+          <button
+            type="button"
             className={`hg-tool-btn${shareOpen ? " on" : ""}`}
-            onClick={() => setShareOpen((v) => !v)}
+            onClick={() => {
+              setShareOpen((v) => !v);
+              setTabsOpen(false);
+            }}
             title="解析红果分享链接"
           >
             <IcoLink size={14} />
@@ -437,6 +506,87 @@ export function DiscoverDuanjuView({
           </button>
         </div>
       </div>
+
+      {tabsOpen && (
+        <div className="hg-fold-drawer">
+          <div className="hg-tabs" role="tablist" aria-label="短剧分类">
+            {FEED_TABS.map((t) => {
+              const on = !submittedQuery && mode === t.id;
+              const suffix =
+                t.id === "recent" && recents.length > 0
+                  ? ` ${recents.length}`
+                  : t.id === "fav" && favs.length > 0
+                    ? ` ${favs.length}`
+                    : "";
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  className={`hg-chip${on ? " on" : ""}`}
+                  onClick={() => {
+                    setSubmittedQuery("");
+                    setMode(t.id);
+                    if (t.id !== "browse") setTabsOpen(false);
+                  }}
+                >
+                  {t.label}
+                  {suffix}
+                </button>
+              );
+            })}
+          </div>
+
+          {!submittedQuery && (mode === "latest" || mode === "browse") && nasStatus?.status === "ready" && (
+            <div className="hg-subbar">
+              <div className="hg-sub-row">
+                {GENRES.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={`hg-chip is-sm${genre === g.id ? " on" : ""}`}
+                    onClick={() => {
+                      setGenre(g.id);
+                      setFilters({});
+                    }}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+                {activeFilterCount > 0 && (
+                  <button type="button" className="hg-reset-btn" onClick={() => setFilters({})}>
+                    重置筛选
+                  </button>
+                )}
+              </div>
+              {mode === "browse" &&
+                filterRows.slice(0, 3).map((row) => (
+                  <div key={row.key} className="hg-sub-row">
+                    <span className="hg-filter-name">{row.name}</span>
+                    <button
+                      type="button"
+                      className={`hg-chip is-sm${!filters[row.key] ? " on" : ""}`}
+                      onClick={() => setFilters((prev) => ({ ...prev, [row.key]: "" }))}
+                    >
+                      全部
+                    </button>
+                    {row.options.slice(0, 18).map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`hg-chip is-sm${filters[row.key] === opt.value ? " on" : ""}`}
+                        onClick={() => setFilters((prev) => ({ ...prev, [row.key]: opt.value }))}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {shareOpen && (
         <div className="hg-share-bar">
@@ -460,51 +610,17 @@ export function DiscoverDuanjuView({
         </div>
       )}
 
-      {!submittedQuery && (mode === "latest" || mode === "browse") && nasStatus?.status === "ready" && (
-        <div className="hg-subbar">
-          <div className="hg-sub-row">
-            {GENRES.map((g) => (
-              <button
-                key={g.id}
-                type="button"
-                className={`hg-chip is-sm${genre === g.id ? " on" : ""}`}
-                onClick={() => {
-                  setGenre(g.id);
-                  setFilters({});
-                }}
-              >
-                {g.label}
-              </button>
-            ))}
-          </div>
-          {mode === "browse" &&
-            filterRows.slice(0, 3).map((row) => (
-              <div key={row.key} className="hg-sub-row">
-                <span className="hg-filter-name">{row.name}</span>
-                <button
-                  type="button"
-                  className={`hg-chip is-sm${!filters[row.key] ? " on" : ""}`}
-                  onClick={() => setFilters((prev) => ({ ...prev, [row.key]: "" }))}
-                >
-                  全部
-                </button>
-                {row.options.slice(0, 18).map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className={`hg-chip is-sm${filters[row.key] === opt.value ? " on" : ""}`}
-                    onClick={() => setFilters((prev) => ({ ...prev, [row.key]: opt.value }))}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            ))}
-        </div>
-      )}
-
       <div className="hg-scroll">
-        {showGuide ? (
+        {mode === "recent" && !submittedQuery ? (
+          <DuanjuHistoryView
+            recents={recents}
+            resumingId={resumingId}
+            onResume={(it) => void handleResumeRecent(it)}
+            onOpenDetail={(it) => setActiveDrama(it)}
+            onRemove={(sid) => setRecents(removeDuanjuRecent(sid))}
+            onClearAll={() => setRecents(clearDuanjuRecents())}
+          />
+        ) : showGuide ? (
           <div className="hg-guide">
             <IcoFilm size={32} strokeWidth={1.6} />
             <h3>
@@ -536,97 +652,111 @@ export function DiscoverDuanjuView({
               </button>
             </div>
           </div>
-        ) : loading && visibleItems.length === 0 ? (
-          <div className="hg-grid">
-            {Array.from({ length: 12 }).map((_, i) => (
-              <div key={i} className="hg-card is-skeleton">
-                <div className="hg-poster" />
-                <div className="hg-card-title-sk" />
-              </div>
-            ))}
-          </div>
-        ) : err && visibleItems.length === 0 ? (
-          <div className="hg-state is-err">
-            <span>{err}</span>
-            <button type="button" className="hg-tool-btn" onClick={() => void loadList(false)}>
-              重试
-            </button>
-          </div>
-        ) : visibleItems.length === 0 ? (
-          <div className="hg-state">
-            {mode === "fav" ? "还没有收藏短剧" : mode === "recent" ? "暂无观看记录" : "暂无匹配内容"}
-          </div>
         ) : (
           <>
-            <div className="hg-grid">
-              {visibleItems.map((it) => {
-                const cover = pickCover(it);
-                const epCount = pickEpisodeCount(it);
-                const rec = recentMap.get(it.series_id);
-                const favored = favSet.has(it.series_id);
-                return (
-                  <div
-                    key={it.series_id}
-                    className="hg-card"
-                    onClick={() => setActiveDrama(it)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setActiveDrama(it);
-                      }
-                    }}
-                  >
-                    <div className="hg-poster">
-                      {cover ? (
-                        <img src={cover} alt="" loading="lazy" decoding="async" draggable={false} />
-                      ) : (
-                        <span className="hg-poster-ph">
-                          <IcoFilm size={24} strokeWidth={1.6} />
-                        </span>
-                      )}
-                      {epCount > 0 && <span className="hg-ep-pill">{epCount}集</span>}
-                      {rec && typeof rec.lastEpIndex === "number" && (
-                        <span className="hg-resume-pill">看至第{rec.lastEpIndex + 1}集</span>
-                      )}
-                      <button
-                        type="button"
-                        className={`hg-fav-btn${favored ? " on" : ""}`}
-                        aria-label={favored ? "取消收藏" : "收藏"}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleFav(it);
-                        }}
-                      >
-                        <IcoStar size={14} />
-                      </button>
-                    </div>
-                    <div className="hg-card-title" title={it.title}>
-                      {it.title}
-                    </div>
-                    {(it.category || it.score) && (
-                      <div className="hg-card-sub">
-                        {it.category ? String(it.category) : ""}
-                        {it.score ? ` ${it.score}分` : ""}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            {!submittedQuery && mode !== "fav" && recents.length > 0 && (
+              <DuanjuContinueRail
+                recents={recents}
+                resumingId={resumingId}
+                onResume={(it) => void handleResumeRecent(it)}
+                onOpenDetail={(it) => setActiveDrama(it)}
+                onOpenAllHistory={() => {
+                  setSubmittedQuery("");
+                  setTabsOpen(false);
+                  setMode("recent");
+                }}
+              />
+            )}
 
-            {mode !== "fav" && mode !== "recent" && hasMore && (
-              <div className="hg-more-wrap">
-                <button
-                  type="button"
-                  className="hg-tool-btn"
-                  disabled={loadingMore}
-                  onClick={() => void loadList(true)}
-                >
-                  {loadingMore ? "加载中…" : "加载更多"}
+            {loading && visibleItems.length === 0 ? (
+              <div className="hg-grid">
+                {Array.from({ length: 12 }).map((_, i) => (
+                  <div key={i} className="hg-card is-skeleton">
+                    <div className="hg-poster" />
+                    <div className="hg-card-title-sk" />
+                  </div>
+                ))}
+              </div>
+            ) : err && visibleItems.length === 0 ? (
+              <div className="hg-state is-err">
+                <span>{err}</span>
+                <button type="button" className="hg-tool-btn" onClick={() => void loadList(false)}>
+                  重试
                 </button>
               </div>
+            ) : visibleItems.length === 0 ? (
+              <div className="hg-state">{mode === "fav" ? "还没有收藏短剧" : "暂无匹配内容"}</div>
+            ) : (
+              <>
+                <div className="hg-grid">
+                  {visibleItems.map((it) => {
+                    const cover = pickCover(it);
+                    const epCount = pickEpisodeCount(it);
+                    const rec = recentMap.get(it.series_id);
+                    const favored = favSet.has(it.series_id);
+                    return (
+                      <div
+                        key={it.series_id}
+                        className="hg-card"
+                        onClick={() => setActiveDrama(it)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setActiveDrama(it);
+                          }
+                        }}
+                      >
+                        <div className="hg-poster">
+                          {cover ? (
+                            <img src={cover} alt="" loading="lazy" decoding="async" draggable={false} />
+                          ) : (
+                            <span className="hg-poster-ph">
+                              <IcoFilm size={24} strokeWidth={1.6} />
+                            </span>
+                          )}
+                          <div className="hg-poster-scrim" aria-hidden="true" />
+                          {epCount > 0 && <span className="hg-ep-pill">{epCount}集</span>}
+                          {rec && typeof rec.lastEpIndex === "number" ? (
+                            <span className="hg-resume-pill">第{rec.lastEpIndex + 1}集</span>
+                          ) : it.score ? (
+                            <span className="hg-score-pill">{String(it.score)}分</span>
+                          ) : null}
+                          <button
+                            type="button"
+                            className={`hg-fav-btn${favored ? " on" : ""}`}
+                            aria-label={favored ? "取消收藏" : "收藏"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFav(it);
+                            }}
+                          >
+                            <IcoStar size={14} />
+                          </button>
+                        </div>
+                        <div className="hg-card-title" title={it.title}>
+                          {it.title}
+                        </div>
+                        {it.category && <div className="hg-card-sub">{String(it.category)}</div>}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {mode !== "fav" && hasMore && (
+                  <div className="hg-more-wrap">
+                    <button
+                      type="button"
+                      className="hg-tool-btn"
+                      disabled={loadingMore}
+                      onClick={() => void loadList(true)}
+                    >
+                      {loadingMore ? "加载中…" : "加载更多"}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </>
         )}

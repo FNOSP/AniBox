@@ -41,11 +41,11 @@
   pointer-events: none;
   background: linear-gradient(
     180deg,
-    rgba(10, 12, 18, 0.1) 0%,
-    rgba(10, 12, 18, 0.38) 54%,
-    rgba(10, 12, 18, 0.72) 100%
+    rgba(10, 12, 18, 0.06) 0%,
+    rgba(10, 12, 18, 0.28) 54%,
+    rgba(10, 12, 18, 0.62) 100%
   );
-  transition: opacity var(--dur-move) var(--ease);
+  transition: opacity 180ms cubic-bezier(0.4, 0, 1, 1);
 }
 
 .continue-card:hover .continue-actions,
@@ -53,6 +53,7 @@
 .continue-card.is-menu-open .continue-actions {
   opacity: 1;
   pointer-events: auto;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* 播放圆钮在有底部 3 按钮时微调向上，让出视觉重心 */
@@ -67,42 +68,99 @@
 }
 
 .continue-pa-row {
-  bottom: var(--sp-2);
-  gap: var(--sp-2);
-  transform: translateY(4px);
-  transition: transform var(--dur-move) var(--ease-enter);
+  bottom: 10px;
+  gap: 8px;
+  transform: translate3d(0, 6px, 0);
+  opacity: 0;
+  transition:
+    transform 180ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 160ms cubic-bezier(0.4, 0, 1, 1);
 }
 
 .continue-card:hover .continue-pa-row,
 .continue-card:focus-within .continue-pa-row,
 .continue-card.is-menu-open .continue-pa-row {
-  transform: translateY(0);
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  transition:
+    transform 260ms linear(0, 0.42, 0.85, 1.02, 1),
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* 底部三颗按钮：常驻玻璃合成层消除 hover 闪断，进场带极克制的逐颗轻盈浮起，退场零延迟齐收 */
 .continue-card .continue-pa-row .pa-btn {
   width: 32px;
   height: 32px;
+  background: rgba(18, 22, 30, 0.48);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 2px 8px rgba(0, 0, 0, 0.24);
+  -webkit-backdrop-filter: blur(8px) saturate(1.25);
+  backdrop-filter: blur(8px) saturate(1.25);
+  transform: translate3d(0, 4px, 0) scale(0.92);
+  opacity: 0;
+  transition:
+    transform 160ms cubic-bezier(0.4, 0, 1, 1) 0ms,
+    opacity 150ms cubic-bezier(0.4, 0, 1, 1) 0ms,
+    background 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease,
+    scale 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.continue-card:hover .pa-btn,
-.continue-card:focus-within .pa-btn,
-.continue-card.is-menu-open .pa-btn {
-  background: rgba(10, 12, 18, 0.42);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+.continue-card:hover .continue-pa-row .pa-btn,
+.continue-card:focus-within .continue-pa-row .pa-btn,
+.continue-card.is-menu-open .continue-pa-row .pa-btn {
+  transform: translate3d(0, 0, 0) scale(1);
+  opacity: 1;
+  transition:
+    transform 260ms linear(0, 0.42, 0.85, 1.02, 1),
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease,
+    scale 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.continue-card .pa-btn:hover {
+.continue-card:hover .continue-pa-row .pa-btn:nth-child(2),
+.continue-card:focus-within .continue-pa-row .pa-btn:nth-child(2),
+.continue-card.is-menu-open .continue-pa-row .pa-btn:nth-child(2) {
+  transition-delay: 26ms, 26ms, 0ms, 0ms, 0ms, 0ms;
+}
+
+.continue-card:hover .continue-pa-row .pa-btn:nth-child(3),
+.continue-card:focus-within .continue-pa-row .pa-btn:nth-child(3),
+.continue-card.is-menu-open .continue-pa-row .pa-btn:nth-child(3) {
+  transition-delay: 52ms, 52ms, 0ms, 0ms, 0ms, 0ms;
+}
+
+html.perf .continue-card .continue-pa-row .pa-btn {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(18, 22, 30, 0.76);
+}
+
+.continue-card .continue-pa-row .pa-btn:hover {
   background: rgba(255, 255, 255, 0.24);
   color: #fff;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28),
+    0 4px 12px rgba(0, 0, 0, 0.32);
+  scale: 1.08;
 }
 
-.continue-card .pa-btn.is-on {
+.continue-card .continue-pa-row .pa-btn:active {
+  scale: 0.94;
+}
+
+.continue-card .continue-pa-row .pa-btn.is-on {
   background: rgba(61, 220, 151, 0.84);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
 }
 
-.continue-card .pa-btn.pa-heart.is-on {
+.continue-card .continue-pa-row .pa-btn.pa-heart.is-on {
   background: rgba(255, 107, 138, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
 }
 
 /* 继续观看移除 / 标已看时的平滑左滑淡出动画 */

@@ -8,6 +8,7 @@ import {
   MessageSquare as IcoDanmaku,
   Palette as IcoPalette,
   PlayCircle as IcoPlay,
+  Tv as IcoTv,
   UserCheck as IcoUser,
   X as IcoClose,
 } from "@/components/icons";
@@ -18,6 +19,7 @@ import { AppearanceSection } from "../components/settings/AppearanceSection";
 import { PlaybackSection } from "../components/settings/PlaybackSection";
 import { DanmakuSection } from "../components/settings/DanmakuSection";
 import { DanmuEngineSection } from "../components/settings/danmuEngine/DanmuEngineSection";
+import { IptvEngineSection } from "../components/settings/iptvEngine/IptvEngineSection";
 import { AccountSourcesSection } from "../components/settings/AccountSourcesSection";
 import { NasServicesSection } from "../components/settings/NasServicesSection";
 import { SystemAboutSection, type ServerStatusInfo } from "../components/settings/SystemAboutSection";
@@ -27,6 +29,7 @@ type SettingsTabKey =
   | "playback"
   | "danmaku"
   | "danmu-engine"
+  | "iptv-engine"
   | "nas"
   | "account"
   | "system";
@@ -36,6 +39,7 @@ const TABS: { key: SettingsTabKey; label: string; icon: typeof IcoPalette }[] = 
   { key: "playback", label: "播放与字幕", icon: IcoPlay },
   { key: "danmaku", label: "弹幕", icon: IcoDanmaku },
   { key: "danmu-engine", label: "弹幕引擎", icon: IcoEngine },
+  { key: "iptv-engine", label: "直播源引擎", icon: IcoTv },
   { key: "nas", label: "NAS 服务", icon: IcoNas },
   { key: "account", label: "账号与数据源", icon: IcoUser },
   { key: "system", label: "缓存与关于", icon: IcoCache },
@@ -51,6 +55,7 @@ function readInitialTab(): SettingsTabKey {
       v === "playback" ||
       v === "danmaku" ||
       v === "danmu-engine" ||
+      v === "iptv-engine" ||
       v === "nas" ||
       v === "account" ||
       v === "system"
@@ -196,12 +201,16 @@ export function SettingsPage({
             {tab === "danmu-engine" && (
               <DanmuEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
             )}
+            {tab === "iptv-engine" && (
+              <IptvEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+            )}
             {tab === "nas" && (
               <NasServicesSection
                 canEditSources={canEditSources}
                 refreshSeq={refreshSeq}
                 onOpenSmartSkip={onOpenSmartSkip}
                 onOpenDanmuEngine={() => switchTab("danmu-engine")}
+                onOpenIptvEngine={() => switchTab("iptv-engine")}
               />
             )}
             {tab === "account" && (

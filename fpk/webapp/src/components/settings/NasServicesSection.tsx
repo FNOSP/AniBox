@@ -25,6 +25,12 @@ import {
   type SmartSkipConfigInfo,
   type SmartSkipSummaryInfo,
 } from "../../lib/nasServicesApi";
+import {
+  fetchIptvEngineStatus,
+  toggleIptvEngine,
+  triggerIptvSync,
+} from "../../lib/iptvEngine/api";
+import type { IptvEngineStatus } from "../../lib/iptvEngine/types";
 import { showAppToast } from "../../lib/metaApply";
 import { SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsControls";
 
@@ -79,11 +85,13 @@ export function NasServicesSection({
   refreshSeq = 0,
   onOpenSmartSkip,
   onOpenDanmuEngine,
+  onOpenIptvEngine,
 }: {
   canEditSources: boolean;
   refreshSeq?: number;
   onOpenSmartSkip?: () => void;
   onOpenDanmuEngine?: () => void;
+  onOpenIptvEngine?: () => void;
 }) {
   const [authSnap, setAuthSnap] = useState<ClientAuthSnapshot | null>(null);
   const [showCode, setShowCode] = useState(false);
@@ -92,19 +100,24 @@ export function NasServicesSection({
   const [danmuSt, setDanmuSt] = useState<BuiltinDanmuStatusInfo | null>(null);
   const [danmuBusy, setDanmuBusy] = useState(false);
 
+  const [iptvSt, setIptvSt] = useState<IptvEngineStatus | null>(null);
+  const [iptvBusy, setIptvBusy] = useState(false);
+
   const [skipSum, setSkipSum] = useState<SmartSkipSummaryInfo | null>(null);
   const [skipBusy, setSkipBusy] = useState(false);
 
   const reloadAll = useCallback(async () => {
     try {
-      const [a, d, s] = await Promise.all([
+      const [a, d, s, ip] = await Promise.all([
         fetchClientAuthStatus(),
         fetchBuiltinDanmuStatus(),
         fetchSmartSkipSummary(),
+        fetchIptvEngineStatus().catch(() => null),
       ]);
       setAuthSnap(a);
       setDanmuSt(d);
       setSkipSum(s);
+      setIptvSt(ip);
     } catch {
       /* ignore */
     }
@@ -116,6 +129,7 @@ export function NasServicesSection({
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const danmuPublicUrl = `${origin}/danmu-api`;
+  const iptvPublicUrl = `${origin}/iptv/playlist.m3u`;
 
   const handleToggleAuth = async (next: boolean) => {
     if (!canEditSources || authBusy) return;
@@ -180,6 +194,35 @@ export function NasServicesSection({
       }
     } finally {
       setDanmuBusy(false);
+    }
+  };
+
+  const handleToggleIptv = async (next: boolean) => {
+    if (!canEditSources || iptvBusy) return;
+    setIptvBusy(true);
+    try {
+      const st = await toggleIptvEngine(next);
+      setIptvSt(st);
+      window.dispatchEvent(new Event("anibox:iptv-changed"));
+      showAppToast(next ? "内置直播源引擎已开启" : "内置直播源引擎已关闭");
+    } catch (e) {
+      showAppToast(`操作失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setIptvBusy(false);
+    }
+  };
+
+  const handleSyncIptv = async () => {
+    if (!canEditSources || iptvBusy) return;
+    setIptvBusy(true);
+    try {
+      const res = await triggerIptvSync({ async: true, skipProbe: false });
+      setIptvSt(res.status);
+      showAppToast("已启动直播源动态更新与测活");
+    } catch (e) {
+      showAppToast(`启动更新失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setIptvBusy(false);
     }
   };
 
@@ -377,6 +420,84 @@ export function NasServicesSection({
               type="button"
               className="spg-btn"
               onClick={() => void copyText(danmuPublicUrl, "弹幕接口地址")}
+            >
+              <IcoCopy size={14} />
+              <span>复制</span>
+            </button>
+          }
+        />
+      </SettingsGroup>
+
+      <SettingsGroup
+        title="内置动态 IPTV 直播源引擎"
+        action={
+          <div className="spg-inline-group">
+            {onOpenIptvEngine && (
+              <button
+                type="button"
+                className="spg-btn is-primary"
+                onClick={onOpenIptvEngine}
+              >
+                <span>打开引擎详情</span>
+                <IcoChevronRight size={14} />
+              </button>
+            )}
+            {canEditSources && (
+              <button
+                type="button"
+                className="spg-btn"
+                disabled={iptvBusy || !iptvSt?.enabled || !!iptvSt?.progress?.running}
+                onClick={() => void handleSyncIptv()}
+              >
+                <IcoRefresh size={14} />
+                <span>{iptvSt?.progress?.running ? "更新中…" : "立即更新"}</span>
+              </button>
+            )}
+          </div>
+        }
+      >
+        <SettingsRow
+          label="启用内置动态 IPTV 直播源引擎"
+          control={
+            <SettingsSwitch
+              checked={!!iptvSt?.enabled}
+              onChange={(v) => void handleToggleIptv(v)}
+              ariaLabel="启用内置动态 IPTV 直播源引擎"
+              disabled={!canEditSources || iptvBusy}
+            />
+          }
+        />
+        <SettingsRow
+          label="运行状态"
+          value={
+            <span className="spg-status-pill">
+              <i
+                className={`spg-dot${
+                  iptvSt?.enabled && iptvSt?.hasSnapshot
+                    ? " ok"
+                    : iptvSt?.lastError
+                      ? " err"
+                      : ""
+                }`}
+              />
+              {!iptvSt?.enabled
+                ? "未启用"
+                : iptvSt?.progress?.running
+                  ? iptvSt.progress.message || "正在更新…"
+                  : iptvSt?.hasSnapshot
+                    ? `${iptvSt.stats.channelsCount} 个频道（${iptvSt.scheduleText}）`
+                    : iptvSt?.scheduleText || "等待首次同步"}
+            </span>
+          }
+        />
+        <SettingsRow
+          label="统一 M3U 订阅接口"
+          value={iptvPublicUrl}
+          control={
+            <button
+              type="button"
+              className="spg-btn"
+              onClick={() => void copyText(iptvPublicUrl, "M3U 订阅地址")}
             >
               <IcoCopy size={14} />
               <span>复制</span>

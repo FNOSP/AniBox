@@ -26,13 +26,9 @@ use crate::iptv_parser::{attach_headers_to_groups, parse_m3u, parse_txt_channels
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// [lc-2192] 内置默认播放列表：**CF 托管**的公共源快照（`https://iptv.690075.xyz/interface.m3u`）。
-///
-/// 由常开机器（NAS/Docker）上的 `iptv-mirror` 发布器定时拉取公开聚合源（vbskycn / suxuange /
-/// iptv-org）并 POST 到 Cloudflare Worker（KV 存储），App 只拉这一个文件、本地解析。
-/// **不含任何个人服务器地址**：发布器默认只取公开源；自托管 iPTV 的地址只存用户本机 config。
-/// 发布器与 Worker 属部署脚手架，不入库（`iptv-mirror/` 已 gitignore）。
-pub const DEFAULT_SOURCES: &[&str] = &["https://iptv.690075.xyz/interface.m3u"];
+/// 历史 CF 托管静态快照（`iptv.690075.xyz/interface.m3u`）已停更退役；
+/// 新版直播源由绑定飞牛 NAS 增强服务后通过 `nas_iptv` 自动拉取内置 `akiralereal/iptv` 引擎。
+pub const DEFAULT_SOURCES: &[&str] = &[];
 /// 自定义源上限（与弹幕接口同一口径：多源只做故障转移/并线，不做无限堆积）。
 const MAX_SOURCES: usize = 4;
 /// 缓存 TTL：6 小时（上游默认更新间隔）。

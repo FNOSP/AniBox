@@ -189,7 +189,7 @@ pub fn generate_instance_id() -> String {
     )
 }
 
-fn normalize_base_url(raw: &str) -> String {
+pub(crate) fn normalize_base_url(raw: &str) -> String {
     let s = raw.trim().trim_end_matches('/');
     if s.is_empty() {
         return String::new();
@@ -224,6 +224,7 @@ pub struct NasServiceConfigView {
     pub auth_code_masked: String,
     pub instance_id: String,
     pub use_danmu: bool,
+    pub use_iptv: bool,
     pub use_skip: bool,
     pub auto_skip_intro: bool,
 }
@@ -235,6 +236,10 @@ pub struct NasServiceActivateResult {
     pub server_version: String,
     pub smart_skip: bool,
     pub danmu_api: bool,
+    pub iptv: bool,
+    pub iptv_version: String,
+    pub iptv_endpoint: String,
+    pub iptv_epg_endpoint: String,
     pub ffmpeg: bool,
     pub instance_id: String,
     pub message: String,
@@ -303,7 +308,7 @@ struct ApiEnvelope<T> {
 
 // ───────────────────────── HTTP 签名请求核心 ─────────────────────────
 
-fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
+pub(crate) fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .timeout(timeout)
         .danger_accept_invalid_certs(true)
@@ -312,7 +317,7 @@ fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
         .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))
 }
 
-async fn signed_request<T: for<'de> Deserialize<'de>>(
+pub(crate) async fn signed_request<T: for<'de> Deserialize<'de>>(
     server_url: &str,
     auth_code: &str,
     instance_id: &str,
@@ -454,6 +459,14 @@ pub async fn activate_and_probe(
         #[serde(default)]
         danmu_api: bool,
         #[serde(default)]
+        iptv: bool,
+        #[serde(default)]
+        iptv_version: String,
+        #[serde(default)]
+        iptv_endpoint: String,
+        #[serde(default)]
+        iptv_epg_endpoint: String,
+        #[serde(default)]
         ffmpeg: bool,
     }
     let ver: VersionData = signed_request(
@@ -473,6 +486,18 @@ pub async fn activate_and_probe(
         server_version: ver.version,
         smart_skip: ver.smart_skip,
         danmu_api: ver.danmu_api,
+        iptv: ver.iptv,
+        iptv_version: ver.iptv_version,
+        iptv_endpoint: if ver.iptv_endpoint.trim().is_empty() {
+            "/iptv/interface.m3u".into()
+        } else {
+            ver.iptv_endpoint
+        },
+        iptv_epg_endpoint: if ver.iptv_epg_endpoint.trim().is_empty() {
+            "/iptv/playback.xml".into()
+        } else {
+            ver.iptv_epg_endpoint
+        },
         ffmpeg: ver.ffmpeg,
         instance_id: instance_id.to_string(),
         message: "连接并激活成功".into(),
@@ -641,6 +666,7 @@ pub async fn nas_service_get_config(
         auth_code_masked: mask_auth_code(&cfg.nas_service_auth_code),
         instance_id: cfg.nas_service_instance_id.clone(),
         use_danmu: cfg.nas_service_use_danmu,
+        use_iptv: cfg.nas_service_use_iptv,
         use_skip: cfg.nas_service_use_skip,
         auto_skip_intro: cfg.nas_service_auto_skip_intro,
     })
@@ -653,6 +679,7 @@ pub struct NasServiceSaveInput {
     pub server_url: Option<String>,
     pub auth_code: Option<String>,
     pub use_danmu: Option<bool>,
+    pub use_iptv: Option<bool>,
     pub use_skip: Option<bool>,
     pub auto_skip_intro: Option<bool>,
 }
@@ -684,6 +711,9 @@ pub async fn nas_service_save_config(
         if let Some(v) = input.use_danmu {
             cfg.nas_service_use_danmu = v;
         }
+        if let Some(v) = input.use_iptv {
+            cfg.nas_service_use_iptv = v;
+        }
         if let Some(v) = input.use_skip {
             cfg.nas_service_use_skip = v;
         }
@@ -709,6 +739,7 @@ pub async fn nas_service_save_config(
         auth_code_masked: mask_auth_code(&snapshot.nas_service_auth_code),
         instance_id: snapshot.nas_service_instance_id,
         use_danmu: snapshot.nas_service_use_danmu,
+        use_iptv: snapshot.nas_service_use_iptv,
         use_skip: snapshot.nas_service_use_skip,
         auto_skip_intro: snapshot.nas_service_auto_skip_intro,
     })

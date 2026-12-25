@@ -101,6 +101,7 @@ mod favorites;
 mod feedback;
 mod fnapi;
 mod nas_service;
+mod nas_iptv;
 // [progress] 把播放进度回传飞牛 `play/record`（「继续观看」的数据源；旧项目同名链路）
 mod fnos_progress;
 // [lc-1851] FN ID（飞牛 ID / FN Connect）远程登录：OAuth 窗口 + 伪导航信号（旧项目移植）
@@ -5957,6 +5958,9 @@ pub fn run() {
                 nas_service::nas_service_analysis_status,
                 nas_service::nas_service_debug_danmu,
                 nas_service::nas_service_api_call,
+                nas_iptv::nas_iptv_channels_get,
+                nas_iptv::nas_iptv_debug,
+                nas_iptv::nas_iptv_play,
                 lat_trace,
                 mpv_set_ui_fullscreen,
                 mpv_seek,

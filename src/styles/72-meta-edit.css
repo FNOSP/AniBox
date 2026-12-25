@@ -6,11 +6,6 @@
    - 兼容 WebView2 109（不使用 color-mix），带 prefers-reduced-motion 无障碍支持。
    ═══════════════════════════════════════════════════════════════ */
 
-/* 顺手修正旧 .meta-modal 内 .meta-row 受 09-detail-hero.css flex-wrap:wrap 影响的问题 */
-.meta-modal .meta-row {
-  flex-wrap: nowrap;
-}
-
 @keyframes meMaskIn {
   from { opacity: 0; }
   to { opacity: 1; }

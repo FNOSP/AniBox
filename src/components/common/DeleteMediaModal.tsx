@@ -2,6 +2,7 @@
  * - 一级弹窗：选「仅移除」（delete_file=0）直接执行；选「移除并删除文件」进入二级弹窗；
  * - 二级弹窗：拉取 GET /v/api/v1/media/itemfile/:guid 列出关联源文件，再点「彻底删除文件」才执行 delete_file=1；
  * - 视觉完全复用 72-meta-edit.css 的 .me-mask / .me-modal 材质与 Apple Spring 动效。 */
+import "../../styles/72-meta-edit.css";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";

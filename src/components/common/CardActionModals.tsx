@@ -2,6 +2,7 @@
  * 1. UnscrapConfirmModal —— 「解除匹配影片」二次确认（调用 DELETE /v/api/v1/scrap/:guid）；
  * 2. RefreshMetaModal    —— 「刷新元数据」模式选择（替换所有=0 / 仅补充缺失=1 → POST /v/api/v1/item/refresh），
  *                           同时保留项目既有的「本地手动获取（TMDB / Bangumi 镜像）」快捷入口。 */
+import "../../styles/72-meta-edit.css";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";

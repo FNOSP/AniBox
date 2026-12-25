@@ -5,6 +5,7 @@
      POST /scrap/rescrap body = {item_guid, source_id, source, type, media_guids,
                                  season_number, episode_number, scrap_tv_type}
      source / source_id 取自选中搜索结果自带字段原样透传，不做映射。 */
+import "../../styles/72-meta-edit.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";

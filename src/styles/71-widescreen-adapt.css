@@ -94,23 +94,7 @@
     min-width: 152px;
   }
 
-  /* ── 观影记录 / 演员页（已下沉页面的宽屏规则已内聚至各自样式表末尾） ── */
-  .pp-grid,
-  .pp-skel-grid {
-    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
-    gap: 20px;
-  }
-  .pp-avatar,
-  .pp-skel-avatar {
-    width: 180px;
-  }
-  .hist-grid {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 20px 16px;
-  }
-  .hist-detail {
-    width: min(1180px, 88vw);
-  }
+  /* ── 观影记录 / 演员页的宽屏规则已内聚迁移至 37-history.css / 43-person.css 末尾 ── */
 
   /* ── 全局弹层（设置 / 聚合搜索 / Bangumi 详情 / 着色器向导）── */
   .ddet {
@@ -147,13 +131,8 @@
     width: 288px;
     min-width: 288px;
   }
-  .grid,
-  .pp-grid,
-  .pp-skel-grid {
+  .grid {
     grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
-  }
-  .hist-grid {
-    grid-template-columns: repeat(auto-fill, minmax(166px, 1fr));
   }
 
   /* 原版剧集详情页在 1920+ 上进一步平衡双栏视觉重心 */

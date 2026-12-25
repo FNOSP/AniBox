@@ -357,11 +357,25 @@ fun LibraryScreen(
     }
 
     val layout = LocalAniBoxLayout.current
+    val useCompactLandscapeTabs = layout.useNavigationRail || (layout.isTablet && layout.heightDp < 540)
     val compactHeader = headerCollapsed || layout.isTablet
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val expandedHeaderInset = statusTop + if (layout.isTablet) 58.dp else 104.dp
+    val expandedHeaderInset = statusTop + when {
+        useCompactLandscapeTabs && layout.useTabletTopCapsule -> 112.dp
+        useCompactLandscapeTabs -> 60.dp
+        layout.isTablet && layout.useTabletTopCapsule -> 58.dp
+        layout.isTablet -> 14.dp
+        else -> 104.dp
+    }
     val subScreenTopPad by animateDpAsState(
-        targetValue = statusTop + if (layout.isTablet) 58.dp else if (compactHeader) 52.dp else 104.dp,
+        targetValue = statusTop + when {
+            useCompactLandscapeTabs && layout.useTabletTopCapsule -> 112.dp
+            useCompactLandscapeTabs -> 60.dp
+            layout.isTablet && layout.useTabletTopCapsule -> 58.dp
+            layout.isTablet -> 14.dp
+            compactHeader -> 52.dp
+            else -> 104.dp
+        },
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
         label = "discover_subscreen_top_pad",
     )
@@ -524,8 +538,23 @@ fun LibraryScreen(
             }
         }
 
-        // 平板端：发现页标签移至屏幕左侧垂直居中真悬浮，并随下滑自动收缩为悬浮球
-        if (layout.isTablet) {
+        // 车机 / 左侧导航栏 / 矮横屏：发现页标签采用顶部单行可横滑液态玻璃胶囊，绝不裁剪也不与左侧主栏冲突
+        if (useCompactLandscapeTabs) {
+            DiscoverCompactTopTabStrip(
+                activeTab = activeTab,
+                refreshing = effectiveRefreshing || classicSearching,
+                extraTopPaddingDp = if (layout.useTabletTopCapsule) 58 else 8,
+                onSelectTab = { tab ->
+                    activeTab = tab
+                    headerCollapsed = false
+                },
+                onClickRefresh = triggerActiveRefresh,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(10f),
+            )
+        } else if (layout.isTablet) {
+            // 大屏平板：发现页标签移至屏幕左侧垂直居中真悬浮，并随下滑自动收缩为悬浮球
             DiscoverSideTabRail(
                 activeTab = activeTab,
                 collapsed = headerCollapsed,

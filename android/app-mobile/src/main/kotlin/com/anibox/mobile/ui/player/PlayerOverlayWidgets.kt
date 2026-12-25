@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
@@ -180,6 +182,7 @@ internal fun BoxScope.PlayerFloatingToastsAndSideButtons(
         exit = fadeOut(animationSpec = tween(durationMillis = 180, easing = FastOutLinearInEasing)),
         modifier = Modifier
             .align(Alignment.TopStart)
+            .statusBarsPadding()
             .displayCutoutPadding()
             .padding(start = 20.dp, top = 68.dp),
     ) {
@@ -218,6 +221,7 @@ internal fun BoxScope.PlayerFloatingToastsAndSideButtons(
         exit = fadeOut(),
         modifier = Modifier
             .align(Alignment.TopCenter)
+            .statusBarsPadding()
             .displayCutoutPadding()
             .padding(top = 72.dp),
     ) {
@@ -265,6 +269,7 @@ internal fun BoxScope.PlayerFloatingToastsAndSideButtons(
         exit = fadeOut(tween(110, easing = FastOutLinearInEasing)),
         modifier = Modifier
             .align(Alignment.CenterStart)
+            .navigationBarsPadding()
             .displayCutoutPadding()
             .padding(start = 18.dp),
     ) {
@@ -288,6 +293,7 @@ internal fun BoxScope.PlayerFloatingToastsAndSideButtons(
         exit = fadeOut(tween(110, easing = FastOutLinearInEasing)),
         modifier = Modifier
             .align(Alignment.CenterEnd)
+            .navigationBarsPadding()
             .displayCutoutPadding()
             .padding(end = 18.dp),
     ) {

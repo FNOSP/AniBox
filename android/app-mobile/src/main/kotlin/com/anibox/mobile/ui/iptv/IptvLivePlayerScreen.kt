@@ -31,16 +31,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -150,7 +157,29 @@ fun IptvLivePlayerScreen(
     var surfaceViewRef by remember { mutableStateOf<SurfaceView?>(null) }
 
     val isTabletDevice = remember(activity) {
-        (activity?.resources?.configuration?.smallestScreenWidthDp ?: 0) >= 600
+        activity != null && com.anibox.mobile.device.SystemBarsController.shouldPreferLandscapeHost(activity)
+    }
+
+    fun restoreHostWindowOnExit(act: Activity) {
+        val win = act.window ?: return
+        val shellPref = com.anibox.mobile.device.DeviceShellPrefStore.ensureLoaded(act)
+        if (!shellPref.keepScreenAwake) {
+            win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        com.anibox.mobile.device.SystemBarsController.applySystemBars(
+            activity = act,
+            immersive = shellPref.immersiveFullscreen,
+        )
+        act.requestedOrientation = when (shellPref.orientationLock) {
+            com.anibox.mobile.device.AppOrientationLock.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            com.anibox.mobile.device.AppOrientationLock.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            com.anibox.mobile.device.AppOrientationLock.AUTO ->
+                if (com.anibox.mobile.device.SystemBarsController.shouldPreferLandscapeHost(act)) {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
+        }
     }
     val channels = iptvContext.channels
     val activeChannel = channels.getOrNull(channelIndex)
@@ -175,16 +204,8 @@ fun IptvLivePlayerScreen(
             AppBackgroundScope.launchIo {
                 runCatching { controller.stopIfGeneration(exitGen) }
             }
-            val win = activity?.window
-            if (activity != null && win != null) {
-                win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                WindowCompat.getInsetsController(win, win.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
-                activity.requestedOrientation = if (isTabletDevice) {
-                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                }
+            if (activity != null) {
+                restoreHostWindowOnExit(activity)
             }
             scope.launch {
                 delay(65L)
@@ -205,9 +226,12 @@ fun IptvLivePlayerScreen(
         val win = activity?.window
         if (activity != null && win != null && !isExiting && !isInPipMode) {
             win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            val insets = WindowCompat.getInsetsController(win, win.decorView)
-            insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            insets.hide(WindowInsetsCompat.Type.systemBars())
+            com.anibox.mobile.device.SystemBarsController.applySystemBars(
+                activity = activity,
+                immersive = true,
+                lightStatusBarIcons = false,
+                lightNavBarIcons = false,
+            )
         }
     }
 
@@ -272,16 +296,8 @@ fun IptvLivePlayerScreen(
                 AppBackgroundScope.launchIo {
                     runCatching { controller.stopIfGeneration(exitGen) }
                 }
-                val win = activity?.window
-                if (activity != null && win != null) {
-                    win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    WindowCompat.getInsetsController(win, win.decorView)
-                        .show(WindowInsetsCompat.Type.systemBars())
-                    activity.requestedOrientation = if (isTabletDevice) {
-                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    } else {
-                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    }
+                if (activity != null) {
+                    restoreHostWindowOnExit(activity)
                 }
             }
         }
@@ -416,6 +432,7 @@ fun IptvLivePlayerScreen(
             exit = fadeOut(tween(180)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .statusBarsPadding()
                 .displayCutoutPadding()
                 .padding(top = 64.dp),
         ) {
@@ -437,6 +454,7 @@ fun IptvLivePlayerScreen(
             exit = fadeOut(tween(110)),
             modifier = Modifier
                 .align(Alignment.CenterStart)
+                .navigationBarsPadding()
                 .displayCutoutPadding()
                 .padding(start = 18.dp),
         ) {
@@ -463,13 +481,15 @@ fun IptvLivePlayerScreen(
             }
         }
 
-        // 6. 顶部直播透明控制栏
+        // 6. 顶部直播透明控制栏（车机系统栏常驻时自动避让防裁剪）
         AnimatedVisibility(
             visible = !isInPipMode && controlsVisible && !showChannelDrawer,
             enter = fadeIn(tween(150)) + slideInVertically(tween(160)) { -it / 3 },
             exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) { -it / 3 },
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
                 .displayCutoutPadding(),
         ) {
             LivePlayerTopBar(
@@ -569,6 +589,7 @@ fun IptvLivePlayerScreen(
                 slideOutHorizontally(tween(140, easing = FastOutLinearInEasing)) { it },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
+                .systemBarsPadding()
                 .displayCutoutPadding(),
         ) {
             LiveChannelDrawer(
@@ -817,14 +838,19 @@ private fun LivePlayerBottomBar(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val cutout = WindowInsets.displayCutout
-    // 单侧挖孔屏横屏时左右取对称安全边距，防止中间三枚播控按钮相对屏幕中轴偏移
+    val navBars = WindowInsets.navigationBars
+    // 同步避让异形屏挖孔与车机常驻底部/侧边导航栏，并保持左右对称让中控三钮几何居中
     val horizontalSafePadding = with(density) {
         maxOf(
             cutout.getLeft(this, layoutDirection),
             cutout.getRight(this, layoutDirection),
+            navBars.getLeft(this, layoutDirection),
+            navBars.getRight(this, layoutDirection),
         ).toDp()
     } + 20.dp
-    val bottomSafePadding = with(density) { cutout.getBottom(this).toDp() } + 16.dp
+    val bottomSafePadding = with(density) {
+        maxOf(cutout.getBottom(this), navBars.getBottom(this)).toDp()
+    } + 16.dp
 
     val liveBadge: @Composable () -> Unit = {
         Row(

@@ -609,6 +609,8 @@ fun ProfileScreen(
                 isDark = isDark,
                 accountStatus = accountStatus,
                 historyStatus = historyStatus,
+                nasStatus = nasServiceConfig.summaryText(),
+                offlineStatus = offlineSummary,
                 tvboxStatus = tvboxStatus,
                 platformStatus = platformStatus,
                 danmakuStatus = danmakuStatus,
@@ -650,6 +652,17 @@ fun ProfileScreen(
                             onSessionChanged = { aniboxAccount = it },
                             onDismiss = {},
                         )
+                        TabletProfilePane.NAS_SERVICE -> NasServiceSettingsPage(
+                            onConfigChanged = { nasServiceConfig = it },
+                            onOpenSmartSkip = { showNasSmartSkipPage = true },
+                            onDismiss = { nasServiceConfig = nasServiceStore.load() },
+                        )
+                        TabletProfilePane.OFFLINE_CACHE -> com.anibox.mobile.ui.offline.OfflineDownloadsPage(
+                            session = session,
+                            repository = repository,
+                            onPlayOffline = { req -> onOpenDirectPlayer(req) },
+                            onDismiss = {},
+                        )
                         TabletProfilePane.TVBOX -> TvboxSourcesPage(onDismiss = {})
                         TabletProfilePane.PLATFORM_SYNC -> PlatformSyncHubDialog(
                             session = session,
@@ -664,6 +677,9 @@ fun ProfileScreen(
                                 danmakuSources = danmakuSourceStore.load()
                             },
                             onDismiss = { danmakuSources = danmakuSourceStore.load() },
+                        )
+                        TabletProfilePane.DEVICE_SHELL -> DeviceShellSettingsPage(
+                            onBack = {},
                         )
                         TabletProfilePane.SETTINGS -> ProfileSettingsDialog(
                             themeMode = themeMode,
@@ -680,6 +696,7 @@ fun ProfileScreen(
                             onOpenPlaybackSettings = { showPlaybackSettingsPage = true },
                             onOpenDanmakuSettings = { showDanmakuDialog = true },
                             onOpenSubtitleApiSettings = { showSubtitleApiPage = true },
+                            onOpenDeviceShell = { showDeviceShellPage = true },
                             onOpenRatingDisplay = { showRatingDisplayDialog = true },
                             onOpenBackupRestore = { showBackupDialog = true },
                             onOpenDiagnosticsLab = {
@@ -1113,6 +1130,7 @@ fun ProfileScreen(
             onOpenPlaybackSettings = { showPlaybackSettingsPage = true },
             onOpenDanmakuSettings = { showDanmakuDialog = true },
             onOpenSubtitleApiSettings = { showSubtitleApiPage = true },
+            onOpenDeviceShell = { showDeviceShellPage = true },
             onOpenRatingDisplay = { showRatingDisplayDialog = true },
             onOpenBackupRestore = { showBackupDialog = true },
             onOpenDiagnosticsLab = {

@@ -61,11 +61,12 @@ internal fun DesktopStyleHomeHero(
     if (slides.isEmpty()) return
     val layout = LocalAniBoxLayout.current
     val scope = rememberCoroutineScope()
-    // 真平板大屏（如小米平板 701dp 高）按精确 7:3 黄金比例：主轮播图占 70%，下方 30% 刚刚好完整容纳继续观看模块
-    val heroHeight = if (layout.heightDp >= 600) {
-        (layout.heightDp * 0.70f).coerceIn(420f, 660f).dp
-    } else {
-        (layout.heightDp * 0.56f).coerceIn(252f, 380f).dp
+    val isShortLandscape = layout.heightDp < 520
+    // 真平板大屏（heightDp >= 600）按 7:3 黄金比例；车机矮横屏按紧凑比例防止内容顶穿或按钮被裁
+    val heroHeight = when {
+        layout.heightDp >= 600 -> (layout.heightDp * 0.70f).coerceIn(420f, 660f).dp
+        isShortLandscape -> (layout.heightDp * 0.66f).coerceIn(232f, 340f).dp
+        else -> (layout.heightDp * 0.56f).coerceIn(252f, 380f).dp
     }
 
     val progress = rippleState.progress.coerceIn(0f, 1f)
@@ -162,18 +163,32 @@ internal fun DesktopStyleHomeHero(
                 ),
         )
 
-        // 左中内容区（限宽 46%，避免压住中央主角；底部适当上抬避开羽化融色区）
+        // 左中内容区（限宽 46%，避免压住中央主角；矮横屏车机自动收紧尺寸防顶部重叠或裁剪）
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .statusBarsPadding()
-                .fillMaxWidth(0.46f)
-                .padding(start = 28.dp, bottom = if (layout.heightDp >= 600) 42.dp else 24.dp)
+                .fillMaxWidth(if (isShortLandscape) 0.56f else 0.46f)
+                .padding(
+                    start = if (isShortLandscape) 20.dp else 28.dp,
+                    top = if (layout.useTabletTopCapsule) 52.dp else 12.dp,
+                    bottom = when {
+                        layout.heightDp >= 600 -> 42.dp
+                        isShortLandscape -> 16.dp
+                        else -> 24.dp
+                    },
+                )
                 .graphicsLayer {
                     alpha = overlayAlpha
                     translationX = overlayShiftPx
                 },
-            verticalArrangement = Arrangement.spacedBy(if (layout.heightDp >= 600) 10.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(
+                when {
+                    layout.heightDp >= 600 -> 10.dp
+                    isShortLandscape -> 5.dp
+                    else -> 8.dp
+                }
+            ),
         ) {
                     Text(
                         text = typeTag,
@@ -195,16 +210,16 @@ internal fun DesktopStyleHomeHero(
                             fallbackColorB = Color.Transparent,
                             modifier = Modifier
                                 .fillMaxWidth(0.84f)
-                                .height(62.dp),
+                                .height(if (isShortLandscape) 42.dp else 62.dp),
                         )
                     } else {
                         Text(
                             text = slide.title,
-                            fontSize = 24.sp,
-                            lineHeight = 30.sp,
+                            fontSize = if (isShortLandscape) 20.sp else 24.sp,
+                            lineHeight = if (isShortLandscape) 25.sp else 30.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
-                            maxLines = 2,
+                            maxLines = if (isShortLandscape) 1 else 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -254,7 +269,7 @@ internal fun DesktopStyleHomeHero(
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             color = Color.White.copy(alpha = 0.78f),
-                            maxLines = 2,
+                            maxLines = if (isShortLandscape) 1 else 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }

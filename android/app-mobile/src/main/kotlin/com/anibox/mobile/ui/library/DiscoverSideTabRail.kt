@@ -17,18 +17,25 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -67,8 +74,143 @@ private val DISCOVER_SIDE_TABS = listOf(
 )
 
 /**
- * 平板模式发现页左侧居中真悬浮液态玻璃标签切换栏：
- * - 展开态：竖向悬浮胶囊（精选 / 放送 / 检索 + 刷新），与顶部 TabletTopCapsule 材质一致；
+ * 车机 / 矮横屏 / 启用左侧主导航时的发现页顶部水平液态玻璃标签胶囊条：
+ * - 单行横排 5 个子分区切换按钮 + 刷新按钮，支持 horizontalScroll 永不裁剪；
+ * - 避免与左侧主 SideNavRail 冲突，同时在 360~540dp 矮横屏车机上彻底解决竖向 325dp 侧栏上下溢出裁剪问题。
+ */
+@Composable
+internal fun DiscoverCompactTopTabStrip(
+    activeTab: DiscoverTab,
+    refreshing: Boolean,
+    extraTopPaddingDp: Int = 8,
+    onSelectTab: (DiscoverTab) -> Unit,
+    onClickRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = AniBoxColors.palette
+    val isDark = palette.isDark
+    val shellBg = if (isDark) Color(0xFF141821).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.90f)
+    val activeBg = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF151820).copy(alpha = 0.09f)
+    val activeFg = if (isDark) Color.White else Color(0xFF11141C)
+    val idleFg = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF5E6575)
+
+    val spinAngle = if (refreshing) {
+        val transition = rememberInfiniteTransition(label = "discoverTopStripSpin")
+        val anim by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 820, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "discoverTopStripAngle",
+        )
+        anim
+    } else {
+        0f
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .displayCutoutPadding()
+            .padding(start = 16.dp, end = 16.dp, top = extraTopPaddingDp.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .shadow(
+                    elevation = if (isDark) 10.dp else 6.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.10f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.10f),
+                )
+                .clip(CircleShape)
+                .background(shellBg)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DISCOVER_SIDE_TABS.forEach { spec ->
+                val selected = spec.tab == activeTab
+                val bg by animateColorAsState(
+                    targetValue = if (selected) activeBg else Color.Transparent,
+                    animationSpec = tween(160),
+                    label = "discoverTopBg_${spec.tab.name}",
+                )
+                val tint by animateColorAsState(
+                    targetValue = if (selected) activeFg else idleFg,
+                    animationSpec = tween(160),
+                    label = "discoverTopFg_${spec.tab.name}",
+                )
+                Row(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(CircleShape)
+                        .background(bg)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelectTab(spec.tab) },
+                        )
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = spec.icon,
+                        contentDescription = spec.tab.label,
+                        tint = tint,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = spec.tab.shortLabel,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = tint,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .shadow(
+                    elevation = if (isDark) 10.dp else 6.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.10f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.10f),
+                )
+                .clip(CircleShape)
+                .background(shellBg)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClickRefresh,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = "刷新",
+                tint = if (refreshing) palette.primary else activeFg,
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer { rotationZ = spinAngle },
+            )
+        }
+    }
+}
+
+/**
+ * 大屏平板发现页左侧居中真悬浮液态玻璃标签切换栏：
+ * - 展开态：竖向悬浮胶囊（精选 / IPTV / 短剧 / 放送 / 检索 + 刷新），自动避让四边系统栏与刘海，并支持滚动兜底；
  * - 下滑自动收缩态（collapsed = true）：丝滑收缩为一枚 46dp 圆形液态玻璃悬浮球，点击或回滑立即展开。
  */
 @Composable
@@ -84,7 +226,6 @@ internal fun DiscoverSideTabRail(
     val palette = AniBoxColors.palette
     val isDark = palette.isDark
 
-    // 与顶部 TabletTopCapsule 保持 1:1 统一的真悬浮液态玻璃材质与阴影
     val shellBg = if (isDark) Color(0xFF141821).copy(alpha = 0.68f) else Color.White.copy(alpha = 0.86f)
     val activeBg = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF151820).copy(alpha = 0.08f)
     val activeFg = if (isDark) Color.White else Color(0xFF11141C)
@@ -118,7 +259,11 @@ internal fun DiscoverSideTabRail(
     }
 
     Box(
-        modifier = modifier.padding(start = 14.dp),
+        modifier = modifier
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .displayCutoutPadding()
+            .padding(start = 14.dp, top = 8.dp, bottom = 8.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         AnimatedContent(
@@ -130,7 +275,6 @@ internal fun DiscoverSideTabRail(
             label = "discoverSideRailCollapse",
         ) { isCollapsed ->
             if (isCollapsed) {
-                // 下滑自动收缩态：单枚 46dp 液态玻璃悬浮球，点击立即展开
                 Box(
                     modifier = Modifier
                         .size(46.dp)
@@ -157,7 +301,6 @@ internal fun DiscoverSideTabRail(
                     )
                 }
             } else {
-                // 展开态：完整竖向悬浮液态玻璃胶囊
                 Column(
                     modifier = Modifier
                         .width(58.dp)
@@ -169,6 +312,7 @@ internal fun DiscoverSideTabRail(
                         )
                         .clip(RoundedCornerShape(28.dp))
                         .background(shellBg)
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -216,7 +360,7 @@ internal fun DiscoverSideTabRail(
                                     )
                                     Text(
                                         text = spec.tab.shortLabel,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                         color = tint,
                                         maxLines = 1,

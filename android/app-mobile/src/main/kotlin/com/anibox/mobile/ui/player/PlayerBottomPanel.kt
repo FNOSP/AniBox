@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -142,45 +144,64 @@ fun PlayerBottomPanel(
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val panelWidth = maxWidth
             val isCompactSingleRow = !showTrackAndSkipControls && !hasVersions && !showBitrate && panelWidth >= 240.dp
-            val useSingleRow = panelWidth >= 500.dp || isCompactSingleRow
+            val useSingleRow = panelWidth >= 560.dp || isCompactSingleRow
             if (useSingleRow) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    LeftGroupButtons(
-                        danmakuEnabled = danmakuEnabled,
-                        hasVersions = hasVersions,
-                        showSubAndAudio = showTrackAndSkipControls,
-                        activeSheet = activeSheet,
-                        onOpenSheet = onOpenSheet,
-                        onInteraction = onInteraction,
-                        modifier = Modifier.align(Alignment.CenterStart),
-                    )
-                    CenterTransportButtons(
-                        isPlaying = isPlaying,
-                        speed = speed,
-                        hasNextEpisode = hasNextEpisode,
-                        compact = isCompactSingleRow && panelWidth < 360.dp,
-                        onTogglePause = onTogglePause,
-                        onOpenSpeed = {
-                            onInteraction()
-                            onOpenSheet(PlayerPanelSheet.SPEED)
-                        },
-                        onNextEpisode = onNextEpisode,
-                        onInteraction = onInteraction,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                    RightGroupButtons(
-                        shaderPreset = shaderPreset,
-                        skipActive = skipActive,
-                        showBitrate = showBitrate,
-                        bitrateLabel = bitrateLabel,
-                        isTranscoding = isTranscoding,
-                        showShaderAndSkip = showTrackAndSkipControls,
-                        hasEpisodes = hasEpisodes,
-                        activeSheet = activeSheet,
-                        onOpenSheet = onOpenSheet,
-                        onInteraction = onInteraction,
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        LeftGroupButtons(
+                            danmakuEnabled = danmakuEnabled,
+                            hasVersions = hasVersions,
+                            showSubAndAudio = showTrackAndSkipControls,
+                            activeSheet = activeSheet,
+                            onOpenSheet = onOpenSheet,
+                            onInteraction = onInteraction,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CenterTransportButtons(
+                            isPlaying = isPlaying,
+                            speed = speed,
+                            hasNextEpisode = hasNextEpisode,
+                            compact = isCompactSingleRow && panelWidth < 360.dp,
+                            onTogglePause = onTogglePause,
+                            onOpenSpeed = {
+                                onInteraction()
+                                onOpenSheet(PlayerPanelSheet.SPEED)
+                            },
+                            onNextEpisode = onNextEpisode,
+                            onInteraction = onInteraction,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        RightGroupButtons(
+                            shaderPreset = shaderPreset,
+                            skipActive = skipActive,
+                            showBitrate = showBitrate,
+                            bitrateLabel = bitrateLabel,
+                            isTranscoding = isTranscoding,
+                            showShaderAndSkip = showTrackAndSkipControls,
+                            hasEpisodes = hasEpisodes,
+                            activeSheet = activeSheet,
+                            onOpenSheet = onOpenSheet,
+                            onInteraction = onInteraction,
+                        )
+                    }
                 }
             } else {
                 Column(

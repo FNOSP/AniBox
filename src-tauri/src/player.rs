@@ -248,6 +248,7 @@ static POTPLAYER_GEN: AtomicU64 = AtomicU64::new(0);
 /// （`player_stop` 用；切换新集时传 false，避免旧会话的 ended 干扰新会话）。
 pub async fn stop_potplayer(app: &AppHandle, state: &AppState, emit_end: bool) {
     POTPLAYER_GEN.fetch_add(1, Ordering::SeqCst);
+    crate::potplayer_track::clear_all();
     let pid = state.potplayer_pid.lock().await.take();
     if let Some(pid) = pid {
         // [lc-1900] 退出路径禁止 spawn 外部进程（关机阶段 CreateProcess 会 0xc0000142
@@ -1537,6 +1538,7 @@ async fn launch_potplayer(
     //    [live] `direct=true`（电视直播）：旧项目 lc-632 实测直播直链必须**原样**交给
     //    PotPlayer —— 直播源是 1905 网关 302 → 外部 CDN HLS，经 relay 包一层既无必要，
     //    还会把播放列表地址变成 relay 地址，源站 302/分片鉴权容易失败。
+    let mut initial_relay_id: Option<String> = None;
     let play_url = if direct {
         crate::libmpv::trace(&format!(
             "[player] potplayer 直播直链（跳过 relay）: {url}（title={title:?}）"
@@ -1552,6 +1554,7 @@ async fn launch_potplayer(
         // [lc-1749] 上游是 HLS 就用 .m3u8 扩展名（PotPlayer 按 URL 扩展挑分离器）。
         let ext = if looks_like_hls(url) { "m3u8" } else { "mp4" };
         let u = relay_url_named_ext(&id, title, ext);
+        initial_relay_id = Some(id);
         crate::libmpv::trace(&format!(
             "[player] potplayer relay 注册: {url} -> {u}（referer={:?} ua={:?} title={title:?}）",
             headers.and_then(|h| h.referer.as_deref()),
@@ -1587,8 +1590,35 @@ async fn launch_potplayer(
         "[player] PotPlayer spawned pid={pid} args={args:?}"
     ));
 
-    // 4) 启动进度/结束 watcher（potctl 可用时回传进度；否则仅监测进程退出）。
+    // 4) 登记本次 PotPlayer 会话的首播集，并启动进度/切集/结束 watcher。
     let generation = POTPLAYER_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    if !direct {
+        let (session_guid, session_item_guid) = crate::fnos_progress::current_session();
+        let session_source = if session_guid.starts_with("webrs:") {
+            "webrs"
+        } else {
+            "fnos"
+        };
+        let parsed_guid = crate::fnos_progress::parse_item_guid(url);
+        let item_guid = if !parsed_guid.is_empty() {
+            parsed_guid
+        } else {
+            session_item_guid
+        };
+        crate::potplayer_track::begin_session(
+            generation,
+            &session_guid,
+            session_source,
+            crate::potplayer_track::PotEpisode {
+                relay_id: initial_relay_id.unwrap_or_default(),
+                upstream_url: url.to_string(),
+                item_guid,
+                display_stem: sanitize_display_name(title),
+                episode_label: String::new(),
+                duration_secs,
+            },
+        );
+    }
     let potctl = potctl_path(app);
     spawn_potplayer_watcher(app.clone(), pid, generation, potctl);
     Ok(())
@@ -1626,6 +1656,13 @@ fn spawn_potplayer_watcher(app: AppHandle, pid: u32, generation: u64, potctl: Op
     tauri::async_runtime::spawn(async move {
         let mut miss = 0u32;
         let mut ended_sent = false;
+        let mut initial_path_emitted = false;
+        let mut current_ep = crate::potplayer_track::session_snapshot(generation)
+            .and_then(|(_, _, ep)| ep);
+        let mut last_pos = 0.0f64;
+        let mut last_dur = 0.0f64;
+        let mut switch_guard: Option<crate::potplayer_track::SwitchGuard> = None;
+
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
             if POTPLAYER_GEN.load(Ordering::SeqCst) != generation {
@@ -1654,14 +1691,14 @@ fn spawn_potplayer_watcher(app: AppHandle, pid: u32, generation: u64, potctl: Op
                 miss += 1;
                 if miss >= 2 {
                     crate::libmpv::trace(&format!(
-                        "[player] PotPlayer 窗口已关闭 pid={pid} → emit ended"
+                        "[player] PotPlayer 窗口已关闭 pid={pid} → flush & emit ended"
                     ));
-                    if !ended_sent {
-                        let _ = app.emit(
-                            "mpv-load",
-                            json!({ "phase": "ended", "reason": "eof" }),
-                        );
-                    }
+                    // 兜底把最后一集进度写本地并回传飞牛（与 mpv.rs 退出链路一致）。
+                    crate::fnos_progress::flush_on_exit(app.clone());
+                    let _ = app.emit(
+                        "mpv-load",
+                        json!({ "phase": "ended", "reason": "ipc-closed" }),
+                    );
                     // 只有仍是本次会话时才清 PID，避免误清新实例。
                     let st = app.state::<AppState>();
                     let mut slot = st.potplayer_pid.lock().await;
@@ -1670,6 +1707,7 @@ fn spawn_potplayer_watcher(app: AppHandle, pid: u32, generation: u64, potctl: Op
                     }
                     drop(slot);
                     crate::winproc::untrack(pid);
+                    crate::potplayer_track::clear_session(generation);
                     return;
                 }
                 continue;
@@ -1688,8 +1726,98 @@ fn spawn_potplayer_watcher(app: AppHandle, pid: u32, generation: u64, potctl: Op
                 crate::winproc::untrack(pid);
             }
 
-            // potctl info → 进度事件（PotPlayer 无 IPC，进度只能轮询）
+            // potctl info → 切集检测 + 进度事件（PotPlayer 无 IPC，进度轮询 + 窗口标题/relay 双通道切集识别）
             if found {
+                let win_title = crate::potplayer_track::query_potplayer_window_title();
+                let detected =
+                    crate::potplayer_track::resolve_active_episode(generation, win_title.as_deref());
+
+                // 首次就绪补发一次 id=13（当前集完整代理 URL），把前端 itemGuid 校正为真实单集 guid
+                // （防止用户从详情页剧级播放按钮起播时，itemGuid 停留在剧级 guid 上）。
+                if !initial_path_emitted {
+                    if let Some(ep) = detected.as_ref().map(|d| &d.episode).or(current_ep.as_ref()) {
+                        if !ep.upstream_url.is_empty() {
+                            let _ = app.emit(
+                                "mpv-event",
+                                json!({ "event": "property-change", "id": 13, "data": ep.upstream_url }),
+                            );
+                            initial_path_emitted = true;
+                        }
+                    }
+                }
+
+                // 检测 PotPlayer 内切集（手动上下集 / 列表选集 / 自动连播）。
+                if let Some(det) = detected {
+                    let switched = match current_ep.as_ref() {
+                        Some(cur) => {
+                            det.episode.relay_id != cur.relay_id
+                                && ((!det.episode.item_guid.is_empty()
+                                    && det.episode.item_guid != cur.item_guid)
+                                    || det.episode.upstream_url != cur.upstream_url)
+                        }
+                        None => true,
+                    };
+                    if switched {
+                        let prev_guid = current_ep
+                            .as_ref()
+                            .map(|c| c.item_guid.as_str())
+                            .unwrap_or("");
+                        let (session_guid, session_source) =
+                            crate::potplayer_track::session_snapshot(generation)
+                                .map(|(g, s, _)| (g, s))
+                                .unwrap_or_default();
+                        crate::libmpv::trace(&format!(
+                            "[player] PotPlayer 切集检测({}): {} -> {} (title={:?})",
+                            det.source.as_str(),
+                            prev_guid,
+                            det.episode.item_guid,
+                            win_title
+                        ));
+                        // 1) 结算上一集（若尚未在片尾结算）
+                        if !ended_sent {
+                            crate::fnos_progress::settle_current(&app);
+                            let _ = app.emit(
+                                "mpv-load",
+                                json!({ "phase": "ended", "reason": "eof" }),
+                            );
+                        }
+                        // 2) 解除片尾冻结并启用切集防串集护栏
+                        ended_sent = false;
+                        switch_guard = crate::potplayer_track::SwitchGuard::arm(last_pos, last_dur);
+                        last_pos = 0.0;
+                        last_dur = 0.0;
+                        // 3) 切换后端进度跟踪器与本地观影记录集号
+                        crate::fnos_progress::set_item_from_url(&app, &det.episode.upstream_url);
+                        if !session_guid.is_empty() && !det.episode.episode_label.is_empty() {
+                            crate::history::update_episode(
+                                &app,
+                                &session_guid,
+                                &det.episode.episode_label,
+                            );
+                        }
+                        // 4) 按与 mpv 相同的协议通知前端切集（附带 guid/source，防片尾超时后会话已清空）
+                        let _ = app.emit(
+                            "mpv-load",
+                            json!({
+                                "phase": "start",
+                                "guid": session_guid,
+                                "source": session_source,
+                            }),
+                        );
+                        let _ = app.emit(
+                            "mpv-event",
+                            json!({
+                                "event": "property-change",
+                                "id": 13,
+                                "data": det.episode.upstream_url,
+                            }),
+                        );
+                        let _ = app.emit("mpv-load", json!({ "phase": "loaded" }));
+                        initial_path_emitted = true;
+                        current_ep = Some(det.episode);
+                    }
+                }
+
                 if let Some(info) = info.as_ref() {
                     let pos_ms = info.get("position").and_then(|v| v.as_f64()).unwrap_or(0.0);
                     let dur_ms = info.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -1697,10 +1825,18 @@ fn spawn_potplayer_watcher(app: AppHandle, pid: u32, generation: u64, potctl: Op
                     let pos = (pos_ms / 1000.0).floor();
                     let dur = (dur_ms / 1000.0).floor();
                     if dur > 0.0 {
-                        // [progress] 退出兜底跟踪（PotPlayer 无 filename，当前集沿用起播时的那一集）。
-                        // [lc-1751] ended 已结算（含面板连播到下一集）后冻结回写：`/Current /add`
-                        // 追加的下一集起播后位置归零，继续 tick 会把「下一集的位置」写成本集
-                        // 进度，污染 fnOS「继续观看」记录（本集在 ended 时已按近片尾结算）。
+                        // 切集过渡期护栏：丢弃切集瞬间 potctl 残留的上一集高位进度，防串集污染。
+                        if let Some(guard) = switch_guard.as_mut() {
+                            if guard.should_skip(pos, dur) {
+                                crate::libmpv::trace(&format!(
+                                    "[player] PotPlayer 切集过渡期跳过疑似旧集残留进度 pos={pos}s dur={dur}s"
+                                ));
+                                continue;
+                            }
+                            switch_guard = None;
+                        }
+                        last_pos = pos;
+                        last_dur = dur;
                         if !ended_sent {
                             crate::fnos_progress::tick(&app, pos, dur);
                         }
@@ -1716,10 +1852,11 @@ fn spawn_potplayer_watcher(app: AppHandle, pid: u32, generation: u64, potctl: Op
                             "mpv-event",
                             json!({ "event": "property-change", "id": 3, "data": state == 1 }),
                         );
-                        // 播到片尾（PotPlayer 停在最后一帧时）也补一条 ended，
-                        // 让「继续观看 / 观影记录」能结算（窗口仍开着不重复发）。
+                        // 播到片尾（PotPlayer 停在最后一帧时）立即结算本集并补一条 ended；
+                        // 随后若 PotPlayer 自动连播或用户手切下一集，上方切集检测会解除 ended_sent。
                         if !ended_sent && pos >= dur - 3.0 {
                             ended_sent = true;
+                            crate::fnos_progress::settle_current(&app);
                             let _ = app.emit(
                                 "mpv-load",
                                 json!({ "phase": "ended", "reason": "eof" }),
@@ -2247,8 +2384,12 @@ async fn handle_relay_conn(mut stream: tokio::net::TcpStream) {
                     body.len()
                 );
                 if stream.write_all(head.as_bytes()).await.is_ok() {
-                    let _ = stream.write_all(body).await;
-                    let _ = stream.flush().await;
+                    if stream.write_all(body).await.is_ok() {
+                        let _ = stream.flush().await;
+                        if sub.is_none() {
+                            crate::potplayer_track::note_relay_stream_active(id);
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -2301,6 +2442,10 @@ async fn handle_relay_conn(mut stream: tokio::net::TcpStream) {
 
     // body：有 Content-Length 直接透传；没有则用 chunked 编码，避免整段缓冲。
     let chunked = content_length.is_none();
+    let track_stream = method == "GET" && sub.is_none() && status.is_success();
+    let has_range = headers.contains_key("range");
+    let mut written_bytes: u64 = 0;
+    let mut relay_activated = false;
     let mut resp = resp;
     loop {
         match resp.chunk().await {
@@ -2316,8 +2461,20 @@ async fn handle_relay_conn(mut stream: tokio::net::TcpStream) {
                 } else if stream.write_all(&chunk).await.is_err() {
                     return;
                 }
+                if track_stream && !relay_activated {
+                    written_bytes = written_bytes.saturating_add(chunk.len() as u64);
+                    if written_bytes >= crate::potplayer_track::RELAY_ACTIVE_MIN_BYTES {
+                        relay_activated = true;
+                        crate::potplayer_track::note_relay_stream_active(id);
+                    }
+                }
             }
-            Ok(None) => break,
+            Ok(None) => {
+                if track_stream && !relay_activated && written_bytes > 0 && !has_range {
+                    crate::potplayer_track::note_relay_stream_active(id);
+                }
+                break;
+            }
             Err(e) => {
                 crate::libmpv::trace(&format!("[relay] 读取上游中断: {e}"));
                 break;
@@ -2848,6 +3005,140 @@ mod tests {
             "相对分片应绝对化为源站地址: {body}"
         );
         assert!(!body.contains("~u/"), "无头场景不应包 ~u: {body}");
+
+        // ── ⑤ PotPlayer 切集 Relay 活跃流追踪：忽略 HEAD/小探针，仅真流（≥256KiB）触发切集 ──
+        let stream_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let stream_addr = stream_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = stream_listener.accept().await else { break };
+                let mut buf = [0u8; 4096];
+                let Ok(n) = s.read(&mut buf).await else { continue };
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let is_head = req.starts_with("HEAD ");
+                let is_probe = req.to_ascii_lowercase().contains("range: bytes=0-65535");
+                let payload_len = if is_head {
+                    0
+                } else if is_probe {
+                    65536
+                } else {
+                    (crate::potplayer_track::RELAY_ACTIVE_MIN_BYTES as usize) + 4096
+                };
+                let status = if is_probe {
+                    "206 Partial Content"
+                } else {
+                    "200 OK"
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: video/mp4\r\nContent-Length: {payload_len}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = s.write_all(head.as_bytes()).await;
+                if !is_head && payload_len > 0 {
+                    let body = vec![0x5Au8; payload_len];
+                    let _ = s.write_all(&body).await;
+                }
+                let _ = s.flush().await;
+            }
+        });
+
+        let ep1_id = relay_register(RelayTarget {
+            url: format!("http://{stream_addr}/ep1.mp4"),
+            headers: HttpHeaders::default(),
+        });
+        let ep2_id = relay_register(RelayTarget {
+            url: format!("http://{stream_addr}/ep2.mp4"),
+            headers: HttpHeaders::default(),
+        });
+        let test_gen = 888_001u64;
+        crate::potplayer_track::begin_session(
+            test_gen,
+            "series-g1",
+            "fnos",
+            crate::potplayer_track::PotEpisode {
+                relay_id: ep1_id.clone(),
+                upstream_url: "http://127.0.0.1:22346/api/v1/playvideo/ep1-guid?token=t".into(),
+                item_guid: "ep1-guid".into(),
+                display_stem: "测试剧 - S1E1".into(),
+                episode_label: "S1E1".into(),
+                duration_secs: 1440.0,
+            },
+        );
+        crate::potplayer_track::register_episode(
+            test_gen,
+            crate::potplayer_track::PotEpisode {
+                relay_id: ep2_id.clone(),
+                upstream_url: "http://127.0.0.1:22346/api/v1/playvideo/ep2-guid?token=t".into(),
+                item_guid: "ep2-guid".into(),
+                display_stem: "测试剧 - S1E2".into(),
+                episode_label: "S1E2".into(),
+                duration_secs: 1440.0,
+            },
+        );
+
+        let client = reqwest::Client::new();
+        // HEAD 列表探测不能触发切集
+        let _ = client.head(relay_url(&ep2_id)).send().await.unwrap();
+        assert_eq!(
+            crate::potplayer_track::resolve_active_episode(test_gen, Some("PotPlayer"))
+                .unwrap()
+                .episode
+                .item_guid,
+            "ep1-guid",
+            "HEAD 请求绝不能误触发切集"
+        );
+        // 64KiB Range 探针不能触发切集
+        let _ = client
+            .get(relay_url(&ep2_id))
+            .header("range", "bytes=0-65535")
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::potplayer_track::resolve_active_episode(test_gen, Some("PotPlayer"))
+                .unwrap()
+                .episode
+                .item_guid,
+            "ep1-guid",
+            "小 Range 元数据探针绝不能误触发切集"
+        );
+        // 真实视频流（> 256KiB）立刻触发切到第 2 集
+        let _ = client
+            .get(relay_url(&ep2_id))
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::potplayer_track::resolve_active_episode(test_gen, Some("PotPlayer"))
+                .unwrap()
+                .episode
+                .item_guid,
+            "ep2-guid",
+            "第 2 集进入视频流传输后必须自动切换追踪到第 2 集"
+        );
+        // 切回第 1 集也能再次识别
+        let _ = client
+            .get(relay_url(&ep1_id))
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::potplayer_track::resolve_active_episode(test_gen, Some("PotPlayer"))
+                .unwrap()
+                .episode
+                .item_guid,
+            "ep1-guid",
+            "切回第 1 集后必须切回追踪第 1 集"
+        );
+        crate::potplayer_track::clear_session(test_gen);
     }
 
     #[test]

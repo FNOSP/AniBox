@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.components.AniBoxToast
+import com.anibox.mobile.ui.iptv.IptvRepository
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.launch
 
@@ -173,10 +174,31 @@ fun NasServiceSettingsPage(
                                         val res = store.activateAndProbe(config, BuildConfig.VERSION_NAME)
                                         activating = false
                                         res.onSuccess { r ->
-                                            persist(config.copy(enabled = true, instanceId = r.instanceId))
+                                            val syncedConfig = config.copy(
+                                                enabled = true,
+                                                instanceId = r.instanceId,
+                                                useIptv = true,
+                                                iptvPlaylistPath = r.iptvEndpoint,
+                                                iptvEpgPath = r.iptvEpgEndpoint,
+                                                iptvServerVersion = r.iptvVersion,
+                                            )
+                                            persist(syncedConfig)
+                                            val iptvSummary = if (r.iptv) {
+                                                val iptvSync = IptvRepository.syncFromNas(
+                                                    context = context,
+                                                    force = true,
+                                                    overrideConfig = syncedConfig,
+                                                )
+                                                iptvSync.fold(
+                                                    onSuccess = { snap -> "直播已自动接入(${snap.totalChannels}台)" },
+                                                    onFailure = { "直播已配置(后台初始化中)" },
+                                                )
+                                            } else {
+                                                "直播未启动"
+                                            }
                                             statusError = false
                                             statusText =
-                                                "激活成功 / v${r.serverVersion.ifBlank { "1.5.70" }} / 弹幕=${if (r.danmuApi) "运行中" else "未启动"} / 分析=${if (r.ffmpeg) "就绪" else "无ffmpeg"}"
+                                                "激活成功 / v${r.serverVersion.ifBlank { "1.5.80" }} / 弹幕=${if (r.danmuApi) "运行中" else "未启动"} / $iptvSummary"
                                         }.onFailure { e ->
                                             statusError = true
                                             statusText = e.message ?: "连接失败"
@@ -213,6 +235,20 @@ fun NasServiceSettingsPage(
         Column {
             SettingsSectionTitle("功能联动")
             SettingsGroupCard {
+                NasToggleRow(
+                    title = "自动接入 NAS 直播源（IPTV）",
+                    subtitle = "配对后自动获取 NAS 直播源并接入发现页",
+                    checked = config.useIptv,
+                    onCheckedChange = { on ->
+                        val next = config.copy(useIptv = on)
+                        persist(next)
+                        if (on && next.isPairedReady()) {
+                            scope.launch {
+                                IptvRepository.syncFromNas(context, force = true, overrideConfig = next)
+                            }
+                        }
+                    },
+                )
                 NasToggleRow(
                     title = "共享 NAS 内置多平台弹幕源",
                     subtitle = "播放时自动合并 NAS 内置 danmu_api 弹幕",
@@ -343,6 +379,30 @@ fun NasServiceSettingsPage(
                                 color = palette.text0,
                             )
                         }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.bg2)
+                            .clickable(enabled = !debugging) {
+                                debugging = true
+                                debugReport = null
+                                scope.launch {
+                                    debugReport = store.debugIptvEndpoint(config)
+                                    debugging = false
+                                }
+                            }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (debugging) "测试中..." else "测试直播源接口（IPTV）",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.text0,
+                        )
                     }
 
                     debugReport?.let { rep ->

@@ -84,6 +84,7 @@ fun PlayerSideSheet(
     onTakeScreenshot: () -> Unit = {},
     episodes: List<FnEpisode>,
     currentGuid: String?,
+    isLiveChannelList: Boolean = false,
     onSelectShader: (ShaderPreset) -> Unit,
     onToggleShaderDeblur: (Boolean) -> Unit = {},
     onToggleFrameInterpolation: (Boolean) -> Unit = {},
@@ -126,7 +127,7 @@ fun PlayerSideSheet(
         PlayerPanelSheet.SPEED -> "播放倍速"
         PlayerPanelSheet.SKIP -> "跳过片头片尾"
         PlayerPanelSheet.SLEEP -> "定时关闭"
-        PlayerPanelSheet.EPISODES -> "选集 (${episodes.size})"
+        PlayerPanelSheet.EPISODES -> if (isLiveChannelList) "频道列表 (${episodes.size})" else "选集 (${episodes.size})"
         PlayerPanelSheet.STATS -> "更多与详情"
     }
 

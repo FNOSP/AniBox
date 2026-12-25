@@ -98,6 +98,8 @@ import com.anibox.mobile.player.DanmakuView
 import com.anibox.mobile.tvbox.MobileTvboxEngine
 import com.anibox.mobile.tvbox.OnlinePlayContext
 import com.anibox.mobile.tvbox.OnlineSourceSessionCache
+import com.anibox.mobile.ui.iptv.IptvPlayContext
+import com.anibox.mobile.ui.iptv.IptvRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -127,6 +129,7 @@ fun FullPlayerScreen(
     fromStart: Boolean = false,
     directRequest: PlaybackRequest? = null,
     onlinePlayContext: OnlinePlayContext? = null,
+    iptvPlayContext: IptvPlayContext? = null,
     defaultShader: ShaderPreset = ShaderPreset.OFF,
     autoAnimeShaderEnabled: Boolean = true,
     isInPipMode: Boolean = false,
@@ -184,19 +187,43 @@ fun FullPlayerScreen(
             )
         }.orEmpty()
     }
+    val iptvEpisodesMapped = remember(iptvPlayContext) {
+        iptvPlayContext?.channels?.mapIndexed { idx, ch ->
+            FnEpisode(
+                guid = "iptv:$idx",
+                title = ch.name,
+                seasonNumber = 0,
+                episodeNumber = idx + 1,
+            )
+        }.orEmpty()
+    }
     var activeDirectRequest by remember(directRequest) { mutableStateOf(directRequest) }
     var activeOnlineIndex by remember(onlinePlayContext) {
         mutableIntStateOf(onlinePlayContext?.currentIndex ?: -1)
     }
+    var activeIptvIndex by remember(iptvPlayContext) {
+        mutableIntStateOf(iptvPlayContext?.currentIndex ?: -1)
+    }
+    var activeIptvLineIndex by remember(iptvPlayContext) {
+        mutableIntStateOf(iptvPlayContext?.lineIndex ?: 0)
+    }
 
-    var currentGuid by remember(initialGuid, onlinePlayContext) {
+    var currentGuid by remember(initialGuid, onlinePlayContext, iptvPlayContext) {
         mutableStateOf(
-            if (onlinePlayContext != null) "online:${onlinePlayContext.currentIndex}" else initialGuid,
+            when {
+                onlinePlayContext != null -> "online:${onlinePlayContext.currentIndex}"
+                iptvPlayContext != null -> "iptv:${iptvPlayContext.currentIndex}"
+                else -> initialGuid
+            },
         )
     }
-    var episodes by remember(initialEpisodes, onlineEpisodesMapped) {
+    var episodes by remember(initialEpisodes, onlineEpisodesMapped, iptvEpisodesMapped) {
         mutableStateOf(
-            if (onlineEpisodesMapped.isNotEmpty()) onlineEpisodesMapped else initialEpisodes,
+            when {
+                onlineEpisodesMapped.isNotEmpty() -> onlineEpisodesMapped
+                iptvEpisodesMapped.isNotEmpty() -> iptvEpisodesMapped
+                else -> initialEpisodes
+            },
         )
     }
     var seriesTitle by remember { mutableStateOf("") }
@@ -548,6 +575,34 @@ fun FullPlayerScreen(
         hudOverlayVisible = false
     }
 
+    fun switchIptvChannel(targetIndex: Int, targetLineIndex: Int = 0) {
+        val ctx = iptvPlayContext ?: return
+        val targetCh = ctx.channels.getOrNull(targetIndex) ?: return
+        val safeLine = targetLineIndex.coerceIn(0, (targetCh.lineCount - 1).coerceAtLeast(0))
+        activeIptvIndex = targetIndex
+        activeIptvLineIndex = safeLine
+        seriesTitle = targetCh.name
+        episodeTag = targetCh.group
+        episodeTitle = if (targetCh.lineCount > 1) {
+            "${targetCh.name}  线路${safeLine + 1}/${targetCh.lineCount}"
+        } else {
+            targetCh.name
+        }
+        loadErrorText = null
+        loadErrorIsNetwork = false
+        loadedMediaKey = null
+        controller.prepareForSwitch()
+        IptvRepository.recordRecent(context, targetCh)
+        currentGuid = "iptv:$targetIndex"
+        activeDirectRequest = PlaybackRequest(
+            url = targetCh.urlAt(safeLine),
+            title = targetCh.name,
+            userAgent = "AniBox/1.0",
+            initialShader = ShaderPreset.OFF,
+            isLive = true,
+        )
+    }
+
     fun switchOnlineEpisode(targetIndex: Int) {
         val ctx = onlinePlayContext ?: return
         val targetEp = ctx.episodes.getOrNull(targetIndex) ?: return
@@ -599,6 +654,7 @@ fun FullPlayerScreen(
         val req = activeDirectRequest
         if (req != null) {
             val ctx = onlinePlayContext
+            val iptvCtx = iptvPlayContext
             if (ctx != null) {
                 val ep = ctx.episodes.getOrNull(activeOnlineIndex)
                 seriesTitle = ctx.workTitle
@@ -606,12 +662,25 @@ fun FullPlayerScreen(
                 episodeTag = ep?.name.orEmpty()
                 episodeTitle = ctx.workTitle
                 ep?.let { OnlineSourceSessionCache.updateLastPlayed(ctx.workTitle, it.url) }
+            } else if (iptvCtx != null) {
+                val ch = iptvCtx.channels.getOrNull(activeIptvIndex)
+                seriesTitle = ch?.name ?: req.title
+                episodeTag = ch?.group ?: iptvCtx.groupName
+                episodeTitle = if (ch != null && ch.lineCount > 1) {
+                    "${ch.name}  线路${activeIptvLineIndex + 1}/${ch.lineCount}"
+                } else {
+                    ch?.name ?: req.title.ifBlank { "电视直播" }
+                }
             } else {
                 episodeTag = ""
                 episodeTitle = req.title.ifBlank { "在线播放" }
             }
             statusText = null
-            val directShader = if (req.initialShader != ShaderPreset.OFF) req.initialShader else targetInitialShader
+            val directShader = when {
+                iptvCtx != null -> ShaderPreset.OFF
+                req.initialShader != ShaderPreset.OFF -> req.initialShader
+                else -> targetInitialShader
+            }
             val key = currentGuid ?: req.url
             loadedMediaKey = key
             nasSubtitlesLoadedForKey = key
@@ -760,6 +829,7 @@ fun FullPlayerScreen(
                         referer = customReferer,
                         initialShader = targetInitialShader,
                         hdrHint = activeVerHdr,
+                        isLive = info.isLive,
                     )
                 )
             }
@@ -1002,7 +1072,7 @@ fun FullPlayerScreen(
         if (manualMatchedKey != null && manualMatchedKey == activeKey) {
             return@LaunchedEffect
         }
-        if (activePlayInfo?.isLive == true) {
+        if (activePlayInfo?.isLive == true || iptvPlayContext != null) {
             danmakuItems = emptyList()
             danmakuStatus = ""
             danmakuMatchTitle = ""
@@ -1200,6 +1270,11 @@ fun FullPlayerScreen(
                     if (nextIdx in onlinePlayContext.episodes.indices) {
                         switchOnlineEpisode(nextIdx)
                     }
+                } else if (iptvPlayContext != null) {
+                    val nextIdx = activeIptvIndex + 1
+                    if (nextIdx in iptvPlayContext.channels.indices) {
+                        switchIptvChannel(nextIdx)
+                    }
                 } else {
                     nextEpisode?.let { currentGuid = it.guid }
                 }
@@ -1218,11 +1293,11 @@ fun FullPlayerScreen(
             .joinToString("  ")
         systemHooks.updateMetadata(title, state.durationSec)
     }
-    LaunchedEffect(state.isPlaying, state.speed, nextEpisode?.guid, activeOnlineIndex) {
-        val hasNext = if (onlinePlayContext != null) {
-            (activeOnlineIndex + 1) in onlinePlayContext.episodes.indices
-        } else {
-            nextEpisode != null
+    LaunchedEffect(state.isPlaying, state.speed, nextEpisode?.guid, activeOnlineIndex, activeIptvIndex) {
+        val hasNext = when {
+            onlinePlayContext != null -> (activeOnlineIndex + 1) in onlinePlayContext.episodes.indices
+            iptvPlayContext != null -> (activeIptvIndex + 1) in iptvPlayContext.channels.indices
+            else -> nextEpisode != null
         }
         systemHooks.updatePlaybackState(
             isPlaying = state.isPlaying,
@@ -1233,7 +1308,11 @@ fun FullPlayerScreen(
     }
 
     // 加载当前分集/作品持久化的片头片尾 4 值配置，并优先合并 NAS 本地智能片头片尾分析结果
-    LaunchedEffect(seriesTitle, currentGuid) {
+    LaunchedEffect(seriesTitle, currentGuid, iptvPlayContext) {
+        if (iptvPlayContext != null) {
+            skipConfig = SkipConfig()
+            return@LaunchedEffect
+        }
         val epKey = currentGuid.orEmpty().trim()
         val seriesKey = seriesTitle.ifBlank { epKey }
         val localEpCfg = if (epKey.isNotBlank()) skipStore.load(epKey) else SkipConfig()
@@ -1298,6 +1377,7 @@ fun FullPlayerScreen(
         isExiting,
     ) {
         if (!state.eofReached || isExiting || state.isLoading || state.durationSec < 1.0) return@LaunchedEffect
+        if (iptvPlayContext != null) return@LaunchedEffect
         val key = currentGuid ?: activeDirectRequest?.url ?: return@LaunchedEffect
         // 严格校验当前播放器状态确实属于本集，防止异步切集期间上一集的 eofReached=true 触发连续跳集
         if (loadedMediaKey != key) return@LaunchedEffect
@@ -1635,7 +1715,27 @@ fun FullPlayerScreen(
                             fontWeight = FontWeight.Medium,
                         )
                     }
-                    if (loadErrorIsNetwork && session != null) {
+                    val iptvErrChannel = iptvPlayContext?.channels?.getOrNull(activeIptvIndex)
+                    if (iptvErrChannel != null && iptvErrChannel.lineCount > 1) {
+                        Box(
+                            modifier = Modifier
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                                .background(Color(0xFF2E6BE6))
+                                .clickable {
+                                    val nextLine = (activeIptvLineIndex + 1) % iptvErrChannel.lineCount
+                                    switchIptvChannel(activeIptvIndex, nextLine)
+                                    skipToast = "已切换至线路 ${nextLine + 1}/${iptvErrChannel.lineCount}"
+                                }
+                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = "切换线路",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    } else if (loadErrorIsNetwork && session != null) {
                         Box(
                             modifier = Modifier
                                 .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
@@ -1974,6 +2074,11 @@ fun FullPlayerScreen(
                         if (nextIdx in onlinePlayContext.episodes.indices) {
                             switchOnlineEpisode(nextIdx)
                         }
+                    } else if (iptvPlayContext != null) {
+                        val nextIdx = activeIptvIndex + 1
+                        if (nextIdx in iptvPlayContext.channels.indices) {
+                            switchIptvChannel(nextIdx)
+                        }
                     } else {
                         nextEpisode?.let { currentGuid = it.guid }
                     }
@@ -2105,6 +2210,7 @@ fun FullPlayerScreen(
                     },
                     episodes = episodes,
                     currentGuid = currentGuid,
+                    isLiveChannelList = iptvPlayContext != null,
                     onSelectShader = {
                         manualShaderTouched = true
                         controller.applyShader(it)
@@ -2431,6 +2537,11 @@ fun FullPlayerScreen(
                             val idx = ep.guid.removePrefix("online:").toIntOrNull()
                             if (idx != null) {
                                 switchOnlineEpisode(idx)
+                            }
+                        } else if (iptvPlayContext != null && ep.guid.startsWith("iptv:")) {
+                            val idx = ep.guid.removePrefix("iptv:").toIntOrNull()
+                            if (idx != null) {
+                                switchIptvChannel(idx)
                             }
                         } else {
                             currentGuid = ep.guid

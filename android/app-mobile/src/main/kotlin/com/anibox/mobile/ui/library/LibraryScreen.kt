@@ -28,6 +28,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import com.anibox.mobile.ui.theme.TransparentRefreshIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -46,6 +47,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.anibox.mobile.ui.iptv.DiscoverIptvContent
+import com.anibox.mobile.ui.iptv.IptvPlayContext
+import com.anibox.mobile.ui.iptv.IptvRepository
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.core.model.BgmCalendarDay
@@ -64,6 +68,7 @@ import java.time.LocalDate
 
 internal enum class DiscoverTab(val label: String, val shortLabel: String) {
     FLOW("精选流", "精选"),
+    IPTV("直播 IPTV", "直播"),
     CALENDAR("每日放送", "放送"),
     SEARCH("高级检索", "检索"),
 }
@@ -93,6 +98,8 @@ fun LibraryScreen(
     refreshSignal: Int = 0,
     onOpenDetail: (String) -> Unit,
     onOpenDiscoverDetail: (FnMediaItem) -> Unit = {},
+    onPlayIptv: (IptvPlayContext) -> Unit = {},
+    onOpenNasSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -116,7 +123,17 @@ fun LibraryScreen(
     var activeTab by remember { mutableStateOf(DiscoverTab.FLOW) }
     var headerCollapsed by remember { mutableStateOf(false) }
     var refreshNonce by remember { mutableIntStateOf(0) }
+    var iptvRefreshNonce by remember { mutableIntStateOf(0) }
     var manualRefreshing by remember { mutableStateOf(false) }
+    val iptvState by IptvRepository.state.collectAsState()
+
+    val triggerActiveRefresh: () -> Unit = {
+        if (activeTab == DiscoverTab.IPTV) {
+            iptvRefreshNonce++
+        } else if (!manualRefreshing) {
+            refreshNonce++
+        }
+    }
 
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0) {
@@ -124,8 +141,8 @@ fun LibraryScreen(
         }
     }
     LaunchedEffect(refreshSignal) {
-        if (refreshSignal > 0 && !manualRefreshing) {
-            refreshNonce++
+        if (refreshSignal > 0) {
+            triggerActiveRefresh()
         }
     }
     val headerNestedScroll = rememberDiscoverHeaderNestedScroll(
@@ -344,17 +361,16 @@ fun LibraryScreen(
 
     // 真悬浮液态玻璃顶栏 + 底层全屏内容（顶部支持原生下拉刷新，指示器避开悬浮顶栏）
     val refreshState = rememberPullToRefreshState()
+    val effectiveRefreshing = if (activeTab == DiscoverTab.IPTV) iptvState.loading else manualRefreshing
     Box(
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(headerNestedScroll),
     ) {
         PullToRefreshBox(
-            isRefreshing = manualRefreshing,
+            isRefreshing = effectiveRefreshing,
             onRefresh = {
-                if (!manualRefreshing) {
-                    refreshNonce++
-                }
+                triggerActiveRefresh()
             },
             state = refreshState,
             modifier = Modifier.fillMaxSize(),
@@ -363,7 +379,7 @@ fun LibraryScreen(
                 if (activeTab != DiscoverTab.CALENDAR) {
                     TransparentRefreshIndicator(
                         state = refreshState,
-                        isRefreshing = manualRefreshing,
+                        isRefreshing = effectiveRefreshing,
                         tint = AniBoxColors.palette.text0,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -411,6 +427,15 @@ fun LibraryScreen(
                     onClickBgm = handleClickBgm,
                     scrollToTopSignal = scrollToTopSignal,
                     topContentPadding = expandedHeaderInset,
+                )
+
+                DiscoverTab.IPTV -> DiscoverIptvContent(
+                    refreshNonce = iptvRefreshNonce,
+                    scrollToTopSignal = scrollToTopSignal,
+                    topContentPadding = expandedHeaderInset,
+                    onPlayChannel = onPlayIptv,
+                    onOpenNasSettings = onOpenNasSettings,
+                    modifier = Modifier.fillMaxSize(),
                 )
 
                 DiscoverTab.CALENDAR -> DiscoverCalendarContent(
@@ -486,13 +511,13 @@ fun LibraryScreen(
             DiscoverSideTabRail(
                 activeTab = activeTab,
                 collapsed = headerCollapsed,
-                refreshing = manualRefreshing || classicSearching,
+                refreshing = effectiveRefreshing || classicSearching,
                 onSelectTab = { tab ->
                     activeTab = tab
                     headerCollapsed = false
                 },
                 onExpand = { headerCollapsed = false },
-                onClickRefresh = { refreshNonce++ },
+                onClickRefresh = triggerActiveRefresh,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .zIndex(10f),
@@ -521,7 +546,7 @@ fun LibraryScreen(
                 DiscoverCollapsibleHeader(
                     activeTab = activeTab,
                     collapsed = compactHeader,
-                    refreshing = manualRefreshing || classicSearching,
+                    refreshing = effectiveRefreshing || classicSearching,
                     onSelectTab = { tab ->
                         activeTab = tab
                         headerCollapsed = false
@@ -530,7 +555,7 @@ fun LibraryScreen(
                         activeTab = DiscoverTab.SEARCH
                         headerCollapsed = false
                     },
-                    onClickRefresh = { refreshNonce++ },
+                    onClickRefresh = triggerActiveRefresh,
                 )
             }
         }

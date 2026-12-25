@@ -156,9 +156,9 @@ internal fun DiscoverCollapsibleHeader(
             .height(totalHeight),
     ) {
         val availWidth = maxWidth
-        val titleFontSize = (22f + (19f - 22f) * p).sp
-        val titleSlotWidth = 46.dp
-        val refreshBtnSize = lerp(36.dp, 34.dp, p)
+        val titleFontSize = (22f + (18.5f - 22f) * p).sp
+        val titleSlotWidth = 42.dp
+        val refreshBtnSize = lerp(36.dp, 32.dp, p)
         val searchBtnSize = 36.dp
 
         // 1. 左侧「发现」标题（稳稳锚定在顶部行左侧，收起时微缩字号与胶囊视觉平衡）
@@ -235,9 +235,9 @@ internal fun DiscoverCollapsibleHeader(
         val expandedY = topRowHeight + gapExpanded
         val expandedW = availWidth
 
-        val collapsedX = titleSlotWidth + 6.dp
+        val collapsedX = titleSlotWidth + 4.dp
         val collapsedY = (topRowHeight - collapsedPillHeight) / 2f
-        val collapsedW = (availWidth - collapsedX - refreshBtnSize - 6.dp).coerceAtLeast(186.dp)
+        val collapsedW = (availWidth - collapsedX - refreshBtnSize - 4.dp).coerceAtLeast(212.dp)
 
         val pillX = lerp(expandedX, collapsedX, p)
         val pillY = lerp(expandedY, collapsedY, p)
@@ -246,7 +246,7 @@ internal fun DiscoverCollapsibleHeader(
         val pillRadius = lerp(18.dp, 17.dp, p)
         val innerPad = lerp(4.dp, 2.5.dp, p)
         val innerRadius = (pillRadius - innerPad).coerceAtLeast(12.dp)
-        val tabFontSize = (12.5f + (11f - 12.5f) * p).sp
+        val tabFontSize = (12.5f + (11.5f - 12.5f) * p).sp
 
         Box(
             modifier = Modifier

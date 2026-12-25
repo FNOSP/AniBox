@@ -62,16 +62,30 @@ button.spg-mobile-close-btn,
     display: none;
   }
 
-  /* ── 2. 侧边栏抽屉：顶部让开全局顶栏并增强可读性；底部快捷区改为流式滚动防遮挡分类 ── */
+  /* ── 2. 侧边栏抽屉：顶部让开全局顶栏并增强可读性；底部卡片 Apple 风格统一对齐贴底 ── */
+  /* 浅色模式展开侧边栏时，压在浅色侧栏上方的顶栏左侧按钮与页名强制深色确保清晰可读 */
+  .app-shell:has(.sidebar:not(.collapsed)) .titlebar .tb-left {
+    --tb-fg: #111318;
+    --tb-hover-bg: rgba(17, 19, 24, 0.08);
+    --tb-hover-bg-strong: rgba(17, 19, 24, 0.14);
+  }
+
+  [data-theme="dark"] .app-shell:has(.sidebar:not(.collapsed)) .titlebar .tb-left {
+    --tb-fg: #ffffff;
+    --tb-hover-bg: rgba(255, 255, 255, 0.14);
+    --tb-hover-bg-strong: rgba(255, 255, 255, 0.22);
+  }
+
   .sidebar {
-    width: min(264px, 78vw);
-    padding: 50px var(--sp-3) var(--sp-4);
-    background: rgb(246 247 250 / 95%);
+    width: min(272px, 78vw);
+    padding: 52px 14px max(16px, env(safe-area-inset-bottom, 0px)) 14px;
+    background: rgb(246 247 250 / 96%);
+    scrollbar-gutter: auto;
     gap: 2px;
   }
 
   [data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) {
-    background: rgb(20 22 29 / 95%);
+    background: rgb(20 22 29 / 96%);
   }
 
   .sidebar .side-item {
@@ -79,22 +93,142 @@ button.spg-mobile-close-btn,
   }
 
   .sidebar .side-head {
-    padding: 8px 12px 4px;
+    padding: 10px 12px 4px;
   }
 
+  /* 底部署名卡片：恢复 margin-top:auto 在大屏稳稳贴底（矮屏自然流式滚动），左右内距与上方图标 1:1 光学对齐 */
   .sidebar .side-userrow:not([data-theme="dark"] [data-theme="light"] *) {
-    margin-top: 12px;
-    padding: 8px 4px 10px;
+    margin-top: auto;
+    padding: 10px 12px;
+    gap: 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.78);
+    border: 1px solid rgba(0, 0, 0, 0.06);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
   }
 
+  /* 列表末项与底部卡片间预留至少 14px 呼吸间距，避免矮屏内容紧挨 */
+  .sidebar .side-item:has(+ .side-userrow) {
+    margin-bottom: 14px;
+  }
+
+  [data-theme="dark"] .sidebar .side-userrow:not([data-theme="dark"] [data-theme="light"] *) {
+    background: rgba(255, 255, 255, 0.055);
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: none;
+  }
+
+  .sidebar .side-userrow-btn {
+    transition: background-color 140ms ease, transform 140ms ease;
+  }
+
+  .sidebar .side-userrow-btn:active {
+    transform: scale(0.985);
+  }
+
+  .sidebar .side-avatar {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    border-radius: 8px; /* 同心圆 12 - 4 = 8 */
+  }
+
+  .sidebar .side-user-name {
+    font-size: 13px;
+    line-height: 1.3;
+  }
+
+  .sidebar .side-user-server {
+    font-size: 12px;
+    line-height: 1.35;
+    margin-top: 1px;
+  }
+
+  /* 快捷操作卡：与上方署名卡统一 Apple 中性柔卡材质、去重阴影、4 格图标完全均衡对称 */
   .sidebar .side-actions {
     position: static;
     bottom: auto;
-    margin-top: 4px;
+    margin-top: 8px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.82);
+    border: 1px solid rgba(0, 0, 0, 0.06);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  [data-theme="dark"] .sidebar .side-actions {
+    background: rgba(255, 255, 255, 0.055);
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: none;
+  }
+
+  .sidebar .sa-icons {
+    padding: 5px;
+    gap: 5px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .sidebar .sa-ico {
+    height: 38px;
+    border-radius: 8px; /* 严格同心圆 12 - 4 = 8 */
+    border: 0;
+    background: rgba(0, 0, 0, 0.045);
+    color: var(--text-strong);
+  }
+
+  .sidebar .sa-ico:active {
+    background: rgba(0, 0, 0, 0.09);
+    transform: scale(0.95);
+  }
+
+  .sidebar .sa-expand {
+    background: rgba(0, 0, 0, 0.025);
+    color: var(--muted);
+    border: 0;
+  }
+
+  [data-theme="dark"] .sidebar .sa-ico {
+    background: rgba(255, 255, 255, 0.075);
+    color: var(--text-strong);
+  }
+
+  [data-theme="dark"] .sidebar .sa-ico:active {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  [data-theme="dark"] .sidebar .sa-expand {
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--muted);
+  }
+
+  .sidebar .sa-head {
+    padding: 8px 0 6px;
+    font-size: 12px;
   }
 
   .sidebar .sa-btn {
-    padding: 8px 10px;
+    width: calc(100% - 16px);
+    margin: 0 8px;
+    min-height: 36px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 0;
+    box-shadow: none;
+    background: rgba(0, 0, 0, 0.045);
+  }
+
+  [data-theme="dark"] .sidebar .sa-btn {
+    background: rgba(255, 255, 255, 0.075);
+  }
+
+  .sidebar .sa-ver {
+    margin: 8px 10px 8px;
+    padding-top: 8px;
+  }
+
+  .sidebar .sa-attrib {
+    margin: -2px 10px 10px;
   }
 
   /* ── 3. 设置弹窗：顶部合并「设置 + ×」，底部左下角展示版本与构建时间，修复全部溢出 ── */

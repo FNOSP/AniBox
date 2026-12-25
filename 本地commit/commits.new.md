@@ -26488,3 +26488,14 @@ esourcespp.asar`
   3. 全屏直播播放换台与音画同步修复（`PlaybackRequest.kt`、`ExoPlayerEngine.kt`、`MpvPlayerController.kt`、`AppShell.kt`、`ProfileScreen.kt`、`PlayerScreen.kt`、`PlayerSideSheet.kt`）：接入 `IptvPlayContext` 支持播放器内同组频道列表换台、下一台切换与出错一键切换备用线路（直播态跳过弹幕/片头片尾/观影进度上报）；新增 `PlaybackRequest.isLive` 并在 `AUTO` 模式下令直播流优先走 Media3 ExoPlayer 硬件直通内核（Surface 零拷贝 + `C.TIME_UNSET` 实时边缘 + 直播低延迟缓冲）根治 HLS 音画不同步，同时调优 libmpv 直播回退参数（`audio-buffer=0.15` / `autosync=0` / `framedrop=decoder+vo` / `http_persistent=0`）
 - 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/PlaybackRequest.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/{ExoPlayerEngine,MpvPlayerController}.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/iptv/{IptvModels,IptvRepository,IptvLogoImage,IptvChannelCards,DiscoverIptvContent}.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/{LibraryScreen,DiscoverCollapsibleHeader,DiscoverSideTabRail}.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/{NasServiceStore,NasServiceSettingsPage,ProfileScreen}.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/{PlayerScreen,PlayerSideSheet}.kt`
 - 验证：`:app-mobile:assembleDebug` 编译通过（v1.32 Build 137，未升版）；归档产物 `D:\GitHub\AniBox\release\AniBox-1.32.apk`（52,099,369 B，SHA-256 `1aa32ac111a0b7801405b29b3d2447d882fa72bd4ffb0d2826b3877791591be8`）；已覆盖安装并冷启动拉起模拟器 `127.0.0.1:16416`，实测自动同步 NAS 663 频道、展开/收起排版与台标加载正常；新增 UI 文件静态检查零中点/零 Emoji/零裸 Icon
+
+
+## lc-3075
+
+- 时间：2026-12-25 15:54
+- 摘要：
+  1. 彻底根治点击直播频道闪退（`java.lang.VerifyError: Verifier rejected class PlayerScreenKt`）：原 2500 行 `FullPlayerScreen` 单个 `@Composable` 指令数达 19,363 条，新增直播参数后触发 ART 字节码寄存器校验失败；将 `PlayerScreen.kt` / `PlayerSideSheet.kt` 完整还原回 `lc-3073` 基线，彻底解除点播播放器字节码压力
+  2. 新增独立轻量专属直播播放器（`IptvLivePlayerScreen.kt`、`AppShell.kt`）：按 `LiveVideoSurface`、`LivePlayerTopBar`、`LivePlayerBottomBar`、`LiveErrorOverlay`、`LiveChannelDrawer` 拆分模块，专为电视直播提供 `LIVE`/`FM` 脉动状态、上一台/下一台、一键切线、一键切换「直通/MPV」内核、画面比例循环、收藏星标、右侧频道与多线路抽屉及画中画 PiP
+  3. 清理 `:app-mobile` 缓存全量重编生成干净 DEX（v1.32 Build 139），实机验证进入「发现 → 直播 IPTV」与点击频道起播全链路零闪退，Media3 ExoPlayer 1.5.1 + 异步 MediaCodec Surface 零拷贝直通（AVC / HEVC 连续换台）正常运行
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/iptv/IptvLivePlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/{PlayerScreen,PlayerSideSheet}.kt`、`本地commit/commits.new.md`
+- 验证：`:app-mobile:clean :app-mobile:assembleDebug` 编译通过（v1.32 Build 139，未升版）；归档产物 `D:\GitHub\AniBox\release\AniBox-1.32.apk`（52,162,353 B，SHA-256 `0379b1866f86d461de5053c07f4e92a4647216046cf8976bb3c0d74feef306d6`）；已安装并冷启动拉起模拟器 `127.0.0.1:16416`，实机点击直播源全屏出画、Media3 ExoPlayer 异步硬解直通生效、logcat 零异常

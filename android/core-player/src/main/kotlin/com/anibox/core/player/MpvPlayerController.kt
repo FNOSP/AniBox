@@ -641,7 +641,7 @@ class MpvPlayerController(
         val preHint = inspectRequestColorHints(request)
         val shouldUseExo = !isTv && !skipExoForCurrentLoad && (
             preferredEngineMode == PlaybackEngineMode.EXOPLAYER ||
-                (preferredEngineMode == PlaybackEngineMode.AUTO && preHint.isDolbyVision)
+                (preferredEngineMode == PlaybackEngineMode.AUTO && (preHint.isDolbyVision || request.isLive))
             )
         if (shouldUseExo) {
             activeEngine = PlaybackEngineMode.EXOPLAYER
@@ -720,7 +720,29 @@ class MpvPlayerController(
             ""
         }
         instance.setPropertyString("http-header-fields", headerValue)
-        pendingResumeSec = request.startPositionSec.coerceAtLeast(0.0)
+        // 直播流与点播流分离同步/缓冲策略：
+        // 直播流缩短 audio-buffer 并禁用 autosync 缓拉与 HLS 持久化复用，防止 MPEG-TS/HLS 音画滞后和 keepalive 400
+        if (request.isLive) {
+            instance.setPropertyString("audio-buffer", "0.15")
+            instance.setPropertyString("autosync", "0")
+            instance.setPropertyString("initial-audio-sync", "yes")
+            instance.setPropertyString("framedrop", "decoder+vo")
+            instance.setPropertyString("demuxer-readahead-secs", "4")
+            instance.setPropertyString("cache-pause-wait", "0.2")
+            instance.setPropertyString("demuxer-lavf-o", "http_persistent=0")
+        } else {
+            val budget = PlaybackBudget.resolve(
+                context = appContext,
+                isSoftwareDecode = preferredHwdec.equals("no", ignoreCase = true),
+            )
+            instance.setPropertyString("audio-buffer", "0.5")
+            instance.setPropertyString("autosync", "30")
+            instance.setPropertyString("framedrop", "vo")
+            instance.setPropertyString("demuxer-readahead-secs", budget.readaheadSecs.toString())
+            instance.setPropertyString("cache-pause-wait", "0.5")
+            instance.setPropertyString("demuxer-lavf-o", "")
+        }
+        pendingResumeSec = if (request.isLive) 0.0 else request.startPositionSec.coerceAtLeast(0.0)
         // 通过 mpv 的 start 属性直达目标时间点；若为 TLS 断连后的自动重试，则先从 0 建连成功后再在 FILE_LOADED 里 seek
         instance.setPropertyString(
             "start",

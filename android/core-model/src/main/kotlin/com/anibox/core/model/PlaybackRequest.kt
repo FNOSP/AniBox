@@ -17,4 +17,5 @@ data class PlaybackRequest(
     val danmakuAssPath: String? = null,
     val initialShader: ShaderPreset = ShaderPreset.A4K_FAST_A,
     val hdrHint: String? = null,
+    val isLive: Boolean = false,
 )

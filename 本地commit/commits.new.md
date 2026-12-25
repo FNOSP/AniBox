@@ -26704,3 +26704,13 @@ esourcespp.asar`
   4. 桌面端 Rust 后端连接池复用与稳定性修复：为 `cloud_proxy.rs`（网盘 Range 分片代理）、`player.rs`（PotPlayer HLS/TS 分片本地转发与清晰度/转码请求）、`proxy.rs`（Go 代理探测）、`webrs.rs`（多源在线并发搜索）与 `nas_service.rs`/`nas_duanju.rs`/`nas_iptv.rs`（NAS 增强/短剧/IPTV 探测）全部接入 `OnceLock<reqwest::Client>` 连接池复用 + 请求级超时，彻底消除高频分片与多源搜索重复构建 TLS/连接池；消除 `cloud_proxy.rs` 锁中毒 `unwrap` 风险；`gamepad.rs` 初始化失败 5s 重试改为可中断 `sleep_interruptible`；修复 `disk_cache::tests::empty_bytes_rejected_and_purged` 并行单测误删共享缓存目录的竞态。
 - 主要文件：`src/components/settings/{SettingsPanel,GeneralAppearanceTab,PlaybackQualityTab,DanmuSettingsTab,AccountTab,AboutCacheUpdateTab}.tsx`、`src/components/detail/{DetailView,useDetailMedia,useDetailExternalMeta,useDetailArtwork,EpisodeRail,DetailModalsHost}.ts(x)`、`src/components/discover/{DiscoverView,iptv/DiscoverIptvView,duanju/DiscoverDuanjuView,polaris/PolarisDiscoverFlow}.tsx`、`src/components/{feedback/FeedbackPanel,home/HomeView,library/LibView}.tsx`、`src/app/AppBackdropLayer.tsx`、`src/hooks/useTgChannelScroll.ts`、`src/lib/adaptiveTone.ts`、`src/styles/73-perf-idle.css`、`src-tauri/src/{cloud_proxy,player,proxy,webrs,nas_service,nas_duanju,nas_iptv,gamepad,disk_cache}.rs`、`本地commit/commits.new.md`
 - 验证：`npx tsc --noEmit` 0 错误通过；`npx vite build` 0 错误通过（2.20s，入口主包 348.19 kB / gzip 94.01 kB）；`cargo test --lib` 全量 711 passed / 0 failed（20 ignored）。
+
+
+## lc-3094
+
+- 时间：2026-12-25 21:40
+- 摘要：
+  1. 样式修复：移除 `73-perf-idle.css` 中误加到横向 flex 轨道卡片（`.hscroll > .card`、`.srow-track > .card`）的 `content-visibility: auto; contain-intrinsic-size: 160px 280px`，彻底解决 16:9 横版「继续观看」卡片右侧离屏项被 280px 占位撑高整条轨道导致底部留出大块空位、贴底放映厅继续观看整体抬升及悬停上浮/投影被裁切的问题（保留 `.grid > .card` 与外层 `.home-sec:not(.home-sec-hero)` 离屏回收）。
+  2. 前端组件：在 `ScrollRow.tsx` 中补充 `children` 变更时的单帧 rAF `syncLayout()` 同步，在不拆装滚动与 `ResizeObserver` 监听的前提下，确保继续观看及媒体库卡片异步到达/移除后左右翻页箭头与边缘渐隐即时更新。
+- 主要文件：`src/styles/73-perf-idle.css`、`src/components/common/ScrollRow.tsx`、`本地commit/commits.new.md`
+- 验证：`npx tsc --noEmit` 0 错误通过；`npx vite build` 0 错误通过（2.19s）。

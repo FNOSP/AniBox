@@ -1,11 +1,12 @@
 // components/settings/NasServiceTab.tsx —— 桌面端「NAS 服务」设置页。
 // 连接部署在飞牛 NAS 上的 AniBox FPK（v1.5.60+）增强服务：
-//   · 使用 ABK1_ 授权码完成设备激活与签名通信
-//   · 一键共享 NAS 内置多平台弹幕引擎（danmu_api）
-//   · 一键启用 NAS 本地智能片头片尾跳过
+//   - 使用 ABK1_ 授权码完成设备激活与签名通信
+//   - 一键共享 NAS 内置多平台弹幕引擎（danmu_api）
+//   - 一键自动接入 NAS 内置 IPTV 直播源引擎（发现页「直播 IPTV」自动加载）
+//   - 一键启用 NAS 本地智能片头片尾跳过
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { CheckCircle2 as IcoOk, KeyRound as IcoKey, RefreshCw as IcoRefresh } from "@/components/icons";
+import { CheckCircle2 as IcoOk, KeyRound as IcoKey, Radio as IcoRadio, RefreshCw as IcoRefresh } from "@/components/icons";
 
 interface NasServiceConfigView {
   enabled: boolean;
@@ -14,6 +15,7 @@ interface NasServiceConfigView {
   authCodeMasked: string;
   instanceId: string;
   useDanmu: boolean;
+  useIptv: boolean;
   useSkip: boolean;
   autoSkipIntro: boolean;
 }
@@ -23,9 +25,25 @@ interface NasServiceActivateResult {
   serverVersion: string;
   smartSkip: boolean;
   danmuApi: boolean;
+  iptv: boolean;
+  iptvVersion: string;
+  iptvEndpoint: string;
+  iptvEpgEndpoint: string;
   ffmpeg: boolean;
   instanceId: string;
   message: string;
+}
+
+interface NasIptvDebugReport {
+  ok: boolean;
+  nasUrl: string;
+  iptvRunning: boolean;
+  iptvVersion: string;
+  groupCount: number;
+  channelCount: number;
+  elapsedMs: number;
+  summary: string;
+  detail: string;
 }
 
 interface NasDanmuDebugStep {
@@ -62,6 +80,23 @@ export function NasServiceTab({
   const [dbgBusy, setDbgBusy] = useState(false);
   const [dbgReport, setDbgReport] = useState<NasDanmuDebugReport | null>(null);
   const [dbgErr, setDbgErr] = useState<string | null>(null);
+  const [iptvDbgBusy, setIptvDbgBusy] = useState(false);
+  const [iptvDbgReport, setIptvDbgReport] = useState<NasIptvDebugReport | null>(null);
+  const [iptvDbgErr, setIptvDbgErr] = useState<string | null>(null);
+
+  const runIptvDebug = async () => {
+    setIptvDbgBusy(true);
+    setIptvDbgErr(null);
+    setIptvDbgReport(null);
+    try {
+      const rep = await invoke<NasIptvDebugReport>("nas_iptv_debug");
+      setIptvDbgReport(rep);
+    } catch (e) {
+      setIptvDbgErr(String(e));
+    } finally {
+      setIptvDbgBusy(false);
+    }
+  };
 
   const runDanmuDebug = async () => {
     setDbgBusy(true);
@@ -98,6 +133,8 @@ export function NasServiceTab({
       });
       setCfg(next);
       setServerUrl(next.serverUrl || "");
+      window.dispatchEvent(new Event("anibox:nas-service-changed"));
+      window.dispatchEvent(new Event("anibox:iptv-changed"));
       if (okText) setNote({ tone: "ok", text: okText });
     } catch (e) {
       setNote({ tone: "err", text: String(e) });
@@ -123,10 +160,14 @@ export function NasServiceTab({
       setAuthCodeInput("");
       const latest = await invoke<NasServiceConfigView>("nas_service_get_config");
       setCfg(latest);
+      window.dispatchEvent(new Event("anibox:nas-service-changed"));
+      window.dispatchEvent(new Event("anibox:iptv-changed"));
       setNote({
         tone: "ok",
         text: `已连接 AniBox NAS v${res.serverVersion || "1.5.60"}（弹幕引擎：${
           res.danmuApi ? "运行中" : "未运行"
+        } / 直播引擎：${
+          res.iptv ? (res.iptvVersion ? `运行中 v${res.iptvVersion}` : "运行中") : "未运行"
         } / 片头分析：${res.ffmpeg ? "就绪" : "无 ffmpeg"}）`,
       });
     } catch (e) {
@@ -257,6 +298,69 @@ export function NasServiceTab({
 
         <div className="set-row">
           <div>
+            <div className="set-label">自动接入 NAS 直播源（IPTV）</div>
+            <div className="set-desc">
+              自动同步 NAS 内置直播源引擎至发现页「直播 IPTV」，支持多线路与实时更新
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button
+              type="button"
+              className="set-btn"
+              disabled={iptvDbgBusy || busy}
+              onClick={() => void runIptvDebug()}
+            >
+              <IcoRadio size={13} />
+              <span>{iptvDbgBusy ? "测试中…" : "测试接口"}</span>
+            </button>
+            <button
+              type="button"
+              className={`set-sw${cfg?.useIptv ? " on" : ""}`}
+              aria-pressed={!!cfg?.useIptv}
+              aria-label="自动接入 NAS 直播源（IPTV）"
+              disabled={busy}
+              onClick={() => void savePatch({ useIptv: !cfg?.useIptv })}
+            />
+          </div>
+        </div>
+
+        {(iptvDbgErr || iptvDbgReport) && (
+          <div
+            className="set-row"
+            style={{
+              fontSize: 12.5,
+              color: iptvDbgErr || !iptvDbgReport?.ok ? "var(--err, #ef4444)" : "var(--ok, #22c55e)",
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, width: "100%" }}>
+              <span>
+                {iptvDbgErr
+                  ? `直播源测试异常：${iptvDbgErr}`
+                  : `${iptvDbgReport?.summary ?? ""}${
+                      iptvDbgReport?.elapsedMs ? `（${iptvDbgReport.elapsedMs}ms）` : ""
+                    }`}
+              </span>
+              {iptvDbgReport?.detail && (
+                <pre
+                  style={{
+                    margin: 0,
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-all",
+                    fontSize: 12,
+                    opacity: 0.72,
+                    fontFamily: "monospace",
+                    color: "var(--text-2)",
+                  }}
+                >
+                  {iptvDbgReport.detail}
+                </pre>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="set-row">
+          <div>
             <div className="set-label">使用 NAS 智能片头片尾分段</div>
             <div className="set-desc">播放飞牛剧集时自动查询 NAS 本地分析结果</div>
           </div>
@@ -296,7 +400,7 @@ export function NasServiceTab({
           <div className="set-row">
             <div className="set-desc">
               服务端版本：v{probe.serverVersion} / 弹幕引擎：{probe.danmuApi ? "可用" : "未启动"} /
-              本地分析：{probe.ffmpeg ? "可用" : "未就绪"}
+              直播引擎：{probe.iptv ? "可用" : "未启动"} / 本地分析：{probe.ffmpeg ? "可用" : "未就绪"}
             </div>
           </div>
         )}

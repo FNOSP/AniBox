@@ -4,13 +4,14 @@
    与首页浮层胶囊同一套透色折射玻璃，能融入当前环境底色，
    不再是压在灰底上的不透明白色药丸。 */
 import { useRef } from "react";
-import { Compass as IcoCompass, Tv as IcoTv, Users as IcoUsers } from "@/components/icons";
+import { Compass as IcoCompass, Radio as IcoRadio, Tv as IcoTv, Users as IcoUsers } from "@/components/icons";
 import { useCapsuleLens } from "../../lib/liquid/useCapsuleLens";
 
-export type DiscoverTabKey = "discover" | "tracking" | "community";
+export type DiscoverTabKey = "discover" | "iptv" | "tracking" | "community";
 
 const TABS: { key: DiscoverTabKey; label: string; icon: typeof IcoCompass }[] = [
   { key: "discover", label: "发现", icon: IcoCompass },
+  { key: "iptv", label: "直播 IPTV", icon: IcoRadio },
   { key: "tracking", label: "追剧", icon: IcoTv },
   { key: "community", label: "社区", icon: IcoUsers },
 ];

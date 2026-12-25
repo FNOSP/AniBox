@@ -2347,6 +2347,10 @@ function App() {
               onOpenBgm={openDiscoverBgm}
               onOpenLib={openDiscoverLib}
               onRequireLogin={() => setView("login")}
+              onOpenNasSettings={() => {
+                setSettingsTab("nas");
+                setSettingsOpen(true);
+              }}
             />
           </div>
           {(view === "lib" || libMounted) && activeLib && (

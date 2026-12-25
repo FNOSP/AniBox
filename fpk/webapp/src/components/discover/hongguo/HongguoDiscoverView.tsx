@@ -1,6 +1,8 @@
-// components/discover/hongguo/HongguoDiscoverView.tsx —— Web 端发现页「短剧」主视图（直连内置红果短剧引擎）。
+// components/discover/hongguo/HongguoDiscoverView.tsx —— Web 端发现页「短剧」主视图（折叠分类栏 + 继续观看 + 观看记录 + 直连内置红果引擎）。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ChevronDown as IcoChevronDown,
+  Clock as IcoClock,
   Film as IcoFilm,
   Link2 as IcoLink,
   RefreshCw as IcoRefresh,
@@ -12,6 +14,7 @@ import {
 import {
   fetchBuiltinDuanjuStatus,
   fetchHongguoBrowse,
+  fetchHongguoEpisodes,
   fetchHongguoFilters,
   fetchHongguoLatest,
   fetchHongguoRank,
@@ -28,7 +31,15 @@ import {
 } from "../../../lib/builtinDuanjuApi";
 import { showAppToast } from "../../../lib/metaApply";
 import { HongguoDetailModal } from "./HongguoDetailModal";
-import { loadHongguoFavs, loadHongguoRecents, pushHongguoRecent, saveHongguoFavs } from "./storage";
+import { HongguoContinueRail, HongguoHistoryView } from "./HongguoHistorySection";
+import {
+  clearHongguoRecents,
+  loadHongguoFavs,
+  loadHongguoRecents,
+  pushHongguoRecent,
+  removeHongguoRecent,
+  saveHongguoFavs,
+} from "./storage";
 import {
   formatEpisodeLabel,
   pickDramaCover,
@@ -45,8 +56,8 @@ const FEED_TABS: { id: HongguoFeedMode; label: string }[] = [
   { id: "new", label: "新剧" },
   { id: "latest", label: "今日上新" },
   { id: "browse", label: "分类库" },
+  { id: "recent", label: "观看记录" },
   { id: "fav", label: "收藏" },
-  { id: "recent", label: "最近看" },
 ];
 
 const GENRES: { id: HongguoGenre; label: string }[] = [
@@ -71,11 +82,13 @@ export function HongguoDiscoverView({
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [queryInput, setQueryInput] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
+  const [tabsOpen, setTabsOpen] = useState(false);
   const [items, setItems] = useState<HongguoDramaItem[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [nextOffset, setNextOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [resumingId, setResumingId] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [shareOpen, setShareOpen] = useState(false);
   const [shareText, setShareText] = useState("");
@@ -92,6 +105,18 @@ export function HongguoDiscoverView({
     for (const r of recents) m.set(r.series_id, r);
     return m;
   }, [recents]);
+
+  const activeFilterCount = useMemo(
+    () => Object.values(filters).filter((v) => Boolean(v && v.trim())).length,
+    [filters],
+  );
+
+  // 播放器更新历史记录后同步刷新列表
+  useEffect(() => {
+    const sync = () => setRecents(loadHongguoRecents());
+    window.addEventListener("anibox:hongguo-history-changed", sync);
+    return () => window.removeEventListener("anibox:hongguo-history-changed", sync);
+  }, []);
 
   const checkStatus = useCallback(async () => {
     try {
@@ -210,9 +235,13 @@ export function HongguoDiscoverView({
     metaTitle: string,
     episodes: HongguoEpisodeItem[],
     index: number,
+    startSec = 0,
   ) => {
     if (!episodes.length) return;
     const safeIdx = Math.max(0, Math.min(index, episodes.length - 1));
+    const ep = episodes[safeIdx];
+    const epLabel = formatEpisodeLabel(ep, safeIdx);
+    const prevRec = recentMap.get(drama.series_id);
     const nextRecents = pushHongguoRecent({
       series_id: drama.series_id,
       title: metaTitle || drama.title,
@@ -221,6 +250,9 @@ export function HongguoDiscoverView({
       episode_count: episodes.length,
       score: drama.score != null ? String(drama.score) : undefined,
       lastEpIndex: safeIdx,
+      lastEpTitle: epLabel,
+      lastPositionSec: startSec > 3 ? startSec : 0,
+      lastDurationSec: prevRec?.lastEpIndex === safeIdx ? prevRec.lastDurationSec : 0,
     });
     setRecents(nextRecents);
     setActiveDrama(null);
@@ -228,16 +260,40 @@ export function HongguoDiscoverView({
       seriesId: drama.series_id,
       seriesTitle: metaTitle || drama.title,
       initialIndex: safeIdx,
-      episodes: episodes.map((ep, i) => ({
-        guid: `duanju:${drama.series_id}:${ep.vid}`,
-        vid: ep.vid,
-        title: formatEpisodeLabel(ep, i),
-        episodeNumber: ep.index > 0 ? ep.index : i + 1,
-        streamUrl: hongguoStreamUrl(ep.vid),
-        prewarmUrl: hongguoPrewarmUrl(ep.vid),
-        duration: ep.duration,
+      startPositionSec: startSec > 3 ? startSec : 0,
+      episodes: episodes.map((item, i) => ({
+        guid: `duanju:${drama.series_id}:${item.vid}`,
+        vid: item.vid,
+        title: formatEpisodeLabel(item, i),
+        episodeNumber: item.index > 0 ? item.index : i + 1,
+        streamUrl: hongguoStreamUrl(item.vid),
+        prewarmUrl: hongguoPrewarmUrl(item.vid),
+        duration: item.duration,
       })),
     });
+  };
+
+  const handleResumeRecent = async (rec: StoredHongguoDrama) => {
+    if (resumingId) return;
+    setResumingId(rec.series_id);
+    try {
+      const res = await fetchHongguoEpisodes(rec.series_id);
+      const eps = Array.isArray(res.episodes) ? res.episodes : [];
+      if (!eps.length) {
+        showAppToast("暂无可播放剧集");
+        return;
+      }
+      const idx = Math.max(0, Math.min(rec.lastEpIndex ?? 0, eps.length - 1));
+      const startSec =
+        (rec.lastPositionSec ?? 0) > 3 && (!rec.lastDurationSec || (rec.lastPositionSec ?? 0) < rec.lastDurationSec - 5)
+          ? Number(rec.lastPositionSec)
+          : 0;
+      handlePlayEpisode(rec, String(res.meta?.title || rec.title), eps, idx, startSec);
+    } catch (e) {
+      showAppToast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setResumingId(null);
+    }
   };
 
   const handleResolveShare = async () => {
@@ -285,30 +341,39 @@ export function HongguoDiscoverView({
     return items;
   }, [mode, favs, recents, items]);
 
+  const currentTabLabel = useMemo(() => {
+    if (submittedQuery.trim()) return "搜索";
+    const base = FEED_TABS.find((t) => t.id === mode)?.label ?? "推荐";
+    if (mode === "browse" && activeFilterCount > 0) return `${base} ${activeFilterCount}`;
+    return base;
+  }, [mode, submittedQuery, activeFilterCount]);
+
   const engineOffline = status !== null && (!status.enabled || !status.running);
+  const activeRec = activeDrama ? recentMap.get(activeDrama.series_id) : undefined;
 
   return (
     <div className="hg-root">
+      {/* 单行紧凑折叠工具栏：当前标签折叠胶囊 + 搜索 + 观看记录 + 链接 + 刷新 */}
       <div className="hg-toolbar">
-        <div className="hg-tabs" role="tablist" aria-label="短剧分类">
-          {FEED_TABS.map((t) => {
-            const on = !submittedQuery && mode === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                className={`hg-chip${on ? " on" : ""}`}
-                onClick={() => {
-                  setSubmittedQuery("");
-                  setMode(t.id);
-                }}
-              >
-                {t.label}
-              </button>
-            );
-          })}
+        <div className="hg-toolbar-left">
+          <button
+            type="button"
+            className={`hg-fold-trigger${tabsOpen ? " on" : ""}`}
+            aria-expanded={tabsOpen}
+            onClick={() => {
+              setTabsOpen((v) => !v);
+              setShareOpen(false);
+            }}
+          >
+            <span>{currentTabLabel}</span>
+            <IcoChevronDown size={14} className={`hg-fold-chev${tabsOpen ? " open" : ""}`} />
+          </button>
+
+          {!submittedQuery && (mode === "latest" || mode === "browse") && !tabsOpen && (
+            <span className="hg-active-pill">
+              {GENRES.find((g) => g.id === genre)?.label}
+            </span>
+          )}
         </div>
 
         <div className="hg-actions">
@@ -317,6 +382,7 @@ export function HongguoDiscoverView({
             onSubmit={(e) => {
               e.preventDefault();
               setSubmittedQuery(queryInput.trim());
+              setTabsOpen(false);
             }}
           >
             <IcoSearch size={14} />
@@ -344,8 +410,26 @@ export function HongguoDiscoverView({
 
           <button
             type="button"
+            className={`hg-tool-btn${!submittedQuery && mode === "recent" ? " on" : ""}`}
+            onClick={() => {
+              setSubmittedQuery("");
+              setTabsOpen(false);
+              setShareOpen(false);
+              setMode((cur) => (cur === "recent" ? "recommend" : "recent"));
+            }}
+            title="观看记录"
+          >
+            <IcoClock size={14} />
+            <span>记录{recents.length > 0 ? ` ${recents.length}` : ""}</span>
+          </button>
+
+          <button
+            type="button"
             className={`hg-tool-btn${shareOpen ? " on" : ""}`}
-            onClick={() => setShareOpen((v) => !v)}
+            onClick={() => {
+              setShareOpen((v) => !v);
+              setTabsOpen(false);
+            }}
             title="解析红果分享链接"
           >
             <IcoLink size={14} />
@@ -364,6 +448,92 @@ export function HongguoDiscoverView({
         </div>
       </div>
 
+      {/* 可折叠分组标签与分类库筛选抽屉 */}
+      {tabsOpen && (
+        <div className="hg-fold-drawer">
+          <div className="hg-tabs" role="tablist" aria-label="短剧分类">
+            {FEED_TABS.map((t) => {
+              const on = !submittedQuery && mode === t.id;
+              const suffix =
+                t.id === "recent" && recents.length > 0
+                  ? ` ${recents.length}`
+                  : t.id === "fav" && favs.length > 0
+                    ? ` ${favs.length}`
+                    : "";
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  className={`hg-chip${on ? " on" : ""}`}
+                  onClick={() => {
+                    setSubmittedQuery("");
+                    setMode(t.id);
+                    if (t.id !== "browse") setTabsOpen(false);
+                  }}
+                >
+                  {t.label}
+                  {suffix}
+                </button>
+              );
+            })}
+          </div>
+
+          {!submittedQuery && (mode === "latest" || mode === "browse") && (
+            <div className="hg-subbar">
+              <div className="hg-sub-row">
+                {GENRES.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={`hg-chip is-sm${genre === g.id ? " on" : ""}`}
+                    onClick={() => {
+                      setGenre(g.id);
+                      setFilters({});
+                    }}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+                {activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    className="hg-reset-btn"
+                    onClick={() => setFilters({})}
+                  >
+                    重置筛选
+                  </button>
+                )}
+              </div>
+              {mode === "browse" &&
+                filterRows.slice(0, 3).map((row) => (
+                  <div key={row.key} className="hg-sub-row">
+                    <span className="hg-filter-name">{row.name}</span>
+                    <button
+                      type="button"
+                      className={`hg-chip is-sm${!filters[row.key] ? " on" : ""}`}
+                      onClick={() => setFilters((prev) => ({ ...prev, [row.key]: "" }))}
+                    >
+                      全部
+                    </button>
+                    {row.options.slice(0, 18).map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`hg-chip is-sm${filters[row.key] === opt.value ? " on" : ""}`}
+                        onClick={() => setFilters((prev) => ({ ...prev, [row.key]: opt.value }))}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {shareOpen && (
         <div className="hg-share-bar">
           <input
@@ -381,51 +551,17 @@ export function HongguoDiscoverView({
         </div>
       )}
 
-      {!submittedQuery && (mode === "latest" || mode === "browse") && (
-        <div className="hg-subbar">
-          <div className="hg-sub-row">
-            {GENRES.map((g) => (
-              <button
-                key={g.id}
-                type="button"
-                className={`hg-chip is-sm${genre === g.id ? " on" : ""}`}
-                onClick={() => {
-                  setGenre(g.id);
-                  setFilters({});
-                }}
-              >
-                {g.label}
-              </button>
-            ))}
-          </div>
-          {mode === "browse" &&
-            filterRows.slice(0, 3).map((row) => (
-              <div key={row.key} className="hg-sub-row">
-                <span className="hg-filter-name">{row.name}</span>
-                <button
-                  type="button"
-                  className={`hg-chip is-sm${!filters[row.key] ? " on" : ""}`}
-                  onClick={() => setFilters((prev) => ({ ...prev, [row.key]: "" }))}
-                >
-                  全部
-                </button>
-                {row.options.slice(0, 18).map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className={`hg-chip is-sm${filters[row.key] === opt.value ? " on" : ""}`}
-                    onClick={() => setFilters((prev) => ({ ...prev, [row.key]: opt.value }))}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            ))}
-        </div>
-      )}
-
       <div className="hg-scroll">
-        {engineOffline && mode !== "fav" && mode !== "recent" ? (
+        {mode === "recent" && !submittedQuery ? (
+          <HongguoHistoryView
+            recents={recents}
+            resumingId={resumingId}
+            onResume={(it) => void handleResumeRecent(it)}
+            onOpenDetail={(it) => setActiveDrama(it)}
+            onRemove={(sid) => setRecents(removeHongguoRecent(sid))}
+            onClearAll={() => setRecents(clearHongguoRecents())}
+          />
+        ) : engineOffline && mode !== "fav" ? (
           <div className="hg-guide">
             <IcoFilm size={32} strokeWidth={1.6} />
             <h3>{status?.updating ? "内核更新中" : status?.enabled ? "红果引擎启动中" : "内置红果短剧引擎未开启"}</h3>
@@ -452,95 +588,120 @@ export function HongguoDiscoverView({
               )}
             </div>
           </div>
-        ) : loading && visibleItems.length === 0 ? (
-          <div className="hg-grid">
-            {Array.from({ length: 12 }).map((_, i) => (
-              <div key={i} className="hg-card is-skeleton">
-                <div className="hg-poster" />
-                <div className="hg-card-title-sk" />
-              </div>
-            ))}
-          </div>
-        ) : err && visibleItems.length === 0 ? (
-          <div className="hg-state is-err">
-            <span>{err}</span>
-            <button type="button" className="hg-tool-btn" onClick={() => void loadList(false)}>
-              重试
-            </button>
-          </div>
-        ) : visibleItems.length === 0 ? (
-          <div className="hg-state">{mode === "fav" ? "还没有收藏短剧" : mode === "recent" ? "暂无观看记录" : "暂无匹配内容"}</div>
         ) : (
           <>
-            <div className="hg-grid">
-              {visibleItems.map((it) => {
-                const cover = hongguoImgUrl(pickDramaCover(it));
-                const epCount = pickDramaEpisodesCount(it);
-                const rec = recentMap.get(it.series_id);
-                const favored = favSet.has(it.series_id);
-                return (
-                  <div
-                    key={it.series_id}
-                    className="hg-card"
-                    onClick={() => setActiveDrama(it)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setActiveDrama(it);
-                      }
-                    }}
-                  >
-                    <div className="hg-poster">
-                      {cover ? (
-                        <img src={cover} alt="" loading="lazy" decoding="async" draggable={false} />
-                      ) : (
-                        <span className="hg-poster-ph">
-                          <IcoFilm size={24} strokeWidth={1.6} />
-                        </span>
-                      )}
-                      {epCount > 0 && <span className="hg-ep-pill">{epCount}集</span>}
-                      {rec && typeof rec.lastEpIndex === "number" && (
-                        <span className="hg-resume-pill">看至第{rec.lastEpIndex + 1}集</span>
-                      )}
-                      <button
-                        type="button"
-                        className={`hg-fav-btn${favored ? " on" : ""}`}
-                        aria-label={favored ? "取消收藏" : "收藏"}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleFav(it);
-                        }}
-                      >
-                        <IcoStar size={14} />
-                      </button>
-                    </div>
-                    <div className="hg-card-title" title={it.title}>
-                      {it.title}
-                    </div>
-                    {(it.category || it.score) && (
-                      <div className="hg-card-sub">
-                        {it.category ? String(it.category) : ""}
-                        {it.score ? ` ${it.score}分` : ""}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            {!submittedQuery && mode !== "fav" && recents.length > 0 && (
+              <HongguoContinueRail
+                recents={recents}
+                resumingId={resumingId}
+                onResume={(it) => void handleResumeRecent(it)}
+                onOpenDetail={(it) => setActiveDrama(it)}
+                onOpenAllHistory={() => {
+                  setSubmittedQuery("");
+                  setTabsOpen(false);
+                  setMode("recent");
+                }}
+              />
+            )}
 
-            {mode !== "fav" && mode !== "recent" && hasMore && (
-              <div className="hg-more-wrap">
-                <button
-                  type="button"
-                  className="hg-tool-btn"
-                  disabled={loadingMore}
-                  onClick={() => void loadList(true)}
-                >
-                  {loadingMore ? "加载中…" : "加载更多"}
+            {loading && visibleItems.length === 0 ? (
+              <div className="hg-grid">
+                {Array.from({ length: 12 }).map((_, i) => (
+                  <div key={i} className="hg-card is-skeleton">
+                    <div className="hg-poster" />
+                    <div className="hg-card-title-sk" />
+                  </div>
+                ))}
+              </div>
+            ) : err && visibleItems.length === 0 ? (
+              <div className="hg-state is-err">
+                <span>{err}</span>
+                <button type="button" className="hg-tool-btn" onClick={() => void loadList(false)}>
+                  重试
                 </button>
               </div>
+            ) : visibleItems.length === 0 ? (
+              <div className="hg-state">{mode === "fav" ? "还没有收藏短剧" : "暂无匹配内容"}</div>
+            ) : (
+              <>
+                <div className="hg-grid">
+                  {visibleItems.map((it) => {
+                    const cover = hongguoImgUrl(pickDramaCover(it));
+                    const epCount = pickDramaEpisodesCount(it);
+                    const rec = recentMap.get(it.series_id);
+                    const favored = favSet.has(it.series_id);
+                    const pct =
+                      rec && (rec.lastDurationSec ?? 0) > 1 && (rec.lastPositionSec ?? 0) > 0
+                        ? Math.max(2, Math.min(100, Math.round(((rec.lastPositionSec ?? 0) / (rec.lastDurationSec ?? 1)) * 100)))
+                        : 0;
+                    return (
+                      <div
+                        key={it.series_id}
+                        className="hg-card"
+                        onClick={() => setActiveDrama(it)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setActiveDrama(it);
+                          }
+                        }}
+                      >
+                        <div className="hg-poster">
+                          {cover ? (
+                            <img src={cover} alt="" loading="lazy" decoding="async" draggable={false} />
+                          ) : (
+                            <span className="hg-poster-ph">
+                              <IcoFilm size={24} strokeWidth={1.6} />
+                            </span>
+                          )}
+                          <div className="hg-poster-scrim" aria-hidden="true" />
+                          {epCount > 0 && <span className="hg-ep-pill">{epCount}集</span>}
+                          {rec && typeof rec.lastEpIndex === "number" ? (
+                            <span className="hg-resume-pill">第{rec.lastEpIndex + 1}集</span>
+                          ) : it.score ? (
+                            <span className="hg-score-pill">{String(it.score)}分</span>
+                          ) : null}
+                          <button
+                            type="button"
+                            className={`hg-fav-btn${favored ? " on" : ""}`}
+                            aria-label={favored ? "取消收藏" : "收藏"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFav(it);
+                            }}
+                          >
+                            <IcoStar size={14} />
+                          </button>
+                          {pct > 0 && (
+                            <div className="hg-cw-pbar">
+                              <span style={{ width: `${pct}%` }} />
+                            </div>
+                          )}
+                        </div>
+                        <div className="hg-card-title" title={it.title}>
+                          {it.title}
+                        </div>
+                        {it.category && <div className="hg-card-sub">{String(it.category)}</div>}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {mode !== "fav" && hasMore && (
+                  <div className="hg-more-wrap">
+                    <button
+                      type="button"
+                      className="hg-tool-btn"
+                      disabled={loadingMore}
+                      onClick={() => void loadList(true)}
+                    >
+                      {loadingMore ? "加载中…" : "加载更多"}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </>
         )}
@@ -550,11 +711,13 @@ export function HongguoDiscoverView({
         <HongguoDetailModal
           drama={activeDrama}
           isFav={favSet.has(activeDrama.series_id)}
-          lastEpIndex={recentMap.get(activeDrama.series_id)?.lastEpIndex}
+          lastEpIndex={activeRec?.lastEpIndex}
+          lastPositionSec={activeRec?.lastPositionSec}
+          lastDurationSec={activeRec?.lastDurationSec}
           onToggleFav={() => toggleFav(activeDrama)}
           onClose={() => setActiveDrama(null)}
           onSwitchDrama={(next) => setActiveDrama(next)}
-          onPlayEpisode={(metaTitle, eps, idx) => handlePlayEpisode(activeDrama, metaTitle, eps, idx)}
+          onPlayEpisode={(metaTitle, eps, idx, startSec) => handlePlayEpisode(activeDrama, metaTitle, eps, idx, startSec)}
         />
       )}
     </div>

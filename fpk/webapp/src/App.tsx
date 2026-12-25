@@ -216,7 +216,7 @@ export function WebApp() {
   }, [sessionOk]);
   /* [lc-2569] 网页端整体界面缩放：播放页恢复 1:1 原生视口，保证全屏/弹幕/字幕坐标绝对零漂移。 */
   const uiScale = settings.uiScale;
-  const inPlayer = view === "player" && !!(playTarget || livePlay);
+  const inPlayer = view === "player" && !!(playTarget || livePlay || duanjuPlay);
   useLayoutEffect(() => {
     const root = document.documentElement;
     const z = inPlayer ? 1 : Number(uiScale);
@@ -639,17 +639,38 @@ export function WebApp() {
     },
     [openItem],
   );
+  const [playerExiting, setPlayerExiting] = useState(false);
+  const playerExitTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (playerExitTimerRef.current !== null) window.clearTimeout(playerExitTimerRef.current);
+    },
+    [],
+  );
   const openPlayer = useCallback((t: PlayTarget) => {
+    if (playerExitTimerRef.current !== null) {
+      window.clearTimeout(playerExitTimerRef.current);
+      playerExitTimerRef.current = null;
+    }
+    setPlayerExiting(false);
     setPlayTarget(t);
     setView("player");
   }, []);
   const closePlayer = useCallback(() => {
     const wasDiscoverPlay = Boolean(livePlay || duanjuPlay);
-    setPlayTarget(null);
-    /* [lc-2585] livePlay / duanjuPlay 也必须清 —— 点过一次直播或短剧后避免滞留 */
-    setLivePlay(null);
-    setDuanjuPlay(null);
-    setView(wasDiscoverPlay ? "discover" : detailItem ? "detail" : "home");
+    if (playerExitTimerRef.current !== null) {
+      window.clearTimeout(playerExitTimerRef.current);
+    }
+    setPlayerExiting(true);
+    playerExitTimerRef.current = window.setTimeout(() => {
+      playerExitTimerRef.current = null;
+      setPlayerExiting(false);
+      setPlayTarget(null);
+      /* [lc-2585] livePlay / duanjuPlay 也必须清 —— 点过一次直播或短剧后避免滞留 */
+      setLivePlay(null);
+      setDuanjuPlay(null);
+      setView(wasDiscoverPlay ? "discover" : detailItem ? "detail" : "home");
+    }, 185);
   }, [detailItem, livePlay, duanjuPlay]);
   const navTo = useCallback((v: "home" | "discover") => {
     setPage(v);
@@ -919,7 +940,7 @@ export function WebApp() {
           } as PlayTarget)
         : ({ guid: "__iptv__", title: livePlay?.title ?? "直播" } as PlayTarget));
     return (
-      <div className="app-shell app-shell-player">
+      <div className={`app-shell app-shell-player${playerExiting ? " is-exiting" : ""}`}>
         <PlayerPage
           target={effectiveTarget}
           liveUrl={livePlay?.url}
@@ -1138,6 +1159,11 @@ export function WebApp() {
               onOpenLib={openDiscoverLib}
               onRequireLogin={() => {}}
               onPlayDuanju={(sess) => {
+                if (playerExitTimerRef.current !== null) {
+                  window.clearTimeout(playerExitTimerRef.current);
+                  playerExitTimerRef.current = null;
+                }
+                setPlayerExiting(false);
                 setPlayTarget(null);
                 setLivePlay(null);
                 setDuanjuPlay(sess);

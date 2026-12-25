@@ -77,6 +77,10 @@ import {
   readPrefNum as readNum,
   writePref as writeLS,
 } from "../lib/playerPrefs";
+import {
+  updateHongguoRecentEpisode,
+  updateHongguoRecentProgress,
+} from "../components/discover/hongguo/storage";
 import type { PlayTarget } from "../types";
 import type { WebDirectPlaySession } from "../components/discover/hongguo/types";
 
@@ -133,6 +137,8 @@ export function PlayerPage({
   }, [directPlaylist?.seriesId, directPlaylist?.initialIndex]);
   const isDirectMode = Boolean(directPlaylist && directPlaylist.episodes.length > 0);
   const activeDirectEp = isDirectMode ? directPlaylist!.episodes[directEpIdx] ?? directPlaylist!.episodes[0] : null;
+  const directLastSaveRef = useRef<number>(0);
+  const directInitialStartUsedRef = useRef<string>("");
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -394,6 +400,11 @@ export function PlayerPage({
     if (exitingRef.current) return;
     exitingRef.current = true;
     const mgr = mgrRef.current;
+    if (isDirectMode && directPlaylist && activeDirectEp) {
+      const curP = mgr?.engineRef?.position ?? pos;
+      const curD = mgr?.engineRef?.duration ?? duration;
+      updateHongguoRecentProgress(directPlaylist.seriesId, directEpIdx, activeDirectEp.title, curP, curD);
+    }
     if (mgr && !liveUrl && !isDirectMode) {
       void mgr.stop().finally(() => {
         exitingRef.current = false;
@@ -403,7 +414,7 @@ export function PlayerPage({
       exitingRef.current = false;
       onBack();
     }
-  }, [liveUrl, isDirectMode, onBack]);
+  }, [liveUrl, isDirectMode, directPlaylist, activeDirectEp, directEpIdx, pos, duration, onBack]);
 
   // 刷新页面 / 切换后台 / 关闭标签页时通过 keepalive 抢救上报当前播放进度
   useEffect(() => {
@@ -433,8 +444,14 @@ export function PlayerPage({
       if (isDirectMode && directPlaylist) {
         const idx = directPlaylist.episodes.findIndex((x) => x.guid === ep.guid);
         if (idx >= 0) {
+          if (activeDirectEp && idx !== directEpIdx) {
+            const curP = mgrRef.current?.engineRef?.position ?? pos;
+            const curD = mgrRef.current?.engineRef?.duration ?? duration;
+            updateHongguoRecentProgress(directPlaylist.seriesId, directEpIdx, activeDirectEp.title, curP, curD);
+          }
           setDirectEpIdx(idx);
           const next = directPlaylist.episodes[idx];
+          updateHongguoRecentEpisode(directPlaylist.seriesId, idx, next.title);
           setActiveTarget({
             guid: next.guid,
             title: next.title,
@@ -546,7 +563,15 @@ export function PlayerPage({
         setPos(p);
         setDuration(d);
         if (p < d - 0.5) setEofReached(false);
-        mgr.setCurrent(p, d);
+        if (isDirectMode && directPlaylist && activeDirectEp) {
+          const now = Date.now();
+          if (p > 1 && now - directLastSaveRef.current >= 4000) {
+            directLastSaveRef.current = now;
+            updateHongguoRecentProgress(directPlaylist.seriesId, directEpIdx, activeDirectEp.title, p, d);
+          }
+        } else {
+          mgr.setCurrent(p, d);
+        }
       },
       onProgress: (endSec: number) => {
         if (!dead) setBufferedEnd(endSec);
@@ -615,6 +640,14 @@ export function PlayerPage({
       if (nextPrewarm) {
         void fetch(nextPrewarm, { credentials: "include" }).catch(() => {});
       }
+      const startKey = `${directPlaylist.seriesId}:${directPlaylist.initialIndex}`;
+      const resumeSec =
+        directEpIdx === directPlaylist.initialIndex &&
+        directInitialStartUsedRef.current !== startKey &&
+        (directPlaylist.startPositionSec ?? 0) > 3
+          ? Number(directPlaylist.startPositionSec)
+          : 0;
+      if (resumeSec > 0) directInitialStartUsedRef.current = startKey;
       void mgr
         .startDirectMedia(
           activeDirectEp.streamUrl,
@@ -622,6 +655,7 @@ export function PlayerPage({
           engineEvents,
           activeDirectEp.guid,
           `${directPlaylist.seriesTitle} ${activeDirectEp.title}`.trim(),
+          resumeSec,
         )
         .catch((e) => {
           if (!dead) {

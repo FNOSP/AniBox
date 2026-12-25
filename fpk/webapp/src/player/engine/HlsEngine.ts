@@ -61,6 +61,7 @@ export class HlsEngine implements MediaEngine {
     if (this.video) return;
     const v = document.createElement("video");
     v.className = "ep-video";
+    v.dataset.ready = "0";
     v.playsInline = true;
     v.preload = "auto";
     v.controls = false;
@@ -78,10 +79,18 @@ export class HlsEngine implements MediaEngine {
       emitBuffered();
     });
     v.addEventListener("progress", emitBuffered);
+    const markVideoReady = () => {
+      if (v.videoWidth > 0 && v.videoHeight > 0) {
+        v.dataset.ready = "1";
+      }
+    };
+    v.addEventListener("loadeddata", markVideoReady);
+    v.addEventListener("resize", markVideoReady);
     v.addEventListener("playing", () => {
       // 恢复稳定播放后归零退避计数
       this.netRetries = 0;
       this.mediaRetries = 0;
+      markVideoReady();
       this.ev.onPlaying?.();
     });
     v.addEventListener("pause", () => this.ev.onPause?.());
@@ -156,6 +165,7 @@ export class HlsEngine implements MediaEngine {
     this.resetErrorState();
     this.currentUrl = url;
     if (!this.video) return;
+    this.video.dataset.ready = "0";
     this.video.src = url;
     this.scheduleStartSeek(opts?.startSec);
   }

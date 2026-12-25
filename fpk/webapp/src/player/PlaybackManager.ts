@@ -788,6 +788,7 @@ export class PlaybackManager {
     events: MediaEngineEvents,
     localKey: string,
     title = "播放",
+    startSec = 0,
   ): Promise<void> {
     this.target = { guid: localKey, title };
     this.localKey = localKey;
@@ -797,7 +798,7 @@ export class PlaybackManager {
     if (!this.engine) {
       await this.startEngine(new HlsEngine(events), engineHost);
     }
-    await this.engine!.openDirect(url);
+    await this.engine!.openDirect(url, startSec > 2 ? { startSec } : undefined);
     this.currentLink = url;
     this.emitSnapshot();
     this.ev.onEngineReady?.(this.engine!);

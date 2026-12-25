@@ -7,15 +7,39 @@
      · scripts/modernz.lua:5570-6077        顶栏返回+标题 / 底栏进度条+三组按钮几何与优先级
      · script-opts/modernz.conf:223-231     进度条 #F7E1E2、缓存 #EEEEEE@41%、把手 #2E741B/#76AC32、AB 循环 #2596be */
 
-/* ── 播放页整屏壳 ── */
+/* ── 播放页整屏壳（带优雅入场/退场过渡动画） ── */
+@keyframes playerShellEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes playerShellExit {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.988);
+  }
+}
 .app-shell-player {
   background: #000;
   border-radius: 0;
-  animation: none;
-  transform: none;
   width: 100vw;
   height: 100vh;
   overflow: hidden;
+  animation: playerShellEnter 240ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  will-change: opacity, transform;
+}
+.app-shell-player.is-exiting {
+  animation: playerShellExit 180ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
 }
 .app-shell-player .app-toast-host {
   z-index: 200;
@@ -80,7 +104,14 @@
   object-fit: contain;
   background: #000;
   outline: none;
-  transition: transform 180ms ease-out;
+  transition: transform 180ms ease-out, opacity 220ms ease-out;
+}
+/* 媒体分辨率就绪前隐藏 video 避免首帧以错误比例闪烁拉伸，就绪后柔和淡入 */
+.mpv-stage video.ep-video[data-ready="0"] {
+  opacity: 0;
+}
+.mpv-stage video.ep-video[data-ready="1"] {
+  opacity: 1;
 }
 /* 强修正 JASSUB 自动插入容器的定位，避免在 flex 舞台内被水平挤出视口右侧 */
 .mpv-stage > .JASSUB {
@@ -1649,6 +1680,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .app-shell-player,
+  .app-shell-player.is-exiting,
+  .mpv-stage video.ep-video,
   .mpv-top-bar,
   .mpv-bottom-wrap,
   .mpv-menu-popup,

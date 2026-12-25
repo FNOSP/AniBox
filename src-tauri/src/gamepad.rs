@@ -240,7 +240,7 @@ fn run(app: AppHandle, shared: Arc<Shared>) {
             Ok(g) => break g,
             Err(e) => {
                 crate::libmpv::trace(&format!("[gamepad] 初始化失败（5s 后重试）: {e}"));
-                std::thread::sleep(Duration::from_secs(5));
+                shared.sleep_interruptible(Duration::from_secs(5));
             }
         }
     };

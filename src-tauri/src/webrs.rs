@@ -548,17 +548,22 @@ fn play_referer(rule: &Rule) -> String {
     rule.referer.trim().to_string()
 }
 
-/// [lc-1624] HTTP 客户端构建**返回 Result**（原来是 `.expect("reqwest client build")`）。
-/// release 是 `panic = "abort"` —— 客户端构建一旦失败（TLS 后端/系统代理等异常），
-/// expect 就是**直接崩进程**，而这条路径在「每次点播放 / 每次搜索」上都会走到。
-/// 失败改成可诊断错误上抛，最坏只是这一路请求失败，不会把整个软件带走。
+/// [lc-1624] HTTP 客户端构建**返回 Result**（绝不 expect 崩进程）并经 OnceLock 全局复用连接池，
+/// 避免多源并发搜索/选集/测试时重复初始化 TLS 根证书库与放弃 HTTP Keep-Alive。
 fn http() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(c) = C.get() {
+        return Ok(c.clone());
+    }
+    let built = reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(20))
+        .pool_idle_timeout(std::time::Duration::from_secs(45))
         .build()
-        .map_err(|e| format!("HTTP 客户端初始化失败: {e}"))
+        .map_err(|e| format!("HTTP 客户端初始化失败: {e}"))?;
+    let _ = C.set(built.clone());
+    Ok(C.get().cloned().unwrap_or(built))
 }
 
 // ───────────────────────── [lc-1606] 每规则 cookie 收割 / 复用 ─────────────────────────

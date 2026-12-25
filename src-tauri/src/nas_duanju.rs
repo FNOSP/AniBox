@@ -164,15 +164,6 @@ fn resolve_paired_nas(cfg: &crate::config::Config) -> Result<(String, String, St
     Ok((nas_base, auth_code, inst))
 }
 
-fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(timeout)
-        .danger_accept_invalid_certs(true)
-        .no_proxy()
-        .build()
-        .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))
-}
-
 async fn signed_raw_json(
     nas_base: &str,
     auth_code: &str,
@@ -225,11 +216,12 @@ async fn signed_raw_json(
         body_bytes.as_deref(),
     )?;
 
-    let client = build_http_client(timeout)?;
+    let client = crate::nas_service::shared_http_client()?;
     let mut req = match method {
         "POST" => client.post(&url),
         _ => client.get(&url),
-    };
+    }
+    .timeout(timeout);
     req = req
         .header("X-Anibox-Auth", auth_header)
         .header("X-Anibox-Instance-Id", instance_id);

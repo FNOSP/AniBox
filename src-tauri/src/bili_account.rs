@@ -16,6 +16,7 @@
 //! 安全：Cookie 只用于请求头/落盘，**绝不写日志**；错误信息里也不回显 Cookie 内容。
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -25,6 +26,20 @@ use crate::AppState;
 
 const NAV_URL: &str = "https://api.bilibili.com/x/web-interface/nav";
 const SHIM_PORT: u16 = crate::danmaku_shim::SHIM_PORT;
+
+fn bili_http_client() -> Result<&'static reqwest::Client, String> {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(c) = C.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(6))
+        .pool_idle_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = C.set(built);
+    C.get().ok_or_else(|| "B 站 HTTP 客户端未初始化".to_string())
+}
 
 /// 由当前 mpv 路径推导 uosc_danmaku 脚本目录（与弹幕 shim 使用同一套规则）。
 pub(crate) async fn script_dir_async(state: &AppState) -> Option<PathBuf> {
@@ -84,10 +99,7 @@ pub(crate) fn write_cookie_file(path: &Path, cookie: &str) -> Result<(), String>
 
 /// 直连 B 站 nav 接口做一次体检（shim 未运行时的兜底）。
 pub(crate) async fn nav_check(cookie: &str) -> Value {
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .build()
-    {
+    let client = match bili_http_client() {
         Ok(c) => c,
         Err(e) => {
             return json!({
@@ -101,6 +113,7 @@ pub(crate) async fn nav_check(cookie: &str) -> Value {
     };
     let resp = client
         .get(NAV_URL)
+        .timeout(Duration::from_secs(12))
         .header("Cookie", cookie)
         .header("User-Agent", "Mozilla/5.0")
         .header("Referer", "https://www.bilibili.com")
@@ -141,12 +154,17 @@ pub(crate) async fn nav_check(cookie: &str) -> Value {
 /// 问运行中的 shim 要一次体检结果（与 Lua 面板/播放链路同一份逻辑）。
 /// 端口没起或响应异常返回 None，由调用方兜底。
 async fn shim_cookie_status() -> Option<Value> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .ok()?;
+    let client = bili_http_client().ok()?;
     let url = format!("http://127.0.0.1:{SHIM_PORT}/danmaku-cookie-status");
-    let v = client.get(&url).send().await.ok()?.json::<Value>().await.ok()?;
+    let v = client
+        .get(&url)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .ok()?
+        .json::<Value>()
+        .await
+        .ok()?;
     Some(v)
 }
 

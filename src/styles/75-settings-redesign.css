@@ -46,13 +46,15 @@
 }
 
 .set-card.set-redesign .set-tabs {
-  width: 164px;
-  padding: 12px 10px;
-  gap: 4px;
+  width: 178px;
+  padding: 14px 10px;
+  gap: 3px;
 }
 
 .set-card.set-redesign .set-tab {
-  padding: 9px 12px;
+  height: 38px;
+  padding: 0 12px 0 14px;
+  gap: 9px;
   border-radius: 10px;
   font-size: 13px;
   font-weight: 500;
@@ -62,12 +64,52 @@
     transform 150ms ease;
 }
 
+.set-card.set-redesign .set-tab::before {
+  left: 4px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 999px;
+}
+
 .set-card.set-redesign .set-tab.on {
   font-weight: 600;
 }
 
 .set-card.set-redesign .set-tab:active {
   transform: scale(0.985);
+}
+
+/* 定宽光学对齐图标槽：保证不同图标宽度下所有标签首字严格垂直对齐 */
+.set-tab-ico-wrap {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.set-tab-ico-wrap > * {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.set-tab-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 侧栏分组极淡发丝分隔线（与 Web 设置页 spg-nav-divider 一致） */
+.set-tab-sep {
+  height: 1px;
+  margin: 7px 10px;
+  background: var(--line);
+  flex-shrink: 0;
 }
 
 .set-card.set-redesign .set-body {
@@ -177,10 +219,10 @@
   animation: setRedesignIn 250ms ease-out both;
 }
 
-/* 顶部 Apple 分段控件（外圆角 12px，内边距 3px → 子项同心圆角 9px） */
+/* 顶部 Apple 分段控件（外圆角 12px，内边距 3px → 子项同心圆角 9px；列数跟随子标签数动态对齐） */
 .src-seg {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--src-cols, 2), minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
   border-radius: 12px;
@@ -227,6 +269,19 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.src-stack > .set-sec {
+  padding: 6px 4px 0;
+  margin-bottom: -4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--muted);
+}
+
+.src-stack > .set-sec:first-child {
+  padding-top: 2px;
 }
 
 /* 工具栏与次级胶囊切换 */
@@ -636,6 +691,24 @@
 @media (max-width: 680px) {
   .set-card.set-redesign .set-tabs {
     width: auto;
+    padding: 8px 10px;
+    gap: 4px;
+  }
+  .set-card.set-redesign .set-tab {
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 999px;
+  }
+  .set-card.set-redesign .set-tab::before {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 2px;
+    width: auto;
+    height: 2px;
+  }
+  .set-tab-sep {
+    display: none;
   }
   .src-seg {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -192,7 +192,7 @@ export const ENV_FIELD_LABELS: Record<string, string> = {
   CUSTOM_SOURCE_API_URL: "自定义弹幕源地址",
   VOD_SERVERS: "VOD 采集站点",
   VOD_RETURN_MODE: "VOD 返回模式",
-  VOD_REQUEST_TIMEOUT: "VOD 请求超时（毫秒）",
+  VOD_REQUEST_TIMEOUT: "单源请求超时（毫秒）",
   BILIBILI_COOKIE: "B 站 Cookie",
   DOUBAN_COOKIE: "豆瓣 Cookie",
   YOUKU_CONCURRENCY: "优酷分片并发数",
@@ -357,9 +357,18 @@ export const DEFAULT_MAIN_SOURCES = [
   "imgo",
   "bilibili",
   "migu",
-  "renren",
-  "hanjutv",
 ];
+
+/** 在无代理的国内网络下容易长时间超时或重连拖慢整次查询的海外/特殊数据源 */
+export const SLOW_OR_OVERSEAS_SOURCES = new Set<string>([
+  "bahamut",
+  "dandan",
+  "animeko",
+  "tmdb",
+  "lanerc",
+  "5dm",
+  "aiyifan",
+]);
 
 export const SOURCE_LABEL_MAP: Record<string, string> = Object.fromEntries(
   SOURCE_CATALOG.map((s) => [s.id, s.label]),

@@ -1,5 +1,5 @@
 // components/settings/danmuEngine/EngineTestTab.tsx —— 弹幕匹配测试、永久收藏与原始接口调试。
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Clock as IcoClock,
   Copy as IcoCopy,
@@ -9,11 +9,13 @@ import {
   RefreshCw as IcoRefresh,
   Search as IcoSearch,
   Trash2 as IcoTrash,
+  X as IcoX,
 } from "@/components/icons";
 import {
   addFavorite,
   fetchFavorites,
   invokeRawDebugApi,
+  isAbortError,
   refreshFavorite,
   removeFavorite,
   testGetBangumi,
@@ -22,7 +24,11 @@ import {
   testSearchAnime,
   updateFavoriteSchedule,
 } from "../../../lib/builtinDanmu/api";
-import { API_DEBUG_SPECS, SOURCE_LABEL_MAP } from "../../../lib/builtinDanmu/catalog";
+import {
+  API_DEBUG_SPECS,
+  SLOW_OR_OVERSEAS_SOURCES,
+  SOURCE_LABEL_MAP,
+} from "../../../lib/builtinDanmu/catalog";
 import {
   copyTextWithToast,
   formatDanmuTime,
@@ -53,26 +59,39 @@ const WEEKDAY_LABELS = ["", "周一", "周二", "周三", "周四", "周五", "�
 export function EngineTestTab({
   canEdit,
   running,
+  activeSources = [],
+  hasProxy = false,
+  onOpenConfig,
 }: {
   canEdit: boolean;
   running: boolean;
+  activeSources?: string[];
+  hasProxy?: boolean;
+  onOpenConfig?: () => void;
 }) {
   const [mode, setMode] = useState<TestMode>("auto");
 
   // ── 自动匹配状态 ──
   const [matchFileName, setMatchFileName] = useState("");
   const [matchBusy, setMatchBusy] = useState(false);
+  const [matchElapsed, setMatchElapsed] = useState(0);
+  const [matchError, setMatchError] = useState("");
   const [matchResults, setMatchResults] = useState<DanmuMatchItem[]>([]);
   const [matchChecked, setMatchChecked] = useState(false);
+  const matchAbortRef = useRef<AbortController | null>(null);
 
   // ── 手动搜索状态 ──
   const [keyword, setKeyword] = useState("");
   const [searchBusy, setSearchBusy] = useState(false);
+  const [searchElapsed, setSearchElapsed] = useState(0);
+  const [searchError, setSearchError] = useState("");
+  const [searchChecked, setSearchChecked] = useState(false);
   const [animes, setAnimes] = useState<DanmuAnimeItem[]>([]);
   const [selectedAnime, setSelectedAnime] = useState<DanmuAnimeItem | null>(null);
   const [episodes, setEpisodes] = useState<DanmuEpisodeItem[]>([]);
   const [epBusy, setEpBusy] = useState(false);
   const [epFilter, setEpFilter] = useState("");
+  const searchAbortRef = useRef<AbortController | null>(null);
 
   // ── 弹幕拉取与预览 ──
   const [danmuBusy, setDanmuBusy] = useState(false);
@@ -99,11 +118,77 @@ export function EngineTestTab({
   const [paramValues, setParamValues] = useState<Record<string, string>>({});
   const [rawBody, setRawBody] = useState("");
   const [rawBusy, setRawBusy] = useState(false);
+  const [rawElapsed, setRawElapsed] = useState(0);
+  const [rawError, setRawError] = useState("");
+  const rawAbortRef = useRef<AbortController | null>(null);
   const [rawResult, setRawResult] = useState<{
     status: number;
     costMs: number;
     text: string;
   } | null>(null);
+
+  // 卸载时中止所有在途请求
+  useEffect(() => {
+    return () => {
+      matchAbortRef.current?.abort();
+      searchAbortRef.current?.abort();
+      rawAbortRef.current?.abort();
+    };
+  }, []);
+
+  // 实时计时器：正在请求时每秒递增，方便直观看到耗时
+  useEffect(() => {
+    if (!matchBusy) {
+      setMatchElapsed(0);
+      return;
+    }
+    const id = window.setInterval(() => setMatchElapsed((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [matchBusy]);
+
+  useEffect(() => {
+    if (!searchBusy) {
+      setSearchElapsed(0);
+      return;
+    }
+    const id = window.setInterval(() => setSearchElapsed((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [searchBusy]);
+
+  useEffect(() => {
+    if (!rawBusy) {
+      setRawElapsed(0);
+      return;
+    }
+    const id = window.setInterval(() => setRawElapsed((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [rawBusy]);
+
+  const slowSourceLabels = useMemo(
+    () =>
+      activeSources
+        .filter((s) => SLOW_OR_OVERSEAS_SOURCES.has(s))
+        .map((s) => SOURCE_LABEL_MAP[s] || s),
+    [activeSources],
+  );
+
+  const renderSlowPendingHint = (elapsedSec: number) => {
+    if (elapsedSec < 4) return null;
+    const text =
+      slowSourceLabels.length > 0 && !hasProxy
+        ? `已等待 ${elapsedSec} 秒：当前启用了 ${slowSourceLabels.join("、")} 等海外或高延迟源且未配置代理，全量等待可能需 20–40 秒`
+        : `已等待 ${elapsedSec} 秒：引擎正在并发查询已启用的 ${activeSources.length || "全部"} 个数据源，请稍候或点击取消`;
+    return (
+      <div className="dme-pending-banner">
+        <span>{text}</span>
+        {onOpenConfig && (
+          <button type="button" className="spg-btn" onClick={onOpenConfig}>
+            调整数据源
+          </button>
+        )}
+      </div>
+    );
+  };
 
   const loadFavorites = useCallback(async () => {
     if (!running) return;
@@ -168,16 +253,27 @@ export function EngineTestTab({
   const runAutoMatch = async () => {
     const fn = matchFileName.trim();
     if (!fn || matchBusy) return;
+    matchAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    matchAbortRef.current = ctrl;
     setMatchBusy(true);
     setMatchChecked(false);
+    setMatchError("");
     try {
-      const res = await testMatchAnime(fn);
+      const res = await testMatchAnime(fn, ctrl.signal);
       setMatchResults(res.matches);
       setMatchChecked(true);
       if (res.matches.length === 0) showAppToast("未匹配到对应剧集");
     } catch (e) {
-      showAppToast(`匹配失败：${e instanceof Error ? e.message : String(e)}`);
+      if (isAbortError(e)) {
+        showAppToast("已取消匹配");
+      } else {
+        const msg = e instanceof Error ? e.message : String(e);
+        setMatchError(msg);
+        showAppToast(`匹配失败：${msg}`);
+      }
     } finally {
+      if (matchAbortRef.current === ctrl) matchAbortRef.current = null;
       setMatchBusy(false);
     }
   };
@@ -185,16 +281,29 @@ export function EngineTestTab({
   const runManualSearch = async () => {
     const kw = keyword.trim();
     if (!kw || searchBusy) return;
+    searchAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    searchAbortRef.current = ctrl;
     setSearchBusy(true);
+    setSearchChecked(false);
+    setSearchError("");
     setSelectedAnime(null);
     setEpisodes([]);
     try {
-      const res = await testSearchAnime(kw);
+      const res = await testSearchAnime(kw, ctrl.signal);
       setAnimes(res.animes);
+      setSearchChecked(true);
       if (res.animes.length === 0) showAppToast("未搜到相关剧集");
     } catch (e) {
-      showAppToast(`搜索失败：${e instanceof Error ? e.message : String(e)}`);
+      if (isAbortError(e)) {
+        showAppToast("已取消搜索");
+      } else {
+        const msg = e instanceof Error ? e.message : String(e);
+        setSearchError(msg);
+        showAppToast(`搜索失败：${msg}`);
+      }
     } finally {
+      if (searchAbortRef.current === ctrl) searchAbortRef.current = null;
       setSearchBusy(false);
     }
   };
@@ -293,9 +402,13 @@ export function EngineTestTab({
       }
     }
 
+    rawAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    rawAbortRef.current = ctrl;
     setRawBusy(true);
+    setRawError("");
     try {
-      const res = await invokeRawDebugApi(currentSpec.method, fullPath, body);
+      const res = await invokeRawDebugApi(currentSpec.method, fullPath, body, ctrl.signal);
       let pretty = res.bodyText;
       if (res.contentType.includes("json")) {
         try {
@@ -306,8 +419,15 @@ export function EngineTestTab({
       }
       setRawResult({ status: res.status, costMs: res.costMs, text: pretty });
     } catch (e) {
-      showAppToast(`请求失败：${e instanceof Error ? e.message : String(e)}`);
+      if (isAbortError(e)) {
+        showAppToast("已取消请求");
+      } else {
+        const msg = e instanceof Error ? e.message : String(e);
+        setRawError(msg);
+        showAppToast(`请求失败：${msg}`);
+      }
     } finally {
+      if (rawAbortRef.current === ctrl) rawAbortRef.current = null;
       setRawBusy(false);
     }
   };
@@ -395,10 +515,28 @@ export function EngineTestTab({
                 onClick={() => void runAutoMatch()}
               >
                 <IcoPlay size={13} />
-                <span>{matchBusy ? "匹配中…" : "开始匹配"}</span>
+                <span>
+                  {matchBusy
+                    ? matchElapsed > 0
+                      ? `匹配中 ${matchElapsed}s`
+                      : "匹配中…"
+                    : "开始匹配"}
+                </span>
               </button>
+              {matchBusy && (
+                <button
+                  type="button"
+                  className="spg-btn"
+                  onClick={() => matchAbortRef.current?.abort()}
+                >
+                  <IcoX size={13} />
+                  <span>取消</span>
+                </button>
+              )}
             </div>
-            {matchChecked && matchResults.length === 0 && (
+            {matchBusy && renderSlowPendingHint(matchElapsed)}
+            {matchError && <div className="spg-feedback err">{matchError}</div>}
+            {matchChecked && !matchError && matchResults.length === 0 && (
               <div className="dme-empty-hint">未找到匹配的剧集条目</div>
             )}
             {matchResults.length > 0 && (
@@ -453,8 +591,24 @@ export function EngineTestTab({
                 onClick={() => void runManualSearch()}
               >
                 <IcoSearch size={13} />
-                <span>{searchBusy ? "搜索中…" : "搜索"}</span>
+                <span>
+                  {searchBusy
+                    ? searchElapsed > 0
+                      ? `搜索中 ${searchElapsed}s`
+                      : "搜索中…"
+                    : "搜索"}
+                </span>
               </button>
+              {searchBusy && (
+                <button
+                  type="button"
+                  className="spg-btn"
+                  onClick={() => searchAbortRef.current?.abort()}
+                >
+                  <IcoX size={13} />
+                  <span>取消</span>
+                </button>
+              )}
               {canEdit && animes.length > 0 && (
                 <button
                   type="button"
@@ -466,6 +620,12 @@ export function EngineTestTab({
                 </button>
               )}
             </div>
+
+            {searchBusy && renderSlowPendingHint(searchElapsed)}
+            {searchError && <div className="spg-feedback err">{searchError}</div>}
+            {searchChecked && !searchError && animes.length === 0 && (
+              <div className="dme-empty-hint">未搜到匹配剧集，可尝试精简关键词或调整数据源</div>
+            )}
 
             {animes.length > 0 && (
               <div className="dme-list-stack">
@@ -740,9 +900,27 @@ export function EngineTestTab({
                 onClick={() => void runRawDebug()}
               >
                 <IcoPlay size={13} />
-                <span>{rawBusy ? "请求中…" : "发送请求"}</span>
+                <span>
+                  {rawBusy
+                    ? rawElapsed > 0
+                      ? `请求中 ${rawElapsed}s`
+                      : "请求中…"
+                    : "发送请求"}
+                </span>
               </button>
+              {rawBusy && (
+                <button
+                  type="button"
+                  className="spg-btn"
+                  onClick={() => rawAbortRef.current?.abort()}
+                >
+                  <IcoX size={13} />
+                  <span>取消</span>
+                </button>
+              )}
             </div>
+            {rawBusy && renderSlowPendingHint(rawElapsed)}
+            {rawError && <div className="spg-feedback err">{rawError}</div>}
 
             <div className="dme-form-grid">
               {currentSpec.params.map((p) => (

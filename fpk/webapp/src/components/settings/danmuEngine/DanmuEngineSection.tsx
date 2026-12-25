@@ -137,6 +137,15 @@ export function DanmuEngineSection({
   const runtimeFlags = liveConfig?.envs ?? {};
   const defaultPushUrl =
     liveConfig?.originalEnvVars?.DANMU_PUSH_URL || envFileValues.DANMU_PUSH_URL || "";
+  const activeSources = String(
+    liveConfig?.originalEnvVars?.SOURCE_ORDER || envFileValues.SOURCE_ORDER || "",
+  )
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const hasProxy = Boolean(
+    (liveConfig?.originalEnvVars?.PROXY_URL || envFileValues.PROXY_URL || "").trim(),
+  );
 
   return (
     <div className="spg-section dme-root">
@@ -276,7 +285,13 @@ export function DanmuEngineSection({
           />
         )}
         {subTab === "test" && (
-          <EngineTestTab canEdit={canEditSources} running={!!status?.running} />
+          <EngineTestTab
+            canEdit={canEditSources}
+            running={!!status?.running}
+            activeSources={activeSources}
+            hasProxy={hasProxy}
+            onOpenConfig={() => setSubTab("config")}
+          />
         )}
         {subTab === "local" && (
           <EngineLocalDanmuTab canEdit={canEditSources} running={!!status?.running} />
@@ -287,6 +302,9 @@ export function DanmuEngineSection({
             running={!!status?.running}
             defaultPushUrl={defaultPushUrl}
             publicApiBase={publicApiBase}
+            activeSources={activeSources}
+            hasProxy={hasProxy}
+            onOpenConfig={() => setSubTab("config")}
             onSavedDefaultUrl={reloadAll}
           />
         )}

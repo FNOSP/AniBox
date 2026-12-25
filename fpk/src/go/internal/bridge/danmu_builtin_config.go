@@ -1,10 +1,10 @@
-// Package bridge —— danmu_builtin_config.go：内置 huangxd-/danmu_api 的 .env 持久化与简化配置接口。
+// Package bridge —— danmu_builtin_config.go：内置 huangxd-/danmu_api 的 .env 持久化与配置管理接口。
 //
 // 职责：
 //   1. 将用户的弹幕引擎配置持久化至 $TRIM_PKGVAR/danmu_api.env，升级覆盖 FPK 不丢失。
 //   2. 首次初始化时自动写入开箱即用默认值（开启主流平台源、关闭本机反代限流、自动生成 ADMIN_TOKEN）。
-//   3. 提供 GET/POST /app/anibox/api/bridge/danmu-builtin/config 简化面板读写，写盘后同步到
-//      danmu_api 工作目录 config/.env 触发其内置 chokidar 热更新。
+//   3. 提供全量 .env 原子读写接口（/env）与兼容配置接口（/config），双盘写入并同步工作目录
+//      config/.env 触发 chokidar 热更新；也提供工作目录回写持久化文件的同步方法。
 package bridge
 
 import (
@@ -15,21 +15,56 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
-	builtinDanmuEnvFile       = "danmu_api.env"
+	builtinDanmuEnvFile        = "danmu_api.env"
 	builtinDanmuDefaultSources = "douban,360,tencent,youku,iqiyi,imgo,bilibili,migu,renren,hanjutv"
 )
 
-// BuiltinDanmuConfig 供 Web 设置页简化面板读写的常用配置项。
+var (
+	reBuiltinEnvKey  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	builtinEnvFileMu sync.Mutex
+
+	// 非管理员只读场景需要打码的敏感键集合（与 danmu_api envs.js encrypt 列表对齐）。
+	builtinDanmuSensitiveEnvKeys = map[string]bool{
+		"TOKEN":                    true,
+		"ADMIN_TOKEN":              true,
+		"OTHER_SERVER":             true,
+		"CUSTOM_SOURCE_API_URL":    true,
+		"VOD_SERVERS":              true,
+		"BILIBILI_COOKIE":          true,
+		"DOUBAN_COOKIE":            true,
+		"DANDANPLAY_ACCOUNT":       true,
+		"DANDANPLAY_PASSWORD":      true,
+		"TITLE_MAPPING_TABLE_URL":  true,
+		"AUTO_MATCH_MAPPING_TABLE_URL": true,
+		"AI_API_KEY":               true,
+		"DANMU_WATERMARK_SECRET":   true,
+		"DANMU_PUSH_URL":           true,
+		"UPSTASH_REDIS_REST_URL":   true,
+		"UPSTASH_REDIS_REST_TOKEN": true,
+		"LOCAL_REDIS_URL":          true,
+		"PROXY_URL":                true,
+		"TMDB_API_KEY":             true,
+		"DEPLOY_PLATFROM_ACCOUNT":  true,
+		"DEPLOY_PLATFROM_PROJECT":  true,
+		"DEPLOY_PLATFROM_TOKEN":    true,
+		"IP_BLACKLIST":             true,
+	}
+)
+
+// BuiltinDanmuConfig 供兼容配置接口读写的常用配置项（不再向前端暴露明文 ADMIN_TOKEN）。
 type BuiltinDanmuConfig struct {
 	Sources              []string `json:"sources"`
 	MergeSourcePairs     string   `json:"mergeSourcePairs"`
 	Token                string   `json:"token"`
-	AdminToken           string   `json:"adminToken"`
+	AdminTokenSet        bool     `json:"adminTokenSet"`
 	RateLimit            int      `json:"rateLimit"`
 	OtherServer          string   `json:"otherServer"`
 	AnimeTitleSimplified bool     `json:"animeTitleSimplified"`
@@ -73,7 +108,22 @@ func (b *Bridge) builtinDanmuWorkEnvPath() string {
 	return filepath.Join(workDir, "config", ".env")
 }
 
-// parseEnvMap 解析 .env 文本为键值表（忽略注释和空行）。
+// formatEnvValue 将值格式化为与 danmu_api NodeHandler / Envs.parseRawEnvText 完全互通的 .env 右值。
+func formatEnvValue(key, val string) string {
+	if strings.ContainsAny(val, "\r\n") {
+		normalized := strings.ReplaceAll(strings.ReplaceAll(val, "\r\n", "\n"), "\r", "\n")
+		b, err := json.Marshal(normalized)
+		if err == nil {
+			return string(b)
+		}
+	}
+	if key == "BLOCKED_WORDS" && val != "" && !(strings.HasPrefix(val, "\"") && strings.HasSuffix(val, "\"")) {
+		return "\"" + val + "\""
+	}
+	return val
+}
+
+// parseEnvMap 解析 .env 文本为键值表（忽略注释和空行，兼容 JSON 编码的多行值）。
 func parseEnvMap(raw string) map[string]string {
 	out := make(map[string]string)
 	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
@@ -87,7 +137,14 @@ func parseEnvMap(raw string) map[string]string {
 		}
 		k := strings.TrimSpace(trimmed[:idx])
 		v := strings.TrimSpace(trimmed[idx+1:])
-		if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
+		if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+			var unescaped string
+			if err := json.Unmarshal([]byte(v), &unescaped); err == nil && strings.Contains(unescaped, "\n") {
+				v = unescaped
+			} else {
+				v = v[1 : len(v)-1]
+			}
+		} else if len(v) >= 2 && v[0] == '\'' && v[len(v)-1] == '\'' {
 			v = v[1 : len(v)-1]
 		}
 		out[k] = v
@@ -95,15 +152,14 @@ func parseEnvMap(raw string) map[string]string {
 	return out
 }
 
-// applyEnvUpdates 在保留原有注释与未改动键的前提下更新指定键值对。
-func applyEnvUpdates(raw string, updates map[string]string) string {
+// applyEnvMutations 在保留原有注释与未改动键的前提下批量更新与删除指定键值对。
+func applyEnvMutations(raw string, updates map[string]string, deletes map[string]bool) string {
 	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
 	seen := make(map[string]bool, len(updates))
 	out := make([]string, 0, len(lines)+len(updates))
 
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		// 匹配有效赋值行或被注释掉的目标键（如 `# ADMIN_TOKEN=`）
 		check := trimmed
 		commented := false
 		if strings.HasPrefix(check, "#") {
@@ -112,30 +168,80 @@ func applyEnvUpdates(raw string, updates map[string]string) string {
 		}
 		if idx := strings.IndexByte(check, '='); idx > 0 {
 			k := strings.TrimSpace(check[:idx])
+			if !commented && deletes[k] {
+				continue
+			}
 			if val, ok := updates[k]; ok {
 				if !seen[k] {
-					out = append(out, k+"="+val)
+					out = append(out, k+"="+formatEnvValue(k, val))
 					seen[k] = true
 				}
 				continue
 			}
 		}
-		_ = commented
 		out = append(out, line)
 	}
 
-	// 追加原本不存在的键
-	for k, v := range updates {
-		if !seen[k] {
-			out = append(out, k+"="+v)
+	if len(updates) > 0 {
+		extraKeys := make([]string, 0, len(updates))
+		for k := range updates {
+			if !seen[k] {
+				extraKeys = append(extraKeys, k)
+			}
+		}
+		sort.Strings(extraKeys)
+		for _, k := range extraKeys {
+			out = append(out, k+"="+formatEnvValue(k, updates[k]))
 		}
 	}
 	return strings.Join(out, "\n")
 }
 
+// applyEnvUpdates 在保留原有注释与未改动键的前提下更新指定键值对。
+func applyEnvUpdates(raw string, updates map[string]string) string {
+	return applyEnvMutations(raw, updates, nil)
+}
+
+func (b *Bridge) writeBuiltinDanmuEnvRawLocked(raw string) error {
+	if persistPath := b.builtinDanmuPersistentEnvPath(); persistPath != "" {
+		_ = os.MkdirAll(filepath.Dir(persistPath), 0o755)
+		if err := os.WriteFile(persistPath, []byte(raw), 0o600); err != nil {
+			return err
+		}
+	}
+	if workEnvPath := b.builtinDanmuWorkEnvPath(); workEnvPath != "" {
+		_ = os.MkdirAll(filepath.Dir(workEnvPath), 0o755)
+		_ = os.WriteFile(workEnvPath, []byte(raw), 0o600)
+	}
+	return nil
+}
+
+// syncBuiltinDanmuWorkEnvToPersist 在上游 NodeHandler 写入 workDir/config/.env 后同步落盘至 $TRIM_PKGVAR/danmu_api.env。
+func (b *Bridge) syncBuiltinDanmuWorkEnvToPersist() error {
+	builtinEnvFileMu.Lock()
+	defer builtinEnvFileMu.Unlock()
+	workEnvPath := b.builtinDanmuWorkEnvPath()
+	persistPath := b.builtinDanmuPersistentEnvPath()
+	if workEnvPath == "" || persistPath == "" {
+		return nil
+	}
+	data, err := os.ReadFile(workEnvPath)
+	if err != nil || len(data) == 0 {
+		return err
+	}
+	_ = os.MkdirAll(filepath.Dir(persistPath), 0o755)
+	return os.WriteFile(persistPath, data, 0o600)
+}
+
 // ensureBuiltinDanmuEnv 确保 $TRIM_PKGVAR/danmu_api.env 存在并带有开箱即用默认值，
 // 并同步写入 workDir/config/.env。
 func (b *Bridge) ensureBuiltinDanmuEnv() (string, error) {
+	builtinEnvFileMu.Lock()
+	defer builtinEnvFileMu.Unlock()
+	return b.ensureBuiltinDanmuEnvLocked()
+}
+
+func (b *Bridge) ensureBuiltinDanmuEnvLocked() (string, error) {
 	persistPath := b.builtinDanmuPersistentEnvPath()
 	workEnvPath := b.builtinDanmuWorkEnvPath()
 
@@ -178,15 +284,8 @@ func (b *Bridge) ensureBuiltinDanmuEnv() (string, error) {
 		raw = applyEnvUpdates(raw, defaults)
 	}
 
-	if persistPath != "" {
-		_ = os.MkdirAll(filepath.Dir(persistPath), 0o755)
-		if err := os.WriteFile(persistPath, []byte(raw), 0o600); err != nil {
-			return "", err
-		}
-	}
-	if workEnvPath != "" {
-		_ = os.MkdirAll(filepath.Dir(workEnvPath), 0o755)
-		_ = os.WriteFile(workEnvPath, []byte(raw), 0o600)
+	if err := b.writeBuiltinDanmuEnvRawLocked(raw); err != nil {
+		return "", err
 	}
 	return raw, nil
 }
@@ -212,6 +311,21 @@ func splitCSV(s string) []string {
 	return out
 }
 
+func (b *Bridge) readBuiltinDanmuToken() string {
+	raw, _ := b.ensureBuiltinDanmuEnv()
+	kv := parseEnvMap(raw)
+	if tok := strings.TrimSpace(kv["TOKEN"]); tok != "" {
+		return tok
+	}
+	return "87654321"
+}
+
+func (b *Bridge) readBuiltinDanmuAdminToken() string {
+	raw, _ := b.ensureBuiltinDanmuEnv()
+	kv := parseEnvMap(raw)
+	return strings.TrimSpace(kv["ADMIN_TOKEN"])
+}
+
 func (b *Bridge) readBuiltinDanmuConfig() BuiltinDanmuConfig {
 	raw, _ := b.ensureBuiltinDanmuEnv()
 	kv := parseEnvMap(raw)
@@ -224,7 +338,7 @@ func (b *Bridge) readBuiltinDanmuConfig() BuiltinDanmuConfig {
 		Sources:              sources,
 		MergeSourcePairs:     strings.TrimSpace(kv["MERGE_SOURCE_PAIRS"]),
 		Token:                strings.TrimSpace(kv["TOKEN"]),
-		AdminToken:           strings.TrimSpace(kv["ADMIN_TOKEN"]),
+		AdminTokenSet:        strings.TrimSpace(kv["ADMIN_TOKEN"]) != "",
 		RateLimit:            rate,
 		OtherServer:          strings.TrimSpace(kv["OTHER_SERVER"]),
 		AnimeTitleSimplified: strings.EqualFold(strings.TrimSpace(kv["ANIME_TITLE_SIMPLIFIED"]), "true"),
@@ -233,20 +347,136 @@ func (b *Bridge) readBuiltinDanmuConfig() BuiltinDanmuConfig {
 	}
 }
 
+func maskSensitiveEnvMap(kv map[string]string) map[string]string {
+	out := make(map[string]string, len(kv))
+	for k, v := range kv {
+		if builtinDanmuSensitiveEnvKeys[k] && v != "" {
+			out[k] = strings.Repeat("*", len([]rune(v)))
+		} else {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// handleWebBuiltinDanmuEnv 提供全量持久化 .env 读写与批量原子更新（支持引擎未运行时编辑）。
+func (b *Bridge) handleWebBuiltinDanmuEnv(w http.ResponseWriter, r *http.Request) {
+	isAdmin := isBuiltinDanmuAdminRequest(r)
+	switch r.Method {
+	case http.MethodGet:
+		raw, err := b.ensureBuiltinDanmuEnv()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "读取内置弹幕配置失败: "+err.Error())
+			return
+		}
+		kv := parseEnvMap(raw)
+		// 内部管理令牌由服务端托管，不向前端明文下发
+		if !isAdmin {
+			kv = maskSensitiveEnvMap(kv)
+		} else if tok := kv["ADMIN_TOKEN"]; tok != "" {
+			kv["ADMIN_TOKEN"] = strings.Repeat("*", len([]rune(tok)))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"values": kv,
+		})
+	case http.MethodPost:
+		if !isAdmin {
+			writeErr(w, http.StatusForbidden, "需要 NAS 管理员权限才能修改内置弹幕配置")
+			return
+		}
+		var body struct {
+			Set    map[string]string `json:"set"`
+			Delete []string          `json:"delete"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 512*1024)).Decode(&body); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad json")
+			return
+		}
+		updates := make(map[string]string, len(body.Set))
+		for k, v := range body.Set {
+			key := strings.TrimSpace(k)
+			if !reBuiltinEnvKey.MatchString(key) {
+				writeErr(w, http.StatusBadRequest, "非法环境变量键名: "+key)
+				return
+			}
+			// 保护 ADMIN_TOKEN 不被置空或覆盖为脱敏星号串（避免服务端与子进程断联）
+			if key == "ADMIN_TOKEN" {
+				trimmed := strings.TrimSpace(v)
+				if trimmed == "" || strings.Trim(trimmed, "*") == "" {
+					continue
+				}
+				v = trimmed
+			}
+			if key == "TOKEN" && strings.TrimSpace(v) == "" {
+				v = "87654321"
+			}
+			updates[key] = v
+		}
+		deletes := make(map[string]bool, len(body.Delete))
+		for _, k := range body.Delete {
+			key := strings.TrimSpace(k)
+			if !reBuiltinEnvKey.MatchString(key) {
+				writeErr(w, http.StatusBadRequest, "非法环境变量键名: "+key)
+				return
+			}
+			// ADMIN_TOKEN 必须保留以维持服务端内部管理通信
+			if key == "ADMIN_TOKEN" {
+				continue
+			}
+			deletes[key] = true
+			delete(updates, key)
+		}
+
+		builtinEnvFileMu.Lock()
+		raw, err := b.ensureBuiltinDanmuEnvLocked()
+		if err != nil {
+			builtinEnvFileMu.Unlock()
+			writeErr(w, http.StatusInternalServerError, "读取持久化配置失败: "+err.Error())
+			return
+		}
+		nextRaw := applyEnvMutations(raw, updates, deletes)
+		if err := b.writeBuiltinDanmuEnvRawLocked(nextRaw); err != nil {
+			builtinEnvFileMu.Unlock()
+			writeErr(w, http.StatusInternalServerError, "写入持久化配置失败: "+err.Error())
+			return
+		}
+		builtinEnvFileMu.Unlock()
+
+		kv := parseEnvMap(nextRaw)
+		if tok := kv["ADMIN_TOKEN"]; tok != "" {
+			kv["ADMIN_TOKEN"] = strings.Repeat("*", len([]rune(tok)))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"values": kv,
+		})
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
 func (b *Bridge) handleWebBuiltinDanmuConfig(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		cfg := b.readBuiltinDanmuConfig()
+		if !isBuiltinDanmuAdminRequest(r) {
+			cfg.Token = ""
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":     true,
-			"config": b.readBuiltinDanmuConfig(),
+			"config": cfg,
 		})
 	case http.MethodPost:
+		if !isBuiltinDanmuAdminRequest(r) {
+			writeErr(w, http.StatusForbidden, "需要 NAS 管理员权限才能修改内置弹幕配置")
+			return
+		}
 		var in BuiltinDanmuConfigSaveInput
 		if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&in); err != nil {
 			writeErr(w, http.StatusBadRequest, "bad json")
 			return
 		}
-		raw, _ := b.ensureBuiltinDanmuEnv()
 		updates := make(map[string]string)
 		if in.Sources != nil {
 			clean := splitCSV(strings.Join(*in.Sources, ","))
@@ -290,17 +520,14 @@ func (b *Bridge) handleWebBuiltinDanmuConfig(w http.ResponseWriter, r *http.Requ
 			}
 		}
 
+		builtinEnvFileMu.Lock()
+		raw, _ := b.ensureBuiltinDanmuEnvLocked()
 		nextRaw := applyEnvUpdates(raw, updates)
-		if persistPath := b.builtinDanmuPersistentEnvPath(); persistPath != "" {
-			_ = os.MkdirAll(filepath.Dir(persistPath), 0o755)
-			if err := os.WriteFile(persistPath, []byte(nextRaw), 0o600); err != nil {
-				writeErr(w, http.StatusInternalServerError, "写入持久化配置失败: "+err.Error())
-				return
-			}
-		}
-		if workEnvPath := b.builtinDanmuWorkEnvPath(); workEnvPath != "" {
-			_ = os.MkdirAll(filepath.Dir(workEnvPath), 0o755)
-			_ = os.WriteFile(workEnvPath, []byte(nextRaw), 0o600)
+		err := b.writeBuiltinDanmuEnvRawLocked(nextRaw)
+		builtinEnvFileMu.Unlock()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "写入持久化配置失败: "+err.Error())
+			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":     true,

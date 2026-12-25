@@ -49,6 +49,7 @@ fun PlayerPlaybackHudBadges(
     danmakuPlatform: String,
     danmakuSummary: String,
     shaderPreset: ShaderPreset,
+    showShaderBadge: Boolean = true,
     mediaStats: MpvMediaStats?,
     modifier: Modifier = Modifier,
 ) {
@@ -91,12 +92,14 @@ fun PlayerPlaybackHudBadges(
                     label = danmakuPlatform,
                     value = danmakuSummary,
                 )
-                HudPillBadge(
-                    icon = Icons.Rounded.AutoAwesome,
-                    tint = Color(0xFFC59BFF),
-                    label = "着色器",
-                    value = shaderPreset.displayName,
-                )
+                if (showShaderBadge) {
+                    HudPillBadge(
+                        icon = Icons.Rounded.AutoAwesome,
+                        tint = Color(0xFFC59BFF),
+                        label = "着色器",
+                        value = shaderPreset.displayName,
+                    )
+                }
             }
         }
 

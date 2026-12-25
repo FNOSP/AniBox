@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -21,21 +22,25 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -53,7 +59,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.mobile.ui.components.AniBoxAnimatedIcon
-import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
 
@@ -65,10 +70,9 @@ private val RANK_MODES = listOf(
 )
 
 /**
- * 短剧页顶部紧凑液态玻璃工具栏 + 可折叠标签页/筛选面板：
- * - 默认收起态仅占 1 行（40dp）：当前标签折叠胶囊 + 搜索框 + 链接解析 + 观看历史快捷入口；
- * - 点击折叠胶囊后以 Apple Spring 丝滑展开分组标签页（榜单 / 分类库多维筛选 / 我的记录与收藏）；
- * - 选中常规标签自动收起，最大化海报墙首屏展示空间。
+ * 短剧页顶部紧凑工具栏 + 高可读折叠面板（频道标签 / 剧种 / 全量多维分类筛选 / 链接解析）：
+ * - 展开面板与链接输入框均使用高不透明度雾面实体底色与清晰描边阴影，杜绝透穿底层海报和文字；
+ * - 完整展示频道、剧种（短剧/漫剧/AI剧）及后端返回的全部分类筛选维度，点击任意题材直接切入分类库浏览。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -108,6 +112,14 @@ internal fun DuanjuCollapsibleToolbar(
         label = "duanjuTabsArrow",
     )
 
+    // 顶部控制条与展开面板的高可读实体雾面配色（杜绝透明穿透看不清）
+    val barFill = if (palette.isDark) Color(0xEB1B2334) else Color(0xF2FFFFFF)
+    val barBorder = if (palette.isDark) Color.White.copy(alpha = 0.14f) else Color(0x180F172A)
+    val panelFill = if (palette.isDark) Color(0xF6151C2C) else Color(0xFAFFFFFF)
+    val panelBorder = if (palette.isDark) Color.White.copy(alpha = 0.16f) else Color(0x1E0F172A)
+    val panelShadow = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.14f)
+    val barShape = RoundedCornerShape(14.dp)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -125,14 +137,10 @@ internal fun DuanjuCollapsibleToolbar(
                 modifier = Modifier
                     .height(40.dp)
                     .glasmioPressScale(0.96f)
+                    .clip(barShape)
+                    .background(if (tabsExpanded) palette.primary else barFill)
                     .then(
-                        if (tabsExpanded) {
-                            Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palette.primary)
-                        } else {
-                            Modifier.liquidGlassSurface(cornerRadius = 14.dp, isDark = palette.isDark, strong = true)
-                        },
+                        if (!tabsExpanded) Modifier.border(0.8.dp, barBorder, barShape) else Modifier,
                     )
                     .clickable(onClick = onToggleTabsExpanded)
                     .padding(horizontal = 11.dp),
@@ -161,12 +169,14 @@ internal fun DuanjuCollapsibleToolbar(
                 )
             }
 
-            // 2. 液态玻璃紧凑搜索框
+            // 2. 高可读紧凑搜索框
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .height(40.dp)
-                    .liquidGlassSurface(cornerRadius = 14.dp, isDark = palette.isDark, strong = true)
+                    .clip(barShape)
+                    .background(barFill)
+                    .border(0.8.dp, barBorder, barShape)
                     .padding(horizontal = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -225,18 +235,15 @@ internal fun DuanjuCollapsibleToolbar(
             }
 
             // 3. 观看记录快捷按钮
+            val historyActive = mode == DuanjuFeedMode.RECENT && submittedQuery.isBlank()
             Box(
                 modifier = Modifier
                     .size(40.dp)
                     .glasmioPressScale(0.95f)
+                    .clip(barShape)
+                    .background(if (historyActive) palette.primary else barFill)
                     .then(
-                        if (mode == DuanjuFeedMode.RECENT && submittedQuery.isBlank()) {
-                            Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palette.primary)
-                        } else {
-                            Modifier.liquidGlassSurface(cornerRadius = 14.dp, isDark = palette.isDark, strong = true)
-                        },
+                        if (!historyActive) Modifier.border(0.8.dp, barBorder, barShape) else Modifier,
                     )
                     .clickable(onClick = onOpenHistoryMode),
                 contentAlignment = Alignment.Center,
@@ -244,7 +251,7 @@ internal fun DuanjuCollapsibleToolbar(
                 AniBoxAnimatedIcon(
                     imageVector = Icons.Rounded.History,
                     contentDescription = "观看记录",
-                    tint = if (mode == DuanjuFeedMode.RECENT && submittedQuery.isBlank()) palette.primaryOn else palette.text0,
+                    tint = if (historyActive) palette.primaryOn else palette.text0,
                     modifier = Modifier.size(19.dp),
                 )
             }
@@ -254,14 +261,10 @@ internal fun DuanjuCollapsibleToolbar(
                 modifier = Modifier
                     .size(40.dp)
                     .glasmioPressScale(0.95f)
+                    .clip(barShape)
+                    .background(if (shareOpen) palette.primary else barFill)
                     .then(
-                        if (shareOpen) {
-                            Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palette.primary)
-                        } else {
-                            Modifier.liquidGlassSurface(cornerRadius = 14.dp, isDark = palette.isDark, strong = true)
-                        },
+                        if (!shareOpen) Modifier.border(0.8.dp, barBorder, barShape) else Modifier,
                     )
                     .clickable(onClick = onToggleShare),
                 contentAlignment = Alignment.Center,
@@ -275,14 +278,22 @@ internal fun DuanjuCollapsibleToolbar(
             }
         }
 
-        // 折叠展开区：分享链接输入框
+        // 折叠展开区：分享链接输入框（高不透明度实体雾面卡片，绝不透穿底层内容）
         AnimatedVisibility(
             visible = shareOpen,
             enter = fadeIn(tween(200)) + expandVertically(spring(dampingRatio = 0.86f, stiffness = 400f)),
             exit = fadeOut(tween(160)) + shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 420f)),
         ) {
+            val shareCardShape = RoundedCornerShape(16.dp)
+            val inputFill = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF1F5FA)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(12.dp, shareCardShape, ambientColor = panelShadow, spotColor = panelShadow)
+                    .clip(shareCardShape)
+                    .background(panelFill)
+                    .border(0.9.dp, panelBorder, shareCardShape)
+                    .padding(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -290,13 +301,15 @@ internal fun DuanjuCollapsibleToolbar(
                     modifier = Modifier
                         .weight(1f)
                         .height(40.dp)
-                        .liquidGlassSurface(cornerRadius = 13.dp, isDark = palette.isDark, strong = true)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(inputFill)
+                        .border(0.8.dp, barBorder, RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (shareInput.isEmpty()) {
-                            Text("粘贴红果分享文案或链接", fontSize = 13.sp, color = palette.text3, maxLines = 1)
+                            Text("粘贴红果分享文案或链接", fontSize = 13.sp, color = palette.text2, maxLines = 1)
                         }
                         BasicTextField(
                             value = shareInput,
@@ -313,7 +326,7 @@ internal fun DuanjuCollapsibleToolbar(
                 Box(
                     modifier = Modifier
                         .height(40.dp)
-                        .clip(RoundedCornerShape(13.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(palette.primary)
                         .clickable(enabled = !shareBusy, onClick = onSubmitShare)
                         .padding(horizontal = 16.dp),
@@ -329,20 +342,26 @@ internal fun DuanjuCollapsibleToolbar(
             }
         }
 
-        // 折叠展开区：分组标签页 + 分类库多维筛选面板
+        // 折叠展开区：高可读完整频道标签 + 剧种 + 全量多维分类筛选抽屉
         AnimatedVisibility(
             visible = tabsExpanded,
             enter = fadeIn(tween(220)) + expandVertically(spring(dampingRatio = 0.85f, stiffness = 380f)),
             exit = fadeOut(tween(170)) + shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 420f)),
         ) {
+            val drawerShape = RoundedCornerShape(18.dp)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .liquidGlassSurface(cornerRadius = 18.dp, isDark = palette.isDark, strong = true)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .heightIn(max = 396.dp)
+                    .shadow(14.dp, drawerShape, ambientColor = panelShadow, spotColor = panelShadow)
+                    .clip(drawerShape)
+                    .background(panelFill)
+                    .border(0.9.dp, panelBorder, drawerShape)
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(11.dp),
             ) {
-                // 分组 1：发现榜单与片库
+                // 分组 1：频道与个人栏目
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp),
@@ -372,18 +391,31 @@ internal fun DuanjuCollapsibleToolbar(
                     )
                 }
 
-                // 分组 2：剧集类型与多维筛选（仅在今日上新/分类库时展示）
-                if (readyForFilters && (mode == DuanjuFeedMode.LATEST || mode == DuanjuFeedMode.BROWSE)) {
+                // 分组 2：剧种与完整分类筛选（就绪后始终可见，点选直接切入分类库浏览）
+                if (readyForFilters) {
+                    HorizontalDivider(color = panelBorder, thickness = 0.6.dp)
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "剧种",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.text2,
+                                modifier = Modifier.padding(end = 2.dp),
+                            )
                             DuanjuGenre.entries.forEach { g ->
+                                val genreActive = (mode == DuanjuFeedMode.BROWSE || mode == DuanjuFeedMode.LATEST) && genre == g
                                 DuanjuFoldChip(
                                     label = g.label,
-                                    selected = genre == g,
+                                    selected = genreActive,
                                     compact = true,
                                     onClick = { onSelectGenre(g) },
                                 )
@@ -393,7 +425,7 @@ internal fun DuanjuCollapsibleToolbar(
                             Text(
                                 text = "重置",
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = palette.primary,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
@@ -403,9 +435,9 @@ internal fun DuanjuCollapsibleToolbar(
                         }
                     }
 
-                    if (mode == DuanjuFeedMode.BROWSE && filterRows.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            filterRows.take(3).forEach { row ->
+                    if (filterRows.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            filterRows.forEach { row ->
                                 LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -415,22 +447,24 @@ internal fun DuanjuCollapsibleToolbar(
                                         Text(
                                             text = row.name,
                                             fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
                                             color = palette.text2,
                                             modifier = Modifier.padding(end = 2.dp),
                                         )
                                     }
                                     item {
+                                        val isAllSelected = mode == DuanjuFeedMode.BROWSE && filters[row.key].isNullOrEmpty()
                                         DuanjuFoldChip(
                                             label = "全部",
-                                            selected = filters[row.key].isNullOrEmpty(),
+                                            selected = isAllSelected,
                                             compact = true,
                                             onClick = { onChangeFilter(row.key, null) },
                                         )
                                     }
-                                    items(row.options.take(18), key = { "${row.key}_${it.value}" }) { opt ->
+                                    items(row.options, key = { "${row.key}_${it.value}" }) { opt ->
                                         DuanjuFoldChip(
                                             label = opt.label,
-                                            selected = filters[row.key] == opt.value,
+                                            selected = mode == DuanjuFeedMode.BROWSE && filters[row.key] == opt.value,
                                             compact = true,
                                             onClick = { onChangeFilter(row.key, opt.value) },
                                         )
@@ -456,14 +490,14 @@ private fun DuanjuFoldChip(
     val bg by animateColorAsState(
         targetValue = when {
             selected -> palette.primary
-            palette.isDark -> Color.White.copy(alpha = 0.08f)
-            else -> Color.Black.copy(alpha = 0.05f)
+            palette.isDark -> Color.White.copy(alpha = 0.11f)
+            else -> Color(0xFFEDF1F7)
         },
         animationSpec = tween(150),
         label = "djFoldChipBg",
     )
     val fg by animateColorAsState(
-        targetValue = if (selected) palette.primaryOn else palette.text1,
+        targetValue = if (selected) palette.primaryOn else palette.text0,
         animationSpec = tween(150),
         label = "djFoldChipFg",
     )

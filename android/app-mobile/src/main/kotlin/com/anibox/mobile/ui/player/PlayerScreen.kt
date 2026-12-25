@@ -1588,6 +1588,7 @@ fun FullPlayerScreen(
             danmakuPlatform = dmPlatformName,
             danmakuSummary = dmSummaryText,
             shaderPreset = state.shaderPreset,
+            showShaderBadge = onlinePlayContext?.directStreamMode != true,
             mediaStats = hudMediaStats,
         )
 
@@ -1764,12 +1765,12 @@ fun FullPlayerScreen(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .displayCutoutPadding()
-                .padding(start = 20.dp, top = 56.dp),
+                .padding(start = 20.dp, top = 68.dp),
         ) {
             skipToast?.let { toastText ->
                 Row(
                     modifier = Modifier
-                        .mpvGlassPanel(cornerRadius = 12.dp, baseColor = Color(0xCC12141A))
+                        .mpvGlassPanel(cornerRadius = 12.dp, baseColor = Color(0xEB12151C))
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1802,12 +1803,12 @@ fun FullPlayerScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .displayCutoutPadding()
-                .padding(top = 64.dp),
+                .padding(top = 72.dp),
         ) {
             screenshotToast?.let { shot ->
                 Row(
                     modifier = Modifier
-                        .mpvGlassPanel(cornerRadius = 999.dp, baseColor = Color(0xCC17181C))
+                        .mpvGlassPanel(cornerRadius = 999.dp, baseColor = Color(0xEB141720))
                         .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2002,6 +2003,7 @@ fun FullPlayerScreen(
                 showBitrate = isFnVod,
                 bitrateLabel = activeQualityShort,
                 isTranscoding = activeQualityId != "original",
+                showTrackAndSkipControls = onlinePlayContext?.directStreamMode != true,
                 hasNextEpisode = nextEpisode != null,
                 hasEpisodes = episodes.size > 1,
                 activeSheet = activeSheet,

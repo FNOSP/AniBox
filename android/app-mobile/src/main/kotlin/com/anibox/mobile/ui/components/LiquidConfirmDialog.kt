@@ -246,14 +246,14 @@ private fun FrostedConfirmOverlay(
 
     BackHandler(enabled = !busy, onBack = onDismiss)
 
-    // 与底部导航栏 BottomNavBar 逐字节对齐的磨砂玻璃配色
+    // 高可读磨砂玻璃底色：保留实时 GPU 模糊折射层次的同时杜绝底层文字/海报穿透
     val glassFill = if (isDark) {
-        if (hasRealtimeBlur) Color(0x5E181B22) else Color(0xB81A1D24)
+        if (hasRealtimeBlur) Color(0xCC161B26) else Color(0xF4171C28)
     } else {
-        if (hasRealtimeBlur) Color(0x6EF7F8FA) else Color(0xB8F4F5F7)
+        if (hasRealtimeBlur) Color(0xE4F7F9FC) else Color(0xFAF8FAFD)
     }
-    val topHighlight = if (isDark) Color.White.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.94f)
-    val innerStroke = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.07f)
+    val topHighlight = if (isDark) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.94f)
+    val innerStroke = if (isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.09f)
     val cancelFill = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
     val cancelHighlight = if (isDark) Color.White.copy(alpha = 0.40f) else Color.White.copy(alpha = 0.85f)
     val cancelStroke = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)

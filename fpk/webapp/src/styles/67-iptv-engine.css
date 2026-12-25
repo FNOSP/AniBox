@@ -1,0 +1,407 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   67-iptv-engine.css —— Web 端设置页「直播源引擎」工作台专属样式
+   与 66-danmu-engine.css 共用 Apple 语义变量与基础布局，补充订阅源卡片、
+   预设模板网格、测活进度条与多线路详情面板。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 实时同步进度条 ─────────────────────────────────────────────────── */
+.iptv-progress-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid rgb(var(--accent-rgb) / 0.28);
+  background: rgb(var(--accent-rgb) / 0.06);
+}
+
+.iptv-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.iptv-progress-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.iptv-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--r-full);
+  background: var(--hover);
+  overflow: hidden;
+}
+
+.iptv-progress-fill {
+  height: 100%;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  transition: width 220ms ease-out;
+}
+
+/* ── 订阅源列表卡片 ─────────────────────────────────────────────────── */
+.iptv-src-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.iptv-src-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.iptv-src-item:last-child {
+  border-bottom: none;
+}
+
+.iptv-src-item.is-disabled {
+  opacity: 0.64;
+}
+
+.iptv-src-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.iptv-src-main {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.iptv-src-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.iptv-src-name {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.iptv-src-url {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  word-break: break-all;
+}
+
+.iptv-src-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.iptv-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.iptv-tag.is-ok {
+  border-color: rgba(48, 209, 88, 0.36);
+  background: rgba(48, 209, 88, 0.12);
+  color: var(--good);
+}
+
+.iptv-tag.is-err {
+  border-color: rgba(255, 69, 58, 0.36);
+  background: rgba(255, 69, 58, 0.12);
+  color: var(--bad, #ff453a);
+}
+
+.iptv-tag.is-accent {
+  border-color: rgb(var(--accent-rgb) / 0.34);
+  background: rgb(var(--accent-rgb) / 0.12);
+  color: var(--accent);
+}
+
+.iptv-src-adv {
+  padding: 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.iptv-test-banner {
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-cap);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.iptv-test-banner.is-ok {
+  background: rgba(48, 209, 88, 0.1);
+  border: 1px solid rgba(48, 209, 88, 0.28);
+  color: var(--good);
+}
+
+.iptv-test-banner.is-err {
+  background: rgba(255, 69, 58, 0.1);
+  border: 1px solid rgba(255, 69, 58, 0.28);
+  color: var(--bad, #ff453a);
+}
+
+/* ── 推荐源与 Docker 预设网格 ───────────────────────────────────────── */
+.iptv-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.iptv-preset-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.iptv-preset-card:hover {
+  border-color: var(--line-strong);
+}
+
+.iptv-preset-name {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.iptv-preset-desc {
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+.iptv-preset-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* ── 定时时间输入行 ─────────────────────────────────────────────────── */
+.iptv-time-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.iptv-time-row .spg-input {
+  width: 72px;
+  min-width: 64px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 频道与多线路预览 ───────────────────────────────────────────────── */
+.iptv-ch-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.iptv-ch-row {
+  border-bottom: 1px solid var(--line);
+}
+
+.iptv-ch-row:last-child {
+  border-bottom: none;
+}
+
+.iptv-ch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.iptv-ch-head:hover {
+  background: var(--hover);
+}
+
+.iptv-ch-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.iptv-ch-logo {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm);
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+  color: var(--text-2);
+}
+
+.iptv-ch-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 2px;
+}
+
+.iptv-ch-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.iptv-ch-name {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iptv-ch-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.iptv-lines-box {
+  padding: 8px 16px 12px 58px;
+  background: var(--input-bg);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.iptv-line-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  flex-wrap: wrap;
+}
+
+.iptv-line-url {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iptv-line-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.iptv-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.iptv-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px rgb(var(--accent-rgb) / 0.18);
+}
+
+.iptv-endpoint-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.iptv-endpoint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.iptv-endpoint-label {
+  width: 78px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iptv-progress-fill,
+  .iptv-preset-card,
+  .iptv-ch-head {
+    transition: none;
+  }
+}

@@ -16,11 +16,15 @@
   animation-play-state: paused !important;
 }
 
-/* 隐藏的非激活常驻视图（如首页/发现后台保活态）内部所有动画与伪元素动画自动休眠 */
+/* 隐藏的非激活常驻视图（含发现页后台子页签）内部所有动画与伪元素动画自动休眠 */
 .view-pane:not(.active),
 .view-pane:not(.active) *,
 .view-pane:not(.active) *::before,
-.view-pane:not(.active) *::after {
+.view-pane:not(.active) *::after,
+.dhub-pane:not(.on),
+.dhub-pane:not(.on) *,
+.dhub-pane:not(.on) *::before,
+.dhub-pane:not(.on) *::after {
   animation-play-state: paused !important;
 }
 
@@ -46,4 +50,10 @@ html[data-win-inactive="1"] *::after {
 .srow-track > .card {
   content-visibility: auto;
   contain-intrinsic-size: 160px 280px;
+}
+
+/* 长选集列表（百集以上番剧/长剧）跳过视口外单集行的布局与绘制 */
+.dv2e-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
 }

@@ -262,6 +262,13 @@ export class BlindBoxStageEngine {
   private bannerTimer: number | null = null;
   private enterTimer: number | null = null;
   private peekAuraTimer: number | null = null;
+  private flipTimers: number[] = [];
+  private hasActiveConfetti = false;
+  private docVisible = typeof document !== "undefined" ? !document.hidden : true;
+  private winFocused =
+    typeof document !== "undefined" && typeof document.hasFocus === "function"
+      ? document.hasFocus()
+      : true;
 
   private packPose = createSpringGroup({ x: 0, y: 0, rx: 0, ry: 0, rz: 0 }, 0.7, 0.28);
   private tearState = {
@@ -390,7 +397,28 @@ export class BlindBoxStageEngine {
     this.buildStripSegments();
     this.bindEvents();
     this.measureStage();
-    this.rafId = requestAnimationFrame(this.tick);
+    this.syncLoop();
+  }
+
+  private canRunLoop(): boolean {
+    return !this.destroyed && this.docVisible && this.winFocused;
+  }
+
+  private syncLoop() {
+    if (this.canRunLoop()) {
+      if (!this.rafId) {
+        this.lastFrameMs = performance.now();
+        this.rafId = requestAnimationFrame(this.tick);
+      }
+    } else if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+  }
+
+  private clearFlipTimers() {
+    for (const id of this.flipTimers) window.clearTimeout(id);
+    this.flipTimers = [];
   }
 
   private emitUi() {
@@ -919,6 +947,7 @@ export class BlindBoxStageEngine {
   }
 
   private launchConfetti() {
+    this.hasActiveConfetti = this.confettiBits.length > 0;
     this.confettiBits.forEach((bit, i) => {
       if (bit.age !== undefined) return;
       const lx = rand(6, 94);
@@ -1101,6 +1130,8 @@ export class BlindBoxStageEngine {
   }
 
   public startFreshPack(roll: BlindBoxPackRoll, theme?: PackTheme) {
+    this.clearFlipTimers();
+    this.hasActiveConfetti = false;
     for (const c of this.cards) c.el.remove();
     this.cards = [];
     this.zoomedCard = null;
@@ -1250,15 +1281,17 @@ export class BlindBoxStageEngine {
 
   public flipAllRemaining() {
     this.sound.call("click");
+    this.clearFlipTimers();
     const pending = this.cards
       .filter((c) => !c.revealed)
       .sort((a, b) => a.entry.rarityRank - b.entry.rarityRank);
     pending.forEach((c, idx) => {
-      window.setTimeout(() => {
+      const id = window.setTimeout(() => {
         if (!this.destroyed && this.cards.includes(c) && !c.revealed) {
           this.flipCard(c);
         }
       }, idx * 145);
+      this.flipTimers.push(id);
     });
   }
 
@@ -1782,6 +1815,20 @@ export class BlindBoxStageEngine {
       }
     };
 
+    const onVisibility = () => {
+      this.docVisible = !document.hidden;
+      this.syncLoop();
+    };
+    const onFocus = () => {
+      this.winFocused = true;
+      this.syncLoop();
+    };
+    const onBlur = () => {
+      this.winFocused = false;
+      this.pointer.down = false;
+      this.syncLoop();
+    };
+
     grabZoneEl.addEventListener("pointerdown", onGrabDown);
     grabZoneEl.addEventListener("pointermove", onGrabMove);
     grabZoneEl.addEventListener("pointerup", endDrag);
@@ -1794,6 +1841,9 @@ export class BlindBoxStageEngine {
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerUp);
     window.addEventListener("resize", onResize);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
 
     this.cleanups.push(() => {
       grabZoneEl.removeEventListener("pointerdown", onGrabDown);
@@ -1808,11 +1858,15 @@ export class BlindBoxStageEngine {
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
       window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
     });
   }
 
   private tick = (nowMs: number) => {
-    if (this.destroyed) return;
+    this.rafId = 0;
+    if (!this.canRunLoop()) return;
     const dt = Math.min(0.05, (nowMs - this.lastFrameMs) / 1000);
     this.lastFrameMs = nowMs;
     this.clockSec += dt;
@@ -2068,7 +2122,8 @@ export class BlindBoxStageEngine {
         c.depthRank = rankIdx + 1;
       });
 
-    const hoveredTarget = this.pointer.inside ? this.hitTestHoveredCard() : null;
+    const hoveredTarget =
+      this.stageState === "spread" && this.pointer.inside ? this.hitTestHoveredCard() : null;
 
     for (const c of this.cards) {
       const p = c.pose;
@@ -2196,7 +2251,9 @@ export class BlindBoxStageEngine {
     }
 
     this.renderParticles(dt);
-    this.rafId = requestAnimationFrame(this.tick);
+    if (this.canRunLoop()) {
+      this.rafId = requestAnimationFrame(this.tick);
+    }
   };
 
   private renderParticles(dt: number) {
@@ -2261,9 +2318,11 @@ export class BlindBoxStageEngine {
       });
     }
 
-    if (this.confettiBits.length) {
+    if (this.hasActiveConfetti && this.confettiBits.length) {
+      let aliveBits = 0;
       for (const bit of this.confettiBits) {
         if (bit.age === undefined) continue;
+        aliveBits++;
         bit.age += dt;
         if (bit.age < 0) continue;
 
@@ -2311,12 +2370,17 @@ export class BlindBoxStageEngine {
         this.confettiDirty = true;
       }
       ctx2d.globalAlpha = 1;
+      if (aliveBits === 0) this.hasActiveConfetti = false;
     }
   }
 
   public destroy() {
     this.destroyed = true;
-    cancelAnimationFrame(this.rafId);
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    this.clearFlipTimers();
     if (this.bannerTimer !== null) window.clearTimeout(this.bannerTimer);
     if (this.enterTimer !== null) window.clearTimeout(this.enterTimer);
     if (this.peekAuraTimer !== null) window.clearTimeout(this.peekAuraTimer);
@@ -2324,5 +2388,21 @@ export class BlindBoxStageEngine {
     this.cleanups = [];
     for (const c of this.cards) c.el.remove();
     this.cards = [];
+    for (const g of this.gussetSlices) g.el.remove();
+    this.gussetSlices = [];
+    for (const seg of this.stripSegments) seg.el.remove();
+    this.stripSegments = [];
+    this.els.lightJetEl.innerHTML = "";
+    this.bandPaths = [];
+    this.seamPaths = [];
+    this.fadeStops = [];
+    this.jetMotes = [];
+    this.confettiBits = [];
+    this.sparkParticles = [];
+    this.shockRings = [];
+    this.hasActiveConfetti = false;
+    // 主动归零全屏 2D Canvas 物理尺寸以立即回收大块 GPU/内存后备缓冲区
+    this.els.confettiCanvas.width = 0;
+    this.els.confettiCanvas.height = 0;
   }
 }

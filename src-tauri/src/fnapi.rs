@@ -226,7 +226,7 @@ pub fn normalize_server(input: &str) -> String {
     if let Some(idx) = s.find("://") {
         let rest = &s[idx + 3..];
         if let Some(slash) = rest.find('/') {
-            s = format!("{}//{}", &s[..idx + 3], &rest[..slash]);
+            s = format!("{}{}", &s[..idx + 3], &rest[..slash]);
         }
     }
     s
@@ -258,7 +258,7 @@ fn split_redirect(base: &str, location: &str) -> (String, String) {
     if let Some(idx) = location.find("://") {
         let after = &location[idx + 3..];
         match after.find('/') {
-            Some(slash) => (format!("{}//{}", &location[..idx + 3], &after[..slash]), after[slash..].to_string()),
+            Some(slash) => (format!("{}{}", &location[..idx + 3], &after[..slash]), after[slash..].to_string()),
             None => (location.to_string(), "/".to_string()),
         }
     } else {
@@ -337,6 +337,9 @@ impl FnClient {
         token: &str,
         body: Option<Value>,
     ) -> Result<Value, String> {
+        if base.trim().is_empty() {
+            return Err("未配置飞牛服务器地址".into());
+        }
         let base = normalize_server(base);
         // [lc-114] 可重试判定：NAS 偶发返回 **200 + HTML**（被限流/网关错误页/弹回登录页），
         // 此时 JSON 解析失败。这属于临时故障而非参数错误 —— 短退避重试两次即可恢复；
@@ -372,6 +375,9 @@ impl FnClient {
         token: &str,
         query: &[(&str, String)],
     ) -> Result<Value, String> {
+        if base.trim().is_empty() {
+            return Err("未配置飞牛服务器地址".into());
+        }
         let base = normalize_server(base);
         let spec = build_query(query);
         let mut last_err = String::new();
@@ -705,5 +711,32 @@ mod lc1993_tests {
         );
         assert!(!should_retry_sign(0, false), "成功响应不重试");
         assert!(!should_retry_sign(-6, false), "其它业务码不重试");
+    }
+
+    /// 空服务器地址必须在发起 HTTP 请求前即被拒绝，避免拼出 `http:///v/api/v1/...` 触发无效 DNS 解析。
+    #[tokio::test]
+    async fn call_rejects_empty_base_before_network() {
+        let client = new_client();
+        let err = client
+            .call("   ", "/v/api/v1/play/list", "GET", "", None)
+            .await
+            .expect_err("空服务器地址不得发起网络请求");
+        assert!(err.contains("未配置飞牛服务器地址"), "错误信息不符：{err}");
+        let err_q = client
+            .call_get_query("", "/v/api/v1/tag/list", "", &[("lan", "zh-CN".into())])
+            .await
+            .expect_err("空服务器地址不得发起网络请求");
+        assert!(err_q.contains("未配置飞牛服务器地址"), "错误信息不符：{err_q}");
+    }
+
+    /// 归一化与绝对重定向拆分不得重复拼接 `//`（此前 `&s[..idx + 3]` 已含 `://` 导致产出 `http:////...`）。
+    #[test]
+    fn normalize_server_and_split_redirect_keep_single_scheme_slashes() {
+        assert_eq!(normalize_server("192.168.3.8:5666/v"), "http://192.168.3.8:5666");
+        assert_eq!(normalize_server("https://192.168.3.8:5667/v/"), "https://192.168.3.8:5667");
+        assert_eq!(
+            split_redirect("http://192.168.3.8:5666", "https://192.168.3.8:5667/v/api/v1/login"),
+            ("https://192.168.3.8:5667".to_string(), "/v/api/v1/login".to_string())
+        );
     }
 }

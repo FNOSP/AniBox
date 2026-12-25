@@ -88,14 +88,15 @@ const RECT_SYNC_EVERY = 30;
 const BACKWARD_RELOCATE_SEC = 0.4;
 const BACKWARD_JITTER_DELETE_SEC = -0.6;
 
-/** 计算弹幕画布在播放器局部坐标系下的位置与尺寸（支持 CSS 90° 顺时针伪横屏逆变换）。 */
+/** 计算弹幕画布在播放器局部坐标系下的位置与尺寸（支持 CSS 90° 顺时针伪横屏逆变换 + 手机竖屏贴合真实视频画幅）。 */
 export function computeDanmakuLocalRect(
   videoRect: { left: number; top: number; right: number; width: number; height: number },
   hostRect: { left: number; top: number; right: number; clientLeft: number; clientTop: number } | null,
   isPseudoRotated: boolean,
+  containVideoMeta?: { videoWidth: number; videoHeight: number; constrainPortraitLetterbox?: boolean },
 ): { left: number; top: number; width: number; height: number } {
-  const width = isPseudoRotated ? videoRect.height : videoRect.width;
-  const height = isPseudoRotated ? videoRect.width : videoRect.height;
+  let width = isPseudoRotated ? videoRect.height : videoRect.width;
+  let height = isPseudoRotated ? videoRect.width : videoRect.height;
   let left = 0;
   let top = 0;
   if (hostRect) {
@@ -110,6 +111,25 @@ export function computeDanmakuLocalRect(
     left = videoRect.left;
     top = videoRect.top;
   }
+
+  // 手机竖屏播放横向视频（object-fit: contain 上下存在大片黑边）时，将弹幕约束到实际视频画幅区域，
+  // 避免弹幕全飘在顶部黑边并遮挡顶栏返回键/标题（横屏与桌面端不触发）
+  if (
+    !isPseudoRotated &&
+    containVideoMeta?.constrainPortraitLetterbox &&
+    containVideoMeta.videoWidth > 0 &&
+    containVideoMeta.videoHeight > 0 &&
+    height > width * 1.1 &&
+    containVideoMeta.videoWidth > containVideoMeta.videoHeight
+  ) {
+    const mediaAspect = containVideoMeta.videoWidth / containVideoMeta.videoHeight;
+    const contentH = Math.min(height, width / mediaAspect);
+    if (contentH >= 60 && height - contentH > 40) {
+      top += (height - contentH) / 2;
+      height = contentH;
+    }
+  }
+
   return { left, top, width, height };
 }
 
@@ -386,6 +406,7 @@ export class DanmakuEngine {
     const r = this.video.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
     const isPseudoRotated = Boolean(this.canvas.closest(".is-pseudo-landscape"));
+    const isMobilePlayer = Boolean(this.canvas.closest(".is-mobile-player"));
     const host = this.canvas.offsetParent as HTMLElement | null;
     const hostMetrics = host
       ? (() => {
@@ -399,7 +420,11 @@ export class DanmakuEngine {
           };
         })()
       : null;
-    const local = computeDanmakuLocalRect(r, hostMetrics, isPseudoRotated);
+    const local = computeDanmakuLocalRect(r, hostMetrics, isPseudoRotated, {
+      videoWidth: this.video.videoWidth || 0,
+      videoHeight: this.video.videoHeight || 0,
+      constrainPortraitLetterbox: isMobilePlayer && this.video.dataset.panscan !== "1",
+    });
     if (local.width < 2 || local.height < 2) return false;
     const dpr = window.devicePixelRatio || 1;
     const w = Math.round(local.width * dpr);

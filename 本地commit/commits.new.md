@@ -26787,3 +26787,14 @@ esourcespp.asar`
      - `history.rs`（2,000 → 20 行）→ `history/{days,store,merge,tests}.rs`。
 - 主要文件：`src-tauri/src/{jav_library*,bgm*,mpv_integrated*,mpv*,history*,cloud_proxy,aliyun_oauth,cloud_oauth,anilist,bili_qr,tvbox*,access_code,pixiv,tmdb,commands/settings}.rs`、`src/styles/{index,19-discover,46-cloud115,50-movie-editorial,55-polaris-detail,57-discover-hub,58-polaris-discover,62-ambient-surface,67-capsule-glass,69-global-typography,71-widescreen-adapt,76-card-actions}.css`、`src/pages/{SmartSkipPage.tsx,smartSkip/*}`、`src/components/settings/{DanmuSettingsTab.tsx,danmu/*}`、`src/components/cloud115/*`、`src/components/discover/{DuanjuPane.tsx,duanjuPane/*,blindbox/*,SourcePane.tsx,DiscoverView.tsx}`、`src/components/detail/{useDetailExternalMeta,useDetailTmdbMeta,useDetailBgmTabs,DetailView,MovieHero,MovieHeroEditorial,StillLightbox,polaris/PolarisOnlinePanel}.ts*`、`src/components/{update/UpdatePrompt,login/LoginPage,person/PersonPage,community/CommunityPage,webrs/WebrsPanel,webrs/SoraniAuthModal,settings/sources/WebrsSourcesSection,javhub/JavHubPage}.tsx`、`src/hooks/useFeedbackUnread.ts`、`本地commit/commits.new.md`
 - 验证：`npx tsc --noEmit` 0 错误通过；`npx vite build` 0 错误通过（752ms，首屏主 CSS 267.50 kB / gzip 47.66 kB，入口主 JS 348.97 kB / gzip 94.32 kB）；`cargo test --lib` 0 错误、0 编译警告、全量 711 passed / 0 failed（20 ignored）。
+
+
+## lc-3099
+
+- 时间：2026-12-26 00:37
+- 摘要：
+  1. 双层全屏宿主壳架构解决飞牛 App WebView「伪横屏非真全屏」问题：拆分为外层全屏宿主 `.mpv-fs-host` 与内层旋转舞台 `.mpv-player`，并拆分 `sessionNativeFsFailed` 与 `sessionOrientationLockFailed` 两项独立探测记忆；在飞牛 App（`com.trim.app/.MainActivity` 锁死 `SCREEN_ORIENTATION_PORTRAIT`）点击全屏时，严格保留外层原生 Fullscreen（持续隐藏飞牛白色标题栏、系统状态栏与导航栏），同时在内层叠加 CSS 90° 旋转并由 `ResizeObserver` 实时同步物理尺寸至 `--mpv-rot-w` / `--mpv-rot-h` 铺满整屏；用户按 Android 系统返回键退出原生全屏时自动同步解除内层旋转。
+  2. 替换底栏全屏切换图标：在 `components/icons/index.ts` 通过 `withAnimatedIcon` 增补标准四角全屏/退出全屏图标 `Maximize` / `Minimize`，替换 `MobileBottomBar.tsx` 中易误认刷新的 `RotateCw` 图标。
+  3. 修正手机竖屏弹幕黑边越界：在 `DanmakuEngine.ts` 的 `computeDanmakuLocalRect` 中新增手机竖屏横向视频 `object-fit: contain` 画幅贴合约束，解决竖屏播放时弹幕飘在上方纯黑边并遮挡顶栏标题的问题（横屏与桌面网页零影响）；升版 `fpk/manifest` 至 `1.5.87` 并构建双架构包 `AniBox-1.5.87-all.fpk`。
+- 主要文件：`fpk/manifest`、`fpk/webapp/src/components/icons/index.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/hooks/useMobileLandscape.ts`、`fpk/webapp/src/player/components/MobileBottomBar.tsx`、`fpk/webapp/src/player/danmaku/{DanmakuEngine,DanmakuLayer}.ts(x)`、`fpk/webapp/src/styles/{60-player,81-mobile-player}.css`、`fpk/src/go/internal/webapp/dist/`、`本地commit/commits.new.md`
+- 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 0 错误通过；双层宿主尺寸计算、竖屏弹幕画幅贴合（桌面端不触发）及 62 条移动端 CSS 选择器作用域与 `≥12px` 字号检查全通过；`AniBox-1.5.87-all.fpk` 双架构二进制 5 项本地密钥 + 构建时间 + 新增标记 11/11 布尔校验全通过。

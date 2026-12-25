@@ -1,25 +1,34 @@
-// player/hooks/useMobileLandscape.ts —— 手机端三层渐进式横屏全屏引擎。
+// player/hooks/useMobileLandscape.ts —— 手机端三层渐进式「真全屏 + 横屏」引擎。
 //
-// 行为分层（仅 enabled=true 手机端生效；桌面网页端只走标准 toggleDesktopFullscreen）：
-//   第 1 层（原生真横屏全屏 · 优先）：
-//     点击手势栈内执行 requestFullscreen() → screen.orientation.lock("landscape")，
-//     在 Android Chrome / Edge / PWA 等环境实现与原生 APP 同款的真横屏沉浸观看；
-//   第 2 层（400ms 运行时自愈降级 → CSS 90° 伪横屏）：
-//     若 requestFullscreen / orientation.lock 不可用、抛出 NotSupportedError/SecurityError、
-//     或 400ms 后视口仍为竖屏（iOS Safari / 飞牛与微信内嵌 WebView / 系统锁竖屏），
-//     记忆当前环境能力并立即切换为页面内 CSS 90° 伪横屏（同时锁定 html 滚动），后续点击毫秒直达；
-//     若视频本身为竖屏（如 9:16 红果短剧，videoHeight > videoWidth * 1.05），保持竖屏铺满不强转 90°；
-//   第 3 层（完整退出闭环）：
-//     退出按钮、物理返回或组件卸载时同步 unlock 屏幕方向、退出原生全屏、移除伪横屏与页面滚动锁；
-//     在伪横屏态下若设备开启自动旋转并真正转入物理横屏，自动释放伪横屏避免二次旋转。
+// 双层全屏壳设计（解决飞牛 App flutter_inappwebview 锁死 MainActivity 竖屏的真机根因）：
+//   · 外层容器 fsHostRef（.mpv-fs-host）负责调用标准 Fullscreen API 进入系统原生真全屏
+//     （Android WebView onShowCustomView 隐藏飞牛白色标题栏、系统状态栏与导航栏）；
+//   · 内层容器 rootRef（.mpv-player）在原生全屏成功但系统锁死竖屏时，于外层 :fullscreen 内部
+//     独立挂载 CSS 90° 旋转，彻底规避 :fullscreen UA !important 尺寸冲突，同时保留真正的物理全屏！
+//
+// 行为分层（仅 enabled=true 手机端生效；桌面网页端只走 toggleDesktopFullscreen）：
+//   第 1 层（真全屏 + 真横屏 · 优先）：
+//     点击手势栈内对 fsHostRef 执行 requestFullscreen() → screen.orientation.lock("landscape")；
+//   第 2 层（真全屏 + 内层 90° 旋转自愈 · 飞牛 App WebView / 系统锁竖屏核心路径）：
+//     若 requestFullscreen() 成功（白栏与状态栏已隐藏）而 orientation.lock 失败或 300ms 复核仍为竖屏，
+//     绝不退出原生全屏！记忆 sessionOrientationLockFailed 并立即在内层启用 CSS 90° 旋转，
+//     由 ResizeObserver 实时追踪 fsHost 实际物理尺寸驱动 --mpv-rot-w / --mpv-rot-h 满屏铺开；
+//   第 3 层（无 Fullscreen API 兜底 · iOS Safari）：
+//     仅当 requestFullscreen() 本身被拒时记忆 sessionNativeFsFailed，降级为页面内 fixed 90° 伪横屏；
+//   退出闭环：
+//     退出按钮、顶栏返回、Android 系统返回键触发 fullscreenchange 退出原生全屏、或组件卸载时，
+//     全部自动同步解除伪横屏、释放方向锁与页面滚动锁；物理自动旋转成横屏时自动解除伪横屏防二次旋转。
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const HTML_LOCK_CLASS = "mpv-pseudo-landscape-lock";
-const VERIFY_LANDSCAPE_DELAY_MS = 400;
+const VERIFY_LANDSCAPE_DELAY_MS = 300;
 
-// 会话级环境能力记忆：一旦确认当前浏览器/WebView 无法通过原生 API 旋横，后续点击跳过 400ms 等待直接进伪横屏
-let sessionNativeLandscapeFailed = false;
+// 拆分为两个独立的会话级环境记忆：
+//   · sessionNativeFsFailed：容器本身无法进入原生全屏（如 iOS Safari）
+//   · sessionOrientationLockFailed：能进原生真全屏隐藏顶栏/状态栏，但宿主锁死竖屏无法 orientation.lock（如飞牛 App WebView）
+let sessionNativeFsFailed = false;
+let sessionOrientationLockFailed = false;
 
 type FullscreenDoc = Document & {
   webkitFullscreenElement?: Element | null;
@@ -85,22 +94,38 @@ export function isPortraitVideoElement(video: HTMLVideoElement | null): boolean 
   return vw > 0 && vh > 0 && vh > vw * 1.05;
 }
 
+/** 根据全屏宿主实际像素宽高计算顺时针 90° 内层容器尺寸（逻辑宽=长边、逻辑高=短边）。 */
+export function computeRotatedHostDims(
+  hostW: number,
+  hostH: number,
+): { w: number; h: number } | null {
+  if (!Number.isFinite(hostW) || !Number.isFinite(hostH) || hostW < 100 || hostH < 100) {
+    return null;
+  }
+  return {
+    w: Math.round(Math.max(hostW, hostH)),
+    h: Math.round(Math.min(hostW, hostH)),
+  };
+}
+
 export function useMobileLandscape(opts: {
-  rootRef: React.RefObject<HTMLElement | null>;
+  fsHostRef: React.RefObject<HTMLElement | null>;
   videoEl: HTMLVideoElement | null;
   enabled: boolean;
   onFeedback?: (msg: string) => void;
 }) {
-  const { rootRef, videoEl, enabled, onFeedback } = opts;
+  const { fsHostRef, videoEl, enabled, onFeedback } = opts;
 
   const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(() => Boolean(getFullscreenElement()));
   const [isPseudoLandscape, setIsPseudoLandscape] = useState(false);
   const [isPhysicalLandscape, setIsPhysicalLandscape] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth > window.innerHeight : true,
   );
+  const [rotatedDims, setRotatedDims] = useState<{ w: number; h: number } | null>(null);
 
   const verifyTimerRef = useRef<number | null>(null);
   const pseudoRef = useRef(false);
+  const wasNativeFsRef = useRef(Boolean(getFullscreenElement()));
   pseudoRef.current = isPseudoLandscape;
 
   const clearVerifyTimer = useCallback(() => {
@@ -110,6 +135,13 @@ export function useMobileLandscape(opts: {
     }
   }, []);
 
+  const measureHostDims = useCallback(() => {
+    const host = fsHostRef.current;
+    const hw = host?.clientWidth || (typeof window !== "undefined" ? window.innerWidth : 0);
+    const hh = host?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 0);
+    setRotatedDims(computeRotatedHostDims(hw, hh));
+  }, [fsHostRef]);
+
   const enterPseudo = useCallback(() => {
     clearVerifyTimer();
     try {
@@ -117,9 +149,13 @@ export function useMobileLandscape(opts: {
     } catch {
       /* ignore */
     }
+    const nativeNow = Boolean(getFullscreenElement());
+    wasNativeFsRef.current = nativeNow;
+    setIsNativeFullscreen(nativeNow);
     pseudoRef.current = true;
     setIsPseudoLandscape(true);
-  }, [clearVerifyTimer]);
+    measureHostDims();
+  }, [clearVerifyTimer, measureHostDims]);
 
   const exitPseudo = useCallback(() => {
     clearVerifyTimer();
@@ -130,17 +166,28 @@ export function useMobileLandscape(opts: {
     }
     pseudoRef.current = false;
     setIsPseudoLandscape(false);
+    setRotatedDims(null);
   }, [clearVerifyTimer]);
 
-  // 监听原生全屏状态变化（退出原生全屏时释放方向锁）
+  // 监听原生全屏状态变化：当用户按系统返回键退出原生全屏时，同步解除内层伪横屏与方向锁
   useEffect(() => {
     if (typeof document === "undefined") return;
     const onFsChange = () => {
       const active = Boolean(getFullscreenElement());
+      const prevActive = wasNativeFsRef.current;
+      wasNativeFsRef.current = active;
       setIsNativeFullscreen(active);
-      if (!active) {
+      if (active) {
+        if (pseudoRef.current) {
+          window.requestAnimationFrame(measureHostDims);
+        }
+      } else {
         clearVerifyTimer();
         safeUnlockOrientation();
+        // 从原生全屏退出（例如手机系统 Back 键退出飞牛 WebView CustomView），连同内层旋转一起恢复竖屏
+        if (prevActive && pseudoRef.current) {
+          exitPseudo();
+        }
       }
     };
     document.addEventListener("fullscreenchange", onFsChange);
@@ -149,13 +196,36 @@ export function useMobileLandscape(opts: {
       document.removeEventListener("fullscreenchange", onFsChange);
       document.removeEventListener("webkitfullscreenchange", onFsChange);
     };
-  }, [clearVerifyTimer]);
+  }, [clearVerifyTimer, exitPseudo, measureHostDims]);
 
-  // 监听视口方向：若在伪横屏态下用户把手机物理横过来了（系统自动旋转生效），立刻平滑解除伪横屏防二次旋转
+  // 伪横屏激活期间持续追踪外层 fsHost 实际像素宽高（覆盖原生全屏隐藏顶栏/状态栏后的动态增高）
+  useEffect(() => {
+    if (!isPseudoLandscape) return;
+    measureHostDims();
+    const host = fsHostRef.current;
+    let ro: ResizeObserver | null = null;
+    if (host && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => measureHostDims());
+      ro.observe(host);
+    }
+    const onResize = () => measureHostDims();
+    window.addEventListener("resize", onResize);
+    window.visualViewport?.addEventListener?.("resize", onResize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", onResize);
+      window.visualViewport?.removeEventListener?.("resize", onResize);
+    };
+  }, [isPseudoLandscape, fsHostRef, measureHostDims]);
+
+  // 监听视口方向：若设备开启自动旋转并真正转入物理横屏，立即平滑解除内层伪横屏防二次旋转
   useEffect(() => {
     if (typeof window === "undefined") return;
     const syncOrientation = () => {
-      const land = window.innerWidth > window.innerHeight;
+      const host = fsHostRef.current;
+      const w = host?.clientWidth || window.innerWidth;
+      const h = host?.clientHeight || window.innerHeight;
+      const land = w > h;
       setIsPhysicalLandscape(land);
       if (land && pseudoRef.current) {
         exitPseudo();
@@ -168,9 +238,9 @@ export function useMobileLandscape(opts: {
       window.removeEventListener("resize", syncOrientation);
       window.removeEventListener("orientationchange", syncOrientation);
     };
-  }, [exitPseudo]);
+  }, [fsHostRef, exitPseudo]);
 
-  // 组件卸载清场（必释放方向锁、页面滚动锁与全屏态）
+  // 组件卸载清场
   useEffect(() => {
     return () => {
       clearVerifyTimer();
@@ -185,14 +255,14 @@ export function useMobileLandscape(opts: {
 
   // 桌面端原生全屏切换（100% 保留原有行为）
   const toggleDesktopFullscreen = useCallback(() => {
-    const el = rootRef.current;
+    const el = fsHostRef.current;
     if (!el) return;
     if (getFullscreenElement()) {
       void exitDocumentFullscreen().catch(() => {});
     } else {
       void requestElementFullscreen(el).catch(() => {});
     }
-  }, [rootRef]);
+  }, [fsHostRef]);
 
   // 退出全部全屏/伪横屏态
   const exitAllFullscreen = useCallback(() => {
@@ -208,13 +278,9 @@ export function useMobileLandscape(opts: {
 
   // 移动端横屏/全屏切换主入口
   const toggleMobileLandscape = useCallback(() => {
-    // 无论窗口尺寸是否变化，只要当前处于伪横屏，优先完整退出并还原
-    if (pseudoRef.current) {
-      exitPseudo();
-      safeUnlockOrientation();
-      if (getFullscreenElement()) {
-        void exitDocumentFullscreen().catch(() => {});
-      }
+    // 已处于全屏或伪横屏：完整退出还原
+    if (pseudoRef.current || getFullscreenElement()) {
+      exitAllFullscreen();
       return;
     }
 
@@ -222,91 +288,88 @@ export function useMobileLandscape(opts: {
       toggleDesktopFullscreen();
       return;
     }
-    const el = rootRef.current;
-    if (!el) return;
+    const host = fsHostRef.current;
+    if (!host) return;
 
-    // 已在原生全屏：退出并释放方向锁给系统传感器
-    if (getFullscreenElement()) {
-      clearVerifyTimer();
-      safeUnlockOrientation();
-      void exitDocumentFullscreen().catch(() => {});
-      return;
-    }
-
-    // 竖屏视频（如 9:16 红果短剧）：不强行横转 90°，仅尝试原生全屏铺满
+    // 竖屏视频（如 9:16 红果短剧）：不强行横转 90°，仅尝试原生全屏隐藏顶栏铺满
     if (isPortraitVideoElement(videoEl)) {
-      void requestElementFullscreen(el).catch(() => {
+      void requestElementFullscreen(host).catch(() => {
         onFeedback?.("竖屏视频已全幅展示");
       });
       return;
     }
 
-    const currentlyLandscape = typeof window !== "undefined" && window.innerWidth > window.innerHeight;
+    const currentlyLandscape =
+      (host.clientWidth || window.innerWidth) > (host.clientHeight || window.innerHeight);
     // 设备已处于物理横屏：直接尝试原生沉浸全屏
     if (currentlyLandscape) {
-      void requestElementFullscreen(el).catch(() => {
-        onFeedback?.("当前浏览器不支持隐藏地址栏全屏");
+      void requestElementFullscreen(host).catch(() => {
+        onFeedback?.("当前浏览器不支持隐藏状态栏全屏");
       });
       return;
     }
 
-    // 设备处于竖屏：优先检测是否可直接跳过原生探测（已知不支持或无 Fullscreen / orientation.lock）
-    const orientApi = getOrientationApi();
-    const canTryNative =
-      !sessionNativeLandscapeFailed &&
-      Boolean((el as FullscreenEl).requestFullscreen || (el as FullscreenEl).webkitRequestFullscreen) &&
-      typeof orientApi?.lock === "function";
-
-    if (!canTryNative) {
-      sessionNativeLandscapeFailed = true;
+    // 检查是否支持容器原生 Fullscreen API（飞牛 App WebView / Android Chrome 均支持！）
+    const hasFsApi = Boolean(
+      (host as FullscreenEl).requestFullscreen || (host as FullscreenEl).webkitRequestFullscreen,
+    );
+    if (sessionNativeFsFailed || !hasFsApi) {
+      sessionNativeFsFailed = true;
       enterPseudo();
       return;
     }
 
-    // 第 1 层：同步点击手势栈内发起原生全屏 + 锁定横屏
-    const fallbackToPseudo = () => {
-      sessionNativeLandscapeFailed = true;
+    const orientApi = getOrientationApi();
+
+    // 在原生真全屏内叠加内层 90° 旋转（绝不退出原生全屏，持续保持飞牛白栏和状态栏隐藏！）
+    const activateInnerPseudoKeepingNativeFs = () => {
+      sessionOrientationLockFailed = true;
       clearVerifyTimer();
-      if (getFullscreenElement()) {
-        // 先退出“竖屏假全屏”，避免 :fullscreen UA !important 与旋转样式冲突
-        void exitDocumentFullscreen()
-          .catch(() => {})
-          .finally(() => {
-            if (typeof window === "undefined" || window.innerWidth <= window.innerHeight) {
-              enterPseudo();
-            }
-          });
-      } else {
+      const curHost = fsHostRef.current;
+      const w = curHost?.clientWidth || window.innerWidth;
+      const h = curHost?.clientHeight || window.innerHeight;
+      if (w <= h) {
         enterPseudo();
       }
     };
 
-    void requestElementFullscreen(el)
+    // 第 1 层：同步手势栈内对外层 fsHost 发起原生真全屏（隐藏飞牛白色顶栏 + 系统状态栏/导航栏）
+    void requestElementFullscreen(host)
       .then(() => {
-        const lockPromise = orientApi?.lock?.("landscape");
+        // 如果之前已确认当前宿主锁死竖屏（如飞牛 App MainActivity），0ms 立即在真全屏内旋转内层！
+        if (sessionOrientationLockFailed || typeof orientApi?.lock !== "function") {
+          activateInnerPseudoKeepingNativeFs();
+          return;
+        }
+        const lockPromise = orientApi.lock("landscape");
         if (!lockPromise || typeof lockPromise.then !== "function") {
-          fallbackToPseudo();
+          activateInnerPseudoKeepingNativeFs();
           return;
         }
         return lockPromise
           .then(() => {
-            // 第 2 层：400ms 运行时复核，防范 WebView 静默吞掉 lock 仍停在竖屏
+            // 300ms 复核：若硬件未真转横屏，保持原生真全屏并在内层旋转 90°
             clearVerifyTimer();
             verifyTimerRef.current = window.setTimeout(() => {
               verifyTimerRef.current = null;
-              if (typeof window !== "undefined" && window.innerWidth <= window.innerHeight) {
-                fallbackToPseudo();
+              const curHost = fsHostRef.current;
+              const w = curHost?.clientWidth || window.innerWidth;
+              const h = curHost?.clientHeight || window.innerHeight;
+              if (w <= h) {
+                activateInnerPseudoKeepingNativeFs();
               }
             }, VERIFY_LANDSCAPE_DELAY_MS);
           })
           .catch(() => {
-            fallbackToPseudo();
+            activateInnerPseudoKeepingNativeFs();
           });
       })
       .catch(() => {
-        fallbackToPseudo();
+        // 第 3 层：仅当原生 requestFullscreen 本身不可用/被拒（如 iOS Safari）时，退回页面内伪横屏
+        sessionNativeFsFailed = true;
+        enterPseudo();
       });
-  }, [enabled, rootRef, videoEl, toggleDesktopFullscreen, exitPseudo, clearVerifyTimer, enterPseudo, onFeedback]);
+  }, [enabled, fsHostRef, videoEl, exitAllFullscreen, toggleDesktopFullscreen, enterPseudo, clearVerifyTimer, onFeedback]);
 
   const isFullscreen = isNativeFullscreen || isPseudoLandscape;
   const isLandscapeView = isPseudoLandscape || isPhysicalLandscape;
@@ -316,6 +379,7 @@ export function useMobileLandscape(opts: {
     isPseudoLandscape,
     isFullscreen,
     isLandscapeView,
+    rotatedDims,
     toggleMobileLandscape,
     toggleDesktopFullscreen,
     exitAllFullscreen,

@@ -45,6 +45,15 @@
   z-index: 200;
 }
 
+/* ── 外层全屏宿主壳（常规态透明 100%×100%，与桌面端原表现完全一致） ── */
+.mpv-fs-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  overflow: hidden;
+}
+
 /* ── mpv 播放器根容器（skin=clear） ── */
 .mpv-player {
   --mpv-font: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;

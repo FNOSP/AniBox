@@ -26714,3 +26714,22 @@ esourcespp.asar`
   2. 前端组件：在 `ScrollRow.tsx` 中补充 `children` 变更时的单帧 rAF `syncLayout()` 同步，在不拆装滚动与 `ResizeObserver` 监听的前提下，确保继续观看及媒体库卡片异步到达/移除后左右翻页箭头与边缘渐隐即时更新。
 - 主要文件：`src/styles/73-perf-idle.css`、`src/components/common/ScrollRow.tsx`、`本地commit/commits.new.md`
 - 验证：`npx tsc --noEmit` 0 错误通过；`npx vite build` 0 错误通过（2.19s）。
+
+
+## lc-3095
+
+- 时间：2026-12-25 23:45
+- 摘要：
+  1. 前端三大剩余超大面板深度分层解耦与 Bug 修复：
+     - `WebrsPanel.tsx`（1,545 行 → 524 行）：拆出 `webrsTypes.ts`、`WebrsSourceManagerModal.tsx`（按需挂载源管理/规则与采集源目录）、`WebrsCaptchaModal.tsx`（验证码弹窗与手动验证入口）；修复组件复用切换作品时 `kw`/搜索结果/选集残留、选集 `webrs_chapters` 慢响应串写及源管理/验证码弹窗缺少 Esc 关闭。
+     - `FeedbackPanel.tsx`（1,358 行 → 199 行）：拆出 `feedbackShared.ts`、`FeedbackTicketsTab.tsx`、`FeedbackThreadView.tsx`、`FeedbackDiagTab.tsx`（诊断与日志分区按需挂载）；修复快速切换工单时 `loadThread` 慢响应跨工单串写与错误标已读，补充窗口切回前台即时刷新。
+     - `WatchHistoryView.tsx`（1,100 行 → 315 行）：拆出 `historyShared.tsx`、`HistoryStatsAndHeat.tsx`、`HistoryItemsViews.tsx`、`HistoryDetailModal.tsx`；用独立 `React.memo` 隔离热力图 371 个方格悬停提示态，彻底消除鼠标划过热力图触发下方数百张海报卡整页重渲染，并修复详情浮层切换条目状态重置与 IME Esc 守卫。
+  2. 盲盒 3D 拆包舞台与 WebGL 引擎性能/显存修复：
+     - `BlindBoxStageEngine.ts`：补齐 `visibilitychange`/`focus`/`blur` 自动停表与恢复，根治窗口切后台/失焦后仍全速 240Hz 子步进物理与 DOM 变换空转；跟踪并清理 `flipAllRemaining` 定时器；粒子落出屏幕后跳过每帧空循环且仅在 `spread` 阶段执行卡片命中检测；`destroy()` 完整清理侧边切片/撕裂条/光束 DOM 并将全屏 2D Canvas 尺寸归零即时释放后备缓冲区显存。
+     - `meshGradient.ts`：补齐 shader/program 编译失败路径清理、`webglcontextlost` 停表守卫及销毁时 Canvas 显存归零释放。
+  3. Rust 后端命令层分层与异步阻塞/连接池修复：
+     - 将 `commands/media.rs`（1,894 行 → 15 行门面入口）拆分为 `commands/media/{library,detail,history_fav}.rs`；将 `commands/playback.rs`（1,740 行 → 9 行门面入口）拆分为 `commands/playback/{playlist,launch,controls}.rs`，保持全部 Tauri 命令路径与外部导入零改动。
+     - 修复 `mpv.rs` 中 `async fn command()` 直接调用同步 `std::sync::mpsc::Receiver::recv_timeout(5s)` 阻塞 Tokio 异步工作线程池的隐患，升级为 `tokio::sync::oneshot` + `tokio::time::timeout`，读线程退出时即时清空 `pending` 免去 5s 空等，并将全部 19 处 `.lock().unwrap()` 升级为防锁中毒 `.unwrap_or_else(|e| e.into_inner())`。
+     - 为 `bili_account.rs` 与 `danmaku/diagnose.rs` 复用全局 `OnceLock<reqwest::Client>` 连接池 + 请求级超时。
+- 主要文件：`src/components/webrs/{WebrsPanel,WebrsSourceManagerModal,WebrsCaptchaModal,webrsTypes}.ts(x)`、`src/components/feedback/{FeedbackPanel,FeedbackTicketsTab,FeedbackThreadView,FeedbackDiagTab,feedbackShared}.ts(x)`、`src/components/history/{WatchHistoryView,HistoryStatsAndHeat,HistoryItemsViews,HistoryDetailModal,historyShared}.tsx`、`src/components/discover/blindbox/{BlindBoxStageEngine,meshGradient}.ts`、`src-tauri/src/commands/{media.rs,media/*,playback.rs,playback/*}`、`src-tauri/src/{mpv,bili_account,danmaku/diagnose}.rs`、`本地commit/commits.new.md`
+- 验证：`npx tsc --noEmit` 0 错误通过；`npx vite build` 0 错误通过（835ms，入口主包 348.30 kB / gzip 94.02 kB）；`cargo test --lib` 0 新增警告、全量 711 passed / 0 failed（20 ignored）。

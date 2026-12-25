@@ -1,10 +1,22 @@
 //! JAV 媒体库 Tauri 命令、内置 AI 标题汉化、飞牛媒体库与本地文件夹接入。
 
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 use tauri::AppHandle;
 use super::detect::*;
 use super::scrape::*;
 use super::store::*;
+
+/// 复用内置 AI 标题汉化请求的 HTTP 连接池（固定 90s 超时）
+fn ai_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(90))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
 
 // ───────────────────────── 命令 ─────────────────────────
 
@@ -307,10 +319,7 @@ pub(super) async fn translate_titles_impl(
         "messages": [ { "role": "system", "content": sys }, { "role": "user", "content": serde_json::to_string(&items).unwrap_or_default() } ],
     });
     let url = format!("{}/chat/completions", js.ai.base_url.trim().trim_end_matches('/'));
-    let cli = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(90)).build() {
-        Ok(c) => c,
-        Err(e) => return (none_vec(), "ai", Some(format!("HTTP 客户端构建失败: {e}"))),
-    };
+    let cli = ai_http_client();
     let resp = match cli.post(&url).bearer_auth(js.ai.api_key.trim()).json(&body).send().await {
         Ok(r) => r,
         Err(e) => return (none_vec(), "ai", Some(format!("连不上 AI 服务: {e}"))),

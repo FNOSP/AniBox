@@ -201,7 +201,10 @@ impl Ctx {
                 b = b.proxy(px);
             }
         }
-        Self { client: b.build().expect("jav scrape client"), settings }
+        Self {
+            client: b.build().unwrap_or_else(|_| reqwest::Client::new()),
+            settings,
+        }
     }
 }
 

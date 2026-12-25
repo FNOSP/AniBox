@@ -26324,3 +26324,14 @@ esourcespp.asar`
   5. FPK 打包：升级至 `1.5.74` 并打包双架构 `AniBox-1.5.74-356-all.fpk`（5 组密钥完整注入）
 - 主要文件：`fpk/webapp/src/player/progress.ts`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/components/detail/DetailView.tsx`、`fpk/webapp/src/components/history/WatchHistoryView.tsx`、`fpk/manifest`
 - 验证：`tsc --noEmit && vite build` PASS；`build-fpk.exe --arch all` 双架构打包成功
+
+## lc-3061
+
+- 时间：2026-12-25 10:45
+- 摘要：
+  1. 手机端跳过片头片尾 4 值重构：`SkipConfig` 与 `SkipConfigStore` 升级为完整「片头 起/止 + 片尾 起/止」+「跳过 / 自动跳过」双开关与来源标记（向后兼容旧版 2 值存储）
+  2. 手机端跳过面板 UI 升级：`PlayerSkipSheetContent` 重构为双开关胶囊 + 片头/片尾起止区间卡片（支持 `m:ss`/`h:mm:ss`/秒数 + 一键「当前」，`0:00` 显式高亮不清空，取消 300s 硬截断）+ 立即跳过与清除标记
+  3. NAS 4 值完整读取与双向写回：`PlayerScreen` 完整接收 NAS `/api/v1/analysis/segments` 的 `introStart / introEnd / creditsStart / creditsEnd`（修复此前丢弃起点、300s 截断及 `duration==0` 丢片尾的缺陷），并按精确起止区间执行自动跳过；手动微调后同步写回 NAS 服务端；`NasServiceStore.fetchSmartSkipSegment` 超时放宽至 5000ms
+  4. 归档并验收 `AniBox-1.31.apk`（不升版）
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/SkipConfigStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerSkipSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasServiceStore.kt`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL；已归档并覆盖安装冷启动模拟器验收

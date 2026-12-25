@@ -1232,28 +1232,40 @@ fun FullPlayerScreen(
         )
     }
 
-    // 加载当前作品持久化的片头/片尾跳过配置，并优先合并 NAS 本地智能片头片尾分析结果
+    // 加载当前分集/作品持久化的片头片尾 4 值配置，并优先合并 NAS 本地智能片头片尾分析结果
     LaunchedEffect(seriesTitle, currentGuid) {
-        val key = seriesTitle.ifBlank { currentGuid.orEmpty() }
-        val localCfg = if (key.isNotBlank()) skipStore.load(key) else SkipConfig()
+        val epKey = currentGuid.orEmpty().trim()
+        val seriesKey = seriesTitle.ifBlank { epKey }
+        val localEpCfg = if (epKey.isNotBlank()) skipStore.load(epKey) else SkipConfig()
+        val localSeriesCfg = if (seriesKey.isNotBlank() && seriesKey != epKey) skipStore.load(seriesKey) else SkipConfig()
+        val localCfg = if (localEpCfg.hasIntro || localEpCfg.hasOutro) localEpCfg else localSeriesCfg
         skipConfig = localCfg
-        val guid = currentGuid.orEmpty().trim()
+
         val nasCfg = nasServiceStore.load()
-        if (guid.isNotBlank() && nasCfg.enabled && nasCfg.useSkip) {
-            val seg = nasServiceStore.fetchSmartSkipSegment(guid)
+        if (epKey.isNotBlank() && nasCfg.enabled && nasCfg.useSkip) {
+            val seg = nasServiceStore.fetchSmartSkipSegment(epKey)
             if (seg != null && seg.found) {
-                val introSec = if (seg.introEnd > 5.0) seg.introEnd.toInt().coerceIn(5, 300) else localCfg.introSec
-                val outroSec = if (seg.creditsStart > 0.0 && seg.duration > seg.creditsStart) {
-                    (seg.duration - seg.creditsStart).toInt().coerceIn(5, 300)
-                } else {
-                    localCfg.outroSec
+                val nasIntroStart = seg.introStart.toInt().coerceAtLeast(0)
+                val nasIntroEnd = seg.introEnd.toInt().coerceAtLeast(0)
+                val hasNasIntro = nasIntroEnd > nasIntroStart && nasIntroEnd > 0
+                val nasOutroStart = seg.creditsStart.toInt().coerceAtLeast(0)
+                val nasOutroEnd = when {
+                    seg.creditsEnd > seg.creditsStart && seg.creditsStart > 0.0 -> seg.creditsEnd.toInt()
+                    seg.creditsStart > 0.0 && seg.duration > seg.creditsStart -> seg.duration.toInt()
+                    else -> 0
                 }
-                skipConfig = localCfg.copy(
-                    skipIntroEnabled = localCfg.skipIntroEnabled || (nasCfg.autoSkipIntro && seg.introEnd > 5.0),
-                    introSec = introSec,
-                    skipOutroEnabled = localCfg.skipOutroEnabled || (seg.creditsStart > 0.0 && seg.duration > seg.creditsStart),
-                    outroSec = outroSec,
-                )
+                val hasNasOutro = nasOutroStart > 0
+                if (hasNasIntro || hasNasOutro) {
+                    skipConfig = localCfg.copy(
+                        enabled = true,
+                        autoSkip = localCfg.autoSkip || nasCfg.autoSkipIntro,
+                        introStartSec = if (hasNasIntro) nasIntroStart else localCfg.introStartSec,
+                        introEndSec = if (hasNasIntro) nasIntroEnd else localCfg.introEndSec,
+                        outroStartSec = if (hasNasOutro) nasOutroStart else localCfg.outroStartSec,
+                        outroEndSec = if (hasNasOutro) nasOutroEnd else localCfg.outroEndSec,
+                        source = seg.source.ifBlank { "nas-audio" },
+                    )
+                }
             }
         }
     }
@@ -1333,7 +1345,7 @@ fun FullPlayerScreen(
         }
     }
 
-    // 播放中实时落实「自动跳过片头」与「自动跳过片尾连播下一集」
+    // 播放中实时落实「自动跳过片头区间 [introStartSec, introEndSec]」与「自动跳过片尾区间 [outroStartSec, outroEndSec]」
     LaunchedEffect(
         state.positionSec,
         state.durationSec,
@@ -1346,23 +1358,30 @@ fun FullPlayerScreen(
         val guid = currentGuid ?: return@LaunchedEffect
         if (loadedMediaKey != guid) return@LaunchedEffect
         if (!state.isPlaying || state.durationSec < 30.0) return@LaunchedEffect
+        if (!skipConfig.enabled || !skipConfig.autoSkip) return@LaunchedEffect
 
-        if (skipConfig.skipIntroEnabled && skipConfig.introSec >= 5 && introSkippedForGuid != guid) {
-            val targetIntro = skipConfig.introSec.toDouble()
-            if (state.positionSec in 0.5..(targetIntro - 2.0) && targetIntro < state.durationSec - 10.0) {
+        if (skipConfig.hasIntro && introSkippedForGuid != guid) {
+            val startIntro = maxOf(0.5, skipConfig.introStartSec.toDouble())
+            val endIntro = skipConfig.introEndSec.toDouble()
+            if (state.positionSec >= startIntro && state.positionSec < endIntro - 1.5 && endIntro < state.durationSec - 10.0) {
                 introSkippedForGuid = guid
-                controller.seekTo(targetIntro)
-                skipToast = "已自动跳过片头 (${formatPlayerTime(targetIntro)})"
+                controller.seekTo(endIntro)
+                skipToast = "已自动跳过片头 (${formatPlayerTime(endIntro)})"
                 return@LaunchedEffect
             }
         }
 
-        if (skipConfig.skipOutroEnabled && skipConfig.outroSec >= 5 && outroSkippedForGuid != guid) {
-            val triggerPoint = state.durationSec - skipConfig.outroSec.toDouble()
-            if (triggerPoint > 30.0 && state.positionSec >= triggerPoint) {
+        if (skipConfig.hasOutro && outroSkippedForGuid != guid) {
+            val startOutro = skipConfig.outroStartSec.toDouble()
+            val endOutro = if (skipConfig.outroEndSec > skipConfig.outroStartSec) {
+                skipConfig.outroEndSec.toDouble().coerceAtMost(state.durationSec)
+            } else {
+                state.durationSec
+            }
+            if (startOutro > 30.0 && state.positionSec >= startOutro && state.positionSec < endOutro - 1.0) {
                 outroSkippedForGuid = guid
                 val next = nextEpisode
-                if (next != null) {
+                if (endOutro >= state.durationSec - 5.0 && next != null) {
                     skipToast = if (next.seasonNumber == 0) {
                         "已跳过片尾，即将播放：${next.title.ifBlank { "下一个视频" }}"
                     } else {
@@ -1371,6 +1390,9 @@ fun FullPlayerScreen(
                     loadedMediaKey = null
                     controller.prepareForSwitch()
                     currentGuid = next.guid
+                } else if (endOutro < state.durationSec - 3.0) {
+                    controller.seekTo(endOutro)
+                    skipToast = "已跳过片尾 (${formatPlayerTime(endOutro)})"
                 } else {
                     skipToast = "已到达片尾"
                 }
@@ -1914,7 +1936,7 @@ fun FullPlayerScreen(
                 speed = state.speed,
                 shaderPreset = state.shaderPreset,
                 danmakuEnabled = danmakuConfig.enabled,
-                skipActive = skipConfig.skipIntroEnabled || skipConfig.skipOutroEnabled,
+                skipActive = skipConfig.isActive,
                 hasVersions = isFnVod && mediaVersions.isNotEmpty(),
                 showBitrate = isFnVod,
                 bitrateLabel = activeQualityShort,
@@ -2083,11 +2105,33 @@ fun FullPlayerScreen(
                     onSelectSpeed = { controller.setSpeed(it) },
                     onUpdateSkipConfig = { nextCfg ->
                         skipConfig = nextCfg
-                        val key = seriesTitle.ifBlank { currentGuid.orEmpty() }
-                        if (key.isNotBlank()) skipStore.save(key, nextCfg)
+                        val epKey = currentGuid.orEmpty().trim()
+                        val seriesKey = seriesTitle.ifBlank { epKey }
+                        if (epKey.isNotBlank()) skipStore.save(epKey, nextCfg)
+                        if (seriesKey.isNotBlank() && seriesKey != epKey) skipStore.save(seriesKey, nextCfg)
+                        // 手动调整区间后同步写回 NAS smart-skip 服务端，供三端共享
+                        val nasCfg = nasServiceStore.load()
+                        if (epKey.isNotBlank() && nasCfg.enabled && nasCfg.useSkip && nextCfg.source == "manual") {
+                            scope.launch {
+                                val outEnd = when {
+                                    nextCfg.outroEndSec > nextCfg.outroStartSec -> nextCfg.outroEndSec.toDouble()
+                                    nextCfg.outroStartSec > 0 && state.durationSec > nextCfg.outroStartSec -> state.durationSec
+                                    else -> 0.0
+                                }
+                                nasServiceStore.updateSegment(
+                                    episodeGuid = epKey,
+                                    seasonGuid = "",
+                                    introStart = nextCfg.introStartSec.toDouble(),
+                                    introEnd = nextCfg.introEndSec.toDouble(),
+                                    creditsStart = nextCfg.outroStartSec.toDouble(),
+                                    creditsEnd = outEnd,
+                                    applyToSeason = false,
+                                )
+                            }
+                        }
                     },
                     onSkipIntroNow = {
-                        val target = skipConfig.introSec.coerceAtLeast(15).toDouble()
+                        val target = skipConfig.introEndSec.coerceAtLeast(1).toDouble()
                         controller.seekTo(target)
                         skipToast = "已跳过片头 (${formatPlayerTime(target)})"
                         activeSheet = null

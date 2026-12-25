@@ -26798,3 +26798,14 @@ esourcespp.asar`
   3. 修正手机竖屏弹幕黑边越界：在 `DanmakuEngine.ts` 的 `computeDanmakuLocalRect` 中新增手机竖屏横向视频 `object-fit: contain` 画幅贴合约束，解决竖屏播放时弹幕飘在上方纯黑边并遮挡顶栏标题的问题（横屏与桌面网页零影响）；升版 `fpk/manifest` 至 `1.5.87` 并构建双架构包 `AniBox-1.5.87-all.fpk`。
 - 主要文件：`fpk/manifest`、`fpk/webapp/src/components/icons/index.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/hooks/useMobileLandscape.ts`、`fpk/webapp/src/player/components/MobileBottomBar.tsx`、`fpk/webapp/src/player/danmaku/{DanmakuEngine,DanmakuLayer}.ts(x)`、`fpk/webapp/src/styles/{60-player,81-mobile-player}.css`、`fpk/src/go/internal/webapp/dist/`、`本地commit/commits.new.md`
 - 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 0 错误通过；双层宿主尺寸计算、竖屏弹幕画幅贴合（桌面端不触发）及 62 条移动端 CSS 选择器作用域与 `≥12px` 字号检查全通过；`AniBox-1.5.87-all.fpk` 双架构二进制 5 项本地密钥 + 构建时间 + 新增标记 11/11 布尔校验全通过。
+
+
+## lc-3100
+
+- 时间：2026-12-26 00:43
+- 摘要：
+  1. 优化手机端侧边栏底部卡片区视觉、对齐与贴底布局（仅 `≤768px` 移动端生效，零影响桌面网页）：取消移动端多余 `scrollbar-gutter: stable` 留白并规范左右 `14px` 边距与底部安全区；恢复 `.side-userrow` 的 `margin-top: auto` 使底部卡片在大屏自然贴底、矮屏保持 14px 呼吸间距流式下滑不压分类。
+  2. 统一底部署名卡与快捷操作卡 Apple 中性柔卡材质：将「Design by 彩奈」卡片与下方快捷操作卡统一为同宽、同圆角（`12px` 外框 + `8px` 同心圆内控）的柔和浅/深色卡片并去除生硬重阴影，使猫耳头像与上方导航图标严格光学对齐；重构快捷操作卡折叠态 4 格按钮（设置 / 观影记录 / 反馈 / 展开）等高均衡排布消除右侧空白割裂感，同步收整展开态按钮与署名区间距。
+  3. 修复浅色模式展开侧边栏时顶栏左侧按钮与页名白字叠浅底看不清的问题：通过 `.app-shell:has(.sidebar:not(.collapsed)) .titlebar .tb-left` 自动切换深色前景；升版 `fpk/manifest` 至 `1.5.88` 并构建双架构二合一包 `AniBox-1.5.88-all.fpk`。
+- 主要文件：`fpk/manifest`、`fpk/webapp/src/styles/80-mobile-responsive.css`、`fpk/src/go/internal/webapp/dist/`、`本地commit/commits.new.md`
+- 验证：`80-mobile-responsive.css` 最小字号 `≥12px` 检查通过；`tsc --noEmit -p tsconfig.build.json && vite build` 0 错误通过；`AniBox-1.5.88-all.fpk` 双架构二进制（`anibox` / `anibox-arm64`）5 项本地密钥 + 构建时间 + 新标记 9/9 布尔校验全通过。

@@ -527,7 +527,8 @@ async fn launch_mpv(
         extra.push("--demuxer-max-back-bytes=64MiB".into());
         // HLS/HTTP 分片的断线重连（demuxer 层才管分片；stream 层管整条流）
         // [lc-2107] 与 CENC 选项**合并成一条**：同名 --demuxer-lavf-o 后者覆盖前者。
-        let reconnect = "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5";
+        // 附带 http_persistent=0，规避 NAS 反代/内置 Node 代理对 FFmpeg HLS 复用连接返回 400。
+        let reconnect = "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5,http_persistent=0";
         extra.push(format!(
             "--demuxer-lavf-o={}{}{}",
             reconnect,
@@ -753,7 +754,7 @@ async fn launch_mpv(
                         }
                     }
                     if direct {
-                        let reconnect = "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5";
+                        let reconnect = "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5,http_persistent=0";
                         if !lavf.is_empty() {
                             lavf.push(',');
                         }
@@ -765,7 +766,7 @@ async fn launch_mpv(
                 } else {
                     // 本次不是加密流：清掉上一部残留的 decryption_key；直连流补回重连参数
                     let lavf = if direct {
-                        "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5".to_string()
+                        "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5,http_persistent=0".to_string()
                     } else {
                         String::new()
                     };

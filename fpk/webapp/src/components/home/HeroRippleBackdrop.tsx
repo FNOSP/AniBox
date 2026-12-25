@@ -24,6 +24,7 @@ precision highp float;
 uniform vec2 uSize;
 uniform vec2 uFromSize;
 uniform vec2 uToSize;
+uniform vec4 uFromTransform;
 uniform float uProgress;
 uniform float uDirection;
 uniform sampler2D uFromImage;
@@ -45,6 +46,12 @@ vec2 coverUv(vec2 uv, vec2 canvasSize, vec2 imageSize) {
     (uv.x * scale.x) + (0.5 * (1.0 - scale.x)),
     (uv.y * scale.y) + (0.22 * (1.0 - scale.y))
   );
+}
+
+// 将 CSS Ken Burns 实时变换 (scaleX, scaleY, shiftX, shiftY) 精确逆映射到旧图 UV，
+// 消除切页启动瞬间旧图从 Ken Burns 偏移位置猛然跳回原点的纵向/缩放抖动。
+vec2 applyCssTransformInv(vec2 uv, vec4 tf) {
+  return ((uv - 0.5 - tf.zw) / max(tf.xy, vec2(0.001))) + 0.5;
 }
 
 void main() {
@@ -72,7 +79,8 @@ void main() {
     (cos(((boundary - front) * 52.0) + (uv.y * 13.0)) * edge) * 0.01
   ) * rippleLife;
 
-  vec2 fromUv = clamp(coverUv(uv + (distortion * 1.45), uSize, uFromSize), 0.0, 1.0);
+  vec2 fromOrigUv = applyCssTransformInv(uv + (distortion * 1.45), uFromTransform);
+  vec2 fromUv = clamp(coverUv(fromOrigUv, uSize, uFromSize), 0.0, 1.0);
   vec2 toUv = clamp(coverUv(uv - (distortion * 0.88), uSize, uToSize), 0.0, 1.0);
 
   vec4 fromColor = texture2D(uFromImage, fromUv);
@@ -150,6 +158,7 @@ interface GlResources {
   uSize: WebGLUniformLocation | null;
   uFromSize: WebGLUniformLocation | null;
   uToSize: WebGLUniformLocation | null;
+  uFromTransform: WebGLUniformLocation | null;
   uProgress: WebGLUniformLocation | null;
   uDirection: WebGLUniformLocation | null;
   uFromImage: WebGLUniformLocation | null;
@@ -242,6 +251,7 @@ function createGlResources(canvas: HTMLCanvasElement): GlResources | null {
     uSize: gl.getUniformLocation(program, "uSize"),
     uFromSize: gl.getUniformLocation(program, "uFromSize"),
     uToSize: gl.getUniformLocation(program, "uToSize"),
+    uFromTransform: gl.getUniformLocation(program, "uFromTransform"),
     uProgress: gl.getUniformLocation(program, "uProgress"),
     uDirection: gl.getUniformLocation(program, "uDirection"),
     uFromImage: gl.getUniformLocation(program, "uFromImage"),
@@ -256,6 +266,25 @@ function disposeGlResources(res: GlResources | null) {
   gl.deleteTexture(res.texTo);
   gl.deleteBuffer(res.buffer);
   gl.deleteProgram(res.program);
+}
+
+function sampleMediaTransform(el: HTMLDivElement | null): [number, number, number, number] {
+  if (!el || typeof window === "undefined") return [1, 1, 0, 0];
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  if (w <= 0 || h <= 0) return [1, 1, 0, 0];
+  const tf = window.getComputedStyle(el).transform;
+  if (!tf || tf === "none") return [1, 1, 0, 0];
+  try {
+    const m = new DOMMatrixReadOnly(tf);
+    const sx = Number.isFinite(m.a) && m.a > 0.1 ? m.a : 1;
+    const sy = Number.isFinite(m.d) && m.d > 0.1 ? m.d : 1;
+    const shiftX = Number.isFinite(m.e) ? m.e / w : 0;
+    const shiftY = Number.isFinite(m.f) ? m.f / h : 0;
+    return [sx, sy, shiftX, shiftY];
+  } catch {
+    return [1, 1, 0, 0];
+  }
 }
 
 export function HeroRippleBackdrop({
@@ -274,10 +303,12 @@ export function HeroRippleBackdrop({
   durationMs?: number;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const mediaRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const glRef = useRef<GlResources | null>(null);
   const rafRef = useRef<number | null>(null);
   const prevSrcRef = useRef<string>("");
+  const ripplingRef = useRef(false);
 
   const [displaySrc, setDisplaySrc] = useState<string>(activeSrc);
   const [rippling, setRippling] = useState(false);
@@ -311,6 +342,7 @@ export function HeroRippleBackdrop({
     // 首次加载、同图刷新或开启减弱动效：不跑水波纹，直接更新静态背景
     if (!activeSrc || !hasSwapped || reduced || !prevSrc || prevSrc === activeSrc) {
       stopRaf();
+      ripplingRef.current = false;
       setRippling(false);
       if (activeSrc) {
         prevSrcRef.current = activeSrc;
@@ -335,6 +367,7 @@ export function HeroRippleBackdrop({
       if (!fromImg || !toImg || !canvas || !host) {
         prevSrcRef.current = activeSrc;
         setDisplaySrc(activeSrc);
+        ripplingRef.current = false;
         setRippling(false);
         return;
       }
@@ -346,19 +379,26 @@ export function HeroRippleBackdrop({
       if (!res) {
         prevSrcRef.current = activeSrc;
         setDisplaySrc(activeSrc);
+        ripplingRef.current = false;
         setRippling(false);
         return;
       }
 
       const { gl } = res;
-      const rect = host.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const cw = Math.max(1, Math.round(rect.width * dpr));
-      const ch = Math.max(1, Math.round(rect.height * dpr));
+      const hostW = host.offsetWidth || host.getBoundingClientRect().width || 1;
+      const hostH = host.offsetHeight || host.getBoundingClientRect().height || 1;
+      const cw = Math.max(1, Math.round(hostW * dpr));
+      const ch = Math.max(1, Math.round(hostH * dpr));
       if (canvas.width !== cw || canvas.height !== ch) {
         canvas.width = cw;
         canvas.height = ch;
       }
+
+      // 采样当前可见旧背景图实时 Ken Burns 缩放与平移，确保 canvas 盖上第 1 帧 0.0px 零跳动
+      const fromTf: [number, number, number, number] = ripplingRef.current
+        ? [1, 1, 0, 0]
+        : sampleMediaTransform(mediaRef.current);
 
       try {
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
@@ -373,6 +413,7 @@ export function HeroRippleBackdrop({
         // 跨域或其他纹理异常时静默降级为直接切换，保证界面不报错
         prevSrcRef.current = activeSrc;
         setDisplaySrc(activeSrc);
+        ripplingRef.current = false;
         setRippling(false);
         return;
       }
@@ -398,6 +439,7 @@ export function HeroRippleBackdrop({
         gl.uniform2f(res.uSize, canvas.width, canvas.height);
         gl.uniform2f(res.uFromSize, fromW, fromH);
         gl.uniform2f(res.uToSize, toW, toH);
+        gl.uniform4f(res.uFromTransform, fromTf[0], fromTf[1], fromTf[2], fromTf[3]);
         gl.uniform1f(res.uProgress, p);
         gl.uniform1f(res.uDirection, dirVal);
 
@@ -412,6 +454,7 @@ export function HeroRippleBackdrop({
 
       stopRaf();
       drawProgress(0);
+      ripplingRef.current = true;
       setRippling(true);
       // 底层静态图提前换为目标图，动画结束撤掉画布时 0 闪烁
       setDisplaySrc(activeSrc);
@@ -427,6 +470,7 @@ export function HeroRippleBackdrop({
           rafRef.current = window.requestAnimationFrame(tick);
         } else {
           rafRef.current = null;
+          ripplingRef.current = false;
           setMediaKey((k) => k + 1);
           setRippling(false);
         }
@@ -449,6 +493,7 @@ export function HeroRippleBackdrop({
       aria-hidden="true"
     >
       <div
+        ref={mediaRef}
         key={mediaKey}
         className="sphot-bg-media"
         style={

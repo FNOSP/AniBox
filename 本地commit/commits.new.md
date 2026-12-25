@@ -26383,3 +26383,14 @@ esourcespp.asar`
   4. 加固前端 `src/hooks/usePlaybackProgress.ts`：`mpv-load { phase: "start" }` 支持携带可选 `guid` / `source` 恢复因片尾停留超时被 `finalize()` 清空的会话键，确保片尾久停后再切下一集仍能正常上报飞牛并更新主页进度
 - 主要文件：`src-tauri/src/potplayer_track.rs`（新增）、`src-tauri/src/player.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/fnos_progress.rs`、`src-tauri/src/history.rs`、`src/hooks/usePlaybackProgress.ts`
 - 验证：`npx tsc --noEmit` 通过；`cargo test -- --test-threads=1 potplayer_track fnos_progress::tests player::tests` 34/34 PASS（含本地 HTTP Relay 切集端到端验证）
+
+## lc-3066
+
+- 时间：2026-12-25 12:30
+- 摘要：
+  1. 放映厅轮播前景退场 0px 锚定（桌面端 + Web 端）：将 `.sphot-stage-card.is-exiting` 从 `inset: 0` 改为贴底独立锚定（`bottom: 0; top: auto`），切页生成幽灵快照时实时锁定旧卡片实测 `offsetHeight / offsetWidth`，并将 `.sphot-info-shell` 锁定恒定舞台宽度、`.sphot-stage-stack` 增加 `min-height` 与贴底对齐，彻底消除新旧作品 Logo/标题/简介高度差异导致当前画面在快切走前猛然上下跳动
+  2. WebGL 水波纹背景 Ken Burns 实时同步（桌面端 + Web 端）：`HeroRippleBackdrop` 在水波纹启动首帧实时采样底层 `.sphot-bg-media` 的 `DOMMatrixReadOnly` 缩放与平移，经片元着色器 `uFromTransform` / `applyCssTransformInv` 精确逆映射，消除切页瞬间背景大图从 Ken Burns 偏移位置跳回原点的纵向抖动
+  3. 预热与快切防闪（桌面端 + Web 端）：后台同步预热相邻两部作品的透明 Logo 与竖版海报消除解码撑高跳动；连续快切（`< 360ms`）保留当前可见退场幽灵层避免闪出未显影的新片
+  4. FPK 打包：升级至 `1.5.75` 并打包双架构 `AniBox-1.5.75-357-all.fpk`（5 组密钥完整注入）
+- 主要文件：`src/components/home/SpotlightHero.tsx`、`src/components/home/HeroRippleBackdrop.tsx`、`src/styles/54-spotlight-home.css`、`fpk/webapp/src/components/home/SpotlightHero.tsx`、`fpk/webapp/src/components/home/HeroRippleBackdrop.tsx`、`fpk/webapp/src/styles/54-spotlight-home.css`、`fpk/manifest`
+- 验证：桌面端 `npx tsc --noEmit` PASS；Web 端 `tsc --noEmit && vite build` PASS；`build-fpk.exe --arch all` 双架构打包成功

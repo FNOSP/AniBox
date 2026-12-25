@@ -323,11 +323,11 @@ html[data-ambient="on"] .sphot-ambient-glow {
   bottom: calc(var(--sphot-cont-h, 236px) + clamp(14px, 1.8vh, 24px));
 }
 
-/* 稳定外壳：承接悬停不丢事件，并以 ::before 提供 mpv clear 同款大半径高斯柔糊无边浅底衬托 */
+/* 稳定外壳：锁定恒定展示宽度，彻底杜绝新旧标题/简介长短差异挤压退场幽灵层引起折行上下跳动 */
 .sphot-info-shell {
   position: relative;
   flex: 0 1 auto;
-  width: fit-content;
+  width: min(720px, 64vw);
   max-width: min(720px, 64vw);
   min-width: 0;
   pointer-events: auto;
@@ -360,6 +360,10 @@ html[data-ambient="on"] .sphot-ambient-glow {
 .sphot-stage-stack {
   position: relative;
   z-index: 1;
+  min-height: clamp(204px, 16vw, 252px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
 }
 
 /* 无边框主舞台容器：左侧 2:3 海报立卡直接对齐网格基线，不再套硬边框圆角盒子 */
@@ -381,10 +385,13 @@ html[data-ambient="on"] .sphot-ambient-glow {
     sphotInitSpring 680ms var(--sphot-spring-item) backwards;
 }
 
-/* 旧前景幽灵退场层：顺切换方向利落抽离，为新前景物理弹簧让出清晰舞台 */
+/* 旧前景幽灵退场层：贴底独立锚定（严禁 inset: 0 被新前景高度拉伸/挤压），切走前 0px 上下跳动 */
 .sphot-stage-card.is-exiting {
   position: absolute;
-  inset: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
   z-index: 1;
   pointer-events: none;
 }
@@ -940,7 +947,11 @@ html[data-ambient="on"] .sphot-ambient-glow {
 /* 窄窗口自适：<= 920px 隐藏海报立卡，主信息自然收紧不拥挤 */
 @media (max-width: 920px) {
   .sphot-info-shell {
+    width: min(620px, 84vw);
     max-width: min(620px, 84vw);
+  }
+  .sphot-stage-stack {
+    min-height: 180px;
   }
   .sphot-poster-card {
     display: none;

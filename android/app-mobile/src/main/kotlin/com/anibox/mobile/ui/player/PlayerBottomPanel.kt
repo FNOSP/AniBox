@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.ShaderPreset
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 
 enum class PlayerPanelSheet {
@@ -76,7 +77,7 @@ enum class PlayerPanelSheet {
  */
 @Composable
 fun PlayerBottomPanel(
-    positionSec: Double,
+    positionFlow: StateFlow<Double>,
     durationSec: Double,
     isPlaying: Boolean,
     speed: Double,
@@ -100,17 +101,6 @@ fun PlayerBottomPanel(
     onInteraction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var dragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-
-    val progress = if (durationSec > 0.1) {
-        (positionSec / durationSec).toFloat().coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val displayFraction = if (dragging) dragFraction else progress
-    val displayPosSec = if (dragging && durationSec > 0.1) dragFraction * durationSec else positionSec
-
     val layout = LocalAniBoxLayout.current
     val context = LocalContext.current
     val deviceShellConfig by DeviceShellPrefStore.state.collectAsState()
@@ -118,7 +108,6 @@ fun PlayerBottomPanel(
         DeviceShellPrefStore.ensureLoaded(context)
     }
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
-    val timeTextSize = if (isTabletUi) 14.5.sp else 12.sp
 
     Column(
         modifier = modifier
@@ -138,50 +127,17 @@ fun PlayerBottomPanel(
             ),
         verticalArrangement = Arrangement.spacedBy(if (isTabletUi) 10.dp else 6.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 16.dp else 12.dp),
-        ) {
-            Text(
-                text = formatPlayerTime(displayPosSec),
-                color = Color.White,
-                fontSize = timeTextSize,
-                fontWeight = FontWeight.Medium,
-            )
-            MpvSeekBar(
-                style = deviceShellConfig.seekBarStyle,
-                fraction = displayFraction,
-                isPlaying = isPlaying,
-                isDragging = dragging,
-                isTabletUi = isTabletUi,
-                introRange = introRange,
-                outroRange = outroRange,
-                onDragStart = { frac ->
-                    dragging = true
-                    dragFraction = frac
-                    onInteraction()
-                },
-                onDragChange = { frac ->
-                    dragFraction = frac
-                    onInteraction()
-                },
-                onDragEnd = { frac ->
-                    dragging = false
-                    if (durationSec > 0.1) {
-                        onSeek(frac * durationSec)
-                    }
-                    onInteraction()
-                },
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = formatPlayerTime(durationSec),
-                color = PlayerGlassTokens.MutedText,
-                fontSize = timeTextSize,
-                fontWeight = FontWeight.Medium,
-            )
-        }
+        PlayerSeekTimeRow(
+            positionFlow = positionFlow,
+            durationSec = durationSec,
+            isPlaying = isPlaying,
+            seekBarStyle = deviceShellConfig.seekBarStyle,
+            isTabletUi = isTabletUi,
+            introRange = introRange,
+            outroRange = outroRange,
+            onSeek = onSeek,
+            onInteraction = onInteraction,
+        )
 
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val panelWidth = maxWidth
@@ -290,11 +246,6 @@ private fun LeftGroupButtons(
     modifier: Modifier = Modifier,
 ) {
     val layout = LocalAniBoxLayout.current
-    val context = LocalContext.current
-    val deviceShellConfig by DeviceShellPrefStore.state.collectAsState()
-    LaunchedEffect(Unit) {
-        DeviceShellPrefStore.ensureLoaded(context)
-    }
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
     val btnSize = if (isTabletUi) 48.dp else 34.dp
     val dmIconSize = if (isTabletUi) 26.dp else 19.dp
@@ -385,11 +336,6 @@ private fun CenterTransportButtons(
     modifier: Modifier = Modifier,
 ) {
     val layout = LocalAniBoxLayout.current
-    val context = LocalContext.current
-    val deviceShellConfig by DeviceShellPrefStore.state.collectAsState()
-    LaunchedEffect(Unit) {
-        DeviceShellPrefStore.ensureLoaded(context)
-    }
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
     val sideBoxW = if (isTabletUi) 56.dp else if (compact) 38.dp else 42.dp
     val sideBoxH = if (isTabletUi) 48.dp else 38.dp
@@ -475,11 +421,6 @@ private fun RightGroupButtons(
     modifier: Modifier = Modifier,
 ) {
     val layout = LocalAniBoxLayout.current
-    val context = LocalContext.current
-    val deviceShellConfig by DeviceShellPrefStore.state.collectAsState()
-    LaunchedEffect(Unit) {
-        DeviceShellPrefStore.ensureLoaded(context)
-    }
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
     val btnSize = if (isTabletUi) 48.dp else 34.dp
     Row(
@@ -615,6 +556,81 @@ private fun MpvSeekBar(
             height = if (isTabletUi) 28.dp else 24.dp,
             introRange = introRange,
             outroRange = outroRange,
+        )
+    }
+}
+
+/**
+ * 隔离高频播放进度订阅的独立进度条行：
+ * 仅此子组件收集 `positionFlow`（且仅控制栏可见时挂载），下方三组操作按钮与整棵播放器树全程 0 进度重组。
+ */
+@Composable
+private fun PlayerSeekTimeRow(
+    positionFlow: StateFlow<Double>,
+    durationSec: Double,
+    isPlaying: Boolean,
+    seekBarStyle: PlayerSeekBarStyle,
+    isTabletUi: Boolean,
+    introRange: ClosedFloatingPointRange<Float>?,
+    outroRange: ClosedFloatingPointRange<Float>?,
+    onSeek: (Double) -> Unit,
+    onInteraction: () -> Unit,
+) {
+    val positionSec by positionFlow.collectAsState()
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+
+    val progress = if (durationSec > 0.1) {
+        (positionSec / durationSec).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val displayFraction = if (dragging) dragFraction else progress
+    val displayPosSec = if (dragging && durationSec > 0.1) dragFraction * durationSec else positionSec
+    val timeTextSize = if (isTabletUi) 14.5.sp else 12.sp
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 16.dp else 12.dp),
+    ) {
+        Text(
+            text = formatPlayerTime(displayPosSec),
+            color = Color.White,
+            fontSize = timeTextSize,
+            fontWeight = FontWeight.Medium,
+        )
+        MpvSeekBar(
+            style = seekBarStyle,
+            fraction = displayFraction,
+            isPlaying = isPlaying,
+            isDragging = dragging,
+            isTabletUi = isTabletUi,
+            introRange = introRange,
+            outroRange = outroRange,
+            onDragStart = { frac ->
+                dragging = true
+                dragFraction = frac
+                onInteraction()
+            },
+            onDragChange = { frac ->
+                dragFraction = frac
+                onInteraction()
+            },
+            onDragEnd = { frac ->
+                dragging = false
+                if (durationSec > 0.1) {
+                    onSeek(frac * durationSec)
+                }
+                onInteraction()
+            },
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = formatPlayerTime(durationSec),
+            color = PlayerGlassTokens.MutedText,
+            fontSize = timeTextSize,
+            fontWeight = FontWeight.Medium,
         )
     }
 }

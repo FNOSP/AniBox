@@ -35,17 +35,13 @@ import com.anibox.mobile.device.AppOrientationLock
 import com.anibox.mobile.device.DeviceShellPrefStore
 import com.anibox.mobile.device.StatusBarTone
 import com.anibox.core.model.FnSession
-import com.anibox.core.network.FnApiClient
-import com.anibox.core.network.FnAuthxCredentials
-import com.anibox.core.network.FnMediaRepository
-import com.anibox.core.player.MpvPlayerController
-import com.anibox.mobile.auth.FnConnectionManager
+import com.anibox.mobile.app.ImageMemoryCacheRegistry
+import com.anibox.mobile.app.LocalAppContainer
+import com.anibox.mobile.app.MobileAppContainer
 import com.anibox.mobile.auth.LocalFnConnectionManager
-import com.anibox.mobile.auth.SessionStore
 import com.anibox.mobile.tvbox.SpiderDialogGuard
 import com.anibox.mobile.player.BackgroundAudioService
 import com.anibox.mobile.ui.AppShell
-import com.anibox.mobile.ui.components.FnImageMemoryCache
 import com.anibox.mobile.ui.components.LaunchSplashOverlay
 import com.anibox.mobile.ui.player.PlayerPipHelper
 import com.anibox.mobile.ui.profile.CrashHistoryStore
@@ -59,22 +55,17 @@ import com.anibox.mobile.ui.theme.ThemePreferenceStore
 import com.anibox.mobile.ui.theme.ThemeTransitionHost
 
 class MainActivity : ComponentActivity() {
-    private lateinit var playerController: MpvPlayerController
-    private lateinit var sessionStore: SessionStore
-    private lateinit var themeStore: ThemePreferenceStore
-    private lateinit var apiClient: FnApiClient
-    private lateinit var mediaRepository: FnMediaRepository
-    private lateinit var connectionManager: FnConnectionManager
+    private lateinit var appContainer: MobileAppContainer
     private var onSessionChangedFromManager: ((FnSession) -> Unit)? = null
 
     private var isInPipMode by mutableStateOf(false)
-    @Volatile
-    private var isPlayerActive: Boolean = false
+    private var isPlayerActive by mutableStateOf(false)
 
     private val pipControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!PlayerPipHelper.isValidControlIntent(intent)) return
-            if (!::playerController.isInitialized) return
+            if (!::appContainer.isInitialized) return
+            val playerController = appContainer.playerController
             when (intent?.getIntExtra(PlayerPipHelper.EXTRA_CONTROL_TYPE, -1)) {
                 PlayerPipHelper.CONTROL_PLAY_PAUSE -> {
                     playerController.togglePause()
@@ -115,29 +106,13 @@ class MainActivity : ComponentActivity() {
                 splashView.remove()
             }
         }
-        sessionStore = SessionStore(this)
-        themeStore = ThemePreferenceStore(this)
         initEdgeToEdge()
-        apiClient = FnApiClient(
-            FnAuthxCredentials(
-                apiKey = BuildConfig.FN_AUTHX_KEY,
-                apiSecret = BuildConfig.FN_AUTHX_SECRET,
-            )
-        )
-        mediaRepository = FnMediaRepository(
-            apiClient = apiClient,
-            bgmSecret = BuildConfig.FNTV_BGM_SECRET,
-            cacheDir = applicationContext.cacheDir,
-        )
-        connectionManager = FnConnectionManager(
+        appContainer = MobileAppContainer(
             context = this,
-            apiClient = apiClient,
-            sessionStore = sessionStore,
             onSessionUpdated = { updated ->
                 onSessionChangedFromManager?.invoke(updated)
             },
         )
-        playerController = MpvPlayerController(context = this, isTv = false)
         // PiP RemoteAction 由 SystemUI 跨进程触发，必须使用 RECEIVER_EXPORTED（内部通过随机 nonce 校验来源）
         ContextCompat.registerReceiver(
             this,
@@ -145,6 +120,13 @@ class MainActivity : ComponentActivity() {
             IntentFilter(PlayerPipHelper.ACTION_PIP_CONTROL),
             ContextCompat.RECEIVER_EXPORTED,
         )
+
+        val sessionStore = appContainer.sessionStore
+        val themeStore = appContainer.themeStore
+        val apiClient = appContainer.apiClient
+        val mediaRepository = appContainer.mediaRepository
+        val connectionManager = appContainer.connectionManager
+        val playerController = appContainer.playerController
 
         setContent {
             var session by remember { mutableStateOf(sessionStore.load()) }
@@ -183,7 +165,7 @@ class MainActivity : ComponentActivity() {
                 }
                 controller.isAppearanceLightStatusBars = lightStatusBarIcons
             }
-            LaunchedEffect(deviceShellConfig.orientationLock) {
+            LaunchedEffect(deviceShellConfig.orientationLock, isPlayerActive) {
                 if (!isPlayerActive) {
                     requestedOrientation = when (deviceShellConfig.orientationLock) {
                         AppOrientationLock.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -196,7 +178,10 @@ class MainActivity : ComponentActivity() {
                 connectionManager.bindSession(session)
             }
 
-            CompositionLocalProvider(LocalFnConnectionManager provides connectionManager) {
+            CompositionLocalProvider(
+                LocalAppContainer provides appContainer,
+                LocalFnConnectionManager provides connectionManager,
+            ) {
             ProvideAniBoxLayout {
                 ThemeTransitionHost(
                     isDark = isDark,
@@ -308,9 +293,9 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
             isPlayerActive &&
             !isInPictureInPictureMode &&
-            ::playerController.isInitialized
+            ::appContainer.isInitialized
         ) {
-            val s = playerController.state.value
+            val s = appContainer.playerController.state.value
             if (s.isPlaying) {
                 PlayerPipHelper.enterPipSafely(
                     activity = this,
@@ -324,18 +309,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (::connectionManager.isInitialized) {
-            connectionManager.startNetworkObserver()
+        if (::appContainer.isInitialized) {
+            appContainer.connectionManager.startNetworkObserver()
         }
     }
 
     override fun onStop() {
         UiPerformanceSampler.stopIfRunning()
-        if (!isInPictureInPictureMode && ::connectionManager.isInitialized) {
+        if (!isInPictureInPictureMode && ::appContainer.isInitialized) {
             // 退至后台前立刻注销 ConnectivityManager.NetworkCallback，避免 cached 态持续触发系统 Binder 回调
-            connectionManager.stopNetworkObserver()
+            appContainer.connectionManager.stopNetworkObserver()
         }
-        if (!isInPictureInPictureMode && ::playerController.isInitialized) {
+        if (!isInPictureInPictureMode && ::appContainer.isInitialized) {
+            val playerController = appContainer.playerController
             val bgAudioEnabled = isPlayerActive && PlayerPrefStore(this).load().backgroundAudioEnabled
             val playing = playerController.state.value.isPlaying
             if (bgAudioEnabled && playing) {
@@ -355,16 +341,16 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         when {
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> FnImageMemoryCache.clear()
-            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> FnImageMemoryCache.trimHalf()
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> ImageMemoryCacheRegistry.clearAll()
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> ImageMemoryCacheRegistry.trimHalfAll()
         }
     }
 
     override fun onResume() {
         super.onResume()
         BackgroundAudioService.stop(this)
-        if (::connectionManager.isInitialized) {
-            connectionManager.checkNow(force = false)
+        if (::appContainer.isInitialized) {
+            appContainer.connectionManager.checkNow(force = false)
         }
     }
 
@@ -376,11 +362,10 @@ class MainActivity : ComponentActivity() {
         BackgroundAudioService.isPlayingProvider = null
         BackgroundAudioService.onTogglePauseCallback = null
         BackgroundAudioService.onStopCallback = null
-        if (::connectionManager.isInitialized) {
-            connectionManager.release()
-        }
         runCatching { unregisterReceiver(pipControlReceiver) }
-        playerController.destroy()
+        if (::appContainer.isInitialized) {
+            appContainer.release()
+        }
         super.onDestroy()
     }
 }

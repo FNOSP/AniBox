@@ -34,10 +34,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.mobile.device.AniBoxHaptics
+import com.anibox.mobile.device.HapticEvent
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -73,7 +76,7 @@ fun PlayerGestureOverlay(
     locked: Boolean,
     sheetOpen: Boolean = false,
     gesturesEnabled: Boolean = true,
-    positionSec: Double,
+    positionProvider: () -> Double,
     durationSec: Double,
     longPressSpeed: Float = 2.0f,
     seekStepSeconds: Int = 10,
@@ -86,6 +89,7 @@ fun PlayerGestureOverlay(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val activity = context as? Activity
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -97,7 +101,7 @@ fun PlayerGestureOverlay(
     // 票据保护：防止快速连按/取消边界下旧的结束回调误关新一轮长按倍速
     val longPressTicketRef = remember { intArrayOf(0) }
 
-    val latestPositionSec by rememberUpdatedState(positionSec)
+    val latestPositionProvider by rememberUpdatedState(positionProvider)
     val latestDurationSec by rememberUpdatedState(durationSec)
     val latestLocked by rememberUpdatedState(locked)
     val latestSheetOpen by rememberUpdatedState(sheetOpen)
@@ -134,6 +138,7 @@ fun PlayerGestureOverlay(
                         if (!moved && stillPressed && !latestLocked && !latestSheetOpen) {
                             val myTicket = ++longPressTicketRef[0]
                             longPressActive = true
+                            AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
                             latestOnLongPressStart()
                             try {
                                 // 持续等待直到全部手指抬起或手势被取消
@@ -205,7 +210,7 @@ fun PlayerGestureOverlay(
                         totalDx = 0f
                         totalDy = 0f
                         seekCancelled = false
-                        startPos = latestPositionSec
+                        startPos = latestPositionProvider()
                         val curB = activity?.window?.attributes?.screenBrightness ?: -1f
                         startBrightness = if (curB < 0f) 0.5f else curB.coerceIn(0.05f, 1f)
                         maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)

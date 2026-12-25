@@ -12,6 +12,8 @@ import android.view.View
 import com.anibox.core.model.DanmakuItem
 import com.anibox.core.model.DanmakuMode
 import com.anibox.core.model.DanmakuSanitizer
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -65,6 +67,7 @@ class DanmakuView(context: Context) : View(context) {
 
     private var lastTextSizePx: Float = -1f
     private var lastStrokeFactor: Float = -1f
+    private val layoutGeneration = AtomicLong(0L)
 
     private val bitmapCache = LruCache<Int, Bitmap>(MAX_BITMAP_CACHE_ITEMS)
     private val mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -84,7 +87,8 @@ class DanmakuView(context: Context) : View(context) {
 
     init {
         setWillNotDraw(false)
-        setLayerType(LAYER_TYPE_HARDWARE, null)
+        // 直接在硬件加速主画布上 drawBitmap 缓存文字位图，省去全屏 LAYER_TYPE_HARDWARE 的 ~10MB 离屏纹理开销
+        setLayerType(LAYER_TYPE_NONE, null)
         isClickable = false
         isFocusable = false
         isFocusableInTouchMode = false
@@ -97,9 +101,31 @@ class DanmakuView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent?): Boolean = false
 
     fun setPipRenderMode(inPip: Boolean) {
-        val targetLayer = if (inPip) LAYER_TYPE_NONE else LAYER_TYPE_HARDWARE
-        if (layerType != targetLayer) {
-            setLayerType(targetLayer, null)
+        if (layerType != LAYER_TYPE_NONE) {
+            setLayerType(LAYER_TYPE_NONE, null)
+        }
+    }
+
+    /**
+     * 仅同步播放进度时间戳（绕过 Compose 重组，由 StateFlow 直接推送）：
+     * - 播放中只更新校准锚点，漂移超过 1.8s 时才瞬移对齐；
+     * - 暂停态仅当时间发生显著变化（如拖动进度条）时重绘，避免静止帧空刷。
+     */
+    fun syncPosition(positionSec: Double) {
+        val prevTarget = targetPosSec
+        targetPosSec = positionSec
+        if (!isPlaying) {
+            if (abs(positionSec - smoothPosSec) > 0.05 || abs(positionSec - prevTarget) > 0.05) {
+                smoothPosSec = positionSec
+                if (danmakuEnabled && placed.isNotEmpty()) {
+                    postInvalidateOnAnimation()
+                }
+            }
+        } else if (abs(positionSec - smoothPosSec) > 1.8) {
+            smoothPosSec = positionSec
+            if (danmakuEnabled && placed.isNotEmpty()) {
+                postInvalidateOnAnimation()
+            }
         }
     }
 
@@ -145,6 +171,7 @@ class DanmakuView(context: Context) : View(context) {
             colorModeChanged
 
         val wasPlaying = isPlaying
+        val prevTargetPos = targetPosSec
         danmakuEnabled = enabled
         isPlaying = playing
         playbackSpeed = speed.coerceIn(0.25, 4.0)
@@ -168,25 +195,52 @@ class DanmakuView(context: Context) : View(context) {
         if (relayoutNeeded) {
             rawItemsRef = items
             screenCrossSec = crossSec
-            val prepared = if (dedupEnabled) {
-                mergeDuplicates(items, DEDUP_WINDOW_SEC)
-            } else {
-                items.sortedBy { it.timeSec }
-                    .map { it to DanmakuSanitizer.sanitizeText(it.text) }
-                    .filter { it.second.isNotEmpty() }
-            }
-            placed = layoutTracks(prepared, crossSec, massiveMode)
+            val gen = layoutGeneration.incrementAndGet()
             bitmapCache.evictAll()
-            // 手动切换弹幕源或重新匹配后，立刻将渲染时间轴对齐当前播放进度并重启绘制时钟
             smoothPosSec = positionSec
             lastDrawNanos = 0L
+            if (items.size <= 160) {
+                // 小弹幕集同步完成避免首帧闪空
+                val prepared = if (dedupEnabled) {
+                    mergeDuplicates(items, DEDUP_WINDOW_SEC)
+                } else {
+                    items.sortedBy { it.timeSec }
+                        .map { it to DanmakuSanitizer.sanitizeText(it.text) }
+                        .filter { it.second.isNotEmpty() }
+                }
+                placed = layoutTracks(prepared, crossSec, massiveMode)
+            } else {
+                // 大弹幕池（数千~上万条）在后台线程排序去重与轨道排布，彻底消除切入主线程卡顿
+                val itemsSnapshot = items
+                val dedupSnap = dedupEnabled
+                val massiveSnap = massiveMode
+                layoutExecutor.execute {
+                    val prepared = if (dedupSnap) {
+                        mergeDuplicates(itemsSnapshot, DEDUP_WINDOW_SEC)
+                    } else {
+                        itemsSnapshot.sortedBy { it.timeSec }
+                            .map { it to DanmakuSanitizer.sanitizeText(it.text) }
+                            .filter { it.second.isNotEmpty() }
+                    }
+                    val computed = layoutTracks(prepared, crossSec, massiveSnap)
+                    post {
+                        if (layoutGeneration.get() == gen && isAttachedToWindow) {
+                            placed = computed
+                            smoothPosSec = targetPosSec
+                            lastDrawNanos = 0L
+                            postInvalidateOnAnimation()
+                        }
+                    }
+                }
+            }
         }
 
         if (!playing || abs(positionSec - smoothPosSec) > 1.8) {
             smoothPosSec = positionSec
         }
 
-        if (relayoutNeeded || visualChanged || (!wasPlaying && playing) || !playing) {
+        val posChangedWhilePaused = !playing && abs(positionSec - prevTargetPos) > 0.05
+        if (relayoutNeeded || visualChanged || (!wasPlaying && playing) || posChangedWhilePaused) {
             if (!wasPlaying && playing) {
                 lastDrawNanos = 0L
             }
@@ -196,6 +250,7 @@ class DanmakuView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        layoutGeneration.incrementAndGet()
         bitmapCache.evictAll()
         lastDrawNanos = 0L
         frameTimeSmoother.reset()
@@ -442,6 +497,12 @@ class DanmakuView(context: Context) : View(context) {
             (startIndex until trackEnd.size).minBy { trackEnd[it] }
         } else {
             -1
+        }
+    }
+
+    private companion object {
+        val layoutExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "AniBox-DanmakuLayout").apply { isDaemon = true }
         }
     }
 }

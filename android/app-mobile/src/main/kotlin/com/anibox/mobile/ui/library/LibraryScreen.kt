@@ -62,6 +62,7 @@ import com.anibox.core.network.DiscoverClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.network.TraktClient
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.app.LocalAppContainer
 import com.anibox.mobile.ui.duanju.DiscoverDuanjuContent
 import com.anibox.mobile.ui.duanju.DuanjuPlaySession
 import kotlinx.coroutines.coroutineScope
@@ -107,16 +108,17 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val appContainer = LocalAppContainer.current
     val scope = rememberCoroutineScope()
-    val discoverClient = remember(context) {
-        DiscoverClient(
+    val discoverClient = remember(appContainer, context) {
+        appContainer?.discoverClient ?: DiscoverClient(
             tmdbSecret = BuildConfig.FNTV_TMDB_SECRET,
             bgmSecret = BuildConfig.FNTV_BGM_SECRET,
             cacheDir = context.cacheDir,
         )
     }
-    val traktClient = remember(context) {
-        TraktClient(
+    val traktClient = remember(appContainer, context) {
+        appContainer?.traktClient ?: TraktClient(
             tmdbSecret = BuildConfig.FNTV_TMDB_SECRET,
             bgmSecret = BuildConfig.FNTV_BGM_SECRET,
             sessionStore = TraktSessionPrefs(context),

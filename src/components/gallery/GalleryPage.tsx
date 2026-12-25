@@ -12,6 +12,7 @@
  *
  * 角标：「NP」= 多图作品的张数（Pixiv 的 pageCount，**这就是原版「9P」的来源**）。
  */
+import "../../styles/53-gallery.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { imgUrl } from "../../lib/images";

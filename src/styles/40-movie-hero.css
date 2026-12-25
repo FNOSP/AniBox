@@ -588,3 +588,10 @@
     min-width: 84px;
   }
 }
+
+/* 宽屏适配（原 71-widescreen-adapt.css 内聚至此，避免按需加载后顺序反盖） */
+@media (min-width: 1600px) {
+  .mv-hero-body {
+    max-width: min(1180px, 68vw);
+  }
+}

@@ -1,4 +1,5 @@
 // components/discover/duanju/DiscoverDuanjuView.tsx —— PC 桌面端发现页「短剧」主视图（折叠分类栏 + 继续观看 + 观看记录 + 经 ABK1_ 链路直连 NAS 红果引擎）。
+import "../../../styles/80-discover-duanju.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";

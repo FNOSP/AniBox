@@ -1,6 +1,7 @@
 /* [lc-1599] 应用内反馈与诊断面板主外壳：
    负责 Portal 遮罩、关闭退场动画、Esc 快捷键与双分区导航，
    具体业务按需挂载至 FeedbackTicketsTab / FeedbackThreadView / FeedbackDiagTab。 */
+import "../../styles/33-feedback.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";

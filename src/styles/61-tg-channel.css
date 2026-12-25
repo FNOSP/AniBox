@@ -1673,3 +1673,24 @@ button.tg-scroll-down-btn:active {
     transition: none;
   }
 }
+
+/* 宽屏适配（原 71-widescreen-adapt.css 内聚至此，避免按需加载后顺序反盖） */
+@media (min-width: 1600px) {
+  .tg-shell {
+    grid-template-columns: minmax(0, 1fr) 336px;
+  }
+  .tg-channel-stream {
+    max-width: 860px;
+  }
+  .tg-msg-col {
+    max-width: min(760px, calc(100% - 46px));
+  }
+}
+@media (min-width: 1840px) {
+  .tg-shell {
+    grid-template-columns: minmax(0, 1fr) 356px;
+  }
+  .tg-channel-stream {
+    max-width: 920px;
+  }
+}

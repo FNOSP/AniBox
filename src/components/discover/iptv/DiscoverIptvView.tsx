@@ -1,4 +1,5 @@
 // 桌面端发现页新版「直播 IPTV」主视图（绑定 NAS 增强服务后自动拉取与同步）
+import "../../../styles/79-discover-iptv.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {

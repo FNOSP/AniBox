@@ -3,6 +3,7 @@
    portal 到 body：不被 .app-shell 的圆角/溢出与视图转场上下文裁剪。
    逻辑与设置面板「更新与维护」一致：update_check 的结果直接传入，下载/补丁复用
    update_download / patch_apply / update_install 与 update-progress / patch-progress 事件。 */
+import "../../styles/44-update.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";

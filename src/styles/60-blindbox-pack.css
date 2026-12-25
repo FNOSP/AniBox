@@ -2036,3 +2036,20 @@ button.bbox-grab-zone:active {
   width: 100%;
   height: 100%;
 }
+
+/* 宽屏适配（原 71-widescreen-adapt.css 内聚至此，避免按需加载后顺序反盖） */
+@media (min-width: 1600px) {
+  button.bbox-tile {
+    /* 与左侧 .pdisc-mq 保持严格等高，避免宽屏下发现页顶部双栏错落 */
+    flex: 0 0 clamp(286px, 21vw, 368px);
+    height: clamp(340px, 26vw, 490px);
+  }
+  .bbox-modal {
+    --pack-h: min(460px, 52vh, 108vw);
+  }
+}
+@media (min-width: 1840px) {
+  .bbox-modal {
+    --pack-h: min(490px, 54vh, 108vw);
+  }
+}

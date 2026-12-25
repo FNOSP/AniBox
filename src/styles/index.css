@@ -8,7 +8,6 @@
 @import "./07-poster-card.css";
 @import "./08-home-row.css";
 @import "./09-detail-hero.css";
-@import "./10-login.css";
 @import "./11-controls.css";
 @import "./12-carousel.css";
 @import "./13-home-layout.css";
@@ -28,10 +27,7 @@
 @import "./27-intro-modal.css";
 @import "./28-webrs.css";
 @import "./29-transitions.css";
-@import "./30-bgmac.css";
-@import "./31-rating-widget.css";
 /* [lc-1599] 应用内反馈（工单制）面板 */
-@import "./33-feedback.css";
 /* [lc-1600] 游客模式（登录页入口 + 查看详情引导弹窗） */
 @import "./34-guest.css";
 /* [lc-1607] 免责声明（首次启动同意闸门 + 设置内只读查看） */
@@ -42,7 +38,6 @@
 @import "./37-history.css";
 
 /* [lc-1652] 电影详情页「沉浸式」版式（用户样板） */
-@import "./40-movie-hero.css";
 /* [lc-1655] 电影详情页「剧照」全屏轮播 */
 @import "./41-still-lightbox.css";
 /* [lc-1658] 关联标签页：BGM 无关联时的 TMDB 推荐卡片行 */
@@ -50,14 +45,12 @@
 /* [lc-1700] 演员页（TMDB / Bangumi 人物） */
 @import "./43-person.css";
 /* [lc-1710] 启动更新提示弹窗 */
-@import "./44-update.css";
 /* [lc-1725] 顶栏全局聚合搜索（胶囊入口 + 分类 Tab + 结果覆盖层） */
 @import "./45-search.css";
 /* [lc-1779] 115 网盘面板（扫码登录 + 文件浏览 + 直链/转码播放） */
 @import "./46-cloud115.css";
 /* [lc-1796] 库/分类根层筛选条（飞鲸式：类型/年份 chips + 排序） */
 @import "./47-libfilters.css";
-@import "./48-javhub.css";
 /* [lc-1909] 软件内播放（内嵌播放页） */
 /* [lc-2064] 版本更新说明弹窗（每版本只弹一次） */
 @import "./49-changelog.css";
@@ -72,7 +65,6 @@
 @import "./52-community.css";
 
 /* [lc-2354] 画廊页（瀑布流 + 大图预览） */
-@import "./53-gallery.css";
 
 /* 首页轮播「放映厅」原创样式（carouselStyle = spotlight 时生效） */
 @import "./54-spotlight-home.css";
@@ -93,11 +85,8 @@
 /* [polaris-discover] Polaris 风格发现流 */
 @import "./58-polaris-discover.css";
 /* [polaris-tracking] Polaris 风格追剧页面 */
-@import "./59-polaris-tracking.css";
 /* [blindbox-pack] 发现页片库盲盒卡包 */
-@import "./60-blindbox-pack.css";
 /* [tg-channel] 社区交流讨论 Telegram 频道消息复刻样式 */
-@import "./61-tg-channel.css";
 /* [ambient-surface] 苹果风三层材质体系 + 极微磨砂质感 + 动态海报环境光 */
 @import "./62-ambient-surface.css";
 /* [trakt-reviews] 详情页 Trakt 热门影评 */
@@ -107,10 +96,8 @@
 @import "./63-cloud-library.css";
 
 /* [lc-2588] 网盘文件管理器：工具栏 + 行式列表 + 登录弹窗（对照用户给的截图版式） */
-@import "./64-netdisk.css";
 
 /* [lc-2629] 资源页：PanHub 聚合搜索 + 资源站点导航（合并自 BoxPlayer 的搜索/分享两块） */
-@import "./65-resource.css";
 
 /* [mesh-bg] Mesh Gradient 动态底色（设置项 meshBg* 驱动；关闭时组件返回 null） */
 @import "./66-mesh-bg.css";
@@ -138,7 +125,6 @@
 @import "./73-perf-idle.css";
 
 /* 赞助支持弹窗（微信赞赏码 + 爱发电入口） */
-@import "./74-sponsor-modal.css";
 
 /* 设置面板重做与「源」管理中心 */
 @import "./75-settings-redesign.css";
@@ -147,10 +133,7 @@
 @import "./76-card-actions.css";
 
 /* NAS 本地片头片尾分析管理页 */
-@import "./78-smart-skip.css";
 
 /* 发现页新版「IPTV」（绑定 NAS 增强服务自动同步） */
-@import "./79-discover-iptv.css";
 
 /* 发现页新版「短剧」（绑定 NAS 红果短剧引擎） */
-@import "./80-discover-duanju.css";

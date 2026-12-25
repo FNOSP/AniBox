@@ -797,3 +797,16 @@
     transition: none;
   }
 }
+
+/* 宽屏适配（原 71-widescreen-adapt.css 内聚至此，避免按需加载后顺序反盖） */
+@media (min-width: 1600px) {
+  .nd-files-grid {
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+    gap: 20px;
+  }
+}
+@media (min-width: 1840px) {
+  .nd-files-grid {
+    grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+  }
+}

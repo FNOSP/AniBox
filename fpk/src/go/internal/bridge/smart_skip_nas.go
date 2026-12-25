@@ -555,18 +555,19 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 
 	b.updateTask(key, func(st *AnalysisTaskStatus) {
 		st.Status = "RUNNING"
-		st.Message = "正在提取本季音频指纹…"
+		st.Message = "正在检测章节与提取 32-bit 声学指纹…"
 	})
 
-	type epEnv struct {
+	type epData struct {
 		ep         AnalyzeEpisodeInput
-		introEnv   []float64
-		outroEnv   []float64
+		ch         ChapterSkipResult
+		introFP    *AudioFingerprint
+		outroFP    *AudioFingerprint
 		outroStart float64
 	}
 
-	valid := make([]epEnv, 0, len(req.Episodes))
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	valid := make([]epData, 0, len(req.Episodes))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 
 	cfg := b.getSmartSkipConfig()
@@ -577,6 +578,7 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 	corrThreshCfg := cfg.CorrThreshold
 
 	skippedNonLocal := 0
+	chapterDirectHits := 0
 	for idx, ep := range req.Episodes {
 		fp := strings.TrimSpace(ep.FilePath)
 		if fp == "" {
@@ -586,32 +588,47 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 			skippedNonLocal++
 			continue
 		}
-		introWin := introWinCfg
-		if ep.Duration > 0 && ep.Duration*0.35 < introWin {
-			introWin = ep.Duration * 0.35
-		}
-		introEnv, err := extractAudioEnvelope(ctx, ffmpegBin, fp, 0, introWin)
-		if err != nil {
-			continue
-		}
-		var outroEnv []float64
-		var outroStart float64
-		if ep.Duration > minSegCfg*2 {
-			outroWin := outroWinCfg
-			if ep.Duration*0.35 < outroWin {
-				outroWin = ep.Duration * 0.35
+
+		// 第 1 层：优先读取 MKV/MP4 内嵌章节标记（OP/ED 100% 精准，50ms/集）
+		ch := probeEpisodeChapters(ctx, ffmpegBin, fp, ep.Duration)
+		if ch.HasIntro && ch.HasCredits {
+			chapterDirectHits++
+			valid = append(valid, epData{ep: ep, ch: ch})
+		} else {
+			// 第 2 层：Chromaprint 优先，不支持时自动回落纯 Go 32-bit 频谱差分声学指纹
+			var introFP *AudioFingerprint
+			if !ch.HasIntro {
+				introWin := introWinCfg
+				if ep.Duration > 0 && ep.Duration*0.40 < introWin {
+					introWin = ep.Duration * 0.40
+				}
+				if f, err := extractAudioFingerprint(ctx, ffmpegBin, fp, 0, introWin); err == nil {
+					introFP = f
+				}
 			}
-			outroStart = math.Max(0, ep.Duration-outroWin)
-			if oe, oerr := extractAudioEnvelope(ctx, ffmpegBin, fp, outroStart, outroWin); oerr == nil {
-				outroEnv = oe
+			var outroFP *AudioFingerprint
+			var outroStart float64
+			if !ch.HasCredits && ep.Duration > minSegCfg*2 {
+				outroWin := outroWinCfg
+				if ep.Duration*0.40 < outroWin {
+					outroWin = ep.Duration * 0.40
+				}
+				outroStart = math.Max(0, ep.Duration-outroWin)
+				if f, err := extractAudioFingerprint(ctx, ffmpegBin, fp, outroStart, outroWin); err == nil {
+					outroFP = f
+				}
+			}
+			if ch.HasIntro || ch.HasCredits || introFP != nil || outroFP != nil {
+				valid = append(valid, epData{
+					ep:         ep,
+					ch:         ch,
+					introFP:    introFP,
+					outroFP:    outroFP,
+					outroStart: outroStart,
+				})
 			}
 		}
-		valid = append(valid, epEnv{
-			ep:         ep,
-			introEnv:   introEnv,
-			outroEnv:   outroEnv,
-			outroStart: outroStart,
-		})
+
 		prog := int(float64(idx+1) / float64(len(req.Episodes)) * 70.0)
 		b.updateTask(key, func(st *AnalysisTaskStatus) {
 			st.Completed = idx + 1
@@ -619,7 +636,7 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 		})
 	}
 
-	if len(valid) < 2 {
+	if len(valid) == 0 || (len(valid) < 2 && chapterDirectHits == 0) {
 		msg := "可读的 NAS 本地剧集不足 2 集，无法执行同季指纹比对"
 		if skippedNonLocal > 0 {
 			msg = fmt.Sprintf("已自动排除 %d 集网盘/远程挂载或不可读文件，可用 NAS 本地剧集不足 2 集", skippedNonLocal)
@@ -634,21 +651,34 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 
 	b.updateTask(key, func(st *AnalysisTaskStatus) {
 		st.Progress = 75
-		st.Message = "正在比对同季片头片尾区间…"
+		st.Message = "正在执行多集共识声学指纹比对…"
 	})
+
+	// 为第 i 集挑选最多 4 个不同参考集（绕开第 1 集无 OP 或特别篇的影响）
+	pickPeers := func(i, n int) []int {
+		cand := []int{i - 1, i + 1, n / 2, n - 1, 1, 2}
+		seen := map[int]bool{i: true}
+		out := make([]int, 0, 4)
+		for _, c := range cand {
+			if c < 0 || c >= n || seen[c] {
+				continue
+			}
+			seen[c] = true
+			out = append(out, c)
+			if len(out) >= 4 {
+				break
+			}
+		}
+		return out
+	}
 
 	now := time.Now().UnixMilli()
 	foundCount := 0
 	b.smartSkip.mu.Lock()
 	b.loadSmartSkipLocked()
 	for i := 0; i < len(valid); i++ {
-		// 优先与相邻一集比对（第 0 集与第 1 集，其余与上一集）
-		peer := i - 1
-		if peer < 0 {
-			peer = 1
-		}
 		cur := valid[i]
-		ref := valid[peer]
+		peers := pickPeers(i, len(valid))
 
 		seg := &SmartSkipSegment{
 			EpisodeGUID:   cur.ep.GUID,
@@ -657,23 +687,72 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 			SeasonTitle:   strings.TrimSpace(req.SeasonTitle),
 			EpisodeNumber: cur.ep.EpisodeNumber,
 			Duration:      cur.ep.Duration,
-			Source:        "nas-audio",
+			Source:        "nas-fp",
 			UpdatedAt:     now,
 		}
-		if m, ok := FindCommonAudioSegmentWithThresh(cur.introEnv, ref.introEnv, nasSkipFrameHz, minSegCfg, maxSegCfg, corrThreshCfg); ok {
-			seg.IntroStart = math.Round(m.StartA*10) / 10
-			seg.IntroEnd = math.Round(m.EndA*10) / 10
-			seg.Confidence = math.Round(m.Confidence*1000) / 1000
+
+		// 片头：优先章节直读，其次多集声学指纹共识
+		if cur.ch.HasIntro {
+			seg.IntroStart = cur.ch.IntroStart
+			seg.IntroEnd = cur.ch.IntroEnd
+			seg.Confidence = 1.0
+			seg.Source = "chapter"
+		} else if cur.introFP != nil {
+			var bestMatch CommonSegmentMatch
+			bestFound := false
+			for _, p := range peers {
+				ref := valid[p]
+				if ref.introFP == nil || ref.introFP.Method != cur.introFP.Method {
+					continue
+				}
+				if m, ok := FindCommonFingerprintSegment(cur.introFP, ref.introFP, minSegCfg, maxSegCfg, corrThreshCfg); ok {
+					if !bestFound || m.Confidence > bestMatch.Confidence {
+						bestMatch = m
+						bestFound = true
+					}
+				}
+			}
+			if bestFound {
+				seg.IntroStart = math.Round(bestMatch.StartA*10) / 10
+				seg.IntroEnd = math.Round(bestMatch.EndA*10) / 10
+				seg.Confidence = math.Round(bestMatch.Confidence*1000) / 1000
+				seg.Source = cur.introFP.Method
+			}
 		}
-		if len(cur.outroEnv) > 0 && len(ref.outroEnv) > 0 {
-			if m, ok := FindCommonAudioSegmentWithThresh(cur.outroEnv, ref.outroEnv, nasSkipFrameHz, minSegCfg, maxSegCfg, corrThreshCfg); ok {
-				seg.CreditsStart = math.Round((cur.outroStart+m.StartA)*10) / 10
-				seg.CreditsEnd = math.Round((cur.outroStart+m.EndA)*10) / 10
+
+		// 片尾：优先章节直读，其次多集声学指纹共识
+		if cur.ch.HasCredits {
+			seg.CreditsStart = cur.ch.CreditsStart
+			seg.CreditsEnd = cur.ch.CreditsEnd
+			if seg.Confidence == 0 {
+				seg.Confidence = 1.0
+				seg.Source = "chapter"
+			}
+		} else if cur.outroFP != nil {
+			var bestMatch CommonSegmentMatch
+			bestFound := false
+			for _, p := range peers {
+				ref := valid[p]
+				if ref.outroFP == nil || ref.outroFP.Method != cur.outroFP.Method {
+					continue
+				}
+				if m, ok := FindCommonFingerprintSegment(cur.outroFP, ref.outroFP, minSegCfg, maxSegCfg, corrThreshCfg); ok {
+					if !bestFound || m.Confidence > bestMatch.Confidence {
+						bestMatch = m
+						bestFound = true
+					}
+				}
+			}
+			if bestFound {
+				seg.CreditsStart = math.Round((cur.outroStart+bestMatch.StartA)*10) / 10
+				seg.CreditsEnd = math.Round((cur.outroStart+bestMatch.EndA)*10) / 10
 				if seg.Confidence == 0 {
-					seg.Confidence = math.Round(m.Confidence*1000) / 1000
+					seg.Confidence = math.Round(bestMatch.Confidence*1000) / 1000
+					seg.Source = cur.outroFP.Method
 				}
 			}
 		}
+
 		if seg.IntroEnd > seg.IntroStart || seg.CreditsEnd > seg.CreditsStart {
 			b.smartSkip.segments[cur.ep.GUID] = seg
 			foundCount++

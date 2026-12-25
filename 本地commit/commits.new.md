@@ -26276,3 +26276,16 @@ esourcespp.asar`
   3. 手机端内部测试升版 +0.01：`versionName` `1.31` → `1.32`（`versionCode` 132，不发版）
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/AniBoxGlassToast.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipPage.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` 通过（v1.32 build 132）；已归档 `release/AniBox-1.32.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起
+
+## lc-3054
+
+- 时间：2026-12-25 09:51
+- 摘要：
+  1. 片头片尾分析核心算法彻底重构（新增 `smart_skip_fingerprint.go`，升级 `smart_skip_nas.go`），对标 GitHub `intro-skipper/intro-skipper` 三层高精度检测架构，根治此前 1 维响度包络把动漫误判成满格 180 秒的缺陷：
+     - **第 1 层（MKV/MP4 章节直读）**：自动调用 `ffprobe -show_chapters` 匹配 `OP/Opening/Intro/片头` 与 `ED/Ending/Credits/Outro/片尾`，命中直接返回 100% 精准区间（50ms/集，来源 `chapter`）；
+     - **第 2 层（双路 32-bit 声学指纹）**：优先检测并调用 `ffmpeg -f chromaprint -fp_format raw`，不支持时自动无缝回退到纯 Go 实现的 Haitsma-Kalker 32-bit 频谱差分声学指纹（`11025Hz` PCM → 4096-pt 汉宁窗 FFT → 33 对数频带 300–3500Hz → 时频二维差分 32-bit 哈希 + XOR PopCount 汉明距离比对 + 静音帧过滤），随机音频误报率趋近于 0，起止精度 ±0.5s~1.0s；
+     - **第 3 层（多集共识比对）**：每集与同季最多 4 个不同参考集交叉比对取最高置信度，自动绕开动漫第 1 集无 OP 或特别篇干扰。
+  2. 新增合成多频旋律 + 音量衰减噪声 + 假阳性双测单测 `TestSpectral32FingerprintAccuracyAndNoFalsePositive`（实测 `[30.0, 118.0]` → `[29.7, 119.1]`，无关音频 0 误报，全部 PASS）。
+  3. 打包 `AniBox-1.5.71-all.fpk` 双架构包（完整注入 5 组密钥）。
+- 主要文件：`fpk/src/go/internal/bridge/smart_skip_fingerprint.go`、`fpk/src/go/internal/bridge/smart_skip_nas.go`、`fpk/manifest`
+- 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment|TestSpectral32Fingerprint' ./internal/bridge/...` 通过；`build-fpk.exe release --arch all --version 1.5.71` 打包成功

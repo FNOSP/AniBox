@@ -6,6 +6,7 @@
  *   · 复用后端 webrs_* 命令、SoraniAuthModal 与同一套源勾选 localStorage 键，
  *     与「设置 → 源 → 点播源」实时联动；
  *   · 默认把青空（sorani）排在首位；单条匹配自动展开选集；无结果/异常源默认折叠。 */
+import "../../../styles/28-webrs.css";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";

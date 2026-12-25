@@ -1856,3 +1856,24 @@
     gap: var(--sp-2);
   }
 }
+
+/* ── 内聚自 71-widescreen-adapt.css，保证按需加载后宽屏适配不被反盖 ── */
+@media (min-width: 1600px) {
+  .dhub-track-wrap {
+    max-width: 1520px;
+  }
+  .dhub-cm-feed,
+  .dhub-me {
+    max-width: 1480px;
+  }
+}
+
+@media (min-width: 1840px) {
+  .dhub-track-wrap {
+    max-width: 1680px;
+  }
+  .dhub-cm-feed,
+  .dhub-me {
+    max-width: 1620px;
+  }
+}

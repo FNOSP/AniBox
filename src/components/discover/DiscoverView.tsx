@@ -1,6 +1,10 @@
 /* [discover-hub] 发现页：
    · 顶层五页签：发现（默认 Polaris 发现流，支持一键切回经典高级检索双栏）| IPTV（绑定 NAS 自动同步）| 短剧（绑定 NAS 红果短剧引擎）| 追剧（Trakt 追剧模式 + BGM）| 社区（强绑定个人数据面板）
    · 每个页签首次激活才拉取数据，并记住上次选中的页签与发现模式。 */
+import "../../styles/19-discover.css";
+import "../../styles/56-community.css";
+import "../../styles/57-discover-hub.css";
+import "../../styles/58-polaris-discover.css";
 import "../../styles/59-polaris-tracking.css";
 import { memo, useRef, useState } from "react";
 import { LayoutGrid as IcoClassic, Sparkles as IcoSparkles } from "@/components/icons";

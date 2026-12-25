@@ -94,49 +94,10 @@
     min-width: 152px;
   }
 
-  /* ── 电影详情页（杂志风）── */
-  .mved-inner {
-    max-width: 1680px;
-  }
-  .mved-header {
-    grid-template-columns: minmax(0, 1.12fr) minmax(420px, 0.88fr);
-    min-height: clamp(600px, 64vh, 780px);
-  }
-
-  /* ── Polaris 影院详情页 ── */
-  .pdt-logo {
-    max-width: 420px;
-    max-height: 140px;
-  }
-
-  /* ── Polaris 发现流 ── */
-  .pdisc-flow {
-    max-width: 1720px;
-    --pdisc-cw: clamp(260px, 18.5vw, 372px);
-    --pdisc-pw: clamp(160px, 10.8vw, 212px);
-  }
-  .pdisc-mq {
-    height: clamp(340px, 26vw, 490px);
-  }
-
-  /* ── 发现页聚合壳：追剧 / 社区 / 个人数据面板 ── */
-  .dhub-track-wrap {
-    max-width: 1520px;
-  }
-  .dhub-cm-feed,
-  .dhub-me {
-    max-width: 1480px;
-  }
-
-  /* ── 发现页经典网格 / 观影记录 / 演员页 ── */
-  .dpcgrid,
+  /* ── 观影记录 / 演员页（已下沉页面的宽屏规则已内聚至各自样式表末尾） ── */
   .pp-grid,
   .pp-skel-grid {
     grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
-    gap: 20px;
-  }
-  .dlib-gv {
-    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
     gap: 20px;
   }
   .pp-avatar,
@@ -187,7 +148,6 @@
     min-width: 288px;
   }
   .grid,
-  .dpcgrid,
   .pp-grid,
   .pp-skel-grid {
     grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
@@ -196,7 +156,7 @@
     grid-template-columns: repeat(auto-fill, minmax(166px, 1fr));
   }
 
-  /* 剧集/电影详情页在 1920+ 上进一步平衡双栏视觉重心 */
+  /* 原版剧集详情页在 1920+ 上进一步平衡双栏视觉重心 */
   .dv2 {
     max-width: 1820px;
     grid-template-columns: minmax(0, 1fr) minmax(420px, 520px);
@@ -204,23 +164,6 @@
   .dv2-poster {
     width: 164px;
     min-width: 164px;
-  }
-  .mved-inner {
-    max-width: 1780px;
-  }
-
-  /* 发现流、追剧与社区面板在 1920+ 下舒展铺开 */
-  .pdisc-flow {
-    max-width: 1820px;
-    --pdisc-cw: clamp(280px, 18.5vw, 396px);
-    --pdisc-pw: clamp(172px, 10.6vw, 224px);
-  }
-  .dhub-track-wrap {
-    max-width: 1680px;
-  }
-  .dhub-cm-feed,
-  .dhub-me {
-    max-width: 1620px;
   }
 
   /* 弹层在 1920+ 大窗上舒展居中 */

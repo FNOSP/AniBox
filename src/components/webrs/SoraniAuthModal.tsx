@@ -6,6 +6,7 @@
        发送邮箱验证码（滑块 scene=register）+ 注册提交；
      · 注册完自动登录：注册成功后立即使用刚填写的邮箱与密码发起登录
        （若 login/config 要求滑块，自动进入登录滑块步，滑完即获取并保存凭据）。 */
+import "../../styles/19-discover.css";
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";

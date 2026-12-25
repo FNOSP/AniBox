@@ -1,5 +1,13 @@
 /* 详情主视图编排器：组合 useDetailMedia / useDetailExternalMeta / useDetailArtwork 三个领域 Hook，
-   按 detailStyle / movieDetailStyle 分发渲染 Polaris、杂志风、经典电影与双栏选集（EpisodeRail）+ 弹窗宿主。 */
+   按 detailStyle / movieDetailStyle 分发渲染 Polaris、杂志风、经典电影与双栏选集（EpisodeRail）+ 弹窗宿主。 */import "../../styles/17-comments.css";
+import "../../styles/42-related-tmdb.css";
+import "../../styles/50-movie-editorial.css";
+import "../../styles/52-community.css";
+import "../../styles/55-polaris-detail.css";
+import "../../styles/56-community.css";
+import "../../styles/57-discover-hub.css";
+import "../../styles/63-trakt-reviews.css";
+
 import "../../styles/40-movie-hero.css";
 import { type UIEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Film as IcoFilmL } from "@/components/icons";

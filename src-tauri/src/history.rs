@@ -842,6 +842,27 @@ pub fn update_progress(app: &AppHandle, guid: &str, position_ms: u64, duration_m
     changed
 }
 
+/// 整季连播切集时同步更新本地历史记录的当前集号标签（如 `S1E1` → `S1E2`），
+/// 保持 `r.guid` 定位键不变，避免影响后续 `update_progress` / `backfill_session`。
+pub fn update_episode(app: &AppHandle, guid: &str, episode: &str) -> bool {
+    let ep = episode.trim();
+    if guid.is_empty() || ep.is_empty() {
+        return false;
+    }
+    let _guard = LOCK.lock();
+    let mut list = load(app);
+    let Some(r) = list.iter_mut().find(|r| r.guid == guid) else {
+        return false;
+    };
+    if r.episode == ep {
+        return false;
+    }
+    r.episode = ep.to_string();
+    r.played_at = now_ms();
+    save(app, &list);
+    true
+}
+
 /// 插入/更新（纯函数，供单测）：**同一部剧（series_key）**用新记录覆盖、空字段从旧记录补齐；
 /// 之后按 played_at 倒序 + 裁到 [`MAX_ENTRIES`]。
 ///

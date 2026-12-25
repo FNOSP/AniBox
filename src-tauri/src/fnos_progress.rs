@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// 一条可回传的播放元数据（来自 `play/info` 顶层）。
 #[derive(Clone, Debug, Default)]
@@ -258,6 +258,14 @@ pub fn current_speed() -> f64 {
         .unwrap_or(1.0)
 }
 
+/// 当前跟踪会话的 `(series_guid, item_guid)`（用于外部播放器会话绑定与切集恢复）。
+pub fn current_session() -> (String, String) {
+    tracker()
+        .lock()
+        .map(|t| (t.series_guid.clone(), t.item_guid.clone()))
+        .unwrap_or_default()
+}
+
 /// [speed] 当前这次播放的**剧级**倍速键（同剧各集相同；空 = 不持久化倍速）。
 pub fn current_speed_key() -> String {
     tracker()
@@ -440,7 +448,7 @@ pub fn tick(app: &AppHandle, pos_secs: f64, dur_secs: f64) {
 }
 
 /// 从代理直链 `/api/v1/playvideo/<guid>?...` 解析条目 guid。
-fn parse_item_guid(url: &str) -> String {
+pub(crate) fn parse_item_guid(url: &str) -> String {
     const MARK: &str = "/api/v1/playvideo/";
     let Some(idx) = url.find(MARK) else {
         return String::new();
@@ -464,12 +472,13 @@ fn report_episode(app: &AppHandle, item_guid: &str, pos_ms: u64, dur_ms: u64) {
     }
     let app = app.clone();
     let item = item_guid.to_string();
+    let series = current_session().0;
     tauri::async_runtime::spawn(async move {
         let cfg = app.state::<crate::AppState>().config.read().await.clone();
         if cfg.token.is_empty() {
             return;
         }
-        if let Err(e) = report(
+        match report(
             &cfg,
             &item,
             pos_ms as f64 / 1000.0,
@@ -477,7 +486,21 @@ fn report_episode(app: &AppHandle, item_guid: &str, pos_ms: u64, dur_ms: u64) {
         )
         .await
         {
-            crate::libmpv::trace(&format!("[progress] 回传 {item} 失败: {e}"));
+            Ok(()) => {
+                let _ = app.emit(
+                    "watch-progress",
+                    json!({
+                        "guid": series,
+                        "itemGuid": item,
+                        "positionMs": pos_ms,
+                        "durationMs": dur_ms,
+                        "speed": current_speed(),
+                    }),
+                );
+            }
+            Err(e) => {
+                crate::libmpv::trace(&format!("[progress] 回传 {item} 失败: {e}"));
+            }
         }
     });
 }
@@ -551,9 +574,22 @@ pub fn flush_on_exit(app: AppHandle) {
         if !item.is_empty() && !item.starts_with("webrs:") && dur > 0 {
             let cfg = app.state::<crate::AppState>().config.read().await.clone();
             if !cfg.token.is_empty() {
-                if let Err(e) = report(&cfg, &item, pos as f64 / 1000.0, dur as f64 / 1000.0).await
-                {
-                    crate::libmpv::trace(&format!("[progress] 退出兜底回传失败: {e}"));
+                match report(&cfg, &item, pos as f64 / 1000.0, dur as f64 / 1000.0).await {
+                    Ok(()) => {
+                        let _ = app.emit(
+                            "watch-progress",
+                            json!({
+                                "guid": series,
+                                "itemGuid": item,
+                                "positionMs": pos,
+                                "durationMs": dur,
+                                "speed": current_speed(),
+                            }),
+                        );
+                    }
+                    Err(e) => {
+                        crate::libmpv::trace(&format!("[progress] 退出兜底回传失败: {e}"));
+                    }
                 }
             }
         }

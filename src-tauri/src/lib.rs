@@ -145,6 +145,8 @@ mod mpv_integrated;
 mod playback_speed;
 // [player] 统一播放启动封装（mpv / 本机 PotPlayer）+ 本地 HTTP relay
 mod player;
+// PotPlayer 整季连播切集追踪（窗口标题 + 本地 HTTP relay 活跃流双通道 + 防串集护栏）
+mod potplayer_track;
 mod proxy;
 mod tmdb;
 // [mdblist] 多平台聚合评分（TMDB / IMDb / 烂番茄 / Letterboxd / Trakt，走自建中转统一缓存）
@@ -3872,14 +3874,35 @@ async fn play_item(
     // 库内播放经 Go 代理自带鉴权（token 在 URL 里），relay 目标无需额外播放头。
     // 延时 + 代次号双保险：窗口未就绪时 /Current 会丢；用户已切下一部时追加必须放弃。
     if kind == "potplayer" && multi && !is_live {
+        let pot_gen = player::potplayer_generation();
+        if let Some(cur) = entries.get(start_index) {
+            potplayer_track::update_initial_episode_meta(
+                pot_gen,
+                &cur.guid,
+                &history::episode_label(cur.season, cur.episode),
+                cur.duration_secs,
+            );
+        }
         let urls: Vec<String> = player::panel_append_order(entries.len(), start_index)
             .into_iter()
             .filter_map(|i| entries.get(i))
             .map(|e| {
+                let upstream = proxy::play_url(&cfg, &e.guid);
                 let id = player::relay_register(player::RelayTarget {
-                    url: proxy::play_url(&cfg, &e.guid),
+                    url: upstream.clone(),
                     headers: player::HttpHeaders::default(),
                 });
+                potplayer_track::register_episode(
+                    pot_gen,
+                    potplayer_track::PotEpisode {
+                        relay_id: id.clone(),
+                        upstream_url: upstream,
+                        item_guid: e.guid.clone(),
+                        display_stem: player::sanitize_display_name(&e.title),
+                        episode_label: history::episode_label(e.season, e.episode),
+                        duration_secs: e.duration_secs,
+                    },
+                );
                 player::relay_url_named_ext(&id, &e.title, "mp4")
             })
             .collect();
@@ -3892,7 +3915,7 @@ async fn play_item(
             player::schedule_potplayer_panel_append(
                 _player_path.clone(),
                 urls,
-                player::potplayer_generation(),
+                pot_gen,
             );
         }
     }

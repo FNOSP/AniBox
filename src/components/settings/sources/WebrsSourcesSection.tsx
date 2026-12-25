@@ -1,3 +1,4 @@
+import "../../../styles/28-webrs.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {

@@ -1,5 +1,6 @@
 /* 在线资源搜索与选集播放主面板（分层拆解后保留核心检索、选集二级视图与 Tauri 嗅探/验证通道；
-   源管理弹窗与图片验证码弹窗分别拆至 WebrsSourceManagerModal / WebrsCaptchaModal 按需挂载）。 */
+   源管理弹窗与图片验证码弹窗分别拆至 WebrsSourceManagerModal / WebrsCaptchaModal 按需挂载）。 */import "../../styles/28-webrs.css";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";

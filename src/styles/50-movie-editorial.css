@@ -978,3 +978,24 @@
     min-height: 0;
   }
 }
+
+/* ── 内聚自 62-ambient-surface.css 与 71-widescreen-adapt.css，保证按需加载后级联等价 ── */
+.mved-versions[data-hfade] {
+  --hfade: 48px;
+}
+
+@media (min-width: 1600px) {
+  .mved-inner {
+    max-width: 1680px;
+  }
+  .mved-header {
+    grid-template-columns: minmax(0, 1.12fr) minmax(420px, 0.88fr);
+    min-height: clamp(600px, 64vh, 780px);
+  }
+}
+
+@media (min-width: 1840px) {
+  .mved-inner {
+    max-width: 1780px;
+  }
+}

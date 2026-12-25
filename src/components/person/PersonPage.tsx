@@ -4,6 +4,8 @@
  *   · 首屏 Hero（头像 / 姓名与原名 / 信息 / 统计 / 折叠简介）
  *   · 底部液态玻璃控制台（三级渐进模糊 + 噪点 + 19 段遮罩）
  *   · 双分区作品：参演作品（库内已有） + 更多参演作品（库内无） */
+import "../../styles/17-comments.css";
+import "../../styles/55-polaris-detail.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PersonInfo, PersonTarget, PersonWork } from "../../types";
 import { PersonHero } from "./PersonHero";

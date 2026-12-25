@@ -982,3 +982,23 @@ html.perf[data-mesh-bg="on"] .pdisc-chart {
     transition: none !important;
   }
 }
+
+/* ── 内聚自 71-widescreen-adapt.css，保证按需加载后宽屏适配不被反盖 ── */
+@media (min-width: 1600px) {
+  .pdisc-flow {
+    max-width: 1720px;
+    --pdisc-cw: clamp(260px, 18.5vw, 372px);
+    --pdisc-pw: clamp(160px, 10.8vw, 212px);
+  }
+  .pdisc-mq {
+    height: clamp(340px, 26vw, 490px);
+  }
+}
+
+@media (min-width: 1840px) {
+  .pdisc-flow {
+    max-width: 1820px;
+    --pdisc-cw: clamp(280px, 18.5vw, 396px);
+    --pdisc-pw: clamp(172px, 10.6vw, 224px);
+  }
+}

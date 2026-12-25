@@ -816,3 +816,48 @@
 .cloud-page .c115-login-title { margin: 0; font-size: var(--fs-body); font-weight: 600; color: var(--text-strong); }
 .cloud-page .c115-login .hint { margin: 0; }
 .cloud-page .c115-login .c115-dim { margin: 0; }
+
+/* ── 内聚自 67-capsule-glass.css，保证按需加载后玻璃胶囊样式不被反盖 ── */
+.c115-mode {
+  background: var(--ctab-fallback-bg);
+  border-color: transparent;
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  backdrop-filter: blur(20px) saturate(1.8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+[data-theme="light"] .c115-mode:not([data-theme="light"] [data-theme="dark"] *) {
+  background: var(--ctab-fallback-bg-light);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.c115-mode-btn.on {
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+[data-theme="light"] .c115-mode-btn.on:not([data-theme="light"] [data-theme="dark"] *) {
+  background: rgba(0, 0, 0, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  color: #000;
+}
+
+.c115-mode-btn {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+[data-theme="light"] .c115-mode-btn:not([data-theme="light"] [data-theme="dark"] *) {
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.perf .c115-mode {
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: var(--line);
+}

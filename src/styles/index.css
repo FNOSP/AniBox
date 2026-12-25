@@ -14,9 +14,7 @@
 @import "./14-sidebar-foot.css";
 @import "./15-tmdb-extra.css";
 @import "./16-detail-kazumi.css";
-@import "./17-comments.css";
 @import "./18-nav-capsule.css";
-@import "./19-discover.css";
 @import "./20-bgm-detail.css";
 @import "./21-settings.css";
 @import "./22-detail-v2.css";
@@ -25,7 +23,6 @@
 @import "./25-episode-rail.css";
 @import "./26-detail-info.css";
 @import "./27-intro-modal.css";
-@import "./28-webrs.css";
 @import "./29-transitions.css";
 /* [lc-1599] 应用内反馈（工单制）面板 */
 /* [lc-1600] 游客模式（登录页入口 + 查看详情引导弹窗） */
@@ -39,61 +36,47 @@
 
 /* [lc-1652] 电影详情页「沉浸式」版式（用户样板） */
 /* [lc-1655] 电影详情页「剧照」全屏轮播 */
-@import "./41-still-lightbox.css";
 /* [lc-1658] 关联标签页：BGM 无关联时的 TMDB 推荐卡片行 */
-@import "./42-related-tmdb.css";
 /* [lc-1700] 演员页（TMDB / Bangumi 人物） */
 @import "./43-person.css";
 /* [lc-1710] 启动更新提示弹窗 */
 /* [lc-1725] 顶栏全局聚合搜索（胶囊入口 + 分类 Tab + 结果覆盖层） */
 @import "./45-search.css";
-/* [lc-1779] 115 网盘面板（扫码登录 + 文件浏览 + 直链/转码播放） */
-@import "./46-cloud115.css";
+/* [lc-1779] 115 网盘面板（按需加载） */
 /* [lc-1796] 库/分类根层筛选条（飞鲸式：类型/年份 chips + 排序） */
 @import "./47-libfilters.css";
 /* [lc-1909] 软件内播放（内嵌播放页） */
 /* [lc-2064] 版本更新说明弹窗（每版本只弹一次） */
 @import "./49-changelog.css";
 
-/* [lc-2247] 电影详情页「杂志风」版式（设置项 movieDetailStyle = editorial 时启用） */
-@import "./50-movie-editorial.css";
+/* [lc-2247] 电影详情页「杂志风」版式（按需加载） */
 
 /* [lc-2321] 播放控件统一样式（必须最后导入：它统一覆盖各页面的播放按钮） */
 @import "./51-play-controls.css";
 
-/* [lc-2332] 公共评论（作品级，自建服务） */
-@import "./52-community.css";
+/* [lc-2332] 公共评论（按需加载） */
 
 /* [lc-2354] 画廊页（瀑布流 + 大图预览） */
 
 /* 首页轮播「放映厅」原创样式（carouselStyle = spotlight 时生效） */
 @import "./54-spotlight-home.css";
 
-/* [lc-2396] 详情页「影院」版式（Polaris 还原；detailStyle = polaris 时生效，剧集/电影共用）
-   ⚠ 必须放在 51-play-controls.css 之后 —— 那条统一覆盖播放按钮，本文件要能覆写它
-     （所有选择器都以 .pdt 为根，作用域严格限制在影院版式内）。 */
-@import "./55-polaris-detail.css";
+/* [lc-2396] 详情页「影院」版式（按需加载） */
 /* [mdblist] 详情页多平台评分条（TMDB / IMDb / 烂番茄 / Letterboxd / Trakt） */
 @import "./56-multi-ratings.css";
 
-/* [lc-2402] 社区 v2（账号 + 设备管理；前缀 cv2-，页面级引入为 CommunityPage.tsx，
-   这里兜底保证弹层/portal 场景也有样式） */
-@import "./56-community.css";
+/* [lc-2402] 社区 v2（按需加载） */
 
-/* [discover-hub] 发现页重构：分页胶囊 + 追剧页签 + 社区强绑定个人数据面板 */
-@import "./57-discover-hub.css";
-/* [polaris-discover] Polaris 风格发现流 */
-@import "./58-polaris-discover.css";
+/* [discover-hub] 发现页重构（按需加载） */
+/* [polaris-discover] Polaris 风格发现流（按需加载） */
 /* [polaris-tracking] Polaris 风格追剧页面 */
 /* [blindbox-pack] 发现页片库盲盒卡包 */
 /* [tg-channel] 社区交流讨论 Telegram 频道消息复刻样式 */
 /* [ambient-surface] 苹果风三层材质体系 + 极微磨砂质感 + 动态海报环境光 */
 @import "./62-ambient-surface.css";
-/* [trakt-reviews] 详情页 Trakt 热门影评 */
-@import "./63-trakt-reviews.css";
+/* [trakt-reviews] 详情页 Trakt 热门影评（按需加载） */
 
-/* [lc-2577] 网盘媒体库视图（选集网格/集条）：颜色全走 tokens，深浅主题自动跟随 */
-@import "./63-cloud-library.css";
+/* [lc-2577] 网盘媒体库视图（已无组件引用，从首屏移除） */
 
 /* [lc-2588] 网盘文件管理器：工具栏 + 行式列表 + 登录弹窗（对照用户给的截图版式） */
 

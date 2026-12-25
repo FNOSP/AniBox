@@ -4097,3 +4097,145 @@ html.perf .pdt-c-unit.clickable:hover {
   .pdt-art-card img { transition: none; }
   .pdt-sk { animation: none; }
 }
+
+/* ── 内聚自全局覆盖层（62-ambient-surface / 69-global-typography / 71-widescreen-adapt / 76-card-actions），保证按需加载后级联等价 ── */
+html[data-ambient="on"] .pdt-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(1100px 580px at 50% 108%, rgb(var(--ambient-rgb) / 0.2), transparent 68%),
+    radial-gradient(760px 420px at 14% 28%, rgb(var(--ambient-rgb) / 0.1), transparent 70%);
+  transition: opacity var(--dur-hero, 650ms) var(--ease-enter, ease-out);
+}
+
+html.perf .pdt-backdrop::after {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdt-backdrop::after {
+    transition: none;
+  }
+}
+
+.pdt-stills-scroller[data-hfade],
+.pdt-cast-scroller[data-hfade],
+.pdt-recs-scroller[data-hfade] {
+  --hfade: 88px;
+}
+
+.pdt-source-scroller[data-hfade] {
+  --hfade: 56px;
+}
+
+.pdt-title,
+.pdt-overview,
+.pdt-body {
+  font-family: var(--font-sans);
+}
+
+@media (min-width: 1600px) {
+  .pdt-logo {
+    max-width: 420px;
+    max-height: 140px;
+  }
+}
+
+/* 详情页选集单集卡片：悬浮 3 快捷按钮（已看 / 收藏 / 更多） */
+.pdt-ep-actions {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(10, 12, 18, 0) 0%,
+    rgba(10, 12, 18, 0.22) 52%,
+    rgba(10, 12, 18, 0.62) 100%
+  );
+  transition: opacity var(--dur-move) var(--ease);
+}
+
+.pdt-ep-card:hover .pdt-ep-actions,
+.pdt-ep-card:focus-within .pdt-ep-actions,
+.pdt-ep-card.is-menu-open .pdt-ep-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pdt-ep-card.is-menu-open .pdt-ep-play {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.pdt-ep-card .pdt-ep-play {
+  top: 42%;
+}
+
+.pdt-ep-card:hover .pdt-ep-check,
+.pdt-ep-card.is-menu-open .pdt-ep-check,
+.pdt-ep-card:hover .pdt-ep-dur,
+.pdt-ep-card.is-menu-open .pdt-ep-dur {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pdt-ep-pa-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: var(--sp-2);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  background: none;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(4px);
+  transition: transform var(--dur-move) var(--ease-enter);
+}
+
+.pdt-ep-card:hover .pdt-ep-pa-row,
+.pdt-ep-card:focus-within .pdt-ep-pa-row,
+.pdt-ep-card.is-menu-open .pdt-ep-pa-row {
+  transform: translateY(0);
+}
+
+.pdt-ep-pa-row .pa-btn {
+  width: 32px;
+  height: 32px;
+  background: rgba(10, 12, 18, 0.48);
+  color: rgba(255, 255, 255, 0.92);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.pdt-ep-pa-row .pa-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.pdt-ep-pa-row .pa-btn.is-on {
+  background: rgba(61, 220, 151, 0.86);
+  color: #fff;
+}
+
+.pdt-ep-pa-row .pa-btn.pa-heart.is-on {
+  background: rgba(255, 107, 138, 0.9);
+  color: #fff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdt-ep-actions,
+  .pdt-ep-pa-row {
+    animation: none !important;
+    transition: none !important;
+  }
+}

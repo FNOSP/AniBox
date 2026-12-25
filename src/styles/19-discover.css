@@ -3900,3 +3900,72 @@ button.arc-card:hover .arc-cv {
   font-size: var(--fs-cap);
   color: var(--muted);
 }
+
+/* ── 内聚自 67-capsule-glass.css 与 71-widescreen-adapt.css，保证按需加载后级联等价 ── */
+.dlib-tabs,
+.dlib-switch {
+  background: var(--ctab-fallback-bg);
+  border-color: transparent;
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  backdrop-filter: blur(20px) saturate(1.8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+[data-theme="light"] .dlib-tabs:not([data-theme="light"] [data-theme="dark"] *),
+[data-theme="light"] .dlib-switch:not([data-theme="light"] [data-theme="dark"] *) {
+  background: var(--ctab-fallback-bg-light);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.dlib-tab.on,
+.dlib-vbtn.on {
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+[data-theme="light"] .dlib-tab.on:not([data-theme="light"] [data-theme="dark"] *),
+[data-theme="light"] .dlib-vbtn.on:not([data-theme="light"] [data-theme="dark"] *) {
+  background: rgba(0, 0, 0, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  color: #000;
+}
+
+.dlib-tab,
+.dlib-vbtn {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+[data-theme="light"] .dlib-tab:not([data-theme="light"] [data-theme="dark"] *),
+[data-theme="light"] .dlib-vbtn:not([data-theme="light"] [data-theme="dark"] *) {
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.perf .dlib-tabs,
+.perf .dlib-switch {
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: var(--line);
+}
+
+@media (min-width: 1600px) {
+  .dpcgrid {
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+    gap: 20px;
+  }
+  .dlib-gv {
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 20px;
+  }
+}
+
+@media (min-width: 1840px) {
+  .dpcgrid {
+    grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+  }
+}

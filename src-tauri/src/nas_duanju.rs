@@ -423,6 +423,7 @@ async fn launch_nas_duanju_episode(
     series_title: &str,
     episodes: &[NasDuanjuEpisode],
     index: usize,
+    start_secs: Option<f64>,
 ) -> Result<(), String> {
     let ep = episodes
         .get(index)
@@ -496,8 +497,9 @@ async fn launch_nas_duanju_episode(
     // 非飞牛片库播放，清空飞牛进度回写目标
     crate::fnos_progress::begin("", "");
 
-    let mut headers = crate::player::HttpHeaders::new(None, None);
-    headers.vertical = true;
+    // 不强制 vertical=true：让一体播放模式 + mpv 原生 keepaspect-window 按实际视频横竖屏比例
+    // （横屏短剧/竖屏短剧均完美贴合）自动适配并保留原位影院熄灯/揭幕过渡动画，彻底消除先竖屏再拉伸问题。
+    let headers = crate::player::HttpHeaders::new(None, None);
 
     crate::player::launch(
         app,
@@ -505,7 +507,7 @@ async fn launch_nas_duanju_episode(
         &cfg,
         &stream_url,
         &display_title,
-        0.0,
+        start_secs.unwrap_or(0.0),
         0.0,
         Some(&headers),
         &[],
@@ -526,7 +528,7 @@ async fn launch_nas_duanju_episode(
     Ok(())
 }
 
-/// 通过 NAS 红果短剧流起播指定集（复用桌面端内置 mpv，支持竖屏与自动连播）。
+/// 通过 NAS 红果短剧流起播指定集（复用桌面端内置 mpv，保留过渡动画并按片源真实横竖比例自适应）。
 #[tauri::command]
 pub async fn nas_duanju_play(
     app: tauri::AppHandle,
@@ -535,8 +537,9 @@ pub async fn nas_duanju_play(
     series_title: String,
     episodes: Vec<NasDuanjuEpisode>,
     index: usize,
+    start_secs: Option<f64>,
 ) -> Result<(), String> {
-    launch_nas_duanju_episode(&app, &state, &series_id, &series_title, &episodes, index).await
+    launch_nas_duanju_episode(&app, &state, &series_id, &series_title, &episodes, index, start_secs).await
 }
 
 /// 播完当前集后由前端收到 `nas-duanju-eof` 事件触发自动连播下一集。
@@ -583,6 +586,6 @@ pub async fn nas_duanju_auto_next(
         return Ok(false);
     };
 
-    launch_nas_duanju_episode(&app, &state, &sid, &stitle, &eps, next_idx).await?;
+    launch_nas_duanju_episode(&app, &state, &sid, &stitle, &eps, next_idx, None).await?;
     Ok(true)
 }

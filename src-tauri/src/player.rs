@@ -459,13 +459,11 @@ async fn launch_mpv(
     integrated_snap: Option<crate::mpv_integrated::WindowSnapshot>,
 ) -> Result<bool, String> {
     // [lc-2123] 非短剧车道起播：清掉短剧会话（队列 + 活跃标记）。
-    // 判据用 `headers.vertical`（只有短剧会置 true，见 duanju::play_impl）——
-    // **不能无条件清**：短剧连播/切集也走 launch，无条件清会把连播链打断。
-    // 目的：防止「短剧播完 → 改看飞牛/IPTV → time-pos 观察回调把别人的进度
-    // 写进短剧历史」。
+    // 判据：旧本地短剧走 headers.vertical=true，新 NAS 红果短剧的 URL 恒含 `/api/v1/duanju/stream`。
+    let is_nas_duanju_url = url.contains("/api/v1/duanju/stream");
     let t_enter = std::time::Instant::now();
     #[cfg(not(feature = "store"))]
-    if !headers.map(|h| h.vertical).unwrap_or(false) {
+    if !headers.map(|h| h.vertical).unwrap_or(false) && !is_nas_duanju_url {
         crate::duanju::clear_auto_next();
         crate::nas_duanju::clear_queue();
         // [lc-2301] 非短剧起播：清掉 mpv 侧的清晰度键（否则底栏残留短剧的清晰度按钮）

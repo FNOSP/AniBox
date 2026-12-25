@@ -26579,3 +26579,13 @@ esourcespp.asar`
   3. 飞牛 FPK 升版至 `1.5.82` 并打包双架构二合一包（`fpk/manifest`、`fpk/src/go/internal/webapp/dist/*`）
 - 主要文件：`fpk/manifest`、`fpk/webapp/src/App.tsx`、`fpk/webapp/src/styles/{60-player,79-hongguo-discover}.css`、`fpk/webapp/src/player/{PlaybackManager,PlayerPage}.ts*`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/webapp/src/components/discover/hongguo/{types,storage,HongguoHistorySection,HongguoDetailModal,HongguoDiscoverView}.ts*`、`fpk/src/go/internal/webapp/dist/*`、`本地commit/commits.new.md`
 - 验证：WebApp `tsc --noEmit -p tsconfig.build.json && vite build` 0 错误通过；`build-fpk.exe release --arch all --version 1.5.82` 产出 `D:\GitHub\AniBox\release\AniBox-1.5.82-all.fpk`（47,207,422 B，SHA-256 `F5634EE67E52849704E3624E880E91301057904AEDC838D924611FAD2E4C59DB`），amd64 与 arm64 双架构二进制 5 项本地密钥（`FNTV_AUTHX_KEY` / `FNTV_AUTHX_SECRET` / `FNTV_TMDB_SECRET` / `FNTV_BGM_SECRET` / `ANIBOX_OPENSUB_KEY`）及本次新增功能标记全量布尔校验通过；静态规范审计 0 问题
+
+
+## lc-3083
+
+- 时间：2026-12-25 18:37
+- 摘要：
+  1. 修复 PC 桌面端调用红果播放器无一体过渡动画且强设竖屏导致横屏短剧拉伸（`src-tauri/src/nas_duanju.rs`、`src-tauri/src/player.rs`）：移除 `nas_duanju.rs` 硬编码的 `headers.vertical = true`，恢复走软件内一体播放模式（`player_integrated`）完整保留进出影院无缝过渡动画，并由 mpv 按视频真实横竖比例自适应显示，彻底消除横屏视频先竖屏拉伸变形；`nas_duanju_play` 新增可选 `start_secs` 支持断点起播；`player.rs` 改用 `/api/v1/duanju/stream` 识别短剧流防止清空连播队列
+  2. PC 桌面端短剧发现页同步升级折叠标签栏与完整观看历史模块（`src/components/discover/duanju/{types,storage,DuanjuHistorySection,DiscoverDuanjuView}.ts*`、`src/styles/80-discover-duanju.css`）：顶部 7 枚平铺标签收拢为单行可折叠抽屉（默认收起，点击胶囊展开全部标签与分类库多维筛选）；新增顶部「继续观看」横滑轨与按「今天 / 昨天 / 更早」分组的「观看记录」模块，支持一键续播、单条删除、清空全部与海报卡视觉升级
+- 主要文件：`src-tauri/src/{nas_duanju,player}.rs`、`src/components/discover/duanju/{types,storage,DuanjuHistorySection,DiscoverDuanjuView}.ts*`、`src/styles/80-discover-duanju.css`、`本地commit/commits.new.md`
+- 验证：`npx tsc --noEmit && npm run build` 0 错误通过（770ms）；`cargo check` 0 错误通过；静态规范审计 0 问题

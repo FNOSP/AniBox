@@ -1,0 +1,468 @@
+// lib/builtinDanmu/api.ts —— 内置多平台弹幕引擎统一数据访问层（通过 Go 后端安全代管 ADMIN_TOKEN）。
+import type {
+  BiliCookieStatusResult,
+  BiliQrCheckResult,
+  BiliQrGenerateResult,
+  BuiltinDanmuStatusInfo,
+  CacheClearItemKey,
+  CacheClearResult,
+  DanmuAnimeItem,
+  DanmuEngineConfigResponse,
+  DanmuEpisodeItem,
+  DanmuMatchItem,
+  FavoriteListResponse,
+  FavoriteSchedule,
+  InterfaceTraceDetail,
+  LocalDanmuListResponse,
+  RequestRecordsResponse,
+} from "./types";
+
+const BASE = "/app/anibox/api/bridge/danmu-builtin";
+const ADMIN = `${BASE}/admin`;
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, { credentials: "include", ...init });
+  const text = await res.text();
+  let data: Record<string, unknown> | null = null;
+  try {
+    data = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    const msg =
+      (data && (data.error || data.errorMessage || data.message)) ||
+      text.slice(0, 160) ||
+      `HTTP ${res.status}`;
+    throw new Error(String(msg));
+  }
+  return (data ?? {}) as T;
+}
+
+function postJson<T>(url: string, body?: unknown): Promise<T> {
+  return requestJson<T>(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+}
+
+// ── 1. 引擎生命周期与持久化 .env ──────────────────────────────────
+
+export async function fetchEngineStatus(): Promise<BuiltinDanmuStatusInfo> {
+  const d = await requestJson<{ status?: BuiltinDanmuStatusInfo }>(`${BASE}/status`);
+  return (
+    d.status ?? {
+      enabled: false,
+      running: false,
+      available: false,
+      nodePath: "",
+      nodeVersion: "",
+      entryPath: "",
+      port: 0,
+      pid: 0,
+    }
+  );
+}
+
+export async function toggleEngine(
+  enabled: boolean,
+): Promise<{ ok: boolean; error?: string; status: BuiltinDanmuStatusInfo }> {
+  const d = await postJson<{ ok?: boolean; error?: string; status: BuiltinDanmuStatusInfo }>(
+    `${BASE}/toggle`,
+    { enabled },
+  );
+  return { ok: !!d.ok, error: d.error, status: d.status };
+}
+
+export async function restartEngine(): Promise<{
+  ok: boolean;
+  error?: string;
+  status: BuiltinDanmuStatusInfo;
+}> {
+  const d = await postJson<{ ok?: boolean; error?: string; status: BuiltinDanmuStatusInfo }>(
+    `${BASE}/restart`,
+  );
+  return { ok: !!d.ok, error: d.error, status: d.status };
+}
+
+export async function fetchEngineEnvFile(): Promise<Record<string, string>> {
+  const d = await requestJson<{ values?: Record<string, string> }>(`${BASE}/env`);
+  return d.values ?? {};
+}
+
+export async function saveEngineEnvBatch(payload: {
+  set?: Record<string, string>;
+  delete?: string[];
+}): Promise<Record<string, string>> {
+  const d = await postJson<{ values?: Record<string, string> }>(`${BASE}/env`, payload);
+  return d.values ?? {};
+}
+
+// ── 2. 引擎实时配置、连通测试与缓存管理 ─────────────────────────────
+
+export function fetchEngineConfig(): Promise<DanmuEngineConfigResponse> {
+  return requestJson<DanmuEngineConfigResponse>(`${ADMIN}/api/config`);
+}
+
+export function clearEngineCache(items: CacheClearItemKey[]): Promise<CacheClearResult> {
+  return postJson<CacheClearResult>(`${ADMIN}/api/cache/clear`, { items });
+}
+
+export async function fetchEngineBiliCookieStatus(): Promise<BiliCookieStatusResult> {
+  const d = await requestJson<{ success?: boolean; data?: BiliCookieStatusResult; message?: string }>(
+    `${ADMIN}/api/cookie/status`,
+  );
+  return d.data ?? { isValid: false, error: d.message || "未配置 Cookie" };
+}
+
+export async function verifyEngineBiliCookie(cookie: string): Promise<BiliCookieStatusResult> {
+  const d = await postJson<{ success?: boolean; data?: BiliCookieStatusResult; message?: string }>(
+    `${ADMIN}/api/cookie/verify`,
+    { cookie },
+  );
+  return d.data ?? { isValid: false, error: d.message || "检测失败" };
+}
+
+export async function generateEngineBiliQr(): Promise<BiliQrGenerateResult> {
+  const d = await postJson<{ success?: boolean; data?: BiliQrGenerateResult; message?: string }>(
+    `${ADMIN}/api/cookie/qr/generate`,
+  );
+  if (!d.success || !d.data?.url || !d.data?.qrcode_key) {
+    throw new Error(d.message || "生成二维码失败");
+  }
+  return d.data;
+}
+
+export async function checkEngineBiliQr(qrcodeKey: string): Promise<BiliQrCheckResult> {
+  const d = await postJson<{ success?: boolean; data?: BiliQrCheckResult; message?: string }>(
+    `${ADMIN}/api/cookie/qr/check`,
+    { qrcodeKey },
+  );
+  if (!d.success || !d.data) {
+    throw new Error(d.message || "查询扫码状态失败");
+  }
+  return d.data;
+}
+
+export async function saveEngineBiliCookie(
+  cookie: string,
+): Promise<{ uname?: string; message?: string }> {
+  const d = await postJson<{ success?: boolean; data?: { uname?: string }; message?: string }>(
+    `${ADMIN}/api/cookie/save`,
+    { cookie },
+  );
+  if (!d.success) throw new Error(d.message || "保存 B 站 Cookie 失败");
+  return { uname: d.data?.uname, message: d.message };
+}
+
+export async function verifyEngineAi(params?: {
+  aiBaseUrl?: string;
+  aiModel?: string;
+  aiApiKey?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const d = await postJson<{ ok?: boolean; success?: boolean; message?: string }>(
+    `${ADMIN}/api/ai/verify`,
+    params ?? {},
+  );
+  return { ok: !!(d.ok ?? d.success), message: d.message || (d.ok ? "AI 服务连通正常" : "连通失败") };
+}
+
+export async function verifyEngineNipaplay(params?: {
+  dandanplayAccount?: string;
+  dandanplayPassword?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const d = await postJson<{ ok?: boolean; success?: boolean; message?: string }>(
+    `${ADMIN}/api/nipaplay/verify`,
+    params ?? {},
+  );
+  return {
+    ok: !!(d.ok ?? d.success),
+    message: d.message || (d.ok ? "弹弹play 账号连通正常" : "验证失败"),
+  };
+}
+
+export async function refreshEngineTitleMapping(): Promise<{ ok: boolean; message: string }> {
+  const d = await postJson<{ success?: boolean; message?: string; count?: number }>(
+    `${ADMIN}/api/title-mapping/refresh`,
+  );
+  return {
+    ok: d.success !== false,
+    message: d.message || (typeof d.count === "number" ? `已刷新 ${d.count} 条映射规则` : "远程剧名映射已刷新"),
+  };
+}
+
+export async function refreshEngineAutoMatchMapping(): Promise<{ ok: boolean; message: string }> {
+  const d = await postJson<{ success?: boolean; message?: string; count?: number }>(
+    `${ADMIN}/api/auto-match-mapping/refresh`,
+  );
+  return {
+    ok: d.success !== false,
+    message: d.message || (typeof d.count === "number" ? `已刷新 ${d.count} 条季集规则` : "远程季集映射已刷新"),
+  };
+}
+
+// ── 3. 匹配测试、原始接口调试与收藏管理 ─────────────────────────────
+
+export async function testMatchAnime(fileName: string): Promise<{
+  isMatched: boolean;
+  matches: DanmuMatchItem[];
+  raw: unknown;
+}> {
+  const d = await postJson<{ isMatched?: boolean; matches?: DanmuMatchItem[] }>(
+    `${ADMIN}/api/v2/match`,
+    { fileName },
+  );
+  return {
+    isMatched: !!d.isMatched,
+    matches: Array.isArray(d.matches) ? d.matches : [],
+    raw: d,
+  };
+}
+
+export async function testSearchAnime(keyword: string): Promise<{
+  animes: DanmuAnimeItem[];
+  raw: unknown;
+}> {
+  const d = await requestJson<{ animes?: DanmuAnimeItem[] }>(
+    `${ADMIN}/api/v2/search/anime?keyword=${encodeURIComponent(keyword)}`,
+  );
+  return { animes: Array.isArray(d.animes) ? d.animes : [], raw: d };
+}
+
+export async function testGetBangumi(animeId: number): Promise<{
+  animeTitle: string;
+  episodes: DanmuEpisodeItem[];
+  raw: unknown;
+}> {
+  const d = await requestJson<{
+    bangumi?: { animeTitle?: string; episodes?: DanmuEpisodeItem[] };
+  }>(`${ADMIN}/api/v2/bangumi/${encodeURIComponent(String(animeId))}`);
+  return {
+    animeTitle: d.bangumi?.animeTitle || "",
+    episodes: Array.isArray(d.bangumi?.episodes) ? d.bangumi.episodes : [],
+    raw: d,
+  };
+}
+
+export async function testGetCommentRaw(
+  episodeId: number | string,
+  format: string = "json",
+  extra?: { duration?: string; segmentflag?: string },
+): Promise<{ text: string; contentType: string; json?: unknown }> {
+  const qs = new URLSearchParams();
+  if (format) qs.set("format", format);
+  if (extra?.duration) qs.set("duration", extra.duration);
+  if (extra?.segmentflag) qs.set("segmentflag", extra.segmentflag);
+  const query = qs.toString();
+  const url = `${ADMIN}/api/v2/comment/${encodeURIComponent(String(episodeId))}${query ? `?${query}` : ""}`;
+  const res = await fetch(url, { credentials: "include" });
+  const text = await res.text();
+  if (!res.ok) throw new Error(text.slice(0, 160) || `HTTP ${res.status}`);
+  const ct = res.headers.get("content-type") || "";
+  if (ct.includes("json")) {
+    try {
+      return { text, contentType: ct, json: JSON.parse(text) };
+    } catch {
+      /* ignore */
+    }
+  }
+  return { text, contentType: ct };
+}
+
+export async function invokeRawDebugApi(
+  method: "GET" | "POST",
+  pathWithQuery: string,
+  body?: unknown,
+): Promise<{ status: number; costMs: number; contentType: string; bodyText: string }> {
+  const started = performance.now();
+  const init: RequestInit = { credentials: "include", method };
+  if (method === "POST") {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = typeof body === "string" ? body : JSON.stringify(body ?? {});
+  }
+  const res = await fetch(`${ADMIN}${pathWithQuery}`, init);
+  const bodyText = await res.text();
+  return {
+    status: res.status,
+    costMs: Math.round(performance.now() - started),
+    contentType: res.headers.get("content-type") || "",
+    bodyText,
+  };
+}
+
+export function fetchFavorites(): Promise<FavoriteListResponse> {
+  return requestJson<FavoriteListResponse>(`${ADMIN}/api/v2/favorite/list`);
+}
+
+export function addFavorite(payload: {
+  keyword?: string;
+  fileName?: string;
+}): Promise<{ success: boolean; message?: string }> {
+  return postJson(`${ADMIN}/api/v2/favorite/add`, payload);
+}
+
+export function refreshFavorite(keyword: string): Promise<{ success: boolean; message?: string }> {
+  return postJson(`${ADMIN}/api/v2/favorite/refresh`, { keyword });
+}
+
+export function updateFavoriteSchedule(payload: {
+  keyword: string;
+  enabled: boolean;
+  frequency?: "daily" | "weekly";
+  weekday?: number;
+  time?: string;
+}): Promise<{ success: boolean; message?: string; schedule?: FavoriteSchedule | null }> {
+  return postJson(`${ADMIN}/api/v2/favorite/schedule`, payload);
+}
+
+export function removeFavorite(keyword: string): Promise<{ success: boolean; message?: string }> {
+  return postJson(`${ADMIN}/api/v2/favorite/remove`, { keyword });
+}
+
+// ── 4. 本地弹幕管理 ─────────────────────────────────────────────────
+
+export function fetchLocalDanmuList(): Promise<LocalDanmuListResponse> {
+  return requestJson<LocalDanmuListResponse>(`${ADMIN}/api/local-danmu/list`);
+}
+
+export async function uploadLocalDanmuFile(params: {
+  file: File;
+  title: string;
+  year: string;
+  type: string;
+  season?: string;
+  episode?: string;
+}): Promise<{ success: boolean; resource?: unknown; errorMessage?: string }> {
+  const fd = new FormData();
+  fd.append("file", params.file);
+  fd.append("title", params.title);
+  fd.append("year", params.year);
+  fd.append("type", params.type);
+  if (params.season !== undefined && params.season !== "") fd.append("season", params.season);
+  if (params.episode !== undefined && params.episode !== "") fd.append("episode", params.episode);
+  const res = await fetch(`${ADMIN}/api/local-danmu/upload`, {
+    method: "POST",
+    credentials: "include",
+    body: fd,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    success?: boolean;
+    resource?: unknown;
+    errorMessage?: string;
+  };
+  if (!res.ok || !data.success) {
+    throw new Error(data.errorMessage || `HTTP ${res.status}`);
+  }
+  return { success: true, resource: data.resource };
+}
+
+export async function updateLocalDanmu(
+  resourceKey: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const res = await fetch(`${ADMIN}/api/local-danmu/${encodeURIComponent(resourceKey)}`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as { success?: boolean; errorMessage?: string };
+  if (!res.ok || !data.success) {
+    throw new Error(data.errorMessage || `HTTP ${res.status}`);
+  }
+}
+
+export async function deleteLocalDanmu(resourceKey: string): Promise<void> {
+  const res = await fetch(`${ADMIN}/api/local-danmu/${encodeURIComponent(resourceKey)}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  const data = (await res.json().catch(() => ({}))) as { success?: boolean; errorMessage?: string };
+  if (!res.ok || !data.success) {
+    throw new Error(data.errorMessage || `HTTP ${res.status}`);
+  }
+}
+
+// ── 5. 请求记录、接口详情追踪与运行日志 ─────────────────────────────
+
+export function fetchRequestRecords(): Promise<RequestRecordsResponse> {
+  return requestJson<RequestRecordsResponse>(`${ADMIN}/api/reqrecords`);
+}
+
+export async function fetchInterfaceDetail(requestId: string): Promise<InterfaceTraceDetail> {
+  const d = await requestJson<{ trace?: InterfaceTraceDetail }>(
+    `${ADMIN}/api/interface-detail/${encodeURIComponent(requestId)}`,
+  );
+  if (!d.trace) throw new Error("未找到该请求的接口详情");
+  return d.trace;
+}
+
+export async function fetchEngineLogs(): Promise<string> {
+  const res = await fetch(`${ADMIN}/api/logs`, { credentials: "include" });
+  const text = await res.text();
+  if (!res.ok) throw new Error(text.slice(0, 160) || `HTTP ${res.status}`);
+  return text;
+}
+
+export function clearEngineLogs(): Promise<{ success: boolean; message?: string }> {
+  return postJson(`${ADMIN}/api/logs/clear`);
+}
+
+// ── 6. 配置导出与导入解析（100% 兼容原生 danmu-api-config JSON 格式） ──
+
+export function buildExportConfigPayload(values: Record<string, string>) {
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(values)) {
+    if (k === "ADMIN_TOKEN" || k === "UI_THEME") continue;
+    clean[k] = v;
+  }
+  return {
+    format: "danmu-api-config",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    values: clean,
+  };
+}
+
+export function parseImportConfigJson(rawText: string): {
+  entries: Record<string, string>;
+  skippedMasked: string[];
+} {
+  const parsed = JSON.parse(rawText) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("配置文件必须是 JSON 对象");
+  }
+  const source = (parsed.values || parsed.variables || parsed.env || parsed) as Record<
+    string,
+    unknown
+  >;
+  if (!source || typeof source !== "object" || Array.isArray(source)) {
+    throw new Error("未在文件中找到有效的配置项");
+  }
+  const reserved = new Set(["format", "version", "exportedAt", "ADMIN_TOKEN", "UI_THEME"]);
+  const entries: Record<string, string> = {};
+  const skippedMasked: string[] = [];
+  for (const [rawKey, rawVal] of Object.entries(source)) {
+    const key = rawKey.trim();
+    if (!key || reserved.has(key)) continue;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+      throw new Error(`包含无效环境变量名：${key}`);
+    }
+    if (rawVal !== null && typeof rawVal === "object") {
+      throw new Error(`配置项 ${key} 的值必须是文本、数字或布尔值`);
+    }
+    const val = rawVal === null || rawVal === undefined ? "" : String(rawVal);
+    if (/^\*+$/.test(val)) {
+      skippedMasked.push(key);
+      continue;
+    }
+    entries[key] = val;
+  }
+  if (Object.keys(entries).length === 0) {
+    throw new Error(
+      skippedMasked.length > 0 ? "文件中的配置项全部为脱敏星号，无法导入" : "没有可导入的配置项",
+    );
+  }
+  return { entries, skippedMasked };
+}

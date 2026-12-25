@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   HardDrive as IcoCache,
   KeyRound as IcoNas,
+  Layers as IcoEngine,
   MessageSquare as IcoDanmaku,
   Palette as IcoPalette,
   PlayCircle as IcoPlay,
@@ -16,16 +17,25 @@ import { useRefresh } from "../hooks/useRefresh";
 import { AppearanceSection } from "../components/settings/AppearanceSection";
 import { PlaybackSection } from "../components/settings/PlaybackSection";
 import { DanmakuSection } from "../components/settings/DanmakuSection";
+import { DanmuEngineSection } from "../components/settings/danmuEngine/DanmuEngineSection";
 import { AccountSourcesSection } from "../components/settings/AccountSourcesSection";
 import { NasServicesSection } from "../components/settings/NasServicesSection";
 import { SystemAboutSection, type ServerStatusInfo } from "../components/settings/SystemAboutSection";
 
-type SettingsTabKey = "appearance" | "playback" | "danmaku" | "nas" | "account" | "system";
+type SettingsTabKey =
+  | "appearance"
+  | "playback"
+  | "danmaku"
+  | "danmu-engine"
+  | "nas"
+  | "account"
+  | "system";
 
 const TABS: { key: SettingsTabKey; label: string; icon: typeof IcoPalette }[] = [
   { key: "appearance", label: "外观与布局", icon: IcoPalette },
   { key: "playback", label: "播放与字幕", icon: IcoPlay },
   { key: "danmaku", label: "弹幕", icon: IcoDanmaku },
+  { key: "danmu-engine", label: "弹幕引擎", icon: IcoEngine },
   { key: "nas", label: "NAS 服务", icon: IcoNas },
   { key: "account", label: "账号与数据源", icon: IcoUser },
   { key: "system", label: "缓存与关于", icon: IcoCache },
@@ -40,6 +50,7 @@ function readInitialTab(): SettingsTabKey {
       v === "appearance" ||
       v === "playback" ||
       v === "danmaku" ||
+      v === "danmu-engine" ||
       v === "nas" ||
       v === "account" ||
       v === "system"
@@ -182,11 +193,15 @@ export function SettingsPage({
             {tab === "danmaku" && (
               <DanmakuSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
             )}
+            {tab === "danmu-engine" && (
+              <DanmuEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+            )}
             {tab === "nas" && (
               <NasServicesSection
                 canEditSources={canEditSources}
                 refreshSeq={refreshSeq}
                 onOpenSmartSkip={onOpenSmartSkip}
+                onOpenDanmuEngine={() => switchTab("danmu-engine")}
               />
             )}
             {tab === "account" && (

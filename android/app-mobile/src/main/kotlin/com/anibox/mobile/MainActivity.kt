@@ -34,6 +34,7 @@ import androidx.core.view.WindowCompat
 import com.anibox.mobile.device.AppOrientationLock
 import com.anibox.mobile.device.DeviceShellPrefStore
 import com.anibox.mobile.device.StatusBarTone
+import com.anibox.mobile.device.SystemBarsController
 import com.anibox.core.model.FnSession
 import com.anibox.mobile.app.ImageMemoryCacheRegistry
 import com.anibox.mobile.app.LocalAppContainer
@@ -60,6 +61,8 @@ class MainActivity : ComponentActivity() {
 
     private var isInPipMode by mutableStateOf(false)
     private var isPlayerActive by mutableStateOf(false)
+    private var lastLightStatusIcons: Boolean? = null
+    private var lastLightNavIcons: Boolean? = null
 
     private val pipControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -90,11 +93,13 @@ class MainActivity : ComponentActivity() {
                 android.graphics.Color.TRANSPARENT,
             ),
         )
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isStatusBarContrastEnforced = false
-            window.isNavigationBarContrastEnforced = false
-        }
+        SystemBarsController.prepareEdgeToEdgeWindow(this)
+    }
+
+    private fun shouldUseImmersiveNow(): Boolean {
+        if (isInPipMode) return false
+        if (isPlayerActive) return true
+        return DeviceShellPrefStore.ensureLoaded(this).immersiveFullscreen
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -156,14 +161,22 @@ class MainActivity : ComponentActivity() {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
-            LaunchedEffect(deviceShellConfig.statusBarTone, isDark) {
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                val lightStatusBarIcons = when (deviceShellConfig.statusBarTone) {
-                    StatusBarTone.AUTO -> !isDark
-                    StatusBarTone.DARK -> true
-                    StatusBarTone.LIGHT -> false
+            LaunchedEffect(deviceShellConfig.statusBarTone, deviceShellConfig.immersiveFullscreen, isDark, isPlayerActive, isInPipMode) {
+                val lightStatusBarIcons = when {
+                    isPlayerActive -> false
+                    deviceShellConfig.statusBarTone == StatusBarTone.AUTO -> !isDark
+                    deviceShellConfig.statusBarTone == StatusBarTone.DARK -> true
+                    else -> false
                 }
-                controller.isAppearanceLightStatusBars = lightStatusBarIcons
+                val lightNavBarIcons = if (isPlayerActive) false else !isDark
+                lastLightStatusIcons = lightStatusBarIcons
+                lastLightNavIcons = lightNavBarIcons
+                SystemBarsController.applySystemBars(
+                    activity = this@MainActivity,
+                    immersive = !isInPipMode && (isPlayerActive || deviceShellConfig.immersiveFullscreen),
+                    lightStatusBarIcons = lightStatusBarIcons,
+                    lightNavBarIcons = lightNavBarIcons,
+                )
             }
             LaunchedEffect(deviceShellConfig.orientationLock, isPlayerActive) {
                 if (!isPlayerActive) {
@@ -272,7 +285,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) {
+        if (hasFocus) {
+            // 高版本 Android 11–16 车机在弹窗关闭、分屏切回或系统栏临时呼出后重获焦点时，立即巩固原生全屏沉浸态
+            SystemBarsController.applySystemBars(
+                activity = this,
+                immersive = shouldUseImmersiveNow(),
+                lightStatusBarIcons = lastLightStatusIcons,
+                lightNavBarIcons = lastLightNavIcons,
+            )
+        } else {
             SpiderDialogGuard.dismissSpamDialogsIfAny(this)
         }
     }
@@ -349,6 +370,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         BackgroundAudioService.stop(this)
+        SystemBarsController.applySystemBars(
+            activity = this,
+            immersive = shouldUseImmersiveNow(),
+            lightStatusBarIcons = lastLightStatusIcons,
+            lightNavBarIcons = lastLightNavIcons,
+        )
         if (::appContainer.isInitialized) {
             appContainer.connectionManager.checkNow(force = false)
         }

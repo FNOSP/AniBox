@@ -19,6 +19,7 @@ import { SettingsGroup, SettingsRow } from "./SettingsControls";
 export type ServerStatusInfo = {
   version?: string;
   version_notes?: string;
+  build_time?: string;
   upstream?: string;
   upstream_ok?: boolean;
 };

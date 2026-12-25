@@ -208,6 +208,7 @@ html.perf button.spg-back-btn {
 }
 
 .spg-nav-list {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -218,6 +219,32 @@ html.perf button.spg-back-btn {
   margin: 7px 10px;
   background: var(--line);
   flex-shrink: 0;
+}
+
+.spg-nav-foot {
+  margin-top: auto;
+  flex-shrink: 0;
+  padding: 12px 10px 2px 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.spg-nav-foot-ver {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-2);
+}
+
+.spg-nav-foot-time {
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 button.spg-nav-item {
@@ -857,9 +884,30 @@ button.spg-link-btn:hover {
 }
 
 .spg-input:focus,
+.spg-select:focus,
 .spg-textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2.5px rgb(var(--accent-rgb) / 0.18);
+}
+
+.spg-select {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-3);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+}
+
+.spg-select:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .spg-textarea {
@@ -1239,6 +1287,16 @@ button.spg-chip.on {
     width: 1px;
     height: 18px;
     margin: 0 2px;
+  }
+
+  .spg-nav-foot {
+    margin-top: 0;
+    padding: 4px 2px 0;
+    border-top: none;
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
   }
 
   .spg-nav-list::-webkit-scrollbar {

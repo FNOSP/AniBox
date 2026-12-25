@@ -51,6 +51,7 @@ type Deps struct {
 	DestDir      string // TRIM_APPDEST（应用安装目录，用于定位内置 danmu_api）
 	Version      string // 应用版本（展示用）
 	VersionNotes string // 当前版本更新说明（关于页展示）
+	BuildTime    string // FPK 构建时间（RFC3339，设置弹窗左下角展示）
 	SelfPort     int    // 本服务监听 TCP 端口（上游自动发现时排除自身）
 }
 
@@ -98,6 +99,7 @@ func NewServer(d Deps) *Server {
 	info := admin.Info{
 		Version:      d.Version,
 		VersionNotes: d.VersionNotes,
+		BuildTime:    d.BuildTime,
 		VarDir:       d.VarDir,
 		Upstream:     d.Upstream.String(),
 		Injector:     d.Injector,

@@ -1,13 +1,15 @@
 // pages/SettingsPage.tsx —— 网页端设置中心（Apple macOS 分组双栏风格）。
-// 职责：管理分类导航、响应顶栏刷新、拉取服务端运行状态，组合五个独立设置分区组件。
-import { useCallback, useEffect, useRef, useState } from "react";
+// 职责：管理分类导航、响应顶栏刷新、拉取服务端运行状态与构建时间，组合各独立设置分区组件。
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Clapperboard as IcoDuanju,
   HardDrive as IcoCache,
   KeyRound as IcoNas,
   Layers as IcoEngine,
   MessageSquare as IcoDanmaku,
   Palette as IcoPalette,
   PlayCircle as IcoPlay,
+  Sparkles as IcoSmartSkip,
   Tv as IcoTv,
   UserCheck as IcoUser,
   X as IcoClose,
@@ -18,21 +20,25 @@ import { useRefresh } from "../hooks/useRefresh";
 import { AppearanceSection } from "../components/settings/AppearanceSection";
 import { PlaybackSection } from "../components/settings/PlaybackSection";
 import { DanmakuSection } from "../components/settings/DanmakuSection";
+import { AuthLinksSection } from "../components/settings/AuthLinksSection";
+import { SmartSkipSection } from "../components/settings/SmartSkipSection";
 import { DanmuEngineSection } from "../components/settings/danmuEngine/DanmuEngineSection";
 import { IptvEngineSection } from "../components/settings/iptvEngine/IptvEngineSection";
+import { DuanjuEngineSection } from "../components/settings/duanjuEngine/DuanjuEngineSection";
 import { AccountSourcesSection } from "../components/settings/AccountSourcesSection";
-import { NasServicesSection } from "../components/settings/NasServicesSection";
 import { SystemAboutSection, type ServerStatusInfo } from "../components/settings/SystemAboutSection";
 
-type SettingsTabKey =
+export type SettingsTabKey =
   | "appearance"
   | "playback"
   | "danmaku"
+  | "account"
+  | "system"
+  | "nas"
+  | "smart-skip"
   | "danmu-engine"
   | "iptv-engine"
-  | "nas"
-  | "account"
-  | "system";
+  | "duanju-engine";
 
 type SettingsTabItem = {
   key: SettingsTabKey;
@@ -49,33 +55,59 @@ const PRIMARY_TABS: SettingsTabItem[] = [
 ];
 
 const NAS_TABS: SettingsTabItem[] = [
-  { key: "nas", label: "NAS 服务", icon: IcoNas },
+  { key: "nas", label: "授权与链接", icon: IcoNas },
+  { key: "smart-skip", label: "片头与片尾", icon: IcoSmartSkip },
   { key: "danmu-engine", label: "弹幕源引擎", icon: IcoEngine },
   { key: "iptv-engine", label: "直播源引擎", icon: IcoTv },
+  { key: "duanju-engine", label: "短剧源引擎", icon: IcoDuanju },
 ];
 
 const TABS: SettingsTabItem[] = [...PRIMARY_TABS, ...NAS_TABS];
 
 const TAB_STORE_KEY = "anibox.web.settings.tab";
 
-function readInitialTab(): SettingsTabKey {
+function isValidTab(v: unknown): v is SettingsTabKey {
+  return (
+    v === "appearance" ||
+    v === "playback" ||
+    v === "danmaku" ||
+    v === "account" ||
+    v === "system" ||
+    v === "nas" ||
+    v === "smart-skip" ||
+    v === "danmu-engine" ||
+    v === "iptv-engine" ||
+    v === "duanju-engine"
+  );
+}
+
+function readInitialTab(explicit?: SettingsTabKey): SettingsTabKey {
+  if (isValidTab(explicit)) return explicit;
   try {
     const v = sessionStorage.getItem(TAB_STORE_KEY);
-    if (
-      v === "appearance" ||
-      v === "playback" ||
-      v === "danmaku" ||
-      v === "danmu-engine" ||
-      v === "iptv-engine" ||
-      v === "nas" ||
-      v === "account" ||
-      v === "system"
-    )
-      return v;
+    if (isValidTab(v)) return v;
   } catch {
     /* ignore */
   }
   return "appearance";
+}
+
+function formatBuildTime(raw?: string): { short: string; full: string } | null {
+  const text = (raw || "").trim();
+  if (!text) return null;
+  const d = new Date(text);
+  if (Number.isNaN(d.getTime())) {
+    const clean = text.replace("T", " ").slice(0, 16);
+    return { short: clean, full: text };
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const datePart = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const hmPart = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const sPart = pad(d.getSeconds());
+  return {
+    short: `${datePart} ${hmPart}`,
+    full: `${datePart} ${hmPart}:${sPart}`,
+  };
 }
 
 export function SettingsPage({
@@ -88,6 +120,7 @@ export function SettingsPage({
   onLogout,
   onBack,
   onOpenSmartSkip,
+  initialTab,
   closing = false,
 }: {
   theme: "light" | "dark";
@@ -99,11 +132,22 @@ export function SettingsPage({
   onLogout?: () => void;
   onBack?: () => void;
   onOpenSmartSkip?: () => void;
+  initialTab?: SettingsTabKey;
   closing?: boolean;
 }) {
-  const [tab, setTab] = useState<SettingsTabKey>(readInitialTab);
+  const [tab, setTab] = useState<SettingsTabKey>(() => readInitialTab(initialTab));
   const [serverInfo, setServerInfo] = useState<ServerStatusInfo & { gateway?: GatewayIdentity }>({});
   const [refreshSeq, setRefreshSeq] = useState(0);
+
+  useEffect(() => {
+    if (!isValidTab(initialTab)) return;
+    setTab(initialTab);
+    try {
+      sessionStorage.setItem(TAB_STORE_KEY, initialTab);
+    } catch {
+      /* ignore */
+    }
+  }, [initialTab]);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -143,6 +187,11 @@ export function SettingsPage({
   const canEditSources = isAdmin;
 
   const activeTabLabel = TABS.find((t) => t.key === tab)?.label ?? "设置";
+  const cleanVersion = (serverInfo.version || "").replace(/^v/i, "").trim();
+  const buildTimeInfo = useMemo(() => {
+    const fallback = typeof __FPK_BUILD_TIME__ === "string" ? __FPK_BUILD_TIME__ : "";
+    return formatBuildTime(serverInfo.build_time || fallback);
+  }, [serverInfo.build_time]);
 
   return (
     <div
@@ -195,6 +244,18 @@ export function SettingsPage({
               );
             })}
           </nav>
+
+          {(cleanVersion || buildTimeInfo) && (
+            <footer
+              className="spg-nav-foot"
+              title={buildTimeInfo ? `构建时间 ${buildTimeInfo.full}` : undefined}
+            >
+              {cleanVersion && <div className="spg-nav-foot-ver">v{cleanVersion}</div>}
+              {buildTimeInfo && (
+                <div className="spg-nav-foot-time">构建 {buildTimeInfo.short}</div>
+              )}
+            </footer>
+          )}
         </aside>
 
         {/* 右侧主体：固定标题头 + 独立滚动内容区 */}
@@ -227,21 +288,6 @@ export function SettingsPage({
             {tab === "danmaku" && (
               <DanmakuSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
             )}
-            {tab === "danmu-engine" && (
-              <DanmuEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
-            )}
-            {tab === "iptv-engine" && (
-              <IptvEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
-            )}
-            {tab === "nas" && (
-              <NasServicesSection
-                canEditSources={canEditSources}
-                refreshSeq={refreshSeq}
-                onOpenSmartSkip={onOpenSmartSkip}
-                onOpenDanmuEngine={() => switchTab("danmu-engine")}
-                onOpenIptvEngine={() => switchTab("iptv-engine")}
-              />
-            )}
             {tab === "account" && (
               <AccountSourcesSection
                 gateway={effectiveGateway}
@@ -251,6 +297,25 @@ export function SettingsPage({
             )}
             {tab === "system" && (
               <SystemAboutSection serverInfo={serverInfo} isAdmin={isAdmin} />
+            )}
+            {tab === "nas" && (
+              <AuthLinksSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+            )}
+            {tab === "smart-skip" && (
+              <SmartSkipSection
+                canEditSources={canEditSources}
+                refreshSeq={refreshSeq}
+                onOpenSmartSkip={onOpenSmartSkip}
+              />
+            )}
+            {tab === "danmu-engine" && (
+              <DanmuEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+            )}
+            {tab === "iptv-engine" && (
+              <IptvEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+            )}
+            {tab === "duanju-engine" && (
+              <DuanjuEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
             )}
           </main>
         </div>

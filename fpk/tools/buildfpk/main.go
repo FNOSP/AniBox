@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var root string
@@ -190,7 +191,7 @@ func run(mode, relName, relVer, outDir, arch string) error {
 	if arch != archAMD64 && arch != archAll {
 		bin := filepath.Join(root, "app", "server", manifestAppName())
 		if goBin, _ := exec.LookPath("go"); goBin != "" {
-			if err := buildBackend(bin, archAMD64); err != nil {
+			if err := buildBackend(bin, archAMD64, time.Now().Format(time.RFC3339)); err != nil {
 				fmt.Printf("[warn] 还原 amd64 后端失败（不影响已完成的 ARM 包）: %v\n", err)
 			}
 		}
@@ -297,8 +298,10 @@ func runRelease(relName, relVer, arch string) (string, error) {
 // [lc-2172] arch=all：amd64 与 arm64 两个二进制都编译进 app/server/（fntvplus + fntvplus-arm64），
 // manifest platform=all，启动脚本 cmd/main 按内核架构（uname -m）选择。
 func buildPackage(kind, arch string) (string, error) {
+	buildTime := time.Now().Format(time.RFC3339)
+	fmt.Printf("构建时间: %s\n", buildTime)
 	syncPayload()
-	syncWebapp()
+	syncWebapp(buildTime)
 	stageDanmuApi()
 	stageIptvApi()
 	stageHongguoApi()
@@ -318,15 +321,15 @@ func buildPackage(kind, arch string) (string, error) {
 		}
 	}
 	if arch == archAll {
-		if err := buildBackend(filepath.Join(root, "app", "server", binName), archAMD64); err != nil {
+		if err := buildBackend(filepath.Join(root, "app", "server", binName), archAMD64, buildTime); err != nil {
 			return "", err
 		}
-		if err := buildBackend(filepath.Join(root, "app", "server", binName+"-arm64"), archARM64); err != nil {
+		if err := buildBackend(filepath.Join(root, "app", "server", binName+"-arm64"), archARM64, buildTime); err != nil {
 			return "", err
 		}
 	} else {
 		bin := filepath.Join(root, "app", "server", binName)
-		if err := buildBackend(bin, arch); err != nil {
+		if err := buildBackend(bin, arch, buildTime); err != nil {
 			return "", err
 		}
 	}
@@ -453,7 +456,7 @@ func syncPayload() {
 // syncWebapp [fpk-webapp] 重建自建 SPA 并同步到 Go embed 目录（internal/webapp/dist）。
 // node 不可用则沿用仓库里已提交的 dist（与 payload 同策略，保证离线可编译）。
 // §7 打包校验清单加一条：产物中不存在 dist/encode（x264/x265 wasm 是 GPL 传染源，严禁进包）。
-func syncWebapp() {
+func syncWebapp(buildTime string) {
 	node, _ := exec.LookPath("node")
 	if node == "" {
 		fmt.Println("[skip] 未找到 node，使用已内置的 SPA dist（如改了 webapp 源码请装 node 后重跑）")
@@ -467,6 +470,9 @@ func syncWebapp() {
 	fmt.Println("[1b/3] 重建自建 SPA (vite build)...")
 	build := exec.Command("npm", "run", "build")
 	build.Dir = webappDir
+	if strings.TrimSpace(buildTime) != "" {
+		build.Env = append(os.Environ(), "FPK_BUILD_TIME="+strings.TrimSpace(buildTime))
+	}
 	build.Stdout, build.Stderr = os.Stdout, os.Stderr
 	if err := build.Run(); err != nil {
 		fmt.Printf("[warn] SPA 构建失败（%v），继续使用现有 dist\n", err)
@@ -516,7 +522,7 @@ func copyDir(src, dst string) error {
 // buildBackend 交叉编译 linux/<arch> 后端到 app/server/<appname>。
 // 注意：包内只有这一个原生二进制（fnpack 只打 app/ 目录），所以 arm64 构建同样是覆盖同一路径；
 // 缺 go 时只在 amd64 下复用既有二进制（绝不复用 amd64 产物冒充 arm，那会打出装不起来的包）。
-func buildBackend(bin, arch string) error {
+func buildBackend(bin, arch, buildTime string) error {
 	fmt.Printf("[2/3] 交叉编译后端 (linux/%s)...\n", arch)
 	goBin, _ := exec.LookPath("go")
 	if goBin == "" {
@@ -534,11 +540,14 @@ func buildBackend(bin, arch string) error {
 	// 先编译到 src/go 目录内（个别环境下 -o 指向目录外会静默失败），再移动到 app/server/
 	tmpName := filepath.Base(bin) + "_linux_" + arch
 	tmp := filepath.Join(root, "src", "go", tmpName)
-	// [lc-167] 编译期注入版号兜底；[镜像] 注入内置镜像准入密钥（缺失不失败，运行期回退直连）。
+	// [lc-167] 编译期注入版号与构建时间兜底；[镜像] 注入内置镜像准入密钥（缺失不失败，运行期回退直连）。
 	args := []string{"build"}
 	ldflags := []string{}
 	if v := manifestVersion(); v != "" && v != "?" {
 		ldflags = append(ldflags, "-X", "main.buildVersion="+v)
+	}
+	if bt := strings.TrimSpace(buildTime); bt != "" && !strings.ContainsAny(bt, " \t\r\n\"'") {
+		ldflags = append(ldflags, "-X", "main.buildTime="+bt)
 	}
 	ldflags = append(ldflags, mirrorSecretLdflags()...)
 	ldflags = append(ldflags, authxSecretLdflags()...)

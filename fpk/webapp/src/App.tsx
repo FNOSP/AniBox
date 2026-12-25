@@ -40,7 +40,7 @@ import { HomePage } from "./pages/HomePage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { LibView } from "./components/library/LibView";
 import { SearchPage } from "./pages/SearchPage";
-import { SettingsPage } from "./pages/SettingsPage";
+import { SettingsPage, type SettingsTabKey } from "./pages/SettingsPage";
 import { SmartSkipPage } from "./pages/SmartSkipPage";
 import { FavPage } from "./pages/BrowsePage";
 import { AppToastHost } from "./components/common/AppToastHost";
@@ -98,6 +98,7 @@ export function WebApp() {
   const [view, setView] = useState<WebView>("home");
   const [page, setPage] = useState<"home" | "discover">("home");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabKey | undefined>(undefined);
   const [libs, setLibs] = useState<Lib[]>([]);
   const [selectedLib, setSelectedLib] = useState<Lib | null>(null);
   const [libFolder, setLibFolder] = useState<MediaItem | null>(null);
@@ -677,7 +678,8 @@ export function WebApp() {
     setView(v);
     if (v === "discover") location.hash = "#discover";
   }, []);
-  const openSettings = useCallback(() => {
+  const openSettings = useCallback((tab?: SettingsTabKey) => {
+    setSettingsInitialTab(typeof tab === "string" ? tab : undefined);
     setSettingsOpen(true);
   }, []);
   const closeSettings = useCallback(() => {
@@ -1214,6 +1216,7 @@ export function WebApp() {
           mediaUsername={username}
           onLogout={handleLogout}
           onBack={closeSettings}
+          initialTab={settingsInitialTab}
           closing={settingsClosing || !settingsOpen}
           onOpenSmartSkip={() => {
             closeSettings();

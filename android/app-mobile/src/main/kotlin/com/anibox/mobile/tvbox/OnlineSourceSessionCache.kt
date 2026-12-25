@@ -18,10 +18,14 @@ data class OnlinePlayContext(
     val currentIndex: Int,
     val directStreamMode: Boolean = false,
     val preferDirectEngine: Boolean = false,
+    val danmakuDirectUrls: List<String> = emptyList(),
     val onPrewarmNext: ((Int) -> Unit)? = null,
     val onEpisodeSwitched: ((Int) -> Unit)? = null,
     val onProgressUpdate: ((index: Int, positionSec: Double, durationSec: Double) -> Unit)? = null,
-)
+) {
+    fun danmakuDirectUrlAt(index: Int): String? =
+        danmakuDirectUrls.getOrNull(index)?.trim()?.takeIf { it.isNotEmpty() }
+}
 
 /**
  * 详情页在线源搜索/选集缓存快照（按 workTitle 缓存）：

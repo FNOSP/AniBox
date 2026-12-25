@@ -27,7 +27,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import android.content.pm.ActivityInfo
+import android.view.WindowManager
+import androidx.compose.runtime.collectAsState
 import androidx.core.view.WindowCompat
+import com.anibox.mobile.device.AppOrientationLock
+import com.anibox.mobile.device.DeviceShellPrefStore
+import com.anibox.mobile.device.StatusBarTone
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnApiClient
 import com.anibox.core.network.FnAuthxCredentials
@@ -131,7 +137,6 @@ class MainActivity : ComponentActivity() {
                 onSessionChangedFromManager?.invoke(updated)
             },
         )
-        connectionManager.startNetworkObserver()
         playerController = MpvPlayerController(context = this, isTv = false)
         // PiP RemoteAction 由 SystemUI 跨进程触发，必须使用 RECEIVER_EXPORTED（内部通过随机 nonce 校验来源）
         ContextCompat.registerReceiver(
@@ -144,6 +149,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var session by remember { mutableStateOf(sessionStore.load()) }
             var themeMode by remember { mutableStateOf(themeStore.loadThemeMode()) }
+            val deviceShellConfig by DeviceShellPrefStore.state.collectAsState()
             val systemDark = isSystemInDarkTheme()
             val isDark = when (themeMode) {
                 ThemeMode.SYSTEM -> systemDark
@@ -152,12 +158,38 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(Unit) {
+                DeviceShellPrefStore.ensureLoaded(this@MainActivity)
                 onSessionChangedFromManager = { updated ->
                     session = updated
                 }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     CrashHistoryStore.syncSystemExitReasons(this@MainActivity)
                     UiPerformanceSampler.ensureLoaded(this@MainActivity)
+                }
+            }
+            LaunchedEffect(deviceShellConfig.keepScreenAwake) {
+                if (deviceShellConfig.keepScreenAwake) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+            LaunchedEffect(deviceShellConfig.statusBarTone, isDark) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                val lightStatusBarIcons = when (deviceShellConfig.statusBarTone) {
+                    StatusBarTone.AUTO -> !isDark
+                    StatusBarTone.DARK -> true
+                    StatusBarTone.LIGHT -> false
+                }
+                controller.isAppearanceLightStatusBars = lightStatusBarIcons
+            }
+            LaunchedEffect(deviceShellConfig.orientationLock) {
+                if (!isPlayerActive) {
+                    requestedOrientation = when (deviceShellConfig.orientationLock) {
+                        AppOrientationLock.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        AppOrientationLock.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        AppOrientationLock.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
                 }
             }
             LaunchedEffect(session) {
@@ -290,7 +322,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (::connectionManager.isInitialized) {
+            connectionManager.startNetworkObserver()
+        }
+    }
+
     override fun onStop() {
+        UiPerformanceSampler.stopIfRunning()
+        if (!isInPictureInPictureMode && ::connectionManager.isInitialized) {
+            // 退至后台前立刻注销 ConnectivityManager.NetworkCallback，避免 cached 态持续触发系统 Binder 回调
+            connectionManager.stopNetworkObserver()
+        }
         if (!isInPictureInPictureMode && ::playerController.isInitialized) {
             val bgAudioEnabled = isPlayerActive && PlayerPrefStore(this).load().backgroundAudioEnabled
             val playing = playerController.state.value.isPlaying

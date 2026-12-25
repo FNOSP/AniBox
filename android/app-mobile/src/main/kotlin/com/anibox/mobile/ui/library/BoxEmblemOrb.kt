@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.anibox.mobile.ui.components.rememberAppStarted
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
@@ -90,10 +91,11 @@ fun BoxEmblemOrb(
         label = "orb_wince",
     )
 
-    // 2.2~5.5s 随机眨眼，25% 概率连眨两下（对齐 orbFace.ts）
+    // 2.2~5.5s 随机眨眼，25% 概率连眨两下（对齐 orbFace.ts；退至后台自动停机）
+    val isAppStarted = rememberAppStarted()
     val blinkScale = remember { Animatable(1f) }
-    LaunchedEffect(stressed) {
-        if (stressed) {
+    LaunchedEffect(stressed, isAppStarted) {
+        if (stressed || !isAppStarted) {
             blinkScale.snapTo(1f)
             return@LaunchedEffect
         }

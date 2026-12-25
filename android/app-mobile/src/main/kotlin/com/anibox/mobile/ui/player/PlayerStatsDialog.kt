@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.VideoAspectMode
 import com.anibox.core.player.MpvPlayerController
+import com.anibox.mobile.ui.components.rememberAppStarted
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -59,10 +60,12 @@ fun PlayerStatsSheetContent(
     onTakeScreenshot: () -> Unit = {},
     onSelectAspect: (VideoAspectMode) -> Unit,
 ) {
+    val isAppStarted = rememberAppStarted()
     var stats by remember { mutableStateOf(controller.readMediaStats()) }
     var interpText by remember { mutableStateOf(controller.readInterpolationStatus()) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isAppStarted) {
+        if (!isAppStarted) return@LaunchedEffect
         while (true) {
             stats = controller.readMediaStats()
             interpText = controller.readInterpolationStatus()

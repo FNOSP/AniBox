@@ -1047,6 +1047,7 @@ class MpvPlayerController(
     }
 
     fun pause() {
+        cancelAvSyncWatchdog()
         if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
             exoEngine.pause()
             return
@@ -1062,6 +1063,9 @@ class MpvPlayerController(
         }
         mpv?.setPropertyBoolean("pause", false)
         _state.value = _state.value.copy(isPlaying = true)
+        if (playerActive && !stopRequested && loadedCurrentFile) {
+            scheduleAvSyncWatchdog(playbackGen.get())
+        }
     }
 
     /**

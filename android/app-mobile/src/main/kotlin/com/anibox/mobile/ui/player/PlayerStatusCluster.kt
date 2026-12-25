@@ -34,6 +34,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.mobile.ui.components.rememberAppStarted
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -67,11 +68,15 @@ fun PlayerStatusCluster(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val isAppStarted = rememberAppStarted()
     var batteryPct by remember { mutableIntStateOf(100) }
     var isCharging by remember { mutableStateOf(false) }
     var timeText by remember { mutableStateOf(formatClockNow()) }
 
-    DisposableEffect(context) {
+    DisposableEffect(context, isAppStarted) {
+        if (!isAppStarted) {
+            return@DisposableEffect onDispose {}
+        }
         fun readBattery(intent: Intent?) {
             if (intent == null) return
             val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -98,7 +103,8 @@ fun PlayerStatusCluster(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isAppStarted) {
+        if (!isAppStarted) return@LaunchedEffect
         while (true) {
             timeText = formatClockNow()
             delay(15_000L)

@@ -31,6 +31,9 @@ object PlayerPipHelper {
     private const val MIN_ASPECT_RATIO = 0.42f // Android 要求 >= 1/2.39 (~0.4184)
     private const val MAX_ASPECT_RATIO = 2.38f // Android 要求 <= 2.39/1
 
+    @Volatile
+    private var lastAppliedParamsKey: String? = null
+
     fun isValidControlIntent(intent: Intent?): Boolean {
         return intent?.action == ACTION_PIP_CONTROL &&
             intent.getStringExtra(EXTRA_NONCE) == sessionNonce
@@ -90,6 +93,13 @@ object PlayerPipHelper {
     ) {
         if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (activity.isFinishing || activity.isDestroyed) return
+        val rectKey = if (sourceRectHint != null && !sourceRectHint.isEmpty) {
+            "${sourceRectHint.left},${sourceRectHint.top},${sourceRectHint.right},${sourceRectHint.bottom}"
+        } else {
+            ""
+        }
+        val paramsKey = "${System.identityHashCode(activity)}|$videoWidth|$videoHeight|$isPlaying|$autoEnter|$rectKey"
+        if (lastAppliedParamsKey == paramsKey) return
         runCatching {
             val params = buildParams(
                 context = activity,
@@ -100,6 +110,7 @@ object PlayerPipHelper {
                 sourceRectHint = sourceRectHint,
             )
             activity.setPictureInPictureParams(params)
+            lastAppliedParamsKey = paramsKey
         }
     }
 
@@ -128,11 +139,14 @@ object PlayerPipHelper {
     fun disableAutoEnter(activity: Activity?) {
         if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         if (activity.isFinishing || activity.isDestroyed) return
+        val disabledKey = "${System.identityHashCode(activity)}|disabled"
+        if (lastAppliedParamsKey == disabledKey) return
         runCatching {
             val params = PictureInPictureParams.Builder()
                 .setAutoEnterEnabled(false)
                 .build()
             activity.setPictureInPictureParams(params)
+            lastAppliedParamsKey = disabledKey
         }
     }
 

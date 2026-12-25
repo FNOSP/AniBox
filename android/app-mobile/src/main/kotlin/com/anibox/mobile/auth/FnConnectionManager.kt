@@ -164,6 +164,8 @@ class FnConnectionManager(
     }
 
     fun stopNetworkObserver() {
+        debounceJob?.cancel()
+        debounceJob = null
         val cb = networkCallback ?: return
         networkCallback = null
         val cm = appContext.getSystemService(ConnectivityManager::class.java)

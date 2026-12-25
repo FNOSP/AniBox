@@ -59,6 +59,7 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.SkeletonBox
 import com.anibox.mobile.ui.components.liquidGlassSurface
+import com.anibox.mobile.ui.components.rememberAppStarted
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.delay
@@ -335,9 +336,10 @@ private fun MarqueeBannerPager(
     libIndex: Map<String, FnMediaItem>,
     onClickItem: (DiscoverMediaItem) -> Unit,
 ) {
+    val isAppStarted = rememberAppStarted()
     val pagerState = rememberPagerState(pageCount = { items.size })
-    LaunchedEffect(items.size) {
-        if (items.size <= 1) return@LaunchedEffect
+    LaunchedEffect(items.size, isAppStarted) {
+        if (items.size <= 1 || !isAppStarted) return@LaunchedEffect
         while (true) {
             delay(5200L)
             if (!pagerState.isScrollInProgress) {

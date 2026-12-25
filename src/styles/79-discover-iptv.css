@@ -1,0 +1,890 @@
+/* ═══════════════════════════════════════════════════════════════
+   [discover-iptv] 桌面端发现页新版「直播 IPTV」（绑定 NAS 增强服务自动同步）
+   遵循 01-tokens.css 苹果中性灰阶 + 系统蓝 + 同心圆角 + 最小字号 12px，
+   全面适配浅/深双主题与 prefers-reduced-motion。
+   ═══════════════════════════════════════════════════════════════ */
+
+.niptv-scroll {
+  padding-top: var(--sp-2);
+}
+
+.niptv-wrap {
+  max-width: 1320px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+/* ── 顶栏工具条 ─────────────────────────────────────────── */
+.niptv-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.niptv-search {
+  flex: 1 1 280px;
+  max-width: 420px;
+  height: 36px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  transition: border-color 150ms var(--ease), background 150ms var(--ease);
+}
+
+.niptv-search:focus-within {
+  border-color: var(--accent);
+  background: var(--bg-3);
+}
+
+.niptv-search-ico {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.niptv-search-in {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-ctl);
+  outline: none;
+}
+
+.niptv-search-in::placeholder {
+  color: var(--muted);
+}
+
+.niptv-search-clear {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-full);
+  background: var(--hover);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.niptv-search-clear:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+.niptv-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.niptv-status-pill {
+  height: 32px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.niptv-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #30d158;
+  flex-shrink: 0;
+}
+
+.niptv-status-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.niptv-view-sw {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  gap: 2px;
+}
+
+.niptv-view-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.niptv-view-btn:hover {
+  color: var(--text-strong);
+}
+
+.niptv-view-btn.on {
+  background: var(--sel-bg-strong);
+  color: var(--text-strong);
+}
+
+.niptv-tool-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  color: var(--text-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.niptv-tool-btn:hover:not(:disabled) {
+  background: var(--hover-strong);
+  border-color: var(--line-strong);
+  color: var(--text-strong);
+}
+
+.niptv-tool-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── 提示条 ─────────────────────────────────────────────── */
+.niptv-banner {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  font-size: var(--fs-cap);
+  font-weight: 500;
+}
+
+.niptv-banner.warn {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: #b45309;
+}
+
+[data-theme="dark"] .niptv-banner.warn {
+  color: #fbbf24;
+}
+
+.niptv-banner.err {
+  background: rgba(229, 72, 77, 0.12);
+  border: 1px solid rgba(229, 72, 77, 0.28);
+  color: #dc2626;
+}
+
+[data-theme="dark"] .niptv-banner.err {
+  color: #f87171;
+}
+
+/* ── 最近观看 16:9 荧幕横向轨 ───────────────────────────── */
+.niptv-sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.niptv-sec-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.niptv-sec-hd h3 {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.niptv-sec-cnt {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.niptv-recent-rail {
+  display: flex;
+  gap: var(--sp-3);
+  overflow-x: auto;
+  padding: 2px 2px var(--sp-2);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.niptv-recent-card {
+  flex: 0 0 184px;
+  padding: 6px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: transform 160ms var(--ease), border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+
+.niptv-recent-card:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-card);
+}
+
+.niptv-recent-card.busy {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.niptv-recent-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+[data-theme="dark"] .niptv-recent-stage {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.niptv-recent-stage img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 12px 16px;
+}
+
+.niptv-live-pill {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-full);
+  background: rgba(20, 22, 28, 0.72);
+  color: #fff;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.niptv-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e5484d;
+  animation: niptvPulse 1.8s ease-in-out infinite;
+}
+
+.niptv-live-pill.fm .niptv-live-dot {
+  background: #30d158;
+}
+
+@keyframes niptvPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.niptv-recent-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 4px 2px;
+  min-width: 0;
+}
+
+.niptv-recent-name {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.niptv-recent-group {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 分类胶囊轨 ─────────────────────────────────────────── */
+.niptv-chips {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.niptv-chip {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.niptv-chip:hover {
+  border-color: var(--line-strong);
+  color: var(--text-strong);
+}
+
+.niptv-chip.on {
+  border-color: transparent;
+  background: var(--accent-solid);
+  color: var(--accent-on);
+}
+
+.niptv-chip-cnt {
+  opacity: 0.72;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.niptv-chip.on .niptv-chip-cnt {
+  opacity: 0.9;
+}
+
+/* ── 频道网格卡片（同心圆角 14px 外壳 / 6px 内距 / 8px 台标舞台） ── */
+.niptv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: var(--sp-3);
+}
+
+.niptv-card {
+  position: relative;
+  padding: 6px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 160ms var(--ease), border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+  animation: niptvCardIn 250ms var(--ease-enter) both;
+}
+
+.niptv-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-card);
+}
+
+.niptv-card.menu-open {
+  z-index: 20;
+}
+
+.niptv-card.busy {
+  opacity: 0.72;
+}
+
+@keyframes niptvCardIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.niptv-card-hit {
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  width: 100%;
+  display: block;
+}
+
+.niptv-card-hit:disabled {
+  cursor: wait;
+}
+
+.niptv-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.94);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+[data-theme="dark"] .niptv-stage {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.niptv-stage img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 12px 16px;
+  border-radius: 8px;
+}
+
+.niptv-ph {
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+
+.niptv-tag-fm {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  background: rgba(20, 22, 28, 0.72);
+  color: #fff;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+}
+
+.niptv-hover-play {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-solid);
+  color: var(--accent-on);
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transform: scale(0.88);
+  transition: opacity 150ms ease, transform 180ms var(--ease-spring);
+  pointer-events: none;
+}
+
+.niptv-card:hover .niptv-hover-play,
+.niptv-recent-card:hover .niptv-hover-play {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* 左上角多线路切换角标 */
+.niptv-line-anchor {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+}
+
+.niptv-line-badge {
+  height: 22px;
+  padding: 0 7px;
+  border: none;
+  border-radius: var(--r-full);
+  background: rgba(20, 22, 28, 0.72);
+  color: #fff;
+  font: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.niptv-line-badge:hover {
+  background: var(--accent-solid);
+}
+
+.niptv-line-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 112px;
+  padding: 4px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-3);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: niptvPopIn 180ms var(--ease-spring) both;
+}
+
+@keyframes niptvPopIn {
+  from { opacity: 0; transform: translateY(-4px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+
+.niptv-line-opt {
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease;
+}
+
+.niptv-line-opt:hover {
+  background: var(--sel-bg-strong);
+}
+
+/* 卡片底栏：左名称分组，右收藏星标（绝不遮挡台标） */
+.niptv-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+  padding: 0 4px 2px;
+  min-width: 0;
+}
+
+.niptv-card-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.niptv-card-name {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.niptv-card-sub {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.niptv-fav-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.niptv-fav-btn:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+.niptv-fav-btn.on {
+  color: #f59e0b;
+}
+
+/* ── 紧凑列表视图 ───────────────────────────────────────── */
+.niptv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.niptv-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 8px var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.niptv-row:hover {
+  background: var(--hover-strong);
+  border-color: var(--line-strong);
+}
+
+.niptv-row.busy {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.niptv-row-logo {
+  width: 64px;
+  height: 36px;
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.94);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .niptv-row-logo {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.niptv-row-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 4px 6px;
+}
+
+.niptv-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+}
+
+.niptv-row-name {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.niptv-row-group {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.niptv-row-lines {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.niptv-row-line-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.niptv-row-line-btn:hover {
+  border-color: transparent;
+  background: var(--accent-solid);
+  color: var(--accent-on);
+}
+
+/* ── 引导卡与空态 ───────────────────────────────────────── */
+.niptv-guide-wrap {
+  min-height: 360px;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-6) var(--sp-4);
+}
+
+.niptv-guide {
+  width: min(460px, 100%);
+  padding: var(--sp-6) var(--sp-5);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--sp-3);
+}
+
+.niptv-guide-ico {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--sel-bg);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+}
+
+.niptv-guide-ico.error {
+  color: #e5484d;
+  background: rgba(229, 72, 77, 0.12);
+}
+
+.niptv-guide-title {
+  margin: 0;
+  font-size: var(--fs-subtitle);
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.niptv-guide-desc {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.niptv-guide-acts {
+  margin-top: var(--sp-1);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.niptv-btn {
+  height: 34px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-full);
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 150ms ease, transform 140ms ease, border-color 150ms ease;
+}
+
+.niptv-btn.primary {
+  background: var(--accent-solid);
+  color: var(--accent-on);
+}
+
+.niptv-btn.primary:hover {
+  filter: brightness(1.06);
+}
+
+.niptv-btn.ghost {
+  border-color: var(--line-strong);
+  background: var(--hover);
+  color: var(--text-2);
+}
+
+.niptv-btn.ghost:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+.niptv-empty {
+  padding: var(--sp-6) var(--sp-4);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  text-align: center;
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+}
+
+/* ── 骨架与微动效 ───────────────────────────────────────── */
+.niptv-sk-bar {
+  height: 36px;
+  width: 340px;
+  max-width: 100%;
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.niptv-sk-card {
+  aspect-ratio: 16 / 12;
+  border-radius: var(--r-lg);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.niptv-spin {
+  animation: niptvSpin 1s linear infinite;
+}
+
+@keyframes niptvSpin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .niptv-card,
+  .niptv-live-dot,
+  .niptv-spin,
+  .niptv-line-pop {
+    animation: none !important;
+  }
+  .niptv-card,
+  .niptv-recent-card,
+  .niptv-hover-play {
+    transition: none !important;
+  }
+}

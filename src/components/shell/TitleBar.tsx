@@ -1,5 +1,5 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy as IcoCopy, Menu as IcoMenuL, Minus as IcoMinus, RotateCw as IcoRotateCw, Square as IcoSquare, X as IcoXL } from "@/components/icons";
 import { ChromeTone } from "../../types";
@@ -35,7 +35,7 @@ function useTitlebarTone(page?: string, nav?: boolean): Tone {
     [page, nav],
   );
 }
-export function TitleBar({
+export const TitleBar = memo(function TitleBar({
   title,
   nav,
   page,
@@ -234,6 +234,6 @@ export function TitleBar({
       </div>
     </>
   );
-}
+});
 
 /* ────────────────────────── 登录页 ────────────────────────── */

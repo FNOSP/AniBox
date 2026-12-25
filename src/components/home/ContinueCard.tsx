@@ -4,7 +4,7 @@
  *   （从“继续观看”中移除 / 继续播放 / 从头开始播放 / 删除视频）；
  * - 严格区分 guid（剧级，用于点卡片进详情）与 playGuid（单集/电影真实 guid，
  *   用于播放、已看、收藏、从继续观看移除、从头播放、删除视频）。 */
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   CircleMinus as IcoMinusL,
@@ -34,7 +34,7 @@ const stripDecor = (s: string) => s.replace(/[♪♫♬♩🎵🎶]/g, "").repla
 const isExternalSource = (guid: string) =>
   guid.startsWith("fncloud:") || guid.startsWith("fnemby:") || guid.startsWith("guest-");
 
-export function ContinueCard({
+export const ContinueCard = memo(function ContinueCard({
   raw,
   heroMode,
   onPlay,
@@ -90,9 +90,17 @@ export function ContinueCard({
   const [busyFavorite, setBusyFavorite] = useState(false);
   const [busyMenu, setBusyMenu] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [imgErr, setImgErr] = useState(false);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const removeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (removeTimerRef.current !== null) window.clearTimeout(removeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     setImgErr(false);
@@ -120,13 +128,14 @@ export function ContinueCard({
     };
   }, [guid, playGuid, initialFav]);
 
-  // 跨页面实时同步收藏状态（如收藏页取消收藏 → 首页继续观看卡片立即同步）
+  // 跨页面实时同步收藏状态（按 guid 精准 O(1) 订阅）
   useEffect(() => {
-    return subscribeFavoriteChange((changedGuid, nextFav) => {
-      if (changedGuid === playGuid || changedGuid === guid) {
+    return subscribeFavoriteChange(
+      (_changedGuid, nextFav) => {
         setFavorited(nextFav);
-      }
-    });
+      },
+      [playGuid, guid],
+    );
   }, [guid, playGuid]);
 
   const stop = (e: MouseEvent) => {
@@ -136,7 +145,9 @@ export function ContinueCard({
 
   const triggerRemoveAnim = () => {
     setRemoving(true);
-    window.setTimeout(() => {
+    if (removeTimerRef.current !== null) window.clearTimeout(removeTimerRef.current);
+    removeTimerRef.current = window.setTimeout(() => {
+      removeTimerRef.current = null;
       onRemoved?.(guid, playGuid);
     }, 260);
   };
@@ -212,6 +223,7 @@ export function ContinueCard({
   };
 
   const menuItems = useMemo<CardMenuItem[]>(() => {
+    if (!menuOpen) return [];
     const list: CardMenuItem[] = [];
     if (canManageFn) {
       list.push({
@@ -256,13 +268,19 @@ export function ContinueCard({
       );
     }
     return list;
-  }, [canManageFn, playGuid, rawTitle, mainTitle, tvTitle, isEpisode, sn, en, onPlay, onDeleteMedia]);
+  }, [menuOpen, canManageFn, playGuid, rawTitle, mainTitle, tvTitle, isEpisode, sn, en, onPlay, onDeleteMedia]);
 
   return (
     <div
       className={`card continue-card${menuOpen ? " is-menu-open" : ""}${
         removing ? " is-removing" : ""
       }`}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setHovered(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHovered(false);
+      }}
       onClick={() => {
         if (removing) return;
         onOpenItem({
@@ -294,87 +312,91 @@ export function ContinueCard({
           </div>
         )}
 
-        {/* 悬浮暗幕与操作层：中间播放钮 + 底部三快捷钮（已看 / 收藏 / 更多） */}
-        <div className="continue-actions">
-          <button
-            type="button"
-            className="continue-play pl-circle pl-sm"
-            title="继续播放"
-            aria-label="继续播放"
-            onClick={(e) => {
-              stop(e);
-              onPlay({ guid: playGuid, title: rawTitle || mainTitle, tvTitle });
-            }}
-          >
-            <PlayGlyph size={16} />
-          </button>
-
-          <div className="pa-row continue-pa-row">
+        {/* 悬浮暗幕与操作层：悬停/展开菜单时按需挂载动态图标 */}
+        {(hovered || menuOpen) && (
+          <div className="continue-actions">
             <button
               type="button"
-              className={`pa-btn${watched ? " is-on" : ""}`}
-              onClick={onToggleWatched}
-              title={watched ? "标记为未观看" : "标记为已观看"}
-              aria-label={watched ? "标记为未观看" : "标记为已观看"}
-              disabled={busyWatched}
-            >
-              {busyWatched ? (
-                <IcoLoaderL size={16} strokeWidth={2} className="cam-spin" />
-              ) : watched ? (
-                <IcoEyeOffL size={17} strokeWidth={1.9} />
-              ) : (
-                <IcoEyeL size={17} strokeWidth={1.9} />
-              )}
-            </button>
-
-            <button
-              type="button"
-              className={`pa-btn pa-heart${favorited ? " is-on" : ""}`}
-              onClick={onToggleFavorite}
-              title={favorited ? "取消收藏" : "收藏"}
-              aria-label={favorited ? "取消收藏" : "收藏"}
-              disabled={busyFavorite}
-            >
-              {busyFavorite ? (
-                <IcoLoaderL size={16} strokeWidth={2} className="cam-spin" />
-              ) : (
-                <IcoHeartL
-                  size={17}
-                  strokeWidth={1.9}
-                  className={favorited ? "fill" : undefined}
-                />
-              )}
-            </button>
-
-            <button
-              ref={moreBtnRef}
-              type="button"
-              className={`pa-btn${menuOpen ? " is-menu-active" : ""}`}
+              className="continue-play pl-circle pl-sm"
+              title="继续播放"
+              aria-label="继续播放"
               onClick={(e) => {
                 stop(e);
-                setMenuOpen((v) => !v);
+                onPlay({ guid: playGuid, title: rawTitle || mainTitle, tvTitle });
               }}
-              title="更多"
-              aria-label="更多"
-              aria-haspopup="true"
-              aria-expanded={menuOpen}
-              disabled={busyMenu}
             >
-              {busyMenu ? (
-                <IcoLoaderL size={16} strokeWidth={2} className="cam-spin" />
-              ) : (
-                <IcoMoreL size={17} strokeWidth={2} />
-              )}
+              <PlayGlyph size={16} />
             </button>
-          </div>
-        </div>
 
-        <CardActionMenu
-          open={menuOpen}
-          anchorRef={moreBtnRef}
-          items={menuItems}
-          onClose={() => setMenuOpen(false)}
-        />
+            <div className="pa-row continue-pa-row">
+              <button
+                type="button"
+                className={`pa-btn${watched ? " is-on" : ""}`}
+                onClick={onToggleWatched}
+                title={watched ? "标记为未观看" : "标记为已观看"}
+                aria-label={watched ? "标记为未观看" : "标记为已观看"}
+                disabled={busyWatched}
+              >
+                {busyWatched ? (
+                  <IcoLoaderL size={16} strokeWidth={2} className="cam-spin" />
+                ) : watched ? (
+                  <IcoEyeOffL size={17} strokeWidth={1.9} />
+                ) : (
+                  <IcoEyeL size={17} strokeWidth={1.9} />
+                )}
+              </button>
+
+              <button
+                type="button"
+                className={`pa-btn pa-heart${favorited ? " is-on" : ""}`}
+                onClick={onToggleFavorite}
+                title={favorited ? "取消收藏" : "收藏"}
+                aria-label={favorited ? "取消收藏" : "收藏"}
+                disabled={busyFavorite}
+              >
+                {busyFavorite ? (
+                  <IcoLoaderL size={16} strokeWidth={2} className="cam-spin" />
+                ) : (
+                  <IcoHeartL
+                    size={17}
+                    strokeWidth={1.9}
+                    className={favorited ? "fill" : undefined}
+                  />
+                )}
+              </button>
+
+              <button
+                ref={moreBtnRef}
+                type="button"
+                className={`pa-btn${menuOpen ? " is-menu-active" : ""}`}
+                onClick={(e) => {
+                  stop(e);
+                  setMenuOpen((v) => !v);
+                }}
+                title="更多"
+                aria-label="更多"
+                aria-haspopup="true"
+                aria-expanded={menuOpen}
+                disabled={busyMenu}
+              >
+                {busyMenu ? (
+                  <IcoLoaderL size={16} strokeWidth={2} className="cam-spin" />
+                ) : (
+                  <IcoMoreL size={17} strokeWidth={2} />
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {menuOpen && (
+          <CardActionMenu
+            open={menuOpen}
+            anchorRef={moreBtnRef}
+            items={menuItems}
+            onClose={() => setMenuOpen(false)}
+          />
+        )}
 
         {!heroMode && progress > 0 && (
           <div className="progress">
@@ -406,4 +428,4 @@ export function ContinueCard({
       )}
     </div>
   );
-}
+});

@@ -312,6 +312,7 @@ export function useAdaptiveTone(cfg: ToneSampleConfig, deps: unknown[] = []): To
   const cfgRef = useRef(cfg);
   cfgRef.current = cfg;
   const busyRef = useRef(false);
+  const pendingForceRef = useRef(false);
   const sigRef = useRef("");
 
   useEffect(() => {
@@ -319,7 +320,12 @@ export function useAdaptiveTone(cfg: ToneSampleConfig, deps: unknown[] = []): To
     let timer = 0;
 
     const run = async (force: boolean) => {
-      if (!alive || busyRef.current) return;
+      if (!alive) return;
+      if (busyRef.current) {
+        // 正在采样时收到主题/路由切换的强制请求：记账待补跑，不静默丢弃
+        if (force) pendingForceRef.current = true;
+        return;
+      }
       busyRef.current = true;
       try {
         const sig = backdropSignature(cfgRef.current);
@@ -331,6 +337,10 @@ export function useAdaptiveTone(cfg: ToneSampleConfig, deps: unknown[] = []): To
         // 采样失败静默：保留上一次 tone（首帧则保留主题兜底）
       } finally {
         busyRef.current = false;
+        if (alive && pendingForceRef.current) {
+          pendingForceRef.current = false;
+          void run(true);
+        }
       }
     };
     const schedule = (delay: number) => {

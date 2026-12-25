@@ -30,11 +30,21 @@ export function useCommunityFeedSync({
 }): { bumpActive: () => void } {
   const onSyncRef = useRef(onSync);
   onSyncRef.current = onSync;
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  const mountedRef = useRef(true);
 
   const stepRef = useRef(0);
   const timerRef = useRef<number | null>(null);
   const inFlightRef = useRef(false);
   const lastSyncAtRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -45,6 +55,7 @@ export function useCommunityFeedSync({
 
   const scheduleNext = useCallback(() => {
     clearTimer();
+    if (!mountedRef.current || !enabledRef.current) return;
     if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
     const delay = SYNC_BACKOFF_MS[stepRef.current] ?? SYNC_BACKOFF_MS[SYNC_BACKOFF_MS.length - 1];
     timerRef.current = window.setTimeout(() => {
@@ -55,7 +66,7 @@ export function useCommunityFeedSync({
 
   const runOnce = useCallback(
     async (resetOnRun: boolean) => {
-      if (inFlightRef.current) return;
+      if (inFlightRef.current || !mountedRef.current || !enabledRef.current) return;
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       inFlightRef.current = true;
       clearTimer();
@@ -68,7 +79,9 @@ export function useCommunityFeedSync({
         stepRef.current = nextBackoffStep(stepRef.current, false);
       } finally {
         inFlightRef.current = false;
-        scheduleNext();
+        if (mountedRef.current && enabledRef.current) {
+          scheduleNext();
+        }
       }
     },
     [clearTimer, scheduleNext],

@@ -80,6 +80,15 @@ function parsePlayGuid(url: string): string {
 
 export function usePlaybackProgress(): void {
   useEffect(() => {
+    let alive = true;
+    const unlisteners: (() => void)[] = [];
+    const registerListen = (p: Promise<() => void>) => {
+      p.then((f) => {
+        if (alive) unlisteners.push(f);
+        else f();
+      }).catch(() => {});
+    };
+
     /** 会话状态（effect 内单实例；组件卸载即失效） */
     const s = {
       /** 本地历史记录键（history-recorded）；整季自动切集时保持不变 */
@@ -94,6 +103,8 @@ export function usePlaybackProgress(): void {
       paused: false,
       lastReportAt: 0,
       reportedOnce: false,
+      /** 当前集是否已因单集结束结算过，防止紧接着的 start-file 重复上报一次 */
+      settledThisEp: false,
       /** 当前播放列表位置/总数（-1 / 0 = 未知） */
       playlistPos: -1,
       playlistCount: 0,
@@ -116,6 +127,7 @@ export function usePlaybackProgress(): void {
       s.paused = false;
       s.lastReportAt = 0;
       s.reportedOnce = false;
+      s.settledThisEp = false;
     };
 
     /** 清空整个会话（真正结束时用）。 */
@@ -144,10 +156,13 @@ export function usePlaybackProgress(): void {
         .catch(() => {}) as Promise<void>;
     };
 
-    /** 回传当前位置/时长（force=false 时 10s 最多一次）。 */
+    /** 当前应上报的位置：优先真实当前位置 s.pos（允许用户回拖进度），仅在归零时回退 maxPos */
+    const effectivePos = () => (s.pos > 0 ? s.pos : s.maxPos);
+
+    /** 回传当前位置/时长（force=false 时 5s 最多一次）。 */
     const report = (force = false) => {
       if (!s.guid) return;
-      const pos = Math.max(s.maxPos, s.pos);
+      const pos = effectivePos();
       if (pos <= 0) return;
       const now = Date.now();
       if (!force && now - s.lastReportAt < PROGRESS_REPORT_MS) return;
@@ -168,11 +183,11 @@ export function usePlaybackProgress(): void {
     const finalize = () => {
       cancelFinalize();
       const guid = s.guid;
-      const pos = Math.max(s.maxPos, s.pos);
+      const pos = effectivePos();
       const dur = s.dur;
       if (guid && pos > 3 && dur > 0) queueTrakt("stop", pos, dur);
       traktStarted = false;
-      report(true);
+      if (!s.settledThisEp) report(true);
       resetSession();
       if (!guid || pos <= 3) return;
       const watchedMs = Math.round(pos * 1000);
@@ -185,15 +200,16 @@ export function usePlaybackProgress(): void {
 
     /** 单集结束：先结算，再延迟 finalize；若下一集马上开始（start）会取消。 */
     const settleEpisode = () => {
-      report(true);
+      if (!s.settledThisEp) {
+        report(true);
+        s.settledThisEp = true;
+      }
       cancelFinalize();
       finalizeTimer = window.setTimeout(() => {
         finalizeTimer = 0;
         finalize();
       }, FINALIZE_DELAY_MS);
     };
-
-    const unlisteners: Array<Promise<() => void>> = [];
 
     // 定时回传
     const timer = window.setInterval(() => report(false), PROGRESS_REPORT_MS);
@@ -208,63 +224,55 @@ export function usePlaybackProgress(): void {
     document.addEventListener("visibilitychange", onVis);
 
     // 起播 / 切集 / 结束
-    unlisteners.push(
+    registerListen(
       listen<MpvLoad>("mpv-load", (e) => {
+        if (!alive) return;
         const phase = e.payload?.phase;
         if (phase === "start") {
-          // 新文件开始加载：取消「上集已结束」的延迟 finalize（这就是切集）。
           cancelFinalize();
-          // 结算上一集（若位置尚未清零）；再为新一集清位置。
-          report(true);
+          if (!s.settledThisEp) report(true);
           resetPosition();
-          // 若上集片尾停留超过 FINALIZE_DELAY_MS 导致 s.guid 已被清空，
-          // 由切集事件附带的 guid/source 恢复同一会话，确保后续集继续同步主页进度。
           if (!s.guid && typeof e.payload?.guid === "string" && e.payload.guid) {
             s.guid = e.payload.guid;
             if (typeof e.payload.source === "string") s.source = e.payload.source;
           }
-          // 当前集 guid 由随后的 filename/path 事件给出；先清掉，避免沿用上一集。
           s.itemGuid = "";
         } else if (phase === "loaded") {
-          // 下一集已就绪：确认是切集，取消结束判定。
           cancelFinalize();
         } else if (phase === "ended") {
           if (e.payload?.reason === "ipc-closed") {
-            // mpv 进程退出：会话真正结束，立即结算。
             finalize();
           } else {
-            // 单集结束（eof/stop/quit）：结算后延迟判定是否切集。
             settleEpisode();
           }
         }
       }),
     );
-    unlisteners.push(listen("mpv-end", () => finalize()));
+    registerListen(
+      listen("mpv-end", () => {
+        if (alive) finalize();
+      }),
+    );
 
     // 属性变化
-    unlisteners.push(
+    registerListen(
       listen<MpvEvent>("mpv-event", (e) => {
+        if (!alive) return;
         const p = e.payload;
         if (!p || p.event !== "property-change") return;
         if (p.id === 3) {
           s.paused = p.data === true;
           if (s.paused) {
-            report(true); // 暂停即 flush
-            queueTrakt("pause", Math.max(s.maxPos, s.pos), s.dur);
+            report(true);
+            queueTrakt("pause", effectivePos(), s.dur);
           } else if (s.dur > 0) {
             traktStarted = false;
-            queueTrakt("start", Math.max(s.maxPos, s.pos), s.dur);
+            queueTrakt("start", effectivePos(), s.dur);
           }
           return;
         }
-        if (p.id === 9) {
-          // idle-active：无文件加载。若为 true 且不是加载过渡，通常意味着已停止/结束。
-          // 不在此 finalize（切集瞬间也可能短暂 idle），交给 ended/ipc-closed 判定。
-          return;
-        }
+        if (p.id === 9) return;
         if (p.id === 10) {
-          // 播放列表位置变化（切集）：只更新位置计数，**不清 itemGuid / 位置**，
-          // 新一集的 guid 由 filename 事件给出。
           if (typeof p.data === "number") s.playlistPos = p.data;
           return;
         }
@@ -277,7 +285,6 @@ export function usePlaybackProgress(): void {
             const g = parsePlayGuid(p.data);
             if (g && g !== s.itemGuid) {
               s.itemGuid = g;
-              // 新一集的 filename 已到：说明切集成功，取消结束判定。
               cancelFinalize();
             }
           }
@@ -288,41 +295,49 @@ export function usePlaybackProgress(): void {
         if (p.id === 1) {
           const prevPos = s.pos;
           s.pos = d;
-          if (d > s.maxPos) s.maxPos = d;
-          // [fix] 关键节点：检测到 seek（位置跳变）立即上报一次，缩小丢失窗口。
+          s.settledThisEp = false;
+          // 检测到大跨度回拖时同步拉回 maxPos，避免误拖片尾再拖回后永远锁死在片尾进度
+          if (s.reportedOnce && prevPos - d > SEEK_JUMP_SECS) {
+            s.maxPos = d;
+          } else if (d > s.maxPos) {
+            s.maxPos = d;
+          }
           if (s.reportedOnce && Math.abs(d - prevPos) > SEEK_JUMP_SECS) report(true);
-          // 起播后第一次拿到真实位置：立即上报（继续观看马上出现）。
-          // 与旧项目一致：时长未知（duration=0）时不回传飞牛，等 duration 属性到达后再报。
           if (!s.reportedOnce && d > 0 && s.dur > 0) report(true);
         } else if (p.id === 2 && d > 0) {
           s.dur = d;
-          // 时长刚到达且已有位置：补一次首报（处理 time-pos 先于 duration 的顺序）。
           if (!s.reportedOnce && s.pos > 0) report(true);
         }
-        // id=12 percent-pos 仅作观察，不参与上报（以 time-pos/duration 为准）
       }),
     );
 
-    // 起播时后端落库后广播的本地记录键
-    unlisteners.push(
+    // 起播时后端落库后广播的本地记录键（新剧覆盖旧 itemGuid，防止跨剧串写）
+    registerListen(
       listen<HistoryRecorded>("history-recorded", (e) => {
+        if (!alive) return;
         const g = e.payload?.guid;
         if (typeof g === "string" && g) {
+          const switchedShow = !!s.guid && s.guid !== g;
+          if (switchedShow) {
+            resetPosition();
+            s.itemGuid = g;
+          } else if (!s.itemGuid) {
+            s.itemGuid = g;
+          }
           s.guid = g;
           s.source = e.payload?.source ?? "";
-          // 点击的就是这一集：先按它上报，mpv filename 事件到来后自动校正（切集）。
-          if (!s.itemGuid) s.itemGuid = g;
         }
       }),
     );
 
     return () => {
+      alive = false;
       window.clearInterval(timer);
       cancelFinalize();
       window.removeEventListener("pagehide", onHide);
       window.removeEventListener("beforeunload", onHide);
       document.removeEventListener("visibilitychange", onVis);
-      unlisteners.forEach((p) => void p.then((f) => f()).catch(() => {}));
+      unlisteners.forEach((f) => f());
     };
   }, []);
 }

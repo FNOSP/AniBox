@@ -1,5 +1,5 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { sampleChromeTone } from "../../lib/chrome";
 import { buildHeroPlayTarget, type HeroResumeInfo } from "../../lib/heroResume";
 import { imgUrl, NAS_HERO_IMG_WIDTH } from "../../lib/images";
@@ -61,14 +61,35 @@ export function CarouselView({
   // [lc-117] 首尾跨接的那一帧临时关掉 .mist-body 的 1.5s 横向过渡
   const [noAnim, setNoAnim] = useState(false);
   const n = items.length;
+  const itemsSig = items.map((it) => it.guid).join(",");
+  const rafPairRef = useRef<[number, number]>([0, 0]);
+  const cancelRafPair = useCallback(() => {
+    if (rafPairRef.current[0]) cancelAnimationFrame(rafPairRef.current[0]);
+    if (rafPairRef.current[1]) cancelAnimationFrame(rafPairRef.current[1]);
+    rafPairRef.current = [0, 0];
+  }, []);
+  useEffect(() => cancelRafPair, [cancelRafPair]);
 
+  const moveRafRef = useRef(0);
   const onBannerMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const box = e.currentTarget;
-    const w = box.clientWidth || 1;
-    const x = e.clientX - box.getBoundingClientRect().left;
-    const zone = Math.min(260, w * 0.22);
-    setNear(x <= zone ? "prev" : x >= w - zone ? "next" : "");
+    const clientX = e.clientX;
+    if (moveRafRef.current) return;
+    moveRafRef.current = requestAnimationFrame(() => {
+      moveRafRef.current = 0;
+      const w = box.clientWidth || 1;
+      const x = clientX - box.getBoundingClientRect().left;
+      const zone = Math.min(260, w * 0.22);
+      const next = x <= zone ? "prev" : x >= w - zone ? "next" : "";
+      setNear((prev) => (prev === next ? prev : next));
+    });
   };
+  useEffect(
+    () => () => {
+      if (moveRafRef.current) cancelAnimationFrame(moveRafRef.current);
+    },
+    [],
+  );
 
   /**
    * [lc-1523] 统一走这里切页，delta = -1 / +1。克隆轨道上直接 ±1：
@@ -91,14 +112,15 @@ export function CarouselView({
         setHasSlid(true); // [lc-2138] 真在切页 ⇒ 文案要等海报就位
         setNoAnim(true);
         setPos(real);
-        // 双 rAF：先让"关过渡 + 瞬移回真实位"真正渲染一帧，再开过渡走这一步，
-        // 否则同一帧里改两次 transform 会被合并、复位不可见（时序不稳 → 可见跳动）。
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
+        cancelRafPair();
+        rafPairRef.current[0] = requestAnimationFrame(() => {
+          rafPairRef.current[0] = 0;
+          rafPairRef.current[1] = requestAnimationFrame(() => {
+            rafPairRef.current[1] = 0;
             setNoAnim(false);
             setPos(real + delta);
-          })
-        );
+          });
+        });
         return;
       }
       const target = pos + delta;
@@ -117,30 +139,39 @@ export function CarouselView({
     if (pos === n + 1 || pos === 0) {
       setNoAnim(true);
       setPos(pos === n + 1 ? 1 : n);
-      requestAnimationFrame(() => requestAnimationFrame(() => setNoAnim(false)));
+      cancelRafPair();
+      rafPairRef.current[0] = requestAnimationFrame(() => {
+        rafPairRef.current[0] = 0;
+        rafPairRef.current[1] = requestAnimationFrame(() => {
+          rafPairRef.current[1] = 0;
+          setNoAnim(false);
+        });
+      });
     }
-  }, [pos, n]);
+  }, [pos, n, cancelRafPair]);
 
-  // [lc-1630] 克隆位兜底复位：正常由 onTransEnd 的 transitionend 复位；但过渡被打断、
-  //   或 transition 被禁用（如 prefers-reduced-motion）时该事件不会触发，轨道会卡在克隆位。
-  //   这里加一个比过渡（--dur-hero = 650ms）稍长的定时器双保险；两者幂等，谁先到都一样。
-  //   ⚠ 这个值必须始终**大于** CSS 的海报过渡时长：短了会在动画中途无动画瞬移回真实位，
-  //     画面上是"滑到一半突然跳一下"。所以用 DUR.hero 推导，不写死数字。
   useEffect(() => {
     if (n < 2) return;
     if (pos !== 0 && pos !== n + 1) return;
     const t = setTimeout(() => {
       setNoAnim(true);
       setPos(pos === n + 1 ? 1 : n);
-      requestAnimationFrame(() => requestAnimationFrame(() => setNoAnim(false)));
+      cancelRafPair();
+      rafPairRef.current[0] = requestAnimationFrame(() => {
+        rafPairRef.current[0] = 0;
+        rafPairRef.current[1] = requestAnimationFrame(() => {
+          rafPairRef.current[1] = 0;
+          setNoAnim(false);
+        });
+      });
     }, DUR.hero + 140);
     return () => clearTimeout(t);
-  }, [pos, n]);
+  }, [pos, n, cancelRafPair]);
 
-  // items 数量变化（刷新/换库）时把轨道拉回真实首位，避免 pos 越界
+  // 列表条目变化（刷新/换库/换账号）时把轨道拉回真实首位，避免 pos 越界或沿用旧索引
   useEffect(() => {
     setPos(1);
-  }, [n]);
+  }, [itemsSig]);
 
   // 入场动画闸门：挂载后瞬间补 active，让首帧信息走 misty 同款上浮入场
   useEffect(() => {

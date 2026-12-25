@@ -254,14 +254,15 @@ export function SpotlightHero({
   const advanceRef = useRef<() => void>(() => {});
   advanceRef.current = () => goTo(idx + 1, 1);
 
-  // 条目数变化（首次加载或列表刷新）重置回第一张，并同步递增 copyKey 让 CSS 进度条与时钟同帧起步
+  // 条目列表身份签名变化（首次加载、列表刷新或换账号后同长度替换）时重置回第一张
+  const itemsSig = items.map((it) => it.guid).join(",");
   useEffect(() => {
     setExiting(null);
     setHasSwapped(false);
     setSlideDir(1);
     setIdx(0);
     setCopyKey((k) => k + 1);
-  }, [n]);
+  }, [itemsSig]);
 
   const activeSrc = activeItem ? backdropOf(activeItem) : "";
 

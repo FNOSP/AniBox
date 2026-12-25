@@ -12,7 +12,18 @@ let inflight: Promise<Set<string>> | null = null;
 let internalMutation = false;
 
 type FavListener = (guid: string, favorited: boolean) => void;
-const listeners = new Set<FavListener>();
+/** 按 guid 索引的精准订阅表：O(1) 派发，替代原先遍历 600+ 张卡片的扁平 Set */
+const listenersByGuid = new Map<string, Set<FavListener>>();
+/** 全局订阅者（不指定 guid，如 DetailView 监听整季所有单集变化） */
+const globalListeners = new Set<FavListener>();
+
+function emitFavoriteListeners(guid: string, favorited: boolean) {
+  const targeted = listenersByGuid.get(guid);
+  if (targeted) {
+    targeted.forEach((fn) => fn(guid, favorited));
+  }
+  globalListeners.forEach((fn) => fn(guid, favorited));
+}
 
 if (typeof window !== "undefined") {
   // 详情页（MovieHero / RatingWidget / useFavorite）等其他入口切换收藏后会派发此事件；
@@ -25,7 +36,7 @@ if (typeof window !== "undefined") {
         if (detail.favorited) cache.add(detail.guid);
         else cache.delete(detail.guid);
       }
-      listeners.forEach((fn) => fn(detail.guid!, detail.favorited!));
+      emitFavoriteListeners(detail.guid, detail.favorited);
       return;
     }
     cache = null;
@@ -33,11 +44,34 @@ if (typeof window !== "undefined") {
   });
 }
 
-/** 订阅跨页面/跨卡片的收藏状态实时同步（如收藏页取消收藏 → 首页卡片即时熄灭红心） */
-export function subscribeFavoriteChange(fn: FavListener): () => void {
-  listeners.add(fn);
+/** 订阅跨页面/跨卡片的收藏状态实时同步。
+ *  传 `guids`（单个或数组）时仅在目标 guid 变更时 O(1) 触发；省略则全局订阅。 */
+export function subscribeFavoriteChange(
+  fn: FavListener,
+  guids?: string | string[],
+): () => void {
+  if (!guids) {
+    globalListeners.add(fn);
+    return () => {
+      globalListeners.delete(fn);
+    };
+  }
+  const list = (Array.isArray(guids) ? guids : [guids]).filter(Boolean);
+  for (const g of list) {
+    let set = listenersByGuid.get(g);
+    if (!set) {
+      set = new Set();
+      listenersByGuid.set(g, set);
+    }
+    set.add(fn);
+  }
   return () => {
-    listeners.delete(fn);
+    for (const g of list) {
+      const set = listenersByGuid.get(g);
+      if (!set) continue;
+      set.delete(fn);
+      if (set.size === 0) listenersByGuid.delete(g);
+    }
   };
 }
 
@@ -66,7 +100,7 @@ export function setFavoriteCached(guid: string, favorited: boolean) {
     if (favorited) cache.add(guid);
     else cache.delete(guid);
   }
-  listeners.forEach((fn) => fn(guid, favorited));
+  emitFavoriteListeners(guid, favorited);
   internalMutation = true;
   if (typeof window !== "undefined") {
     window.dispatchEvent(

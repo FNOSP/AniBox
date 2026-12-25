@@ -42,7 +42,8 @@ export function useCommunityUnread(): number {
         void poll();
       }
     });
-    void poll();
+    // 错峰延迟 3 秒首拉，避开首屏加载竞争主线程与网络
+    timer = window.setTimeout(() => void poll(), 3000);
     return () => {
       alive = false;
       off();

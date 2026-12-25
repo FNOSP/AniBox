@@ -294,27 +294,46 @@ button.dme-icon-tiny:disabled {
 }
 
 .dme-num-input {
-  flex: 0 0 auto;
-  width: 108px;
+  flex: 0 0 auto !important;
+  width: 108px !important;
 }
 
 .dme-select {
-  flex: 0 0 auto;
+  flex: 0 0 auto !important;
+  width: auto;
   min-width: 150px;
 }
 
 .dme-select-wide {
-  flex: 1 1 240px;
+  flex: 1 1 240px !important;
+  width: auto;
 }
 
 .dme-mini-search {
-  flex: 0 1 180px;
-  height: 28px;
+  flex: 0 1 180px !important;
+  width: 180px;
+  height: 30px !important;
+  min-height: 30px !important;
+  line-height: 28px;
 }
 
 .dme-mono-area {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--fs-cap);
+}
+
+.dme-pending-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgb(var(--accent-rgb) / 0.28);
+  background: rgb(var(--accent-rgb) / 0.08);
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  line-height: 1.5;
 }
 
 /* ── 平台源顺序与多源合并编辑器 ────────────────────────────────────── */
@@ -659,14 +678,24 @@ button.dme-ep-chip.on {
 
 .dme-form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 10px 12px;
+  align-items: end;
 }
 
 .dme-form-cell {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
+}
+
+.dme-form-cell > .spg-input,
+.dme-form-cell > select.spg-input {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
 }
 
 .dme-form-cell.is-wide {
@@ -675,8 +704,34 @@ button.dme-ep-chip.on {
 
 .dme-file-input {
   flex: 1 1 220px;
+  min-width: 0;
+  height: 34px;
+  padding: 4px 10px;
+  box-sizing: border-box;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input-bg);
   font-size: var(--fs-cap);
   color: var(--text-2);
+  line-height: 24px;
+}
+
+.dme-file-input::file-selector-button {
+  height: 24px;
+  margin-right: 10px;
+  padding: 0 10px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-3);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dme-file-input::file-selector-button:hover {
+  background: var(--hover-strong);
 }
 
 .dme-code-box {

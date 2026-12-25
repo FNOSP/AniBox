@@ -366,14 +366,14 @@ html.perf .sidebar,
   border-radius: var(--r-md);
 }
 
+/* 侧栏外层 .sidebar 已承担 28px 高斯模糊，内部 .side-actions 去掉二次嵌套 backdrop-filter，
+   改用轻通透玻璃底 + 顶边高光，避免双层离屏模糊渲染管线开销。 */
 .sidebar .side-actions {
   border-radius: var(--r-lg);
-  background: rgba(255, 255, 255, 0.48);
-  -webkit-backdrop-filter: blur(18px) saturate(1.45);
-  backdrop-filter: blur(18px) saturate(1.45);
+  background: rgba(255, 255, 255, 0.56);
   border: 1px solid rgba(15, 23, 42, 0.08);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
     0 6px 20px rgba(15, 23, 42, 0.08);
 }
 

@@ -300,6 +300,10 @@ fun FullPlayerScreen(
                     }
                 }
             }
+            val exitOnlineCtx = onlinePlayContext
+            if (exitOnlineCtx != null && exitOnlineCtx.directStreamMode && activeOnlineIndex >= 0) {
+                exitOnlineCtx.onProgressUpdate?.invoke(activeOnlineIndex, exitPos, exitDur)
+            }
             // 2. 暂停并捕获当前会话代数，异步释放解码器（若期间已起播新视频则不误杀）
             val exitGen = controller.currentGeneration()
             controller.pause()
@@ -409,6 +413,7 @@ fun FullPlayerScreen(
 
     // 同步当前播放标题给后台纯音频通知栏，且开启后台纯音频时关闭自动进入 PiP 避免冲突
     LaunchedEffect(seriesTitle, episodeTag, episodeTitle, playerPref.backgroundAudioEnabled) {
+        controller.setBackgroundAudioEnabled(playerPref.backgroundAudioEnabled)
         val label = listOf(seriesTitle, episodeTag, episodeTitle)
             .filter { it.isNotBlank() }
             .distinct()
@@ -551,6 +556,10 @@ fun FullPlayerScreen(
     fun switchOnlineEpisode(targetIndex: Int) {
         val ctx = onlinePlayContext ?: return
         val targetEp = ctx.episodes.getOrNull(targetIndex) ?: return
+        if (ctx.directStreamMode && activeOnlineIndex >= 0 && activeOnlineIndex != targetIndex) {
+            val prevSt = controller.state.value
+            ctx.onProgressUpdate?.invoke(activeOnlineIndex, prevSt.positionSec, prevSt.durationSec)
+        }
         activeOnlineIndex = targetIndex
         seriesTitle = ctx.workTitle
         activeEpisodeNum = targetIndex + 1
@@ -565,6 +574,8 @@ fun FullPlayerScreen(
             activeDirectRequest = PlaybackRequest(
                 url = targetEp.url,
                 title = "${ctx.workTitle} ${targetEp.name}",
+                initialShader = ShaderPreset.OFF,
+                preferDirectEngine = ctx.preferDirectEngine,
             )
             ctx.onEpisodeSwitched?.invoke(targetIndex)
             ctx.onPrewarmNext?.invoke(targetIndex + 1)
@@ -1162,6 +1173,19 @@ fun FullPlayerScreen(
             .filter { it.isNotBlank() }
             .joinToString("  ")
         Log.i("AniBoxDanmaku", "match query=$queryTitle S${activeSeasonNum}E${activeEpisodeNum} -> total=${mergedList.size} custom=+$customCount")
+    }
+
+    // 直链短剧播放中每 5 秒回写当前集播放进度（断点续播 + 观看历史模块实时同步）
+    LaunchedEffect(onlinePlayContext, activeOnlineIndex) {
+        val ctx = onlinePlayContext ?: return@LaunchedEffect
+        if (!ctx.directStreamMode || ctx.onProgressUpdate == null) return@LaunchedEffect
+        while (true) {
+            delay(5_000L)
+            val s = controller.state.value
+            if (s.positionSec > 1.0 && activeOnlineIndex >= 0) {
+                ctx.onProgressUpdate.invoke(activeOnlineIndex, s.positionSec, s.durationSec)
+            }
+        }
     }
 
     // 播放中每 10 秒自动回传进度给飞牛（直播不回传）

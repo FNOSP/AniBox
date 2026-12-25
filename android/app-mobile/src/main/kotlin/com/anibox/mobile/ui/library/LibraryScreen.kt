@@ -446,7 +446,9 @@ fun LibraryScreen(
                 DiscoverTab.DUANJU -> DiscoverDuanjuContent(
                     refreshNonce = duanjuRefreshNonce,
                     scrollToTopSignal = scrollToTopSignal,
+                    headerTopInset = subScreenTopPad,
                     topContentPadding = expandedHeaderInset,
+                    collapsed = headerCollapsed,
                     onPlaySession = onPlayDuanju,
                     onOpenNasSettings = onOpenNasSettings,
                     modifier = Modifier.fillMaxSize(),

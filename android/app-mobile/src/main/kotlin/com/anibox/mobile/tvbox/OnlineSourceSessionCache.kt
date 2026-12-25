@@ -17,8 +17,10 @@ data class OnlinePlayContext(
     val episodes: List<TvboxEpisode>,
     val currentIndex: Int,
     val directStreamMode: Boolean = false,
+    val preferDirectEngine: Boolean = false,
     val onPrewarmNext: ((Int) -> Unit)? = null,
     val onEpisodeSwitched: ((Int) -> Unit)? = null,
+    val onProgressUpdate: ((index: Int, positionSec: Double, durationSec: Double) -> Unit)? = null,
 )
 
 /**

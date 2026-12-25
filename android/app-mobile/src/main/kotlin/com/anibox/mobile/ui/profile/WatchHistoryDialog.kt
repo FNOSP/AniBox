@@ -55,21 +55,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
+import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.liquidGlassSurface
+import com.anibox.mobile.ui.duanju.DuanjuDramaItem
+import com.anibox.mobile.ui.duanju.DuanjuHistoryListContent
+import com.anibox.mobile.ui.duanju.DuanjuPlaySession
+import com.anibox.mobile.ui.duanju.DuanjuRepository
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.GlasmioMotion
 import com.anibox.mobile.ui.theme.glasmioPressScale
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -86,7 +95,8 @@ private enum class HistoryViewMode {
 }
 
 private enum class HistoryTopTab(val label: String) {
-    RECORDS("观影记录"),
+    RECORDS("影视"),
+    DUANJU("短剧"),
     BANGUMI("Bangumi"),
     TRAKT("Trakt"),
 }
@@ -108,9 +118,16 @@ fun WatchHistoryDialog(
     onRefresh: () -> Unit,
     onSaveRating: (guid: String, entry: WatchRatingEntry) -> Unit,
     onOpenDetail: (guid: String) -> Unit,
+    onPlayDuanju: (DuanjuPlaySession) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val palette = AniBoxColors.palette
+    val duanjuRepo = remember(context) { DuanjuRepository(context) }
+    val duanjuRev by DuanjuRepository.historyRevision.collectAsState()
+    var duanjuRecents by remember(duanjuRev) { mutableStateOf(duanjuRepo.loadRecents()) }
+    var resumingDuanjuId by remember { mutableStateOf<String?>(null) }
     var topTab by remember { mutableStateOf(HistoryTopTab.RECORDS) }
     var filter by remember { mutableStateOf(HistoryFilter.ALL) }
     var viewMode by remember { mutableStateOf(HistoryViewMode.GRID) }
@@ -278,6 +295,57 @@ fun WatchHistoryDialog(
                 label = "historyTopTabSwitch",
             ) { activeTopTab ->
                 when (activeTopTab) {
+                    HistoryTopTab.DUANJU -> DuanjuHistoryListContent(
+                        recents = duanjuRecents,
+                        onResumeDrama = { drama ->
+                            if (resumingDuanjuId != null) return@DuanjuHistoryListContent
+                            resumingDuanjuId = drama.seriesId
+                            scope.launch {
+                                duanjuRepo.fetchDetail(drama).fold(
+                                    onSuccess = { detail ->
+                                        if (detail.episodes.isEmpty()) {
+                                            AniBoxToast.show("暂无可播放剧集")
+                                        } else {
+                                            val idx = (drama.lastEpIndex ?: 0).coerceIn(0, detail.episodes.lastIndex)
+                                            val startSec = if (drama.lastPositionSec > 3.0 &&
+                                                (drama.lastDurationSec <= 0.0 || drama.lastPositionSec < drama.lastDurationSec - 5.0)
+                                            ) {
+                                                drama.lastPositionSec
+                                            } else {
+                                                0.0
+                                            }
+                                            val ep = detail.episodes[idx]
+                                            duanjuRecents = duanjuRepo.recordRecent(
+                                                drama = detail.drama,
+                                                epIndex = idx,
+                                                epTitle = ep.title,
+                                                positionSec = startSec,
+                                                durationSec = drama.lastDurationSec,
+                                            )
+                                            onDismiss()
+                                            onPlayDuanju(
+                                                DuanjuPlaySession(
+                                                    seriesId = detail.drama.seriesId,
+                                                    seriesTitle = detail.drama.title,
+                                                    episodes = detail.episodes,
+                                                    initialIndex = idx,
+                                                    startPositionSec = startSec,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    onFailure = { e ->
+                                        AniBoxToast.show(e.message ?: "获取续播地址失败")
+                                    },
+                                )
+                                resumingDuanjuId = null
+                            }
+                        },
+                        onRemove = { sid -> duanjuRecents = duanjuRepo.removeRecent(sid) },
+                        onClearAll = { duanjuRecents = duanjuRepo.clearRecents() },
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    )
                     HistoryTopTab.BANGUMI -> BangumiSyncTabContent(modifier = Modifier.fillMaxSize())
                     HistoryTopTab.TRAKT -> TraktSyncTabContent(
                         session = session,

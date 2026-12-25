@@ -94,6 +94,7 @@ type Bridge struct {
 	clientAuth          *clientAuthManager
 	smartSkip           *smartSkipManager
 	builtinDanmu        *builtinDanmuManager
+	iptvEngine          *iptvEngineManager
 }
 
 // New 构造 Bridge。
@@ -106,6 +107,7 @@ func New(cfg *config.Config, upstream string) *Bridge {
 		clientAuth:   newClientAuthManager(),
 		smartSkip:    newSmartSkipManager(),
 		builtinDanmu: newBuiltinDanmuManager(),
+		iptvEngine:   newIptvEngineManager(),
 	}
 }
 
@@ -126,12 +128,13 @@ func (b *Bridge) SetDestDir(destDir string) {
 	b.destDir = strings.TrimSpace(destDir)
 }
 
-// Close 优雅释放后台托管子进程（如内置 danmu_api）。
+// Close 优雅释放后台托管子进程（如内置 danmu_api）与定时调度器（如内置 IPTV 引擎）。
 func (b *Bridge) Close() {
 	if b == nil {
 		return
 	}
 	b.StopBuiltinDanmu()
+	b.StopIptvEngine()
 }
 
 // SetSelfPort 注入 AniBox 自身监听 TCP 端口，供运行时上游自愈扫描排除自身端口。

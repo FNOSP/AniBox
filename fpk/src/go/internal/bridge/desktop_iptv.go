@@ -204,6 +204,25 @@ func (b *Bridge) iptvSources() ([]string, bool) {
 }
 
 func (b *Bridge) iptvCmdChannelsGet() (any, error) {
+	// 优先使用内置动态 IPTV 引擎的清洗测活快照
+	if b.iptvEngine != nil {
+		b.ensureIptvEngineLoaded()
+		b.iptvEngine.mu.RLock()
+		cfg := b.iptvEngine.cfg
+		snap := b.iptvEngine.snapshot
+		b.iptvEngine.mu.RUnlock()
+		if cfg.Enabled {
+			if snap == nil || len(snap.Groups) == 0 {
+				if synced, err := b.RunIptvSync("startup", true); err == nil && synced != nil {
+					snap = synced
+				}
+			}
+			if snap != nil && len(snap.Groups) > 0 {
+				useWebRelay := cfg.RelayMode == "web_only" || cfg.RelayMode == "all"
+				return b.buildIptvChannelsPayloadForWeb(snap, useWebRelay), nil
+			}
+		}
+	}
 	sources, custom := b.iptvSources()
 	key := fmt.Sprintf("iptv:m3u:v4:%016x", fnv1a64Iptv(strings.Join(sources, "\n")))
 	if c := iptvMemCache.get(key, 6*time.Hour); c != nil {
@@ -316,9 +335,13 @@ func (b *Bridge) iptvCmdChannelsGet() (any, error) {
 // iptvPlayProbe 探速择优（桌面 iptv_play 的 probe_speed 同口径）：
 // 前 8 条并行；HLS 取清单首分片 Range 128KB 计 bps；非 HLS 直链能连上即哨兵最优；
 // 302 跳转后的最终 URL 为分片 base。全部失败 → 回退第 1 条。
+// 若首条已是内置引擎同源中转地址（以 "/" 开头），直接返回免二次探测。
 func iptvPlayProbe(urls []string) string {
 	if len(urls) == 0 {
 		return ""
+	}
+	if strings.HasPrefix(strings.TrimSpace(urls[0]), "/") {
+		return strings.TrimSpace(urls[0])
 	}
 	n := len(urls)
 	if n > 8 {

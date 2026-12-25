@@ -163,7 +163,11 @@ class ExoPlayerEngine(
                 ?: error.errorCodeName
             MobilePlayTracer.log("EXO-E", "onPlayerError code=${error.errorCodeName} msg=$reason")
             val req = currentRequest
-            val resumeSec = (player?.currentPosition ?: 0L).coerceAtLeast(0L) / 1000.0
+            val resumeSec = if (req?.isLive == true) {
+                0.0
+            } else {
+                (player?.currentPosition ?: 0L).coerceAtLeast(0L) / 1000.0
+            }
             if (allowFallbackToMpv && req != null) {
                 AppErrorReporter.report(
                     category = "ExoPlayer",
@@ -234,9 +238,16 @@ class ExoPlayerEngine(
         val renderersFactory = DefaultRenderersFactory(appContext)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
-            .build()
+        val loadControl = if (request.isLive) {
+            // 直播低延迟稳态缓冲：首帧 1s 秒开 + 2.5s~15s 缓冲窗口，保证 HLS 直播音画零漂移
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(2_500, 15_000, 1_000, 2_000)
+                .build()
+        } else {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+                .build()
+        }
         val nextPlayer = ExoPlayer.Builder(appContext, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(selector)
@@ -320,9 +331,14 @@ class ExoPlayerEngine(
             if (subConfigs.isNotEmpty()) {
                 mediaItemBuilder.setSubtitleConfigurations(subConfigs)
             }
-            p.setMediaItem(mediaItemBuilder.build(), if (!deferStartSeek && startMs > 500L) startMs else 0L)
+            if (request.isLive) {
+                // 直播流使用 C.TIME_UNSET 贴合实时边缘，切勿传 0L 强跳窗口开头导致延迟与卡顿
+                p.setMediaItem(mediaItemBuilder.build())
+            } else {
+                p.setMediaItem(mediaItemBuilder.build(), if (!deferStartSeek && startMs > 500L) startMs else 0L)
+            }
             p.prepare()
-            if (deferStartSeek && startMs > 500L) {
+            if (!request.isLive && deferStartSeek && startMs > 500L) {
                 p.seekTo(startMs)
             }
             p.playWhenReady = true

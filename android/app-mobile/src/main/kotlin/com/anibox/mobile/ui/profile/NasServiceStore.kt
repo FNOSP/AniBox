@@ -4,6 +4,9 @@ import android.content.Context
 import android.os.Build
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,6 +27,11 @@ data class NasServiceConfig(
     val useDanmu: Boolean = true,
     val useSkip: Boolean = true,
     val autoSkipIntro: Boolean = true,
+    val useIptv: Boolean = true,
+    val iptvRelayMode: String = "2",
+    val iptvPlaylistPath: String = "/iptv/interface.m3u",
+    val iptvEpgPath: String = "/iptv/playback.xml",
+    val iptvServerVersion: String = "",
 ) {
     fun normalizedBaseUrl(): String {
         val raw = serverUrl.trim().trimEnd('/')
@@ -36,6 +44,21 @@ data class NasServiceConfig(
         val base = normalizedBaseUrl()
         return if (base.isEmpty()) "" else "$base/danmu-api"
     }
+
+    fun effectiveIptvPlaylistUrl(): String {
+        if (!enabled || !useIptv) return ""
+        val base = normalizedBaseUrl()
+        if (base.isEmpty()) return ""
+        val path = iptvPlaylistPath.ifBlank { "/iptv/interface.m3u" }
+        val suffix = if (iptvRelayMode.isNotBlank() && !path.contains("relay=")) {
+            "?relay=$iptvRelayMode"
+        } else {
+            ""
+        }
+        return "$base$path$suffix"
+    }
+
+    fun isPairedReady(): Boolean = enabled && normalizedBaseUrl().isNotEmpty() && authCode.isNotBlank()
 
     fun summaryText(): String = when {
         !enabled -> "未启用"
@@ -50,6 +73,10 @@ data class NasActivateResult(
     val smartSkip: Boolean,
     val danmuApi: Boolean,
     val ffmpeg: Boolean,
+    val iptv: Boolean = false,
+    val iptvVersion: String = "",
+    val iptvEndpoint: String = "/iptv/interface.m3u",
+    val iptvEpgEndpoint: String = "/iptv/playback.xml",
     val instanceId: String,
     val message: String,
 )
@@ -120,6 +147,13 @@ class NasServiceStore(context: Context) {
             useDanmu = prefs.getBoolean("use_danmu", true),
             useSkip = prefs.getBoolean("use_skip", true),
             autoSkipIntro = prefs.getBoolean("auto_skip_intro", true),
+            useIptv = prefs.getBoolean("use_iptv", true),
+            iptvRelayMode = prefs.getString("iptv_relay_mode", "2").orEmpty().ifBlank { "2" },
+            iptvPlaylistPath = prefs.getString("iptv_playlist_path", "/iptv/interface.m3u").orEmpty()
+                .ifBlank { "/iptv/interface.m3u" },
+            iptvEpgPath = prefs.getString("iptv_epg_path", "/iptv/playback.xml").orEmpty()
+                .ifBlank { "/iptv/playback.xml" },
+            iptvServerVersion = prefs.getString("iptv_server_version", "").orEmpty(),
         )
     }
 
@@ -133,7 +167,13 @@ class NasServiceStore(context: Context) {
             .putBoolean("use_danmu", config.useDanmu)
             .putBoolean("use_skip", config.useSkip)
             .putBoolean("auto_skip_intro", config.autoSkipIntro)
+            .putBoolean("use_iptv", config.useIptv)
+            .putString("iptv_relay_mode", config.iptvRelayMode.ifBlank { "2" })
+            .putString("iptv_playlist_path", config.iptvPlaylistPath.ifBlank { "/iptv/interface.m3u" })
+            .putString("iptv_epg_path", config.iptvEpgPath.ifBlank { "/iptv/playback.xml" })
+            .putString("iptv_server_version", config.iptvServerVersion.trim())
             .apply()
+        notifyConfigChanged()
     }
 
     fun effectiveDanmakuSource(): CustomDanmakuSource? {
@@ -299,10 +339,121 @@ class NasServiceStore(context: Context) {
                 smartSkip = data.optBoolean("smartSkip", false),
                 danmuApi = data.optBoolean("danmuApi", false),
                 ffmpeg = data.optBoolean("ffmpeg", false),
+                iptv = data.optBoolean("iptv", false),
+                iptvVersion = data.optString("iptvVersion", ""),
+                iptvEndpoint = data.optString("iptvEndpoint", "/iptv/interface.m3u").ifBlank { "/iptv/interface.m3u" },
+                iptvEpgEndpoint = data.optString("iptvEpgEndpoint", "/iptv/playback.xml").ifBlank { "/iptv/playback.xml" },
                 instanceId = inst,
                 message = "连接并激活成功",
             )
         }
+
+    /**
+     * 通过 ABK1 签名拉取 NAS 内置 akiralereal/iptv 全量分组频道表（/api/v1/iptv/channels）。
+     * 默认请求 relay=2（全代理转发），保障手机端在局域网或外网访问时均无跨域与防盗链阻断。
+     */
+    suspend fun fetchIptvChannelsRaw(
+        relayMode: String? = null,
+        cfg: NasServiceConfig = load(),
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureEnabled(cfg)
+            val relay = (relayMode ?: cfg.iptvRelayMode).trim()
+            val query = if (relay.isNotEmpty()) mapOf("relay" to relay) else null
+            val (st, root) = signedRequest(
+                cfg = cfg,
+                method = "GET",
+                path = "/api/v1/iptv/channels",
+                query = query,
+                timeoutMs = 20_000,
+            )
+            if (st !in 200..299 || root.optInt("code", -1) != 0) {
+                error(root.optString("msg").ifBlank { "拉取 NAS 直播源失败 (HTTP $st)" })
+            }
+            root.optJSONObject("data") ?: JSONObject()
+        }
+    }
+
+    /**
+     * 一键诊断 NAS 直播源全链路：服务端能力探测 + 拉取 /api/v1/iptv/channels 实测分组与频道数。
+     */
+    suspend fun debugIptvEndpoint(cfg: NasServiceConfig): NasDebugReport = withContext(Dispatchers.IO) {
+        val steps = mutableListOf<NasDebugStep>()
+        val base = cfg.normalizedBaseUrl()
+        steps += NasDebugStep(
+            step = "0. 客户端直播源配置检查",
+            ok = base.isNotEmpty() && cfg.authCode.isNotBlank(),
+            ms = 0,
+            summary = "服务启用=${cfg.enabled} / 直播接入=${cfg.useIptv} / 代理模式=relay:${cfg.iptvRelayMode}",
+            detail = "serverUrl=$base\nplaylist=${cfg.effectiveIptvPlaylistUrl()}",
+        )
+        if (base.isEmpty() || cfg.authCode.isBlank()) {
+            return@withContext NasDebugReport("NAS 直播源全链路 Debug", false, steps)
+        }
+
+        val t0 = System.currentTimeMillis()
+        runCatching {
+            val (st, root) = signedRequest(cfg, "GET", "/api/v1/server/version", timeoutMs = 8_000)
+            val d = root.optJSONObject("data")
+            val ok = st in 200..299 && root.optInt("code", -1) == 0
+            steps += NasDebugStep(
+                step = "1. 直播引擎能力探测 (/api/v1/server/version)",
+                ok = ok,
+                ms = System.currentTimeMillis() - t0,
+                summary = if (ok) {
+                    "HTTP $st，IPTV=${d?.optBoolean("iptv")}，引擎 v${d?.optString("iptvVersion").orEmpty().ifBlank { "未知" }}"
+                } else {
+                    "HTTP $st，${root.optString("msg")}"
+                },
+                detail = root.toString(),
+            )
+        }.onFailure { e ->
+            steps += NasDebugStep(
+                step = "1. 直播引擎能力探测 (/api/v1/server/version)",
+                ok = false,
+                ms = System.currentTimeMillis() - t0,
+                summary = "请求异常: ${e.message}",
+                detail = e.toString(),
+            )
+        }
+
+        val t1 = System.currentTimeMillis()
+        val chanOk = fetchIptvChannelsRaw(cfg.iptvRelayMode, cfg).fold(
+            onSuccess = { data ->
+                val groups = data.optJSONArray("groups") ?: JSONArray()
+                var total = 0
+                val groupNames = mutableListOf<String>()
+                for (i in 0 until groups.length()) {
+                    val g = groups.optJSONObject(i) ?: continue
+                    val chs = g.optJSONArray("channels") ?: JSONArray()
+                    total += chs.length()
+                    if (groupNames.size < 8) {
+                        groupNames += "${g.optString("name")}(${chs.length()})"
+                    }
+                }
+                val ok = total > 0
+                steps += NasDebugStep(
+                    step = "2. 拉取直播频道目录 (/api/v1/iptv/channels)",
+                    ok = ok,
+                    ms = System.currentTimeMillis() - t1,
+                    summary = "命中 ${groups.length()} 个分组，共 $total 个频道（多线路 ${data.optInt("multiLine", 0)} 个）",
+                    detail = "前 8 分组: ${groupNames.joinToString(" / ")}",
+                )
+                ok
+            },
+            onFailure = { e ->
+                steps += NasDebugStep(
+                    step = "2. 拉取直播频道目录 (/api/v1/iptv/channels)",
+                    ok = false,
+                    ms = System.currentTimeMillis() - t1,
+                    summary = e.message ?: "拉取失败",
+                    detail = e.toString(),
+                )
+                false
+            },
+        )
+        NasDebugReport("NAS 直播源全链路 Debug", chanOk, steps)
+    }
 
     suspend fun fetchSmartSkipSegment(episodeGuid: String): NasSmartSkipSegment? {
         val cfg = load()
@@ -937,6 +1088,13 @@ class NasServiceStore(context: Context) {
         private const val ABK1_PREFIX = "ABK1_"
         private val ABK1_HKDF_SALT = "anibox".toByteArray(Charsets.UTF_8)
         private val ABK1_SIGN_KEY_INFO = "anibox_sign_v1".toByteArray(Charsets.UTF_8)
+
+        private val _configRevision = MutableStateFlow(0)
+        val configRevision: StateFlow<Int> = _configRevision.asStateFlow()
+
+        fun notifyConfigChanged() {
+            _configRevision.value = _configRevision.value + 1
+        }
 
         private fun generateInstanceId(): String {
             val model = Build.MODEL.lowercase().filter { it.isLetterOrDigit() || it == '-' }.take(14).ifBlank { "phone" }

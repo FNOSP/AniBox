@@ -1,0 +1,78 @@
+// lib/builtinIptv/presets.ts —— 精选社区公开直播源与本地 Docker 源快捷导入模板。
+// 一键导入后直接合并进入内置 akiralereal/iptv 的自定义订阅源列表，与 139 个内置模块同源聚合分发。
+import type { IptvCommunityPreset } from "./types";
+
+export const COMMUNITY_IPTV_PRESETS: IptvCommunityPreset[] = [
+  {
+    key: "yuechan_live",
+    name: "YueChan 国内主流 IPTV（IPv4/IPv6）",
+    category: "china",
+    url: "https://testingcf.jsdelivr.net/gh/YueChan/Live@main/IPTV.m3u",
+    group: "YueChan 精选",
+    useProxy: false,
+    description: "涵盖央视、卫视、地方台及常见特色频道，jsDelivr 加速直连",
+  },
+  {
+    key: "yang_gather",
+    name: "YanG-1989 聚合直播源（含 4K 与特色台）",
+    category: "china",
+    url: "https://raw.githubusercontent.com/YanG-1989/m3u/main/Gather.m3u",
+    group: "YanG 聚合",
+    useProxy: true,
+    description: "dongyubin/IPTV 推荐综合聚合源，含央视/卫视/港澳台/电影动漫",
+  },
+  {
+    key: "fanmingming_ipv6",
+    name: "范明明 IPv6 高清直播源",
+    category: "china",
+    url: "https://raw.githubusercontent.com/fanmingming/live/main/tv/m3u/ipv6.m3u",
+    group: "IPv6 高清",
+    useProxy: true,
+    description: "家庭宽带具备 IPv6 时稳定度极高，自带完整台标与节目单",
+  },
+  {
+    key: "fanmingming_radio",
+    name: "国内 FM 广播电台（范明明 Radio）",
+    category: "radio",
+    url: "https://raw.githubusercontent.com/fanmingming/live/main/radio/m3u/index.m3u",
+    group: "FM 广播电台",
+    useProxy: true,
+    description: "央广、国广及全国各省市交通/音乐广播电台合集",
+  },
+  {
+    key: "whpsky_chinatv",
+    name: "ChinaTV 国内频道精简源",
+    category: "china",
+    url: "https://testingcf.jsdelivr.net/gh/whpsky/iptv@main/chinatv.m3u",
+    group: "ChinaTV",
+    useProxy: false,
+    description: "精简央视与省级卫视，适合作为高速备用线路补充",
+  },
+  {
+    key: "iptv_org_cn",
+    name: "iptv-org 中文公开台（全球开源）",
+    category: "global",
+    url: "https://iptv-org.github.io/iptv/languages/zho.m3u",
+    group: "全球中文公开台",
+    useProxy: true,
+    description: "全球开源合法公开台项目中文频道合集",
+  },
+  {
+    key: "docker_uhdiptv",
+    name: "本地 Docker：uhdiptv 4K 赛事源",
+    category: "docker",
+    url: "http://127.0.0.1:38766/4kfifa.m3u",
+    group: "4K 体育赛事",
+    useProxy: false,
+    description: "飞牛 Docker 部署 iptvtop/uhdiptv:latest（38766:8766）后一键直连接入",
+  },
+  {
+    key: "docker_guovin_iptv_api",
+    name: "本地 Docker：Guovin/iptv-api",
+    category: "docker",
+    url: "http://127.0.0.1:8000/m3u",
+    group: "Guovin 清洗源",
+    useProxy: false,
+    description: "在飞牛 Docker 独立运行 Guovin/iptv-api 后接入其清洗测速结果",
+  },
+];

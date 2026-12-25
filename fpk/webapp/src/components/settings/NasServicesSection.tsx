@@ -26,11 +26,11 @@ import {
   type SmartSkipSummaryInfo,
 } from "../../lib/nasServicesApi";
 import {
-  fetchIptvEngineStatus,
-  toggleIptvEngine,
-  triggerIptvSync,
-} from "../../lib/iptvEngine/api";
-import type { IptvEngineStatus } from "../../lib/iptvEngine/types";
+  fetchBuiltinIptvStatus,
+  restartBuiltinIptv,
+  toggleBuiltinIptv,
+} from "../../lib/builtinIptv/api";
+import type { BuiltinIptvStatusInfo } from "../../lib/builtinIptv/types";
 import { showAppToast } from "../../lib/metaApply";
 import { SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsControls";
 
@@ -100,7 +100,7 @@ export function NasServicesSection({
   const [danmuSt, setDanmuSt] = useState<BuiltinDanmuStatusInfo | null>(null);
   const [danmuBusy, setDanmuBusy] = useState(false);
 
-  const [iptvSt, setIptvSt] = useState<IptvEngineStatus | null>(null);
+  const [iptvSt, setIptvSt] = useState<BuiltinIptvStatusInfo | null>(null);
   const [iptvBusy, setIptvBusy] = useState(false);
 
   const [skipSum, setSkipSum] = useState<SmartSkipSummaryInfo | null>(null);
@@ -112,7 +112,9 @@ export function NasServicesSection({
         fetchClientAuthStatus(),
         fetchBuiltinDanmuStatus(),
         fetchSmartSkipSummary(),
-        fetchIptvEngineStatus().catch(() => null),
+        fetchBuiltinIptvStatus()
+          .then((r) => r.status)
+          .catch(() => null),
       ]);
       setAuthSnap(a);
       setDanmuSt(d);
@@ -129,7 +131,7 @@ export function NasServicesSection({
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const danmuPublicUrl = `${origin}/danmu-api`;
-  const iptvPublicUrl = `${origin}/iptv/playlist.m3u`;
+  const iptvPublicUrl = `${origin}/iptv/interface.m3u`;
 
   const handleToggleAuth = async (next: boolean) => {
     if (!canEditSources || authBusy) return;
@@ -201,10 +203,14 @@ export function NasServicesSection({
     if (!canEditSources || iptvBusy) return;
     setIptvBusy(true);
     try {
-      const st = await toggleIptvEngine(next);
-      setIptvSt(st);
+      const res = await toggleBuiltinIptv(next);
+      setIptvSt(res.status);
       window.dispatchEvent(new Event("anibox:iptv-changed"));
-      showAppToast(next ? "内置直播源引擎已开启" : "内置直播源引擎已关闭");
+      if (!res.ok && res.error) {
+        showAppToast(res.error);
+      } else {
+        showAppToast(next ? "内置直播源引擎已启动" : "内置直播源引擎已停止");
+      }
     } catch (e) {
       showAppToast(`操作失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -212,15 +218,19 @@ export function NasServicesSection({
     }
   };
 
-  const handleSyncIptv = async () => {
+  const handleRestartIptv = async () => {
     if (!canEditSources || iptvBusy) return;
     setIptvBusy(true);
     try {
-      const res = await triggerIptvSync({ async: true, skipProbe: false });
+      const res = await restartBuiltinIptv();
       setIptvSt(res.status);
-      showAppToast("已启动直播源动态更新与测活");
+      if (!res.ok && res.error) {
+        showAppToast(res.error);
+      } else {
+        showAppToast("内置直播源引擎已重启");
+      }
     } catch (e) {
-      showAppToast(`启动更新失败：${e instanceof Error ? e.message : String(e)}`);
+      showAppToast(`重启失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setIptvBusy(false);
     }
@@ -446,11 +456,11 @@ export function NasServicesSection({
               <button
                 type="button"
                 className="spg-btn"
-                disabled={iptvBusy || !iptvSt?.enabled || !!iptvSt?.progress?.running}
-                onClick={() => void handleSyncIptv()}
+                disabled={iptvBusy || !iptvSt?.enabled}
+                onClick={() => void handleRestartIptv()}
               >
                 <IcoRefresh size={14} />
-                <span>{iptvSt?.progress?.running ? "更新中…" : "立即更新"}</span>
+                <span>重启</span>
               </button>
             )}
           </div>
@@ -473,20 +483,12 @@ export function NasServicesSection({
             <span className="spg-status-pill">
               <i
                 className={`spg-dot${
-                  iptvSt?.enabled && iptvSt?.hasSnapshot
-                    ? " ok"
-                    : iptvSt?.lastError
-                      ? " err"
-                      : ""
+                  iptvSt?.running ? " ok" : iptvSt?.lastError ? " err" : ""
                 }`}
               />
-              {!iptvSt?.enabled
-                ? "未启用"
-                : iptvSt?.progress?.running
-                  ? iptvSt.progress.message || "正在更新…"
-                  : iptvSt?.hasSnapshot
-                    ? `${iptvSt.stats.channelsCount} 个频道（${iptvSt.scheduleText}）`
-                    : iptvSt?.scheduleText || "等待首次同步"}
+              {iptvSt?.running
+                ? `运行中 (127.0.0.1:${iptvSt.port}${iptvSt.version ? ` v${iptvSt.version}` : ""})`
+                : iptvSt?.lastError || "未运行"}
             </span>
           }
         />

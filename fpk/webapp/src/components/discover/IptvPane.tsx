@@ -266,10 +266,10 @@ export function IptvPane({ active }: { active: boolean }) {
       <div className="dip-src">
         <span>
           {fromEngine
-            ? "NAS 内置动态直播源引擎"
+            ? "NAS 内置直播源引擎（akiralereal/iptv）"
             : custom
               ? "自定义直播源"
-              : "内置公共直播源（CF 托管 / vbskycn 等）"}
+              : "未配置直播源（请在设置「直播源引擎」中启用）"}
         </span>
         {updated > 0 && <span>更新于 {timeLabel(updated)}</span>}
       </div>

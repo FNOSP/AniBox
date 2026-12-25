@@ -1,118 +1,236 @@
-// components/settings/iptvEngine/IptvChannelsTab.tsx —— 已清洗频道预览、多线路测速详情与一键试播。
+// components/settings/iptvEngine/IptvChannelsTab.tsx —— 我的频道（800+ 频道浏览）、多配置档切换与分组显示/隐藏编排、一键试播。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Eye as IcoEye,
+  EyeOff as IcoEyeOff,
   Play as IcoPlay,
+  Plus as IcoPlus,
   Radio as IcoRadio,
   RefreshCw as IcoRefresh,
   Search as IcoSearch,
+  Trash2 as IcoTrash,
   Tv as IcoTv,
-  Wifi as IcoWifi,
 } from "@/components/icons";
 import {
-  fetchIptvChannels,
-  formatSpeedKB,
-  probeIptvChannelLines,
-} from "../../../lib/iptvEngine/api";
+  fetchIptvMyPlaylist,
+  fetchIptvPlaylistConfig,
+  fetchIptvProfiles,
+  postIptvProfileAction,
+  saveIptvPlaylistConfig,
+} from "../../../lib/builtinIptv/api";
 import type {
-  IptvChannelEntry,
-  IptvChannelsPayload,
-  IptvStreamLine,
-} from "../../../lib/iptvEngine/types";
+  AkiraPlaylistChannel,
+  AkiraPlaylistConfig,
+  AkiraPlaylistGroup,
+  AkiraPlaylistProfile,
+} from "../../../lib/builtinIptv/types";
 import { showAppToast } from "../../../lib/metaApply";
 import { emitLocal } from "../../../platform";
 import { SettingsGroup } from "../SettingsControls";
 
 export function IptvChannelsTab({
+  canEdit,
+  running,
+  passPrefix,
   refreshTick,
 }: {
+  canEdit: boolean;
+  running: boolean;
+  passPrefix: string;
   refreshTick: number;
 }) {
-  const [payload, setPayload] = useState<IptvChannelsPayload | null>(null);
+  const [profiles, setProfiles] = useState<AkiraPlaylistProfile[]>([]);
+  const [profileId, setProfileId] = useState("default");
+  const [groups, setGroups] = useState<AkiraPlaylistGroup[]>([]);
+  const [origGroups, setOrigGroups] = useState<AkiraPlaylistGroup[]>([]);
+  const [plConfig, setPlConfig] = useState<AkiraPlaylistConfig>({});
   const [loading, setLoading] = useState(false);
-  const [kind, setKind] = useState<"all" | "tv" | "radio">("all");
-  const [group, setGroup] = useState<string>("");
-  const [query, setQuery] = useState<string>("");
-  const [expandedId, setExpandedId] = useState<string>("");
-  const [probingId, setProbingId] = useState<string>("");
+  const [selectedGroup, setSelectedGroup] = useState("");
+  const [query, setQuery] = useState("");
+  const [newProfileName, setNewProfileName] = useState("");
 
-  const loadChannels = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await fetchIptvChannels();
-      setPayload(data);
-    } catch (e) {
-      showAppToast(`读取频道失败：${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const load = useCallback(
+    async (pid = profileId) => {
+      if (!running) return;
+      setLoading(true);
+      try {
+        const [profs, pl, cfg] = await Promise.all([
+          fetchIptvProfiles().catch(() => [{ id: "default", name: "默认配置档" }]),
+          fetchIptvMyPlaylist(pid),
+          fetchIptvPlaylistConfig(pid).catch(() => ({})),
+        ]);
+        setProfiles(profs.length ? profs : [{ id: "default", name: "默认配置档" }]);
+        setGroups(pl.data);
+        setOrigGroups(pl.originalData);
+        setPlConfig(cfg);
+      } catch (e) {
+        showAppToast(`加载频道列表失败：${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [running, profileId],
+  );
 
   useEffect(() => {
-    void loadChannels();
-  }, [loadChannels, refreshTick]);
+    void load(profileId);
+  }, [load, profileId, refreshTick]);
+
+  const deletedGroups = useMemo(() => new Set(plConfig.deletedGroups || []), [plConfig]);
 
   const filteredChannels = useMemo(() => {
-    if (!payload) return [];
     const kw = query.trim().toLowerCase();
-    const out: IptvChannelEntry[] = [];
-    for (const g of payload.groups) {
-      if (group && g.name !== group) continue;
-      for (const ch of g.channels) {
-        if (kind !== "all" && ch.kind !== kind) continue;
+    const out: Array<AkiraPlaylistChannel & { groupName: string }> = [];
+    for (const g of groups) {
+      if (g.name === "公告") continue;
+      if (selectedGroup && g.name !== selectedGroup) continue;
+      for (const ch of g.channels || []) {
         if (kw && !`${ch.name} ${g.name}`.toLowerCase().includes(kw)) continue;
-        out.push(ch);
+        out.push({ ...ch, groupName: g.name });
       }
     }
     return out;
-  }, [payload, group, kind, query]);
+  }, [groups, selectedGroup, query]);
 
   const visibleChannels = filteredChannels.slice(0, 120);
 
-  const handleProbeChannel = async (ch: IptvChannelEntry) => {
-    if (probingId) return;
-    setProbingId(ch.id);
+  const toggleHideGroup = async (groupName: string) => {
+    if (!canEdit) return;
+    const nextDeleted = new Set(plConfig.deletedGroups || []);
+    const hiding = !nextDeleted.has(groupName);
+    if (hiding) nextDeleted.add(groupName);
+    else nextDeleted.delete(groupName);
+    const nextCfg: AkiraPlaylistConfig = {
+      ...plConfig,
+      deletedGroups: [...nextDeleted],
+    };
     try {
-      const lines = await probeIptvChannelLines(ch.id);
-      setPayload((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          groups: prev.groups.map((g) => ({
-            ...g,
-            channels: g.channels.map((c) => (c.id === ch.id ? { ...c, lines } : c)),
-          })),
-        };
-      });
-      const alive = lines.filter((l) => l.alive).length;
-      showAppToast(`「${ch.name}」复测完成：${alive} / ${lines.length} 条可用`);
+      await saveIptvPlaylistConfig(nextCfg, profileId);
+      showAppToast(hiding ? `已隐藏分组「${groupName}」` : `已恢复分组「${groupName}」`);
+      window.dispatchEvent(new Event("anibox:iptv-changed"));
+      await load(profileId);
     } catch (e) {
-      showAppToast(`复测失败：${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      setProbingId("");
+      showAppToast(`保存编排失败：${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
-  const handlePlayLine = (ch: IptvChannelEntry, lineIdx: number, line: IptvStreamLine) => {
-    const useRelay = payload?.relayMode !== "direct";
-    const playUrl = useRelay
-      ? `/app/anibox/api/bridge/iptv-engine/relay?id=${encodeURIComponent(ch.id)}&line=${lineIdx}`
-      : line.url;
+  const handleCreateProfile = async () => {
+    const name = newProfileName.trim();
+    if (!canEdit || !name) return;
+    const id = name
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, "")
+      .slice(0, 24) || `p_${Date.now().toString(36).slice(-5)}`;
+    try {
+      await postIptvProfileAction({ action: "create", id, name, from: profileId });
+      setNewProfileName("");
+      setProfileId(id);
+      showAppToast(`已创建配置档「${name}」`);
+      await load(id);
+    } catch (e) {
+      showAppToast(`创建失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const handleDeleteProfile = async (id: string) => {
+    if (!canEdit || id === "default") return;
+    try {
+      await postIptvProfileAction({ action: "delete", id });
+      setProfileId("default");
+      showAppToast("已删除配置档");
+      await load("default");
+    } catch (e) {
+      showAppToast(`删除失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const handlePlayChannel = (ch: AkiraPlaylistChannel) => {
+    // 频道在 interface.txt 中存的是 ${replace}/... 模板或外链：替换为同源 /iptv<passPrefix>/...
+    let playUrl = String(ch.url || "");
+    if (playUrl.includes("${replace}")) {
+      playUrl = playUrl.replaceAll("${replace}", `/iptv${passPrefix}`);
+      // 网页试播尽量走 /proxy/ 全代理模式避免 CORS
+      playUrl = playUrl.replace(/\/iptv(\/[^/]+)?\/(\d+)$/, "/iptv$1/proxy/$2.m3u8");
+    }
     emitLocal("webapp-play-live", { title: ch.name, url: playUrl });
   };
 
+  if (!running) {
+    return (
+      <SettingsGroup title="我的频道与编排">
+        <div className="spg-row is-block">
+          <span className="spg-val-muted">请先启动内置直播源引擎</span>
+        </div>
+      </SettingsGroup>
+    );
+  }
+
   return (
     <div className="dme-tab-pane">
+      {/* ── 多配置档（Profile）管理 ── */}
+      <SettingsGroup title="多配置档（可为电视、手机、家人分发不同频道组合）">
+        <div className="spg-row is-block">
+          <div className="dme-toolbar" style={{ marginBottom: 10 }}>
+            <div className="dme-cat-bar">
+              {profiles.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`dme-subtab-btn${profileId === p.id ? " on" : ""}`}
+                  onClick={() => {
+                    setProfileId(p.id);
+                    setSelectedGroup("");
+                  }}
+                >
+                  {p.name || p.id}
+                </button>
+              ))}
+            </div>
+            {canEdit && profileId !== "default" && (
+              <button
+                type="button"
+                className="spg-btn"
+                onClick={() => void handleDeleteProfile(profileId)}
+              >
+                <IcoTrash size={13} />
+                <span>删除当前档</span>
+              </button>
+            )}
+          </div>
+          {canEdit && (
+            <div className="spg-input-row">
+              <input
+                className="spg-input"
+                placeholder="新建配置档名称（如：客厅电视、体育专属）"
+                value={newProfileName}
+                onChange={(e) => setNewProfileName(e.target.value)}
+              />
+              <button
+                type="button"
+                className="spg-btn is-primary"
+                disabled={!newProfileName.trim()}
+                onClick={() => void handleCreateProfile()}
+              >
+                <IcoPlus size={13} />
+                <span>新建档</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </SettingsGroup>
+
+      {/* ── 频道列表与分组编排 ── */}
       <SettingsGroup
-        title={`清洗结果预览（匹配 ${filteredChannels.length} 个频道）`}
+        title={`频道浏览与分组开关（当前匹配 ${filteredChannels.length} 个频道）`}
         action={
           <button
             type="button"
             className="spg-btn"
             disabled={loading}
-            onClick={() => void loadChannels()}
+            onClick={() => void load(profileId)}
           >
             <IcoRefresh size={13} />
-            <span>{loading ? "加载中…" : "刷新列表"}</span>
+            <span>{loading ? "加载中…" : "刷新"}</span>
           </button>
         }
       >
@@ -122,50 +240,61 @@ export function IptvChannelsTab({
               <IcoSearch size={14} className="dme-search-ico" />
               <input
                 className="dme-search-input"
-                placeholder="搜索频道名称或分组"
+                placeholder="搜索频道名或分组（如 CCTV、凤凰、NBA、翡翠、广播）"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
-            <div className="dme-cat-bar">
-              {(
-                [
-                  { k: "all", label: "全部" },
-                  { k: "tv", label: "电视频道" },
-                  { k: "radio", label: "FM 广播" },
-                ] as const
-              ).map((it) => (
-                <button
-                  key={it.k}
-                  type="button"
-                  className={`dme-subtab-btn${kind === it.k ? " on" : ""}`}
-                  onClick={() => setKind(it.k)}
-                >
-                  {it.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {payload && payload.groupMeta.length > 0 && (
-            <div className="dme-cat-bar">
+            {canEdit && selectedGroup && (
               <button
                 type="button"
-                className={`dme-meta-chip${group === "" ? " is-ok" : ""}`}
-                style={{ cursor: "pointer" }}
-                onClick={() => setGroup("")}
+                className="spg-btn"
+                onClick={() => void toggleHideGroup(selectedGroup)}
               >
-                全部分组
+                <IcoEyeOff size={13} />
+                <span>隐藏「{selectedGroup}」</span>
               </button>
-              {payload.groupMeta.slice(0, 24).map((gm) => (
+            )}
+          </div>
+
+          <div className="dme-cat-bar">
+            <button
+              type="button"
+              className={`dme-meta-chip${selectedGroup === "" ? " is-ok" : ""}`}
+              style={{ cursor: "pointer" }}
+              onClick={() => setSelectedGroup("")}
+            >
+              全部分组
+            </button>
+            {groups
+              .filter((g) => g.name !== "公告")
+              .map((g) => (
                 <button
-                  key={gm.name}
+                  key={g.name}
                   type="button"
-                  className={`dme-meta-chip${group === gm.name ? " is-ok" : ""}`}
+                  className={`dme-meta-chip${selectedGroup === g.name ? " is-ok" : ""}`}
                   style={{ cursor: "pointer" }}
-                  onClick={() => setGroup(group === gm.name ? "" : gm.name)}
+                  onClick={() => setSelectedGroup(selectedGroup === g.name ? "" : g.name)}
                 >
-                  {gm.name} {gm.count}
+                  {g.name} {g.channels?.length || 0}
+                </button>
+              ))}
+          </div>
+
+          {canEdit && deletedGroups.size > 0 && (
+            <div style={{ marginTop: 10, display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+              <span className="spg-val-muted" style={{ fontSize: 12 }}>
+                已隐藏分组（点击恢复）：
+              </span>
+              {[...deletedGroups].map((hg) => (
+                <button
+                  key={hg}
+                  type="button"
+                  className="spg-btn"
+                  onClick={() => void toggleHideGroup(hg)}
+                >
+                  <IcoEye size={12} />
+                  <span>{hg}</span>
                 </button>
               ))}
             </div>
@@ -176,115 +305,61 @@ export function IptvChannelsTab({
           <div className="spg-row is-block">
             <span className="spg-val-muted">
               {loading
-                ? "正在加载频道快照…"
-                : "暂无频道数据，请点击上方「立即更新」拉取并清洗订阅源"}
+                ? "正在读取频道列表…"
+                : origGroups.length === 0
+                  ? "引擎正在初始化首次抓取（约需 20-30 秒），请稍后点击刷新"
+                  : "未匹配到频道"}
             </span>
           </div>
         ) : (
           <div className="iptv-ch-list">
-            {visibleChannels.map((ch) => {
-              const expanded = expandedId === ch.id;
-              const bestLine = ch.lines[0];
-              const aliveCount = ch.lines.filter((l) => l.alive).length;
-              return (
-                <div key={ch.id} className="iptv-ch-row">
-                  <div
-                    className="iptv-ch-head"
-                    onClick={() => setExpandedId(expanded ? "" : ch.id)}
-                  >
-                    <div className="iptv-ch-left">
-                      <span className="iptv-ch-logo">
-                        {ch.logo ? (
-                          <img src={ch.logo} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                        ) : ch.kind === "radio" ? (
-                          <IcoRadio size={15} />
-                        ) : (
-                          <IcoTv size={15} />
-                        )}
-                      </span>
-                      <div className="iptv-ch-meta">
-                        <span className="iptv-ch-name">{ch.name}</span>
-                        <div className="iptv-ch-sub">
-                          <span className="iptv-tag">{ch.group}</span>
-                          <span className={`iptv-tag${aliveCount > 0 ? " is-ok" : " is-err"}`}>
-                            {aliveCount} / {ch.lines.length} 线路
-                          </span>
-                          {bestLine?.latencyMs ? (
-                            <span className="iptv-tag">{bestLine.latencyMs}ms</span>
-                          ) : null}
-                          {bestLine?.speedBps ? (
-                            <span className="iptv-tag">{formatSpeedKB(bestLine.speedBps)}</span>
-                          ) : null}
-                        </div>
+            {visibleChannels.map((ch, idx) => (
+              <div key={`${ch.groupName}-${ch.name}-${idx}`} className="iptv-ch-row">
+                <div className="iptv-ch-head" onClick={() => handlePlayChannel(ch)}>
+                  <div className="iptv-ch-left">
+                    <span className="iptv-ch-logo">
+                      {ch.logo ? (
+                        <img
+                          src={ch.logo.replaceAll("${replace}", `/iptv${passPrefix}`)}
+                          alt=""
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : ch.radio ? (
+                        <IcoRadio size={15} />
+                      ) : (
+                        <IcoTv size={15} />
+                      )}
+                    </span>
+                    <div className="iptv-ch-meta">
+                      <span className="iptv-ch-name">{ch.name}</span>
+                      <div className="iptv-ch-sub">
+                        <span className="iptv-tag">{ch.groupName}</span>
+                        {ch.radio && <span className="iptv-tag is-accent">广播电台</span>}
                       </div>
                     </div>
-
-                    <div
-                      className="iptv-src-actions"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        className="spg-btn"
-                        disabled={probingId === ch.id}
-                        onClick={() => void handleProbeChannel(ch)}
-                      >
-                        <IcoWifi size={13} />
-                        <span>{probingId === ch.id ? "测速中…" : "复测"}</span>
-                      </button>
-                      {bestLine && (
-                        <button
-                          type="button"
-                          className="spg-btn is-primary"
-                          onClick={() => handlePlayLine(ch, 0, bestLine)}
-                        >
-                          <IcoPlay size={13} />
-                          <span>试播</span>
-                        </button>
-                      )}
-                    </div>
                   </div>
-
-                  {expanded && (
-                    <div className="iptv-lines-box">
-                      {ch.lines.map((ln, li) => (
-                        <div key={`${ch.id}_${li}`} className="iptv-line-row">
-                          <span className="iptv-line-url" title={ln.url}>
-                            {ln.url}
-                          </span>
-                          <div className="iptv-line-right">
-                            {ln.sourceName && <span className="iptv-tag">{ln.sourceName}</span>}
-                            <span className="iptv-tag">{ln.ipv6 ? "IPv6" : "IPv4"}</span>
-                            <span className={`iptv-tag ${ln.alive ? "is-ok" : "is-err"}`}>
-                              {ln.checked ? (ln.alive ? "可用" : ln.error || "失效") : "未测"}
-                            </span>
-                            {ln.latencyMs ? <span className="iptv-tag">{ln.latencyMs}ms</span> : null}
-                            {ln.speedBps ? (
-                              <span className="iptv-tag">{formatSpeedKB(ln.speedBps)}</span>
-                            ) : null}
-                            <button
-                              type="button"
-                              className="spg-btn"
-                              onClick={() => handlePlayLine(ch, li, ln)}
-                            >
-                              <IcoPlay size={12} />
-                              <span>播放</span>
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    className="spg-btn is-primary"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handlePlayChannel(ch);
+                    }}
+                  >
+                    <IcoPlay size={13} />
+                    <span>试播</span>
+                  </button>
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         )}
 
         {filteredChannels.length > 120 && (
           <div className="spg-row is-block">
             <span className="spg-val-muted">
-              当前仅展示前 120 条结果，请通过上方分组标签或关键字精准筛选
+              当前展示前 120 个频道，请通过分组标签或关键字搜索定位
             </span>
           </div>
         )}

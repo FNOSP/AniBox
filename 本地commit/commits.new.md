@@ -26763,3 +26763,27 @@ esourcespp.asar`
   4. 参考飞牛官方 APP 重构手机端播放交互：新增 `MobileBottomBar.tsx`（上行紧凑时间 + 36px 触控进度条 + 右侧独立横竖屏切换按钮；下行播放/下一集 + 选集/倍速/音频/字幕/弹幕/更多）、`MobileScreenLock.tsx`（右侧防误触圆形锁屏键）、`useMobileGestures.ts`（单击切换 OSD 显隐、双击暂停/播放、长按 2× 倍速快进，锁屏态自动屏蔽）及独立隔离样式 `81-mobile-player.css`（全量采用 `pqoqubbw/icons` / `withAnimatedIcon` 动态图标），升版 `fpk/manifest` 至 `1.5.86` 并构建双架构二合一包 `AniBox-1.5.86-all.fpk`。
 - 主要文件：`fpk/manifest`、`fpk/webapp/src/components/icons/index.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/hooks/{useMobilePlayerMode,useMobileLandscape,useMobileGestures,useHoverMenu,useOsdVisibility}.ts`、`fpk/webapp/src/player/components/{MobileBottomBar,MobileScreenLock,MpvSeekBar,MpvSpeedWheel,MpvMenuPopup,MpvMenusContent}.ts(x)`、`fpk/webapp/src/player/danmaku/{DanmakuEngine,DanmakuLayer}.ts(x)`、`fpk/webapp/src/styles/{81-mobile-player,index}.css`、`fpk/src/go/internal/webapp/dist/`、`本地commit/commits.new.md`
 - 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 0 错误通过；手机/桌面隔离 5 组桌面+6 组手机判定、90° 伪横屏弹幕/进度条/弹窗坐标逆变换与 60 条 CSS 隔离/≥12px 字号校验全通过；`AniBox-1.5.86-all.fpk` 双架构二进制（`anibox` / `anibox-arm64`）5 项本地密钥 + 构建时间 + 手机播放器标记 13/13 布尔校验全通过。
+
+
+## lc-3098
+
+- 时间：2026-12-26 00:35
+- 摘要：
+  1. 前端监听竞态与后台定时器空转收尾：修复 `UpdatePrompt.tsx` 最后 1 处 `listen("patch-progress")` 缺少 `cancelled` 守卫的潜在监听泄漏；为 `MovieHero`、`MovieHeroEditorial`、`StillLightbox`、`LoginPage`、`SourcePane`、`DuanjuPane`、`SmartSkipPage`、`useFeedbackUnread` 共 8 处轮播/轮询 `setInterval` 补齐 `document.hidden` 后台暂停（必要轮询附带 `visibilitychange` 切回即时同步）；修复 `CloudPanel.tsx` 在 WebDAV 模式下重复渲染两枚「媒体库」按钮的 UI Bug。
+  2. Rust 后端连接池复用与锁中毒全量收尾：加固 `cloud_proxy.rs`（6 处）、`aliyun_oauth.rs`（2 处）、`cloud_oauth.rs`（2 处）全部剩余 10 处生产 `.lock().unwrap()` 为 `.unwrap_or_else(|e| e.into_inner())`；将 `anilist.rs`、`bili_qr.rs`、`tvbox.rs`、`tvbox_t4.rs`、`tvbox_xml.rs`、`access_code.rs`、`commands/settings.rs`、`pixiv.rs`（DoH）共 8 处 HTTP 客户端全部升级为 `OnceLock<reqwest::Client>` 复用连接池；清理 `tmdb.rs` 未用导出警告。
+  3. 第二批 14 份超大非首屏 CSS 安全按需下沉（首屏样式再减半）：逐项核查跨页引用与后序覆盖，将 `62-ambient-surface`、`67-capsule-glass`、`69-global-typography`、`71-widescreen-adapt`、`76-card-actions` 中对应覆写规则精确内聚至各目标 CSS 末尾，并从 `src/styles/index.css` 下沉 `55-polaris-detail`、`19-discover`、`56-community`、`57-discover-hub`、`50-movie-editorial`、`28-webrs`、`58-polaris-discover`、`46-cloud115`、`52-community`、`17-comments`、`63-trakt-reviews`、`41-still-lightbox`、`42-related-tmdb` 至对应懒加载路由组件（同时从首屏移除零引用的历史样式 `63-cloud-library.css`），首屏 `index-*.css` 从 **534.18 kB（gzip 88.65 kB）** 降至 **267.50 kB（gzip 47.66 kB）**（较重构前 `795.31 kB` 累计瘦身 **66.4%**）。
+  4. 前端六大超千行核心模块分层拆解（9,678 行拆为 23 个高内聚子模块）：
+     - `SmartSkipPage.tsx`（1,103 → 347 行）→ `pages/smartSkip/{smartSkipShared,SmartSkipLocalTab,SmartSkipResultsTab,SmartSkipExcludedTab,SmartSkipSettingsTab}`；
+     - `DanmuSettingsTab.tsx`（1,183 → 354 行）→ `components/settings/danmu/{danmuTypes,DanmuBiliSection,DanmuDandanSection,DanmuFilterSection,DanmuPixivSection}`；
+     - `CloudPanel.tsx`（1,184 → 498 行）→ `components/cloud115/{cloudTypes,CloudAuthForms,CloudFileListView}`；
+     - `DuanjuPane.tsx`（1,482 → 638 行）→ `components/discover/duanjuPane/{duanjuPaneShared,DuanjuDramaGrid,DuanjuDetailModal}`；
+     - `useDetailExternalMeta.ts`（1,317 → 448 行）→ `components/detail/{useDetailTmdbMeta,useDetailBgmTabs}`；
+     - `BlindBoxStageEngine.ts`（2,409 → 1,650 行）→ `components/discover/blindbox/{blindBoxStageTypes,blindBoxLightJet,blindBoxParticles}`。
+  5. Rust 后端第二梯队五大超 2,000 行模块分层拆解（11,606 行拆为 21 个高内聚子模块，保持门面零破坏）：
+     - `jav_library.rs`（2,834 → 13 行）→ `jav_library/{detect,store,scrape,commands,tests}.rs`；
+     - `bgm.rs`（2,382 → 14 行）→ `bgm/{client,matching,commands,tests}.rs`；
+     - `mpv_integrated.rs`（2,256 → 21 行）→ `mpv_integrated/{geometry,lifecycle,win32,tests}.rs`；
+     - `mpv.rs`（2,134 → 15 行）→ `mpv/{ipc,window,session,tests}.rs`；
+     - `history.rs`（2,000 → 20 行）→ `history/{days,store,merge,tests}.rs`。
+- 主要文件：`src-tauri/src/{jav_library*,bgm*,mpv_integrated*,mpv*,history*,cloud_proxy,aliyun_oauth,cloud_oauth,anilist,bili_qr,tvbox*,access_code,pixiv,tmdb,commands/settings}.rs`、`src/styles/{index,19-discover,46-cloud115,50-movie-editorial,55-polaris-detail,57-discover-hub,58-polaris-discover,62-ambient-surface,67-capsule-glass,69-global-typography,71-widescreen-adapt,76-card-actions}.css`、`src/pages/{SmartSkipPage.tsx,smartSkip/*}`、`src/components/settings/{DanmuSettingsTab.tsx,danmu/*}`、`src/components/cloud115/*`、`src/components/discover/{DuanjuPane.tsx,duanjuPane/*,blindbox/*,SourcePane.tsx,DiscoverView.tsx}`、`src/components/detail/{useDetailExternalMeta,useDetailTmdbMeta,useDetailBgmTabs,DetailView,MovieHero,MovieHeroEditorial,StillLightbox,polaris/PolarisOnlinePanel}.ts*`、`src/components/{update/UpdatePrompt,login/LoginPage,person/PersonPage,community/CommunityPage,webrs/WebrsPanel,webrs/SoraniAuthModal,settings/sources/WebrsSourcesSection,javhub/JavHubPage}.tsx`、`src/hooks/useFeedbackUnread.ts`、`本地commit/commits.new.md`
+- 验证：`npx tsc --noEmit` 0 错误通过；`npx vite build` 0 错误通过（752ms，首屏主 CSS 267.50 kB / gzip 47.66 kB，入口主 JS 348.97 kB / gzip 94.32 kB）；`cargo test --lib` 0 错误、0 编译警告、全量 711 passed / 0 failed（20 ignored）。

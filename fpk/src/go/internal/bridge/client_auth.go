@@ -445,6 +445,9 @@ func (b *Bridge) ExternalAPIHandler() http.Handler {
 	mux.HandleFunc("/api/v1/danmu/", b.handleV1DanmuProxy)
 	// 内置 IPTV 直播源引擎跨端接口（由 iptv_engine_http.go 实现）
 	mux.HandleFunc("/api/v1/iptv/", b.handleV1IptvProxy)
+	// 内置红果短剧引擎跨端接口（由 duanju_builtin.go 实现）
+	mux.HandleFunc("/api/v1/duanju/", b.handleV1DuanjuProxy)
+	mux.HandleFunc("/api/v1/duanju", b.handleV1DuanjuProxy)
 	return mux
 }
 
@@ -458,6 +461,7 @@ func (b *Bridge) handleV1ServerVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	danmuSt := b.BuiltinDanmuStatus()
 	iptvSt := b.BuiltinIptvStatusSnapshot()
+	duanjuSt := b.BuiltinDuanjuStatusSnapshot()
 	writeClientAPIJSON(w, map[string]any{
 		"server":          "AniBox-NAS",
 		"version":         b.version,
@@ -469,6 +473,10 @@ func (b *Bridge) handleV1ServerVersion(w http.ResponseWriter, r *http.Request) {
 		"iptvVersion":     iptvSt.Version,
 		"iptvEndpoint":    "/iptv/interface.m3u",
 		"iptvEpgEndpoint": "/iptv/playback.xml",
+		"duanju":          duanjuSt.Running,
+		"duanjuEnabled":   duanjuSt.Enabled,
+		"duanjuVersion":   duanjuSt.Version,
+		"duanjuEndpoint":  "/api/v1/duanju",
 		"serverTime":      time.Now().UnixMilli(),
 	})
 }

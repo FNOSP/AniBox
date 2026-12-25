@@ -78,6 +78,7 @@ import {
   writePref as writeLS,
 } from "../lib/playerPrefs";
 import type { PlayTarget } from "../types";
+import type { WebDirectPlaySession } from "../components/discover/hongguo/types";
 
 const LS_AUTO_NEXT = PLAYER_PREF_KEYS.autoNext;
 const LS_SKIP_ENABLED = PLAYER_PREF_KEYS.skipEnabled;
@@ -109,19 +110,29 @@ function normalizeEpisodes(raw: any[]): EpisodeItem[] {
 export function PlayerPage({
   target: initialTarget,
   liveUrl,
+  directPlaylist,
   onBack,
   reportErr,
 }: {
   target: PlayTarget;
   liveUrl?: string;
+  directPlaylist?: WebDirectPlaySession;
   onBack: () => void;
   reportErr: (e: unknown, ctx?: string) => void;
   onOpenItem?: (it: any) => void;
 }) {
   const [activeTarget, setActiveTarget] = useState<PlayTarget>(initialTarget);
+  const [directEpIdx, setDirectEpIdx] = useState<number>(directPlaylist?.initialIndex ?? 0);
   useEffect(() => {
     setActiveTarget(initialTarget);
   }, [initialTarget.guid, initialTarget.title, initialTarget.tvTitle]);
+  useEffect(() => {
+    if (directPlaylist) {
+      setDirectEpIdx(Math.max(0, Math.min(directPlaylist.initialIndex, directPlaylist.episodes.length - 1)));
+    }
+  }, [directPlaylist?.seriesId, directPlaylist?.initialIndex]);
+  const isDirectMode = Boolean(directPlaylist && directPlaylist.episodes.length > 0);
+  const activeDirectEp = isDirectMode ? directPlaylist!.episodes[directEpIdx] ?? directPlaylist!.episodes[0] : null;
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -383,7 +394,7 @@ export function PlayerPage({
     if (exitingRef.current) return;
     exitingRef.current = true;
     const mgr = mgrRef.current;
-    if (mgr && !liveUrl) {
+    if (mgr && !liveUrl && !isDirectMode) {
       void mgr.stop().finally(() => {
         exitingRef.current = false;
         onBack();
@@ -392,11 +403,11 @@ export function PlayerPage({
       exitingRef.current = false;
       onBack();
     }
-  }, [liveUrl, onBack]);
+  }, [liveUrl, isDirectMode, onBack]);
 
   // 刷新页面 / 切换后台 / 关闭标签页时通过 keepalive 抢救上报当前播放进度
   useEffect(() => {
-    if (liveUrl) return;
+    if (liveUrl || isDirectMode) return;
     const onFlush = () => {
       mgrRef.current?.flushKeepalive();
     };
@@ -409,7 +420,7 @@ export function PlayerPage({
       window.removeEventListener("pagehide", onFlush);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [liveUrl]);
+  }, [liveUrl, isDirectMode]);
 
   // 切集执行（播放器内无缝切换）
   const switchToEpisode = useCallback(
@@ -419,6 +430,19 @@ export function PlayerPage({
       setShowNextHint(false);
       autoSkippedIntroRef.current = false;
       autoSkippedOutroRef.current = false;
+      if (isDirectMode && directPlaylist) {
+        const idx = directPlaylist.episodes.findIndex((x) => x.guid === ep.guid);
+        if (idx >= 0) {
+          setDirectEpIdx(idx);
+          const next = directPlaylist.episodes[idx];
+          setActiveTarget({
+            guid: next.guid,
+            title: next.title,
+            tvTitle: directPlaylist.seriesTitle,
+          });
+          return;
+        }
+      }
       await mgrRef.current?.stop(overridePosSec);
       setActiveTarget({
         guid: ep.guid,
@@ -426,7 +450,7 @@ export function PlayerPage({
         tvTitle: epMeta.showTitle || activeTarget.tvTitle || activeTarget.title,
       });
     },
-    [hoverMenu, epMeta.showTitle, activeTarget.tvTitle, activeTarget.title],
+    [hoverMenu, isDirectMode, directPlaylist, epMeta.showTitle, activeTarget.tvTitle, activeTarget.title],
   );
 
   // 起播超时保护
@@ -586,6 +610,26 @@ export function PlayerPage({
           setError(String(e?.message ?? e));
         }
       });
+    } else if (activeDirectEp && directPlaylist) {
+      const nextPrewarm = directPlaylist.episodes[directEpIdx + 1]?.prewarmUrl;
+      if (nextPrewarm) {
+        void fetch(nextPrewarm, { credentials: "include" }).catch(() => {});
+      }
+      void mgr
+        .startDirectMedia(
+          activeDirectEp.streamUrl,
+          stage,
+          engineEvents,
+          activeDirectEp.guid,
+          `${directPlaylist.seriesTitle} ${activeDirectEp.title}`.trim(),
+        )
+        .catch((e) => {
+          if (!dead) {
+            setBooting(false);
+            setBuffering(false);
+            setError(String(e?.message ?? e));
+          }
+        });
     } else {
       void mgr.start(activeTarget, stage, engineEvents).catch((e) => {
         if (!dead) {
@@ -600,12 +644,12 @@ export function PlayerPage({
       dead = true;
       jassubRef.current?.detach();
       jassubRef.current = null;
-      void mgr.stop();
+      if (!isDirectMode) void mgr.stop();
       mgr.destroy();
       mgrRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTarget.guid, liveUrl, retryKey]);
+  }, [activeTarget.guid, liveUrl, activeDirectEp?.streamUrl, retryKey]);
 
   // AB 循环时间监控
   useEffect(() => {
@@ -620,6 +664,28 @@ export function PlayerPage({
   // 加载分集、多季、跳过片头片尾（优先读本地 4 值，其次服务端/外网）
   useEffect(() => {
     if (liveUrl) return;
+    if (isDirectMode && directPlaylist && activeDirectEp) {
+      setSeasons([]);
+      setActiveSeasonGuid("");
+      setSeasonTitle(directPlaylist.seriesTitle);
+      setEpisodes(
+        directPlaylist.episodes.map((ep) => ({
+          guid: ep.guid,
+          title: ep.title,
+          episode_number: ep.episodeNumber,
+          season_number: 1,
+          duration: ep.duration,
+        })),
+      );
+      setCurrentEpGuid(activeDirectEp.guid);
+      setEpMeta({
+        epNo: activeDirectEp.episodeNumber,
+        seasonNo: 1,
+        epTitle: activeDirectEp.title,
+        showTitle: directPlaylist.seriesTitle,
+      });
+      return;
+    }
     let dead = false;
     setServerSkip(null);
     setSkipState((s) => ({

@@ -781,6 +781,29 @@ export class PlaybackManager {
     this.engine?.play();
   }
 
+  /** 直链 MP4 媒体播放（红果短剧等独立 HTTP Range 流，不经飞牛会话与进度上报）。 */
+  async startDirectMedia(
+    url: string,
+    engineHost: HTMLElement,
+    events: MediaEngineEvents,
+    localKey: string,
+    title = "播放",
+  ): Promise<void> {
+    this.target = { guid: localKey, title };
+    this.localKey = localKey;
+    this.isLive = false;
+    this.isTranscode = false;
+    this.badge = { state: "direct-proxy", reason: "" };
+    if (!this.engine) {
+      await this.startEngine(new HlsEngine(events), engineHost);
+    }
+    await this.engine!.openDirect(url);
+    this.currentLink = url;
+    this.emitSnapshot();
+    this.ev.onEngineReady?.(this.engine!);
+    this.engine?.play();
+  }
+
   private async startHls(
     url: string,
     engineHost: HTMLElement,

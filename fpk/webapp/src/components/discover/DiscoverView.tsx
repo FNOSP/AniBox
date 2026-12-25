@@ -1,11 +1,14 @@
 /* [discover-hub] 发现页：
-   · 顶层三页签：发现（默认 Polaris 发现流，支持一键切回经典检索双栏）| 追剧（Trakt 追剧模式 + BGM）| 社区（强绑定个人数据面板）
+   · 顶层五页签：发现 | IPTV | 短剧 | 追剧 | 社区
    · 每个页签首次激活才拉取数据，并记住上次选中的页签与发现模式。 */
 import { useState } from "react";
 import { LayoutGrid as IcoClassic, Sparkles as IcoSparkles } from "@/components/icons";
 import { BgmPane } from "./BgmPane";
 import { DiscoverTabs, type DiscoverTabKey } from "./DiscoverTabs";
+import { IptvPane } from "./IptvPane";
 import { SourcePane } from "./SourcePane";
+import { HongguoDiscoverView } from "./hongguo/HongguoDiscoverView";
+import type { WebDirectPlaySession } from "./hongguo/types";
 import { PolarisDiscoverFlow } from "./polaris/PolarisDiscoverFlow";
 import { TrackingPane } from "./tracking/TrackingPane";
 import { CommunityPage } from "../community/CommunityPage";
@@ -19,7 +22,7 @@ type DiscoverMode = "polaris" | "classic";
 function readInitialTab(): DiscoverTabKey {
   try {
     const v = localStorage.getItem(TAB_STORAGE_KEY);
-    if (v === "discover" || v === "tracking" || v === "community") return v;
+    if (v === "discover" || v === "iptv" || v === "duanju" || v === "tracking" || v === "community") return v;
   } catch {
     /* ignore */
   }
@@ -44,6 +47,8 @@ export function DiscoverView({
   onOpenBgm,
   onOpenLib,
   onRequireLogin,
+  onPlayDuanju,
+  onOpenSettings,
 }: {
   active: boolean;
   guest: boolean;
@@ -52,11 +57,15 @@ export function DiscoverView({
   onOpenBgm: (it: BgmCalendarItem) => void;
   onOpenLib: (item: MediaItem) => void;
   onRequireLogin: () => void;
+  onPlayDuanju?: (session: WebDirectPlaySession) => void;
+  onOpenSettings?: () => void;
 }) {
   const [tab, setTab] = useState<DiscoverTabKey>(readInitialTab);
   const [mode, setMode] = useState<DiscoverMode>(readInitialMode);
   const [visited, setVisited] = useState<Record<DiscoverTabKey, boolean>>(() => ({
     discover: true,
+    iptv: tab === "iptv",
+    duanju: tab === "duanju",
     tracking: tab === "tracking",
     community: tab === "community",
   }));
@@ -99,10 +108,10 @@ export function DiscoverView({
               type="button"
               className={`dhub-mode-btn${mode === "classic" ? " on" : ""}`}
               onClick={() => switchMode("classic")}
-              title="高级检索与 IPTV 源"
+              title="高级检索与新番索引"
             >
               <IcoClassic size={13} />
-              检索与源
+              高级检索
             </button>
           </div>
         )}
@@ -133,6 +142,22 @@ export function DiscoverView({
             </div>
           )}
         </div>
+
+        {visited.iptv && (
+          <div className={`dhub-pane${tab === "iptv" ? " on" : ""}`}>
+            <IptvPane active={active && tab === "iptv"} />
+          </div>
+        )}
+
+        {visited.duanju && (
+          <div className={`dhub-pane${tab === "duanju" ? " on" : ""}`}>
+            <HongguoDiscoverView
+              active={active && tab === "duanju"}
+              onPlaySession={(sess) => onPlayDuanju?.(sess)}
+              onOpenSettings={onOpenSettings}
+            />
+          </div>
+        )}
 
         {visited.tracking && (
           <div className={`dhub-pane${tab === "tracking" ? " on" : ""}`}>

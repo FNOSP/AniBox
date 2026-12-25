@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ChevronRight as IcoChevronRight,
   Copy as IcoCopy,
+  Download as IcoDownload,
   Eye as IcoEye,
   EyeOff as IcoEyeOff,
   RefreshCw as IcoRefresh,
+  RotateCcw as IcoRollback,
   Trash2 as IcoTrash,
 } from "@/components/icons";
 import {
@@ -31,6 +33,17 @@ import {
   toggleBuiltinIptv,
 } from "../../lib/builtinIptv/api";
 import type { BuiltinIptvStatusInfo } from "../../lib/builtinIptv/types";
+import {
+  checkBuiltinDuanjuUpdate,
+  clearBuiltinDuanjuCache,
+  fetchBuiltinDuanjuStatus,
+  restartBuiltinDuanju,
+  rollbackBuiltinDuanjuKernel,
+  runBuiltinDuanjuUpdate,
+  toggleBuiltinDuanju,
+  toggleBuiltinDuanjuAutoUpdate,
+  type BuiltinDuanjuStatusInfo,
+} from "../../lib/builtinDuanjuApi";
 import { showAppToast } from "../../lib/metaApply";
 import { SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsControls";
 
@@ -103,23 +116,28 @@ export function NasServicesSection({
   const [iptvSt, setIptvSt] = useState<BuiltinIptvStatusInfo | null>(null);
   const [iptvBusy, setIptvBusy] = useState(false);
 
+  const [duanjuSt, setDuanjuSt] = useState<BuiltinDuanjuStatusInfo | null>(null);
+  const [duanjuBusy, setDuanjuBusy] = useState(false);
+
   const [skipSum, setSkipSum] = useState<SmartSkipSummaryInfo | null>(null);
   const [skipBusy, setSkipBusy] = useState(false);
 
   const reloadAll = useCallback(async () => {
     try {
-      const [a, d, s, ip] = await Promise.all([
+      const [a, d, s, ip, dj] = await Promise.all([
         fetchClientAuthStatus(),
         fetchBuiltinDanmuStatus(),
         fetchSmartSkipSummary(),
         fetchBuiltinIptvStatus()
           .then((r) => r.status)
           .catch(() => null),
+        fetchBuiltinDuanjuStatus().catch(() => null),
       ]);
       setAuthSnap(a);
       setDanmuSt(d);
       setSkipSum(s);
       setIptvSt(ip);
+      setDuanjuSt(dj);
     } catch {
       /* ignore */
     }
@@ -129,9 +147,26 @@ export function NasServicesSection({
     void reloadAll();
   }, [reloadAll, refreshSeq]);
 
+  // 内核正在热更新时自动每 2.5 秒轮询进度
+  useEffect(() => {
+    if (!duanjuSt?.updating) return;
+    const t = window.setInterval(() => {
+      void fetchBuiltinDuanjuStatus()
+        .then((st) => {
+          setDuanjuSt(st);
+          if (!st.updating) {
+            window.dispatchEvent(new Event("anibox:duanju-changed"));
+          }
+        })
+        .catch(() => {});
+    }, 2500);
+    return () => window.clearInterval(t);
+  }, [duanjuSt?.updating]);
+
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const danmuPublicUrl = `${origin}/danmu-api`;
   const iptvPublicUrl = `${origin}/iptv/interface.m3u`;
+  const duanjuPublicUrl = `${origin}/api/v1/duanju`;
 
   const handleToggleAuth = async (next: boolean) => {
     if (!canEditSources || authBusy) return;
@@ -233,6 +268,114 @@ export function NasServicesSection({
       showAppToast(`重启失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setIptvBusy(false);
+    }
+  };
+
+  const handleToggleDuanju = async (next: boolean) => {
+    if (!canEditSources || duanjuBusy) return;
+    setDuanjuBusy(true);
+    try {
+      const res = await toggleBuiltinDuanju(next);
+      setDuanjuSt(res.status);
+      window.dispatchEvent(new Event("anibox:duanju-changed"));
+      if (!res.ok && res.error) showAppToast(res.error);
+      else showAppToast(next ? "内置红果短剧引擎已启动" : "内置红果短剧引擎已停止");
+    } catch (e) {
+      showAppToast(`操作失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDuanjuBusy(false);
+    }
+  };
+
+  const handleRestartDuanju = async () => {
+    if (!canEditSources || duanjuBusy) return;
+    setDuanjuBusy(true);
+    try {
+      const res = await restartBuiltinDuanju();
+      setDuanjuSt(res.status);
+      window.dispatchEvent(new Event("anibox:duanju-changed"));
+      showAppToast(res.ok ? "内置红果短剧引擎已重启" : res.error || "重启失败");
+    } catch (e) {
+      showAppToast(`重启失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDuanjuBusy(false);
+    }
+  };
+
+  const handleCheckDuanjuUpdate = async () => {
+    if (duanjuBusy) return;
+    setDuanjuBusy(true);
+    try {
+      const res = await checkBuiltinDuanjuUpdate();
+      setDuanjuSt(res.status);
+      if (!res.ok) {
+        showAppToast(res.error || "检查更新失败");
+      } else if (res.check?.hasUpdate) {
+        showAppToast(`发现上游新内核 v${res.check.latestVersion}，可一键更新`);
+      } else {
+        showAppToast(`当前内核 v${res.check?.currentVersion || res.status.version || ""} 已是最新`);
+      }
+    } catch (e) {
+      showAppToast(`检查更新失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDuanjuBusy(false);
+    }
+  };
+
+  const handleRunDuanjuUpdate = async () => {
+    if (!canEditSources || duanjuBusy) return;
+    setDuanjuBusy(true);
+    try {
+      const res = await runBuiltinDuanjuUpdate();
+      setDuanjuSt(res.status);
+      showAppToast(res.message || "已开始在后台检查并热更新内核");
+    } catch (e) {
+      showAppToast(`更新启动失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDuanjuBusy(false);
+    }
+  };
+
+  const handleToggleDuanjuAutoUpdate = async (next: boolean) => {
+    if (!canEditSources || duanjuBusy) return;
+    setDuanjuBusy(true);
+    try {
+      const res = await toggleBuiltinDuanjuAutoUpdate(next);
+      setDuanjuSt(res.status);
+      showAppToast(next ? "已开启红果内核自动更新" : "已关闭红果内核自动更新");
+    } catch (e) {
+      showAppToast(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDuanjuBusy(false);
+    }
+  };
+
+  const handleClearDuanjuCache = async () => {
+    if (!canEditSources || duanjuBusy) return;
+    setDuanjuBusy(true);
+    try {
+      const res = await clearBuiltinDuanjuCache();
+      setDuanjuSt(res.status);
+      showAppToast(`已清理 ${res.removed} 个缓存文件（释放 ${(res.freed / 1048576).toFixed(1)} MB）`);
+    } catch (e) {
+      showAppToast(`清理失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDuanjuBusy(false);
+    }
+  };
+
+  const handleRollbackDuanju = async () => {
+    if (!canEditSources || duanjuBusy) return;
+    setDuanjuBusy(true);
+    try {
+      const res = await rollbackBuiltinDuanjuKernel();
+      setDuanjuSt(res.status);
+      window.dispatchEvent(new Event("anibox:duanju-changed"));
+      showAppToast(res.ok ? res.message || "已回滚内核版本" : res.error || "回滚失败");
+    } catch (e) {
+      showAppToast(`回滚失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDuanjuBusy(false);
     }
   };
 
@@ -500,6 +643,143 @@ export function NasServicesSection({
               type="button"
               className="spg-btn"
               onClick={() => void copyText(iptvPublicUrl, "M3U 订阅地址")}
+            >
+              <IcoCopy size={14} />
+              <span>复制</span>
+            </button>
+          }
+        />
+      </SettingsGroup>
+
+      <SettingsGroup
+        title="内置红果短剧引擎"
+        action={
+          <div className="spg-inline-group">
+            <button
+              type="button"
+              className="spg-btn"
+              disabled={duanjuBusy || !!duanjuSt?.updating}
+              onClick={() => void handleCheckDuanjuUpdate()}
+            >
+              <IcoRefresh size={14} />
+              <span>检查更新</span>
+            </button>
+            {canEditSources && (
+              <button
+                type="button"
+                className="spg-btn is-primary"
+                disabled={duanjuBusy || !!duanjuSt?.updating}
+                onClick={() => void handleRunDuanjuUpdate()}
+              >
+                <IcoDownload size={14} />
+                <span>
+                  {duanjuSt?.updating
+                    ? "更新中…"
+                    : duanjuSt?.hasUpdate && duanjuSt.latestVersion
+                      ? `更新 v${duanjuSt.latestVersion}`
+                      : "热更新内核"}
+                </span>
+              </button>
+            )}
+            {canEditSources && duanjuSt?.canRollback && (
+              <button
+                type="button"
+                className="spg-btn"
+                disabled={duanjuBusy || !!duanjuSt?.updating}
+                onClick={() => void handleRollbackDuanju()}
+              >
+                <IcoRollback size={14} />
+                <span>回滚</span>
+              </button>
+            )}
+            {canEditSources && (
+              <button
+                type="button"
+                className="spg-btn"
+                disabled={duanjuBusy || !duanjuSt?.enabled || !!duanjuSt?.updating}
+                onClick={() => void handleRestartDuanju()}
+              >
+                <IcoRefresh size={14} />
+                <span>重启</span>
+              </button>
+            )}
+          </div>
+        }
+      >
+        <SettingsRow
+          label="启用内置红果短剧引擎"
+          control={
+            <SettingsSwitch
+              checked={!!duanjuSt?.enabled}
+              onChange={(v) => void handleToggleDuanju(v)}
+              ariaLabel="启用内置红果短剧引擎"
+              disabled={!canEditSources || duanjuBusy || !!duanjuSt?.updating}
+            />
+          }
+        />
+        <SettingsRow
+          label="自动连接上游更新内核"
+          control={
+            <SettingsSwitch
+              checked={duanjuSt?.autoUpdate !== false}
+              onChange={(v) => void handleToggleDuanjuAutoUpdate(v)}
+              ariaLabel="自动连接上游更新内核"
+              disabled={!canEditSources || duanjuBusy}
+            />
+          }
+        />
+        <SettingsRow
+          label="运行状态"
+          value={
+            <span className="spg-status-pill">
+              <i
+                className={`spg-dot${
+                  duanjuSt?.running ? " ok" : duanjuSt?.lastError ? " err" : ""
+                }`}
+              />
+              {duanjuSt?.updating
+                ? duanjuSt.updatePhase || "正在热更新上游内核…"
+                : duanjuSt?.running
+                  ? `运行中 (127.0.0.1:${duanjuSt.port}${duanjuSt.version ? ` v${duanjuSt.version}` : ""}${duanjuSt.source === "updated" ? " 热更新" : ""})`
+                  : duanjuSt?.lastError || "未运行"}
+            </span>
+          }
+        />
+        <SettingsRow
+          label="上游内核版本"
+          value={
+            duanjuSt?.lastUpdateError
+              ? `当前 v${duanjuSt.version || "?"}（${duanjuSt.lastUpdateError}）`
+              : duanjuSt?.hasUpdate && duanjuSt.latestVersion
+                ? `当前 v${duanjuSt.version || "?"} / 最新 v${duanjuSt.latestVersion}`
+                : `v${duanjuSt?.version || "未就绪"}`
+          }
+        />
+        <SettingsRow
+          label="解密流缓存"
+          value={`${duanjuSt?.cacheFiles ?? 0} 个文件 (${((duanjuSt?.cacheBytes ?? 0) / 1048576).toFixed(1)} MB)`}
+          control={
+            canEditSources && (duanjuSt?.cacheFiles ?? 0) > 0 ? (
+              <button
+                type="button"
+                className="spg-btn"
+                disabled={duanjuBusy}
+                onClick={() => void handleClearDuanjuCache()}
+              >
+                <IcoTrash size={14} />
+                <span>清理缓存</span>
+              </button>
+            ) : undefined
+          }
+        />
+        <SettingsRow
+          label="跨端共享接口"
+          value={duanjuPublicUrl}
+          control={
+            <button
+              type="button"
+              className="spg-btn"
+              onClick={() => void copyText(duanjuPublicUrl, "短剧服务地址")}
             >
               <IcoCopy size={14} />
               <span>复制</span>

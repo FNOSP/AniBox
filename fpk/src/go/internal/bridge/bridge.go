@@ -95,19 +95,21 @@ type Bridge struct {
 	smartSkip           *smartSkipManager
 	builtinDanmu        *builtinDanmuManager
 	builtinIptv         *builtinIptvManager
+	builtinDuanju       *builtinDuanjuManager
 }
 
 // New 构造 Bridge。
 func New(cfg *config.Config, upstream string) *Bridge {
 	return &Bridge{
-		cfg:          cfg,
-		upstream:     strings.TrimRight(upstream, "/"),
-		client:       &http.Client{Timeout: 20 * time.Second},
-		fnClient:     newFnOSClient(20 * time.Second),
-		clientAuth:   newClientAuthManager(),
-		smartSkip:    newSmartSkipManager(),
-		builtinDanmu: newBuiltinDanmuManager(),
-		builtinIptv:  newBuiltinIptvManager(),
+		cfg:           cfg,
+		upstream:      strings.TrimRight(upstream, "/"),
+		client:        &http.Client{Timeout: 20 * time.Second},
+		fnClient:      newFnOSClient(20 * time.Second),
+		clientAuth:    newClientAuthManager(),
+		smartSkip:     newSmartSkipManager(),
+		builtinDanmu:  newBuiltinDanmuManager(),
+		builtinIptv:   newBuiltinIptvManager(),
+		builtinDuanju: newBuiltinDuanjuManager(),
 	}
 }
 
@@ -128,13 +130,14 @@ func (b *Bridge) SetDestDir(destDir string) {
 	b.destDir = strings.TrimSpace(destDir)
 }
 
-// Close 优雅释放后台托管子进程（内置 danmu_api 与内置 akiralereal/iptv）。
+// Close 优雅释放后台托管子进程（内置 danmu_api、akiralereal/iptv 与 hongguo-web 短剧引擎）。
 func (b *Bridge) Close() {
 	if b == nil {
 		return
 	}
 	b.StopBuiltinDanmu()
 	b.StopBuiltinIptv()
+	b.StopBuiltinDuanju()
 }
 
 // SetSelfPort 注入 AniBox 自身监听 TCP 端口，供运行时上游自愈扫描排除自身端口。

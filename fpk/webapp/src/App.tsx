@@ -19,6 +19,7 @@ import { Sidebar } from "./components/sidebar/Sidebar";
 import { SponsorModal } from "./components/sponsor/SponsorModal";
 import { DetailView } from "./components/detail/DetailView";
 import { DiscoverView } from "./components/discover/DiscoverView";
+import type { WebDirectPlaySession } from "./components/discover/hongguo/types";
 import { WatchHistoryView } from "./components/history/WatchHistoryView";
 import { PersonPage } from "./components/person/PersonPage";
 import { DisclaimerModal } from "./components/disclaimer/DisclaimerModal";
@@ -105,6 +106,7 @@ export function WebApp() {
   const [personTarget, setPersonTarget] = useState<PersonTarget | null>(null);
   const [playTarget, setPlayTarget] = useState<PlayTarget | null>(null);
   const [livePlay, setLivePlay] = useState<{ title: string; url: string } | null>(null); // [lc-2540] IPTV 直播（platform iptv_play 改派）
+  const [duanjuPlay, setDuanjuPlay] = useState<WebDirectPlaySession | null>(null);
   const [webUpdateInfo, setWebUpdateInfo] = useState<WebUpdateResult | null>(null);
   const webUpdateCheckedRef = useRef(false);
   const [err, setErr] = useState("");
@@ -642,13 +644,13 @@ export function WebApp() {
     setView("player");
   }, []);
   const closePlayer = useCallback(() => {
+    const wasDiscoverPlay = Boolean(livePlay || duanjuPlay);
     setPlayTarget(null);
-    /* [lc-2585] livePlay 也必须清 —— 它此前从不清空，点过一次直播后
-       `view === "player"` 的提前 return 分支会一直命中 livePlay 判空，
-       即使 playTarget 已经清掉。 */
+    /* [lc-2585] livePlay / duanjuPlay 也必须清 —— 点过一次直播或短剧后避免滞留 */
     setLivePlay(null);
-    setView(detailItem ? "detail" : "home");
-  }, [detailItem]);
+    setDuanjuPlay(null);
+    setView(wasDiscoverPlay ? "discover" : detailItem ? "detail" : "home");
+  }, [detailItem, livePlay, duanjuPlay]);
   const navTo = useCallback((v: "home" | "discover") => {
     setPage(v);
     setView(v);
@@ -905,12 +907,23 @@ export function WebApp() {
      挂着首页的导航、左上角压着汉堡键。飞牛原生播放页是整页只有 video
      （实测 1749×980 = 视口、body 无其他可见节点），这里对齐同一形态。
      退出播放靠播放器内顶部条的返回键。 */
-  if (view === "player" && (playTarget || livePlay)) {
+  if (view === "player" && (playTarget || livePlay || duanjuPlay)) {
+    const curDjEp = duanjuPlay ? duanjuPlay.episodes[duanjuPlay.initialIndex] ?? duanjuPlay.episodes[0] : null;
+    const effectiveTarget =
+      playTarget ??
+      (duanjuPlay && curDjEp
+        ? ({
+            guid: curDjEp.guid,
+            title: curDjEp.title,
+            tvTitle: duanjuPlay.seriesTitle,
+          } as PlayTarget)
+        : ({ guid: "__iptv__", title: livePlay?.title ?? "直播" } as PlayTarget));
     return (
       <div className="app-shell app-shell-player">
         <PlayerPage
-          target={playTarget ?? ({ guid: "__iptv__", title: livePlay?.title ?? "直播" } as PlayTarget)}
+          target={effectiveTarget}
           liveUrl={livePlay?.url}
+          directPlaylist={duanjuPlay ?? undefined}
           onBack={closePlayer}
           reportErr={reportErr}
           onOpenItem={(it) => openItem(it, detailFrom)}
@@ -1124,6 +1137,13 @@ export function WebApp() {
               onOpenBgm={openDiscoverBgm}
               onOpenLib={openDiscoverLib}
               onRequireLogin={() => {}}
+              onPlayDuanju={(sess) => {
+                setPlayTarget(null);
+                setLivePlay(null);
+                setDuanjuPlay(sess);
+                setView("player");
+              }}
+              onOpenSettings={openSettings}
             />
           </div>
         )}

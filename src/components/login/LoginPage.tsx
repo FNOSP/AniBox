@@ -1,6 +1,7 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。
    [lc-2042] 登录页精简：去掉「网盘账号」扫码卡（网盘接入统一走应用内「云盘接入」页），
    只留 飞牛 NAS 一张卡（网盘与 WebDAV 均走应用内「云盘接入」页）。 */
+import "../../styles/10-login.css";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Eye, EyeOff } from "../icons";

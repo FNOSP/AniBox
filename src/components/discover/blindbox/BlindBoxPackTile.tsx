@@ -3,6 +3,7 @@
    点击后弹出全屏拆包舞台，从用户媒体库中随机抽取 5 张电影/剧集盲盒卡。
    卡包中央是与全屏舞台同一个活体角色（官网 .bbox-orb 那 6 层 webp），
    卡片底色跟着卡包主题色动态取色，不再写死白/深两套。 */
+import "../../../styles/60-blindbox-pack.css";
 import { useEffect, useRef, type CSSProperties, type MouseEvent } from "react";
 import { Sparkles as IcoSparkles } from "@/components/icons";
 import { PACK_COPY, type PackTheme } from "./packThemes";

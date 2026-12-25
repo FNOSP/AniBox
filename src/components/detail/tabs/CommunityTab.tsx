@@ -3,6 +3,7 @@
      右卡「AniBox 社区综合评分」（均分 + 打分人数 + 1–5 星比例柱图）
    · 中部：本作品社区评价动态（支持直接展开楼中楼回帖交流）与作品级历史讨论
    · 底部：保留只读 Bangumi 吐槽区 */
+import "../../../styles/61-tg-channel.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {

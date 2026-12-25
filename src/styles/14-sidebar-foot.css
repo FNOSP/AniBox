@@ -283,3 +283,52 @@
   }
 }
 
+/* ── 工单更新 toast（复用 .side-toast 的玻璃外观，位置改为窗口底部居中） ── */
+.side-toast.fb-toast {
+  left: 50%;
+  bottom: 26px;
+  z-index: 70;
+  max-width: min(520px, 86vw);
+  white-space: normal;
+  text-align: center;
+  line-height: 1.5;
+}
+
+/* ── [lc-1728] 全局轻提示（showAppToast / AppToastHost）：底部居中、无阻塞 ── */
+.app-toast-wrap {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 26px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  pointer-events: none;
+}
+.app-toast {
+  max-width: min(520px, 86vw);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-card);
+  font-size: var(--fs-ctl);
+  line-height: 1.5;
+  text-align: center;
+  white-space: normal;
+  animation: app-toast-in var(--dur-move) ease;
+}
+@keyframes app-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+

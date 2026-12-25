@@ -11,6 +11,7 @@
  *  这样与「媒体库 / JavHub / 发现页」的视觉语言一致 —— 用户要的是 AniBox 里
  *  长出来的一个页面，不是把别人的 UI 贴进来。
  */
+import "../../styles/64-netdisk.css";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Plus } from "@/components/icons";

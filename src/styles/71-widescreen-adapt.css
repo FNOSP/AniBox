@@ -94,16 +94,13 @@
     min-width: 152px;
   }
 
-  /* ── 电影详情页（杂志风 & 经典版）── */
+  /* ── 电影详情页（杂志风）── */
   .mved-inner {
     max-width: 1680px;
   }
   .mved-header {
     grid-template-columns: minmax(0, 1.12fr) minmax(420px, 0.88fr);
     min-height: clamp(600px, 64vh, 780px);
-  }
-  .mv-hero-body {
-    max-width: min(1180px, 68vw);
   }
 
   /* ── Polaris 影院详情页 ── */
@@ -121,11 +118,6 @@
   .pdisc-mq {
     height: clamp(340px, 26vw, 490px);
   }
-  button.bbox-tile {
-    /* 与左侧 .pdisc-mq 保持严格等高，避免宽屏下发现页顶部双栏错落 */
-    flex: 0 0 clamp(286px, 21vw, 368px);
-    height: clamp(340px, 26vw, 490px);
-  }
 
   /* ── 发现页聚合壳：追剧 / 社区 / 个人数据面板 ── */
   .dhub-track-wrap {
@@ -136,31 +128,10 @@
     max-width: 1480px;
   }
 
-  /* ── 追剧周日历 ── */
-  .tcal-layout {
-    grid-template-columns: minmax(0, 1fr) 296px;
-    gap: var(--sp-6);
-  }
-  .tcal-grid {
-    gap: 12px;
-  }
-
-  /* ── Telegram 风格社区交流频道 ── */
-  .tg-shell {
-    grid-template-columns: minmax(0, 1fr) 336px;
-  }
-  .tg-channel-stream {
-    max-width: 860px;
-  }
-  .tg-msg-col {
-    max-width: min(760px, calc(100% - 46px));
-  }
-
-  /* ── 发现页经典网格 / 观影记录 / 演员页 / 网盘 / 资源搜索 ── */
+  /* ── 发现页经典网格 / 观影记录 / 演员页 ── */
   .dpcgrid,
   .pp-grid,
-  .pp-skel-grid,
-  .nd-files-grid {
+  .pp-skel-grid {
     grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
     gap: 20px;
   }
@@ -178,14 +149,6 @@
   }
   .hist-detail {
     width: min(1180px, 88vw);
-  }
-  .rs-grid {
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 16px;
-  }
-  .rss-grid {
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-    gap: 14px;
   }
 
   /* ── 全局弹层（设置 / 聚合搜索 / Bangumi 详情 / 着色器向导）── */
@@ -207,9 +170,6 @@
     width: min(1060px, calc(100vw - 64px));
     height: min(80vh, 780px);
   }
-  .bbox-modal {
-    --pack-h: min(460px, 52vh, 108vw);
-  }
 }
 
 /* ───────────────────────── 第二档：宽屏 1920+（4K/2K 75% 与最大化）───────────────────────── */
@@ -229,8 +189,7 @@
   .grid,
   .dpcgrid,
   .pp-grid,
-  .pp-skel-grid,
-  .nd-files-grid {
+  .pp-skel-grid {
     grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
   }
   .hist-grid {
@@ -263,15 +222,6 @@
   .dhub-me {
     max-width: 1620px;
   }
-  .tcal-layout {
-    grid-template-columns: minmax(0, 1fr) 316px;
-  }
-  .tg-shell {
-    grid-template-columns: minmax(0, 1fr) 356px;
-  }
-  .tg-channel-stream {
-    max-width: 920px;
-  }
 
   /* 弹层在 1920+ 大窗上舒展居中 */
   .ddet {
@@ -282,8 +232,5 @@
   }
   .search-panel {
     width: min(920px, 82vw);
-  }
-  .bbox-modal {
-    --pack-h: min(490px, 54vh, 108vw);
   }
 }

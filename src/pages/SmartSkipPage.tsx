@@ -1,6 +1,7 @@
 // pages/SmartSkipPage.tsx —— 桌面端「片头片尾」侧边栏独立管理页（1:1 同步 Web 端全宽风格）。
 // 通过已激活的 ABK1_ 授权码与 NAS AniBox FPK 通信，集中管理 NAS 本地剧集筛选、分析任务、
 // 左封面折叠结果明细与单集/整季手动微调、跳过策略/分析计划/音频指纹参数设置。
+import "../styles/78-smart-skip.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check as IcoCheck,

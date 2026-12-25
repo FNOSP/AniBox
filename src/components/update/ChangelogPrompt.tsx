@@ -9,6 +9,7 @@
  *
  * 与 UpdatePrompt 的区别见 lib/changelog.ts 头部注释。
  */
+import "../../styles/44-update.css";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { getVersion } from "@tauri-apps/api/app";

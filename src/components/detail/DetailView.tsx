@@ -1,5 +1,6 @@
 /* 详情主视图编排器：组合 useDetailMedia / useDetailExternalMeta / useDetailArtwork 三个领域 Hook，
    按 detailStyle / movieDetailStyle 分发渲染 Polaris、杂志风、经典电影与双栏选集（EpisodeRail）+ 弹窗宿主。 */
+import "../../styles/40-movie-hero.css";
 import { type UIEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Film as IcoFilmL } from "@/components/icons";
 import { DetailSkeleton } from "./DetailSkeleton";

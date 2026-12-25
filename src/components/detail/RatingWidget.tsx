@@ -2,6 +2,7 @@
    收藏状态同步按钮（下拉）/ 评分透视柱状图。挂在首屏海报右侧空位（.dv2-topinfo）。
    数据：BGM 优先（bgm_subject：date / rating.rank·total·score·count），TMDB 兜底
    （airDate / rating·votes）；收藏状态走 bgm_collect_get/set（本地表 + 已绑定则同步 BGM）。 */
+import "../../styles/31-rating-widget.css";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";

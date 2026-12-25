@@ -12,6 +12,7 @@
  *      外加 WebDAV / Emby / Jellyfin，不是那张 18 家的表 —— 只列**真能连的**，
  *      这与用户核心诉求「入口很多但都用不了」直接相关：不摆空入口。
  */
+import "../../styles/10-login.css";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useCloudQrLogin } from "../../hooks/useCloudQrLogin";

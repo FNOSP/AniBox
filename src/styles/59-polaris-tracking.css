@@ -869,3 +869,19 @@ button.tcal-fpill.on:hover {
     transition: none;
   }
 }
+
+/* 宽屏适配（原 71-widescreen-adapt.css 内聚至此，避免按需加载后顺序反盖） */
+@media (min-width: 1600px) {
+  .tcal-layout {
+    grid-template-columns: minmax(0, 1fr) 296px;
+    gap: var(--sp-6);
+  }
+  .tcal-grid {
+    gap: 12px;
+  }
+}
+@media (min-width: 1840px) {
+  .tcal-layout {
+    grid-template-columns: minmax(0, 1fr) 316px;
+  }
+}

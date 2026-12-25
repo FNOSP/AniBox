@@ -2,6 +2,7 @@
    通过 Portal 挂载到 document.body，承载 BlindBoxStageEngine 三维拆包舞台，
    支持「片库未看 / 热门新剧 / 混合盲盒」三档抽取模式、打开时自动实时补拉片库、
    摇包验包、一键翻开、再来一包，以及点击放大卡直达片库或 TMDB 详情页。 */
+import "../../../styles/60-blindbox-pack.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";

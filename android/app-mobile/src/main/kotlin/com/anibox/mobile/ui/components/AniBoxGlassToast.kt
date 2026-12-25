@@ -11,6 +11,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,7 +115,7 @@ fun AniBoxToastHost(
     Box(
         modifier = modifier
             .statusBarsPadding()
-            .padding(top = 12.dp, start = 20.dp, end = 20.dp),
+            .padding(top = 60.dp, start = 20.dp, end = 20.dp),
         contentAlignment = Alignment.TopCenter,
     ) {
         AnimatedVisibility(
@@ -149,15 +151,21 @@ fun AniBoxToastHost(
                     AniBoxToastTone.ERROR -> Color(0xFFFF453A)
                     AniBoxToastTone.INFO -> palette.primary
                 }
+                val toastFill = if (palette.isDark) Color(0xF0182030) else Color(0xF7FFFFFF)
+                val toastBorder = if (palette.isDark) Color.White.copy(alpha = 0.16f) else Color(0x1E0F172A)
                 Row(
                     modifier = Modifier
-                        .widthIn(max = 320.dp)
-                        .liquidGlassSurface(
-                            cornerRadius = 999.dp,
-                            isDark = palette.isDark,
-                            strong = false,
+                        .widthIn(max = 328.dp)
+                        .shadow(
+                            elevation = 14.dp,
+                            shape = CircleShape,
+                            ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.14f),
+                            spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.50f else 0.18f),
                         )
-                        .padding(horizontal = 15.dp, vertical = 10.dp),
+                        .clip(CircleShape)
+                        .background(toastFill)
+                        .border(0.9.dp, toastBorder, CircleShape)
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

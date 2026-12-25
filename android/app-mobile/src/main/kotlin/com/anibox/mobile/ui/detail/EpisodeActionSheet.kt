@@ -1095,6 +1095,7 @@ private fun EpGlassDialog(
                     isDark = palette.isDark,
                     strong = true,
                 )
+                .background(if (palette.isDark) Color(0xF2171D2B) else Color(0xFAFFFFFF))
                 .padding(horizontal = 20.dp, vertical = 18.dp),
         ) {
             Row(

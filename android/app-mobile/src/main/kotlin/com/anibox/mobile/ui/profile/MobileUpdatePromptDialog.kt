@@ -188,9 +188,9 @@ fun MobileUpdatePromptDialog(
     val skyText = if (isDark) Color(0xFF8CD4FF) else Color(0xFF1E7FE6)
 
     val glassTint = if (isDark) {
-        if (hasRealtimeBlur) Color(0x6E182B46) else Color(0xD6182A44)
+        if (hasRealtimeBlur) Color(0xD4182B46) else Color(0xF2182A44)
     } else {
-        if (hasRealtimeBlur) Color(0x8AEBF5FF) else Color(0xE8EAF4FF)
+        if (hasRealtimeBlur) Color(0xE8EBF5FF) else Color(0xF8EAF4FF)
     }
     val innerWellFill = if (isDark) {
         Color(0xFF9BD5FF).copy(alpha = 0.08f)

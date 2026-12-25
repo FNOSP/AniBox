@@ -1,6 +1,7 @@
 package com.anibox.mobile.ui.duanju
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -143,21 +144,27 @@ private fun DuanjuContinueCard(
     }
     val timeLabel = if (item.lastPositionSec > 3.0) formatDuanjuClock(item.lastPositionSec) else ""
     val agoLabel = formatDuanjuAgo(item.updatedAt)
+    val cardBg = if (palette.isDark) Color(0xEB1B2334) else Color(0xF5FFFFFF)
+    val cardBorder = if (palette.isDark) Color.White.copy(alpha = 0.14f) else Color(0x160F172A)
+    val cardShape = RoundedCornerShape(15.dp)
 
     Row(
         modifier = Modifier
-            .width(214.dp)
+            .width(220.dp)
+            .height(88.dp)
             .glasmioPressScale(0.97f)
-            .liquidGlassSurface(cornerRadius = 15.dp, isDark = palette.isDark, strong = true)
+            .clip(cardShape)
+            .background(cardBg)
+            .border(0.8.dp, cardBorder, cardShape)
             .clickable(onClick = onResume)
-            .padding(8.dp),
+            .padding(horizontal = 9.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .width(46.dp)
-                .aspectRatio(2f / 3f)
+                .width(48.dp)
+                .fillMaxHeight()
                 .clip(RoundedCornerShape(9.dp))
                 .background(palette.bg2)
                 .clickable(onClick = onOpenDetail),
@@ -186,8 +193,10 @@ private fun DuanjuContinueCard(
         }
 
         Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
         ) {
             Text(
                 text = item.title.ifBlank { "未命名短剧" },

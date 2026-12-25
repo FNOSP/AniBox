@@ -111,7 +111,7 @@ fun DanmakuDefaultDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .liquidGlassSurface(cornerRadius = 22.dp, isDark = palette.isDark, strong = true)
-                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.88f else 0.92f))
+                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.95f else 0.98f))
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

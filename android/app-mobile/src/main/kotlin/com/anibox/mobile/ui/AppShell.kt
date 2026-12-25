@@ -1026,7 +1026,7 @@ fun AppShell(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 10.dp)
+                    .padding(top = 60.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(p.primary)
                     .padding(horizontal = 14.dp, vertical = 6.dp),

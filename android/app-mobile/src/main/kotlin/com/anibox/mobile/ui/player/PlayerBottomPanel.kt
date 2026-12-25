@@ -89,6 +89,7 @@ fun PlayerBottomPanel(
     showBitrate: Boolean = false,
     bitrateLabel: String = "原画",
     isTranscoding: Boolean = false,
+    showTrackAndSkipControls: Boolean = true,
     hasNextEpisode: Boolean,
     hasEpisodes: Boolean,
     activeSheet: PlayerPanelSheet?,
@@ -189,6 +190,7 @@ fun PlayerBottomPanel(
                     LeftGroupButtons(
                         danmakuEnabled = danmakuEnabled,
                         hasVersions = hasVersions,
+                        showSubAndAudio = showTrackAndSkipControls,
                         activeSheet = activeSheet,
                         onOpenSheet = onOpenSheet,
                         onInteraction = onInteraction,
@@ -213,6 +215,7 @@ fun PlayerBottomPanel(
                         showBitrate = showBitrate,
                         bitrateLabel = bitrateLabel,
                         isTranscoding = isTranscoding,
+                        showShaderAndSkip = showTrackAndSkipControls,
                         hasEpisodes = hasEpisodes,
                         activeSheet = activeSheet,
                         onOpenSheet = onOpenSheet,
@@ -248,6 +251,7 @@ fun PlayerBottomPanel(
                         LeftGroupButtons(
                             danmakuEnabled = danmakuEnabled,
                             hasVersions = hasVersions,
+                            showSubAndAudio = showTrackAndSkipControls,
                             activeSheet = activeSheet,
                             onOpenSheet = onOpenSheet,
                             onInteraction = onInteraction,
@@ -258,6 +262,7 @@ fun PlayerBottomPanel(
                             showBitrate = showBitrate,
                             bitrateLabel = bitrateLabel,
                             isTranscoding = isTranscoding,
+                            showShaderAndSkip = showTrackAndSkipControls,
                             hasEpisodes = hasEpisodes,
                             activeSheet = activeSheet,
                             onOpenSheet = onOpenSheet,
@@ -275,6 +280,7 @@ fun PlayerBottomPanel(
 private fun LeftGroupButtons(
     danmakuEnabled: Boolean,
     hasVersions: Boolean,
+    showSubAndAudio: Boolean = true,
     activeSheet: PlayerPanelSheet?,
     onOpenSheet: (PlayerPanelSheet) -> Unit,
     onInteraction: () -> Unit,
@@ -310,35 +316,37 @@ private fun LeftGroupButtons(
                 modifier = Modifier.size(dmIconSize),
             )
         }
-        MpvControlButton(
-            onClick = {
-                onInteraction()
-                onOpenSheet(PlayerPanelSheet.SUBTITLE)
-            },
-            size = btnSize,
-            active = activeSheet == PlayerPanelSheet.SUBTITLE,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Subtitles,
-                contentDescription = "字幕",
-                tint = Color.White,
-                modifier = Modifier.size(stdIconSize),
-            )
-        }
-        MpvControlButton(
-            onClick = {
-                onInteraction()
-                onOpenSheet(PlayerPanelSheet.AUDIO)
-            },
-            size = btnSize,
-            active = activeSheet == PlayerPanelSheet.AUDIO,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.GraphicEq,
-                contentDescription = "音频",
-                tint = Color.White,
-                modifier = Modifier.size(stdIconSize),
-            )
+        if (showSubAndAudio) {
+            MpvControlButton(
+                onClick = {
+                    onInteraction()
+                    onOpenSheet(PlayerPanelSheet.SUBTITLE)
+                },
+                size = btnSize,
+                active = activeSheet == PlayerPanelSheet.SUBTITLE,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Subtitles,
+                    contentDescription = "字幕",
+                    tint = Color.White,
+                    modifier = Modifier.size(stdIconSize),
+                )
+            }
+            MpvControlButton(
+                onClick = {
+                    onInteraction()
+                    onOpenSheet(PlayerPanelSheet.AUDIO)
+                },
+                size = btnSize,
+                active = activeSheet == PlayerPanelSheet.AUDIO,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = "音频",
+                    tint = Color.White,
+                    modifier = Modifier.size(stdIconSize),
+                )
+            }
         }
         if (hasVersions) {
             MpvControlButton(
@@ -455,6 +463,7 @@ private fun RightGroupButtons(
     showBitrate: Boolean,
     bitrateLabel: String,
     isTranscoding: Boolean,
+    showShaderAndSkip: Boolean = true,
     hasEpisodes: Boolean,
     activeSheet: PlayerPanelSheet?,
     onOpenSheet: (PlayerPanelSheet) -> Unit,
@@ -498,35 +507,37 @@ private fun RightGroupButtons(
                 )
             }
         }
-        MpvControlButton(
-            onClick = {
-                onInteraction()
-                onOpenSheet(PlayerPanelSheet.SHADER)
-            },
-            size = btnSize,
-            active = activeSheet == PlayerPanelSheet.SHADER,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = "超分",
-                tint = if (shaderPreset != ShaderPreset.OFF) PlayerGlassTokens.SeekFg else Color.White,
-                modifier = Modifier.size(if (isTabletUi) 27.dp else 21.dp),
-            )
-        }
-        MpvControlButton(
-            onClick = {
-                onInteraction()
-                onOpenSheet(PlayerPanelSheet.SKIP)
-            },
-            size = btnSize,
-            active = activeSheet == PlayerPanelSheet.SKIP,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.FastForward,
-                contentDescription = "跳过片头片尾",
-                tint = if (skipActive) PlayerGlassTokens.SeekFg else Color.White,
-                modifier = Modifier.size(if (isTabletUi) 28.dp else 22.dp),
-            )
+        if (showShaderAndSkip) {
+            MpvControlButton(
+                onClick = {
+                    onInteraction()
+                    onOpenSheet(PlayerPanelSheet.SHADER)
+                },
+                size = btnSize,
+                active = activeSheet == PlayerPanelSheet.SHADER,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = "超分",
+                    tint = if (shaderPreset != ShaderPreset.OFF) PlayerGlassTokens.SeekFg else Color.White,
+                    modifier = Modifier.size(if (isTabletUi) 27.dp else 21.dp),
+                )
+            }
+            MpvControlButton(
+                onClick = {
+                    onInteraction()
+                    onOpenSheet(PlayerPanelSheet.SKIP)
+                },
+                size = btnSize,
+                active = activeSheet == PlayerPanelSheet.SKIP,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FastForward,
+                    contentDescription = "跳过片头片尾",
+                    tint = if (skipActive) PlayerGlassTokens.SeekFg else Color.White,
+                    modifier = Modifier.size(if (isTabletUi) 28.dp else 22.dp),
+                )
+            }
         }
         if (hasEpisodes) {
             MpvControlButton(

@@ -203,8 +203,30 @@ class DuanjuRepository(private val context: Context) {
         }
     }
 
+    private fun mapFilterKey(raw: String): String = when (raw.trim().lowercase()) {
+        "theme", "category_dim_theme" -> "theme"
+        "setting", "role", "category_dim_role" -> "setting"
+        "background", "epoch", "category_dim_epoch" -> "background"
+        "sort" -> "sort"
+        "gender" -> "gender"
+        "days", "online_time" -> "days"
+        "status", "creation_status" -> "status"
+        else -> raw.trim()
+    }
+
+    private fun defaultFilterName(key: String): String = when (key) {
+        "theme" -> "题材"
+        "setting" -> "设定"
+        "background" -> "背景"
+        "sort" -> "排序"
+        "gender" -> "频道"
+        "days" -> "上线时间"
+        "status" -> "状态"
+        else -> key
+    }
+
     suspend fun fetchFilters(genre: DuanjuGenre): List<DuanjuFilterRow> = withContext(Dispatchers.IO) {
-        nasStore.duanjuSignedGet(
+        val parsed = nasStore.duanjuSignedGet(
             "/api/v1/duanju/filters",
             query = mapOf("genre" to genre.apiValue),
             timeoutMs = 15_000,
@@ -212,30 +234,77 @@ class DuanjuRepository(private val context: Context) {
             onSuccess = { root ->
                 val rows = root.optJSONArray("rows") ?: return@fold emptyList()
                 val out = mutableListOf<DuanjuFilterRow>()
+                val seenKeys = hashSetOf<String>()
                 for (i in 0 until rows.length()) {
                     val r = rows.optJSONObject(i) ?: continue
-                    val key = r.optString("key", "").ifBlank { r.optString("field", "") }
-                    val name = r.optString("name", "").ifBlank { r.optString("label", "") }
-                    val optsArr = r.optJSONArray("options") ?: continue
+                    val rawKey = listOf(
+                        r.optString("type", ""),
+                        r.optString("key", ""),
+                        r.optString("field", ""),
+                    ).firstOrNull { it.isNotBlank() }.orEmpty()
+                    val key = mapFilterKey(rawKey)
+                    if (key.isEmpty() || !seenKeys.add(key)) continue
+                    val name = listOf(
+                        r.optString("row_name", ""),
+                        r.optString("name", ""),
+                        r.optString("label", ""),
+                    ).firstOrNull { it.isNotBlank() } ?: defaultFilterName(key)
+                    val optsArr = r.optJSONArray("items") ?: r.optJSONArray("options") ?: continue
                     val opts = mutableListOf<DuanjuFilterOption>()
+                    val seenVals = hashSetOf<String>()
                     for (j in 0 until optsArr.length()) {
                         val raw = optsArr.opt(j)
                         if (raw is String && raw.isNotBlank()) {
-                            opts.add(DuanjuFilterOption(raw, raw))
+                            if (seenVals.add(raw)) opts.add(DuanjuFilterOption(raw, raw))
                         } else if (raw is JSONObject) {
-                            val v = raw.optString("value", "").ifBlank { raw.optString("name", "") }
-                            val l = raw.optString("label", "").ifBlank { raw.optString("name", v) }
-                            if (v.isNotBlank()) opts.add(DuanjuFilterOption(v, l))
+                            val idStr = raw.opt("id")?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "null" }.orEmpty()
+                            val valStr = raw.optString("value", "").trim()
+                            val nameStr = raw.optString("name", "").trim()
+                            val labelStr = raw.optString("label", "").trim()
+                            val v = listOf(valStr, idStr, nameStr).firstOrNull { it.isNotBlank() }.orEmpty()
+                            val l = listOf(labelStr, nameStr, valStr, idStr).firstOrNull { it.isNotBlank() }.orEmpty()
+                            if (v.isNotBlank() && l.isNotBlank() && l != "全部" && seenVals.add(v)) {
+                                opts.add(DuanjuFilterOption(v, l))
+                            }
                         }
                     }
-                    if (key.isNotBlank() && opts.isNotEmpty()) {
+                    if (opts.isNotEmpty()) {
                         out.add(DuanjuFilterRow(key, name, opts))
                     }
                 }
                 out
             },
             onFailure = { emptyList() },
-        )
+        ).toMutableList()
+
+        // 对齐上游 hongguo-web：若服务端未返回上线时间/排序维度，补充常用快选行
+        if (parsed.none { it.key == "days" }) {
+            parsed.add(
+                DuanjuFilterRow(
+                    key = "days",
+                    name = "时间",
+                    options = listOf(
+                        DuanjuFilterOption("7", "7天内"),
+                        DuanjuFilterOption("14", "14天内"),
+                        DuanjuFilterOption("30", "30天内"),
+                        DuanjuFilterOption("90", "90天内"),
+                    ),
+                ),
+            )
+        }
+        if (parsed.none { it.key == "sort" }) {
+            parsed.add(
+                DuanjuFilterRow(
+                    key = "sort",
+                    name = "排序",
+                    options = listOf(
+                        DuanjuFilterOption("online_time", "最新"),
+                        DuanjuFilterOption("hot_score", "最热"),
+                    ),
+                ),
+            )
+        }
+        parsed
     }
 
     suspend fun fetchDetail(drama: DuanjuDramaItem): Result<DuanjuDetailResult> = withContext(Dispatchers.IO) {

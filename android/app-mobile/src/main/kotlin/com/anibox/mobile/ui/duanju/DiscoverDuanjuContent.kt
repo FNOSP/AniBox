@@ -224,8 +224,8 @@ fun DiscoverDuanjuContent(
         }
     }
 
-    LaunchedEffect(mode, genre, status?.state) {
-        if (mode == DuanjuFeedMode.BROWSE && status?.state == DuanjuAccessState.READY) {
+    LaunchedEffect(genre, status?.state) {
+        if (status?.state == DuanjuAccessState.READY) {
             filterRows = repo.fetchFilters(genre)
         }
     }
@@ -534,11 +534,19 @@ fun DiscoverDuanjuContent(
                     if (autoCollapse) tabsExpanded = false
                 },
                 onSelectGenre = { g ->
+                    submittedQuery = ""
                     genre = g
                     filters = emptyMap()
+                    if (mode != DuanjuFeedMode.LATEST && mode != DuanjuFeedMode.BROWSE) {
+                        mode = DuanjuFeedMode.BROWSE
+                    }
                 },
                 onChangeFilter = { key, value ->
+                    submittedQuery = ""
                     filters = if (value.isNullOrBlank()) filters - key else filters + (key to value)
+                    if (mode != DuanjuFeedMode.BROWSE) {
+                        mode = DuanjuFeedMode.BROWSE
+                    }
                 },
                 onClearFilters = { filters = emptyMap() },
                 onQueryInputChange = { queryInput = it },

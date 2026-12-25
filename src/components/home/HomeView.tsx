@@ -119,6 +119,29 @@ export const HomeView = memo(function HomeView({
   const heroStageRef = useRef<HTMLDivElement | null>(null);
   const heroContRef = useRef<HTMLElement | null>(null);
   const launchScrolled = useRef(false);
+
+  // 首页处于顶部且全屏不透明 Hero 铺满视口时通知 AppBackdropLayer 暂停底层 MeshBackdrop WebGL 空转；
+  // 向下滚动露出媒体库行（scrollTop > 32）后立即恢复动态底色渲染。
+  useEffect(() => {
+    const box = homeRef.current;
+    if (!homeActive || carousel.length === 0) {
+      window.dispatchEvent(new CustomEvent("anibox:home-hero-cover", { detail: false }));
+      return;
+    }
+    let lastCovered: boolean | null = null;
+    const syncCover = () => {
+      const covered = (box?.scrollTop ?? 0) <= 32;
+      if (covered === lastCovered) return;
+      lastCovered = covered;
+      window.dispatchEvent(new CustomEvent("anibox:home-hero-cover", { detail: covered }));
+    };
+    syncCover();
+    if (!box) return;
+    box.addEventListener("scroll", syncCover, { passive: true });
+    return () => {
+      box.removeEventListener("scroll", syncCover);
+    };
+  }, [homeActive, carousel.length]);
   const validContinue = useMemo(
     () => continueList.filter((raw) => String(pick(raw, ["type"]) ?? "") !== "LiveChannel"),
     [continueList],

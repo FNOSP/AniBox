@@ -53,6 +53,10 @@ export function DiscoverIptvView({
   const searchRef = useRef<HTMLInputElement | null>(null);
   const chipsRef = useRef<HTMLDivElement | null>(null);
   const reqSeqRef = useRef(0);
+  const fetchedOnceRef = useRef(false);
+  const dirtyRef = useRef(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const { tick: refreshTick, reportBusy } = useRefresh();
   const lastRefreshTick = useRef(refreshTick);
 
@@ -85,16 +89,28 @@ export function DiscoverIptvView({
     [reportBusy],
   );
 
-  // 首次进入发现页或激活本页签时自动加载（静默预热缓存）
+  // 首次激活本页签或被后台标记过期时加载（不把 catalog 放进依赖，避免 setCatalog 触发无限重拉死循环）
   useEffect(() => {
-    if (!active && catalog !== null) return;
-    void fetchCatalog(false);
-  }, [active, catalog, fetchCatalog]);
+    if (!active) return;
+    if (!fetchedOnceRef.current) {
+      fetchedOnceRef.current = true;
+      dirtyRef.current = false;
+      void fetchCatalog(false);
+    } else if (dirtyRef.current) {
+      dirtyRef.current = false;
+      void fetchCatalog(true);
+    }
+  }, [active, fetchCatalog]);
 
-  // 监听 NAS 服务配置保存/激活事件：绑定成功后立即自动加载直播源
+  // 监听 NAS 服务配置保存/激活事件：激活态立即刷新，非激活态仅标记待刷新
   useEffect(() => {
     const onNasChanged = () => {
-      void fetchCatalog(true);
+      if (activeRef.current) {
+        dirtyRef.current = false;
+        void fetchCatalog(true);
+      } else {
+        dirtyRef.current = true;
+      }
     };
     window.addEventListener("anibox:nas-service-changed", onNasChanged);
     window.addEventListener("anibox:iptv-changed", onNasChanged);

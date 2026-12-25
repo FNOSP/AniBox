@@ -349,17 +349,22 @@ export function useAdaptiveTone(cfg: ToneSampleConfig, deps: unknown[] = []): To
     };
 
     const raf = requestAnimationFrame(() => void run(true));
-    // 窗口隐藏或切去后台时跳过轮询，避免后台定时触发 elementsFromPoint 强制同步回流
+    // 窗口隐藏或切去后台时跳过轮询；空闲兜底周期放宽至 5s，同时响应滚停/焦点的事件驱动采样，
+    // 静止页面 elementsFromPoint 同步回流频率减半且交互响应更快。
     const poll = window.setInterval(() => {
       if (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus())) {
         return;
       }
       void run(false);
-    }, 2500);
+    }, 5000);
     const onResize = () => schedule(200);
     const onFocus = () => schedule(60);
+    const onScroll = () => schedule(260);
+    const onToneDirty = () => schedule(40);
     window.addEventListener("resize", onResize);
     window.addEventListener("focus", onFocus);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("anibox:tone-dirty", onToneDirty);
     // 主题切换 = <html> class / data-theme 变化；页面/轮播内容变化由低频轮询签名兜住
     const mo = new MutationObserver(() => schedule(0));
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
@@ -371,6 +376,8 @@ export function useAdaptiveTone(cfg: ToneSampleConfig, deps: unknown[] = []): To
       window.clearTimeout(timer);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("anibox:tone-dirty", onToneDirty);
       mo.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

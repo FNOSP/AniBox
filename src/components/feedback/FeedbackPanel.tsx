@@ -242,6 +242,8 @@ export function FeedbackPanel({
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const closeTimer = useRef<number | null>(null);
+  const copyTimer = useRef<number | null>(null);
+  const mountedRef = useRef(true);
   const requestClose = useCallback(() => {
     if (closingRef.current) return; // 关闭过程中防重复触发
     closingRef.current = true;
@@ -252,12 +254,14 @@ export function FeedbackPanel({
     setClosing(true);
     closeTimer.current = window.setTimeout(onClose, CLOSE_ANIM_MS);
   }, [onClose]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
-    },
-    [],
-  );
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    };
+  }, []);
   // 一级分区（常驻导航）与反馈区二级视图
   const [section, setSection] = useState<"feedback" | "diag">("feedback");
   const [fbTab, setFbTab] = useState<"tickets" | "new">("tickets");
@@ -396,9 +400,11 @@ export function FeedbackPanel({
   const loadV2Items = useCallback(async () => {
     try {
       const r = await invoke<{ items: Fb2Item[] }>("feedback_mine_v2");
+      if (!mountedRef.current) return;
       setV2Items(r?.items ?? []);
       setV2Err("");
     } catch (e) {
+      if (!mountedRef.current) return;
       setV2Err(String(e));
       setV2Items(null);
     }
@@ -456,11 +462,14 @@ export function FeedbackPanel({
     [onTicketRead],
   );
 
-  // 会话视图打开期间每 20 秒轮询一次（实时状态同步；失败不打断，等下一轮自愈）
+  // 会话视图打开期间每 20 秒轮询一次（后台隐藏窗口跳过轮询，避免空闲耗电）
   useEffect(() => {
     if (section !== "feedback" || !threadOpen || !threadId) return;
     void loadThread(threadId);
-    const t = window.setInterval(() => void loadThread(threadId), 20000);
+    const t = window.setInterval(() => {
+      if (document.hidden) return;
+      void loadThread(threadId);
+    }, 20000);
     return () => window.clearInterval(t);
   }, [section, threadOpen, threadId, loadThread]);
 
@@ -573,7 +582,11 @@ export function FeedbackPanel({
     } catch {
       setCopyNote("复制失败");
     }
-    window.setTimeout(() => setCopyNote(""), 1500);
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => {
+      copyTimer.current = null;
+      if (mountedRef.current) setCopyNote("");
+    }, 1500);
   };
 
   // ── 日志 / 诊断工具（对应旧 Electron 设置面板的日志按钮） ──

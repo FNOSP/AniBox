@@ -74,7 +74,7 @@ export function DiscoverDuanjuView({
   const [tabsOpen, setTabsOpen] = useState(false);
   const [items, setItems] = useState<NasDuanjuDramaItem[]>([]);
   const [hasMore, setHasMore] = useState(false);
-  const [nextOffset, setNextOffset] = useState(0);
+  const nextOffsetRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [playingBusy, setPlayingBusy] = useState(false);
@@ -90,6 +90,9 @@ export function DiscoverDuanjuView({
   const [activeDrama, setActiveDrama] = useState<NasDuanjuDramaItem | null>(null);
 
   const reqSeqRef = useRef(0);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const dirtyRef = useRef(false);
   const { tick: refreshTick, reportBusy } = useRefresh();
   const lastRefreshTick = useRef(refreshTick);
 
@@ -152,7 +155,7 @@ export function DiscoverDuanjuView({
           return;
         }
 
-        const offset = append ? nextOffset : 0;
+        const offset = append ? nextOffsetRef.current : 0;
         let path = "/rank";
         const query: Record<string, string> = { limit: "36" };
         if (offset > 0) query.offset = String(offset);
@@ -189,7 +192,7 @@ export function DiscoverDuanjuView({
           return [...prev, ...list.filter((x) => !seen.has(x.series_id))];
         });
         setHasMore(!!res?.has_more);
-        setNextOffset(Number(res?.next_offset || 0));
+        nextOffsetRef.current = Number(res?.next_offset || 0);
       } catch (e) {
         if (seq === reqSeqRef.current) {
           setErr(String(e));
@@ -202,13 +205,14 @@ export function DiscoverDuanjuView({
         if (fromGlobalRefresh) reportBusy("duanju", false);
       }
     },
-    [mode, genre, filters, submittedQuery, nextOffset, reportBusy],
+    [mode, genre, filters, submittedQuery, reportBusy],
   );
 
   useEffect(() => {
     if (!active) return;
+    dirtyRef.current = false;
     void loadList(false);
-  }, [active, mode, genre, filters, submittedQuery]);
+  }, [active, loadList]);
 
   // 服务就绪后即拉取当前剧种的全量多维分类筛选（不限于 browse 态，点开折叠抽屉直接可用）
   useEffect(() => {
@@ -227,9 +231,16 @@ export function DiscoverDuanjuView({
     };
   }, [active, genre, nasStatus?.status]);
 
-  // NAS 配置变更时立即重刷
+  // NAS 配置变更时：激活态立即重刷，非激活态仅标记待刷新，避免后台空打请求
   useEffect(() => {
-    const bump = () => void loadList(false);
+    const bump = () => {
+      if (activeRef.current) {
+        dirtyRef.current = false;
+        void loadList(false);
+      } else {
+        dirtyRef.current = true;
+      }
+    };
     window.addEventListener("anibox:nas-service-changed", bump);
     window.addEventListener("anibox:duanju-changed", bump);
     return () => {

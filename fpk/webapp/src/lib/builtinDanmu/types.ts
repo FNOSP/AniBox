@@ -277,3 +277,92 @@ export interface ParsedEngineLog {
   message: string;
   category: string;
 }
+
+export type EngineProxyMode = "overseas" | "all";
+
+export interface EngineProxyConfig {
+  enabled: boolean;
+  mode: EngineProxyMode;
+  server: string;
+  extraNoProxy: string;
+  reverseProxy: string;
+  effectiveUrl?: string;
+}
+
+export interface EngineProxyProbeItem {
+  name: string;
+  target: string;
+  ok: boolean;
+  statusCode?: number;
+  latencyMs: number;
+  error?: string;
+}
+
+export interface StreamSourceProgress {
+  source: string;
+  label: string;
+  status: "hit" | "empty" | "error";
+  elapsedMs: number;
+  addedCount: number;
+  error?: string;
+}
+
+export interface StreamSearchStartEvent {
+  query: string;
+  sources: string[];
+  totalCount: number;
+  fromCache?: boolean;
+}
+
+export interface StreamSearchBatchEvent {
+  source: string;
+  label: string;
+  status: "hit" | "empty" | "error";
+  elapsedMs: number;
+  addedCount: number;
+  animes: DanmuAnimeItem[];
+  doneCount: number;
+  totalCount: number;
+  pending: string[];
+  error?: string;
+  fromCache?: boolean;
+}
+
+export interface StreamSearchDoneEvent {
+  totalAnimes: number;
+  doneCount: number;
+  totalCount: number;
+  elapsedMs: number;
+  fromCache?: boolean;
+}
+
+export interface StreamMatchParsedEvent {
+  fileName: string;
+  title: string;
+  season: number | null;
+  episode: number | null;
+  year: number | null;
+  sources: string[];
+  totalCount: number;
+}
+
+export interface StreamMatchBatchEvent {
+  source: string;
+  label: string;
+  status: "hit" | "empty" | "error";
+  elapsedMs: number;
+  matches: (DanmuMatchItem & { source?: string })[];
+  doneCount: number;
+  totalCount: number;
+  pending: string[];
+  error?: string;
+  fromCache?: boolean;
+}
+
+export interface StreamMatchDoneEvent {
+  totalMatches: number;
+  doneCount: number;
+  totalCount: number;
+  elapsedMs: number;
+  fromCache?: boolean;
+}

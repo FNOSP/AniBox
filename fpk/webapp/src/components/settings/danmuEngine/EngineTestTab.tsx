@@ -18,10 +18,10 @@ import {
   isAbortError,
   refreshFavorite,
   removeFavorite,
+  streamMatchAnime,
+  streamSearchAnime,
   testGetBangumi,
   testGetCommentRaw,
-  testMatchAnime,
-  testSearchAnime,
   updateFavoriteSchedule,
 } from "../../../lib/builtinDanmu/api";
 import {
@@ -40,6 +40,8 @@ import type {
   DanmuMatchItem,
   FavoriteItem,
   ParsedDanmuComment,
+  StreamMatchParsedEvent,
+  StreamSourceProgress,
 } from "../../../lib/builtinDanmu/types";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup, SettingsSegmented } from "../SettingsControls";
@@ -62,31 +64,46 @@ export function EngineTestTab({
   activeSources = [],
   hasProxy = false,
   onOpenConfig,
+  onOpenProxy,
 }: {
   canEdit: boolean;
   running: boolean;
   activeSources?: string[];
   hasProxy?: boolean;
   onOpenConfig?: () => void;
+  onOpenProxy?: () => void;
 }) {
   const [mode, setMode] = useState<TestMode>("auto");
 
-  // ── 自动匹配状态 ──
+  // ── 自动匹配状态（SSE 流式先匹先显 + 后续聚合） ──
   const [matchFileName, setMatchFileName] = useState("");
   const [matchBusy, setMatchBusy] = useState(false);
   const [matchElapsed, setMatchElapsed] = useState(0);
   const [matchError, setMatchError] = useState("");
-  const [matchResults, setMatchResults] = useState<DanmuMatchItem[]>([]);
+  const [matchResults, setMatchResults] = useState<(DanmuMatchItem & { source?: string })[]>([]);
   const [matchChecked, setMatchChecked] = useState(false);
+  const [matchParsed, setMatchParsed] = useState<StreamMatchParsedEvent | null>(null);
+  const [matchProgress, setMatchProgress] = useState<{
+    done: number;
+    total: number;
+    pending: string[];
+    sources: StreamSourceProgress[];
+  }>({ done: 0, total: 0, pending: [], sources: [] });
   const matchAbortRef = useRef<AbortController | null>(null);
 
-  // ── 手动搜索状态 ──
+  // ── 手动搜索状态（SSE 流式先出先显 + 后续聚合） ──
   const [keyword, setKeyword] = useState("");
   const [searchBusy, setSearchBusy] = useState(false);
   const [searchElapsed, setSearchElapsed] = useState(0);
   const [searchError, setSearchError] = useState("");
   const [searchChecked, setSearchChecked] = useState(false);
   const [animes, setAnimes] = useState<DanmuAnimeItem[]>([]);
+  const [searchProgress, setSearchProgress] = useState<{
+    done: number;
+    total: number;
+    pending: string[];
+    sources: StreamSourceProgress[];
+  }>({ done: 0, total: 0, pending: [], sources: [] });
   const [selectedAnime, setSelectedAnime] = useState<DanmuAnimeItem | null>(null);
   const [episodes, setEpisodes] = useState<DanmuEpisodeItem[]>([]);
   const [epBusy, setEpBusy] = useState(false);
@@ -176,16 +193,79 @@ export function EngineTestTab({
     if (elapsedSec < 4) return null;
     const text =
       slowSourceLabels.length > 0 && !hasProxy
-        ? `已等待 ${elapsedSec} 秒：当前启用了 ${slowSourceLabels.join("、")} 等海外或高延迟源且未配置代理，全量等待可能需 20–40 秒`
-        : `已等待 ${elapsedSec} 秒：引擎正在并发查询已启用的 ${activeSources.length || "全部"} 个数据源，请稍候或点击取消`;
+        ? `已等待 ${elapsedSec} 秒：${slowSourceLabels.join("、")} 未配置代理时响应较慢，可开启代理或调整数据源`
+        : `已等待 ${elapsedSec} 秒：正在等待剩余数据源响应，可随时停止等待`;
     return (
       <div className="dme-pending-banner">
         <span>{text}</span>
-        {onOpenConfig && (
-          <button type="button" className="spg-btn" onClick={onOpenConfig}>
-            调整数据源
-          </button>
-        )}
+        <div className="spg-inline-group">
+          {onOpenProxy && !hasProxy && (
+            <button type="button" className="spg-btn is-primary" onClick={onOpenProxy}>
+              配置代理
+            </button>
+          )}
+          {onOpenConfig && (
+            <button type="button" className="spg-btn" onClick={onOpenConfig}>
+              调整数据源
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderStreamProgressBar = (
+    progress: {
+      done: number;
+      total: number;
+      pending: string[];
+      sources: StreamSourceProgress[];
+    },
+    busy: boolean,
+    resultCount: number,
+    onStop: () => void,
+  ) => {
+    if (progress.total === 0 && progress.sources.length === 0) return null;
+    const pendingOverseas = progress.pending.filter((s) => SLOW_OR_OVERSEAS_SOURCES.has(s));
+    const hitSources = progress.sources.filter((s) => s.status === "hit");
+    return (
+      <div className="dme-stream-bar">
+        <div className="dme-stream-meta">
+          <span>
+            {busy
+              ? `已聚合 ${progress.done} / ${progress.total} 个源，当前 ${resultCount} 条`
+              : `聚合完成（${progress.done} / ${progress.total} 个源，共 ${resultCount} 条）`}
+          </span>
+          <div className="dme-stream-pills">
+            {hitSources.map((s) => (
+              <span className="dme-source-tag is-hit" key={`hit-${s.source}`}>
+                {SOURCE_LABEL_MAP[s.source] || s.label} +{s.addedCount}
+              </span>
+            ))}
+            {busy &&
+              progress.pending.slice(0, 6).map((s) => (
+                <span className="dme-source-tag is-pending" key={`pend-${s}`}>
+                  {SOURCE_LABEL_MAP[s] || s}
+                </span>
+              ))}
+            {busy && progress.pending.length > 6 && (
+              <span className="dme-source-tag is-pending">+{progress.pending.length - 6}</span>
+            )}
+          </div>
+        </div>
+        <div className="spg-inline-group">
+          {busy && pendingOverseas.length > 0 && !hasProxy && onOpenProxy && (
+            <button type="button" className="spg-btn" onClick={onOpenProxy}>
+              配置代理
+            </button>
+          )}
+          {busy && (
+            <button type="button" className="spg-btn" onClick={onStop}>
+              <IcoX size={13} />
+              <span>停止等待</span>
+            </button>
+          )}
+        </div>
       </div>
     );
   };
@@ -259,14 +339,70 @@ export function EngineTestTab({
     setMatchBusy(true);
     setMatchChecked(false);
     setMatchError("");
+    setMatchResults([]);
+    setMatchParsed(null);
+    setMatchProgress({ done: 0, total: 0, pending: [], sources: [] });
+    let totalFound = 0;
     try {
-      const res = await testMatchAnime(fn, ctrl.signal);
-      setMatchResults(res.matches);
+      await streamMatchAnime(
+        fn,
+        {
+          onParsed: (ev) => {
+            setMatchParsed(ev);
+            setMatchProgress({
+              done: 0,
+              total: ev.totalCount,
+              pending: ev.sources,
+              sources: [],
+            });
+          },
+          onMatch: (ev) => {
+            if (Array.isArray(ev.matches) && ev.matches.length > 0) {
+              totalFound += ev.matches.length;
+              setMatchResults((prev) => {
+                const seen = new Set(prev.map((x) => `${x.animeId}:${x.episodeId}`));
+                const next = [...prev];
+                for (const m of ev.matches) {
+                  const key = `${m.animeId}:${m.episodeId}`;
+                  if (!seen.has(key)) {
+                    seen.add(key);
+                    next.push(m);
+                  }
+                }
+                return next;
+              });
+            }
+            setMatchProgress((prev) => ({
+              done: ev.doneCount,
+              total: ev.totalCount,
+              pending: ev.pending,
+              sources: [
+                ...prev.sources,
+                {
+                  source: ev.source,
+                  label: ev.label,
+                  status: ev.status,
+                  elapsedMs: ev.elapsedMs,
+                  addedCount: ev.matches?.length ?? 0,
+                  error: ev.error,
+                },
+              ],
+            }));
+          },
+          onDone: (ev) => {
+            setMatchChecked(true);
+            if (ev.totalMatches === 0 && totalFound === 0) {
+              showAppToast("未匹配到对应剧集");
+            }
+          },
+        },
+        ctrl.signal,
+      );
       setMatchChecked(true);
-      if (res.matches.length === 0) showAppToast("未匹配到对应剧集");
     } catch (e) {
       if (isAbortError(e)) {
-        showAppToast("已取消匹配");
+        setMatchChecked(true);
+        showAppToast(totalFound > 0 ? "已停止继续等待，保留当前匹配结果" : "已取消匹配");
       } else {
         const msg = e instanceof Error ? e.message : String(e);
         setMatchError(msg);
@@ -287,16 +423,69 @@ export function EngineTestTab({
     setSearchBusy(true);
     setSearchChecked(false);
     setSearchError("");
+    setAnimes([]);
+    setSearchProgress({ done: 0, total: 0, pending: [], sources: [] });
     setSelectedAnime(null);
     setEpisodes([]);
+    let totalFound = 0;
     try {
-      const res = await testSearchAnime(kw, ctrl.signal);
-      setAnimes(res.animes);
+      await streamSearchAnime(
+        kw,
+        {
+          onStart: (ev) => {
+            setSearchProgress({
+              done: 0,
+              total: ev.totalCount,
+              pending: ev.sources,
+              sources: [],
+            });
+          },
+          onBatch: (ev) => {
+            if (Array.isArray(ev.animes) && ev.animes.length > 0) {
+              totalFound += ev.animes.length;
+              setAnimes((prev) => {
+                const seen = new Set(prev.map((a) => a.animeId));
+                const next = [...prev];
+                for (const item of ev.animes) {
+                  if (!seen.has(item.animeId)) {
+                    seen.add(item.animeId);
+                    next.push(item);
+                  }
+                }
+                return next;
+              });
+            }
+            setSearchProgress((prev) => ({
+              done: ev.doneCount,
+              total: ev.totalCount,
+              pending: ev.pending,
+              sources: [
+                ...prev.sources,
+                {
+                  source: ev.source,
+                  label: ev.label,
+                  status: ev.status,
+                  elapsedMs: ev.elapsedMs,
+                  addedCount: ev.addedCount,
+                  error: ev.error,
+                },
+              ],
+            }));
+          },
+          onDone: (ev) => {
+            setSearchChecked(true);
+            if (ev.totalAnimes === 0 && totalFound === 0) {
+              showAppToast("未搜到相关剧集");
+            }
+          },
+        },
+        ctrl.signal,
+      );
       setSearchChecked(true);
-      if (res.animes.length === 0) showAppToast("未搜到相关剧集");
     } catch (e) {
       if (isAbortError(e)) {
-        showAppToast("已取消搜索");
+        setSearchChecked(true);
+        showAppToast(totalFound > 0 ? "已停止继续等待，保留已聚合结果" : "已取消搜索");
       } else {
         const msg = e instanceof Error ? e.message : String(e);
         setSearchError(msg);
@@ -534,7 +723,17 @@ export function EngineTestTab({
                 </button>
               )}
             </div>
-            {matchBusy && renderSlowPendingHint(matchElapsed)}
+            {matchParsed && (
+              <div className="dme-sub-label">
+                已解析：{matchParsed.title}
+                {matchParsed.season != null ? ` / 第 ${matchParsed.season} 季` : ""}
+                {matchParsed.episode != null ? ` / 第 ${matchParsed.episode} 集` : ""}
+                {matchParsed.year != null ? ` / ${matchParsed.year}` : ""}
+              </div>
+            )}
+            {renderStreamProgressBar(matchProgress, matchBusy, matchResults.length, () =>
+              matchAbortRef.current?.abort(),
+            )}
             {matchError && <div className="spg-feedback err">{matchError}</div>}
             {matchChecked && !matchError && matchResults.length === 0 && (
               <div className="dme-empty-hint">未找到匹配的剧集条目</div>
@@ -621,7 +820,9 @@ export function EngineTestTab({
               )}
             </div>
 
-            {searchBusy && renderSlowPendingHint(searchElapsed)}
+            {renderStreamProgressBar(searchProgress, searchBusy, animes.length, () =>
+              searchAbortRef.current?.abort(),
+            )}
             {searchError && <div className="spg-feedback err">{searchError}</div>}
             {searchChecked && !searchError && animes.length === 0 && (
               <div className="dme-empty-hint">未搜到匹配剧集，可尝试精简关键词或调整数据源</div>

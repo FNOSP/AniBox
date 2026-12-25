@@ -8,6 +8,7 @@ import {
   FileText as IcoLogs,
   FlaskConical as IcoTest,
   FolderOpen as IcoLocal,
+  Globe as IcoProxy,
   RefreshCw as IcoRefresh,
   Send as IcoPush,
   SlidersHorizontal as IcoConfig,
@@ -15,6 +16,7 @@ import {
 import {
   fetchEngineConfig,
   fetchEngineEnvFile,
+  fetchEngineProxyConfig,
   fetchEngineStatus,
   restartEngine,
   toggleEngine,
@@ -23,23 +25,26 @@ import { copyTextWithToast, formatUptime } from "../../../lib/builtinDanmu/logPa
 import type {
   BuiltinDanmuStatusInfo,
   DanmuEngineConfigResponse,
+  EngineProxyConfig,
 } from "../../../lib/builtinDanmu/types";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup, SettingsRow, SettingsSwitch } from "../SettingsControls";
 import { EngineConfigTab } from "./EngineConfigTab";
 import { EngineLocalDanmuTab } from "./EngineLocalDanmuTab";
 import { EngineLogsTab } from "./EngineLogsTab";
+import { EngineProxyTab } from "./EngineProxyTab";
 import { EnginePushTab } from "./EnginePushTab";
 import { EngineRecordsTab } from "./EngineRecordsTab";
 import { EngineTestTab } from "./EngineTestTab";
 
-type EngineSubTab = "config" | "test" | "local" | "push" | "records" | "logs";
+type EngineSubTab = "config" | "test" | "local" | "push" | "proxy" | "records" | "logs";
 
 const SUB_TABS: { key: EngineSubTab; label: string; icon: typeof IcoConfig }[] = [
   { key: "config", label: "参数配置", icon: IcoConfig },
   { key: "test", label: "匹配与调试", icon: IcoTest },
   { key: "local", label: "本地弹幕", icon: IcoLocal },
   { key: "push", label: "弹幕推送", icon: IcoPush },
+  { key: "proxy", label: "网络代理", icon: IcoProxy },
   { key: "records", label: "请求记录", icon: IcoRecords },
   { key: "logs", label: "运行日志", icon: IcoLogs },
 ];
@@ -55,16 +60,19 @@ export function DanmuEngineSection({
   const [status, setStatus] = useState<BuiltinDanmuStatusInfo | null>(null);
   const [liveConfig, setLiveConfig] = useState<DanmuEngineConfigResponse | null>(null);
   const [envFileValues, setEnvFileValues] = useState<Record<string, string>>({});
+  const [proxyCfg, setProxyCfg] = useState<EngineProxyConfig | null>(null);
   const [busy, setBusy] = useState(false);
 
   const reloadAll = useCallback(async () => {
     try {
-      const [st, envVals] = await Promise.all([
+      const [st, envVals, pCfg] = await Promise.all([
         fetchEngineStatus(),
         fetchEngineEnvFile().catch(() => ({})),
+        fetchEngineProxyConfig().catch(() => null),
       ]);
       setStatus(st);
       setEnvFileValues(envVals);
+      setProxyCfg(pCfg);
       if (st.running) {
         try {
           const cfg = await fetchEngineConfig();
@@ -144,7 +152,8 @@ export function DanmuEngineSection({
     .map((s) => s.trim())
     .filter(Boolean);
   const hasProxy = Boolean(
-    (liveConfig?.originalEnvVars?.PROXY_URL || envFileValues.PROXY_URL || "").trim(),
+    (proxyCfg?.enabled && proxyCfg.server) ||
+      (liveConfig?.originalEnvVars?.PROXY_URL || envFileValues.PROXY_URL || "").trim(),
   );
 
   return (
@@ -240,6 +249,16 @@ export function DanmuEngineSection({
                 >
                   文件缓存 {runtimeFlags.localCacheValid ? "就绪" : "未启用"}
                 </span>
+                <span className={`dme-meta-chip${hasProxy ? " is-ok" : ""}`}>
+                  代理{" "}
+                  {proxyCfg?.enabled && proxyCfg.server
+                    ? proxyCfg.mode === "all"
+                      ? "全局"
+                      : "仅海外"
+                    : hasProxy
+                      ? "反代"
+                      : "直连"}
+                </span>
                 {Boolean(runtimeFlags.localRedisValid || runtimeFlags.redisValid) && (
                   <span className="dme-meta-chip is-ok">Redis 已连接</span>
                 )}
@@ -291,6 +310,7 @@ export function DanmuEngineSection({
             activeSources={activeSources}
             hasProxy={hasProxy}
             onOpenConfig={() => setSubTab("config")}
+            onOpenProxy={() => setSubTab("proxy")}
           />
         )}
         {subTab === "local" && (
@@ -305,7 +325,15 @@ export function DanmuEngineSection({
             activeSources={activeSources}
             hasProxy={hasProxy}
             onOpenConfig={() => setSubTab("config")}
+            onOpenProxy={() => setSubTab("proxy")}
             onSavedDefaultUrl={reloadAll}
+          />
+        )}
+        {subTab === "proxy" && (
+          <EngineProxyTab
+            canEdit={canEditSources}
+            running={!!status?.running}
+            onSaved={reloadAll}
           />
         )}
         {subTab === "records" && <EngineRecordsTab running={!!status?.running} />}

@@ -369,7 +369,7 @@
   }
 
   .dhub-seg {
-    grid-template-columns: repeat(3, minmax(84px, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 
   .pdisc-flow {

@@ -138,6 +138,7 @@ export function SettingsPage({
   const [tab, setTab] = useState<SettingsTabKey>(() => readInitialTab(initialTab));
   const [serverInfo, setServerInfo] = useState<ServerStatusInfo & { gateway?: GatewayIdentity }>({});
   const [refreshSeq, setRefreshSeq] = useState(0);
+  const navListRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!isValidTab(initialTab)) return;
@@ -148,6 +149,11 @@ export function SettingsPage({
       /* ignore */
     }
   }, [initialTab]);
+
+  useEffect(() => {
+    const el = navListRef.current?.querySelector<HTMLButtonElement>(".spg-nav-item.on");
+    el?.scrollIntoView?.({ behavior: "smooth", inline: "nearest", block: "nearest" });
+  }, [tab]);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -206,8 +212,26 @@ export function SettingsPage({
       <div className={`spg-modal-dialog${closing ? " is-closing" : ""}`}>
         {/* 左侧固定导航栏 */}
         <aside className="spg-nav" aria-label="设置分类">
-          <div className="spg-modal-brand">设置</div>
-          <nav className="spg-nav-list" role="tablist" aria-orientation="vertical">
+          <div className="spg-nav-top">
+            <div className="spg-modal-brand">设置</div>
+            {onBack && (
+              <button
+                type="button"
+                className="spg-close-btn spg-mobile-close-btn"
+                onClick={onBack}
+                title="关闭 (Esc)"
+                aria-label="关闭设置"
+              >
+                <IcoClose size={16} strokeWidth={2} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <nav
+            ref={navListRef}
+            className="spg-nav-list"
+            role="tablist"
+            aria-orientation="vertical"
+          >
             {PRIMARY_TABS.map((item) => {
               const Icon = item.icon;
               const active = tab === item.key;
@@ -318,6 +342,18 @@ export function SettingsPage({
               <DuanjuEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
             )}
           </main>
+
+          {(cleanVersion || buildTimeInfo) && (
+            <footer
+              className="spg-mobile-foot"
+              title={buildTimeInfo ? `构建时间 ${buildTimeInfo.full}` : undefined}
+            >
+              {cleanVersion && <span className="spg-nav-foot-ver">v{cleanVersion}</span>}
+              {buildTimeInfo && (
+                <span className="spg-nav-foot-time">构建 {buildTimeInfo.short}</span>
+              )}
+            </footer>
+          )}
         </div>
       </div>
     </div>

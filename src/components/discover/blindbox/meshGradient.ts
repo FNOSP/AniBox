@@ -233,15 +233,26 @@ export function createMeshGradient(
 
   const vs = compile(gl.VERTEX_SHADER, VERT);
   const fs = compile(gl.FRAGMENT_SHADER, FRAG);
-  if (!vs || !fs) return { destroy() {}, setPalette() {}, setActive() {}, sample: () => null };
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    return { destroy() {}, setPalette() {}, setActive() {}, sample: () => null };
+  }
 
   const prog = gl.createProgram();
-  if (!prog) return { destroy() {}, setPalette() {}, setActive() {}, sample: () => null };
+  if (!prog) {
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return { destroy() {}, setPalette() {}, setActive() {}, sample: () => null };
+  }
   gl.attachShader(prog, vs);
   gl.attachShader(prog, fs);
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
     console.error("[mesh] program link failed:", gl.getProgramInfoLog(prog));
+    gl.deleteProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
     return { destroy() {}, setPalette() {}, setActive() {}, sample: () => null };
   }
   gl.useProgram(prog);
@@ -300,11 +311,22 @@ export function createMeshGradient(
   let inViewport = true;
   let docVisible = !document.hidden;
   let winFocused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
+  let contextLost = false;
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function shouldAnimate() {
-    return !destroyed && !reducedMotion && externalActive && inViewport && docVisible && winFocused && w > 0 && h > 0;
+    return (
+      !destroyed &&
+      !contextLost &&
+      !reducedMotion &&
+      externalActive &&
+      inViewport &&
+      docVisible &&
+      winFocused &&
+      w > 0 &&
+      h > 0
+    );
   }
 
   function stopLoop() {
@@ -405,9 +427,15 @@ export function createMeshGradient(
     winFocused = false;
     syncLoop();
   };
+  const onContextLost = (e: Event) => {
+    e.preventDefault();
+    contextLost = true;
+    stopLoop();
+  };
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("focus", onFocus);
   window.addEventListener("blur", onBlur);
+  canvas.addEventListener("webglcontextlost", onContextLost);
 
   return {
     destroy() {
@@ -418,11 +446,16 @@ export function createMeshGradient(
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
-      gl.deleteProgram(prog);
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
-      gl.deleteBuffer(vbo);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      if (!contextLost) {
+        gl.deleteProgram(prog);
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        gl.deleteBuffer(vbo);
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+      }
+      canvas.width = 0;
+      canvas.height = 0;
     },
     setActive(active) {
       if (destroyed || externalActive === active) return;

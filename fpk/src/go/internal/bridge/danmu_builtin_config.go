@@ -27,7 +27,7 @@ import (
 
 const (
 	builtinDanmuEnvFile        = "danmu_api.env"
-	builtinDanmuDefaultSources = "douban,360,tencent,youku,iqiyi,imgo,bilibili,migu,renren,hanjutv"
+	builtinDanmuDefaultSources = "douban,360,tencent,youku,iqiyi,imgo,bilibili,migu"
 )
 
 var (
@@ -252,7 +252,10 @@ func (b *Bridge) notifyBuiltinDanmuEnvMutations(updates map[string]string, delet
 		return
 	}
 
-	client := &http.Client{Timeout: 2500 * time.Millisecond}
+	client := &http.Client{
+		Timeout:   2500 * time.Millisecond,
+		Transport: builtinDanmuLoopbackTransport,
+	}
 	basePrefix := rawBase + "/" + url.PathEscape(adminTok)
 
 	postOne := func(endpoint string, payload any) bool {
@@ -344,6 +347,9 @@ func (b *Bridge) ensureBuiltinDanmuEnvLocked() (string, error) {
 	if _, hasRate := kv["RATE_LIMIT_MAX_REQUESTS"]; !hasRate || (persistPath != "" && !fileExists(persistPath)) {
 		defaults["RATE_LIMIT_MAX_REQUESTS"] = "0"
 	}
+	if _, hasTimeout := kv["VOD_REQUEST_TIMEOUT"]; !hasTimeout {
+		defaults["VOD_REQUEST_TIMEOUT"] = "4500"
+	}
 	if !fileExists(persistPath) {
 		defaults["SOURCE_ORDER"] = builtinDanmuDefaultSources
 		defaults["ANIME_TITLE_SIMPLIFIED"] = "true"
@@ -356,7 +362,33 @@ func (b *Bridge) ensureBuiltinDanmuEnvLocked() (string, error) {
 	if err := b.writeBuiltinDanmuEnvRawLocked(raw); err != nil {
 		return "", err
 	}
+	b.ensureBuiltinDanmuCacheDir()
 	return raw, nil
+}
+
+// ensureBuiltinDanmuCacheDir 确保内置 danmu_api 的 .cache 目录就绪并持久化到 $TRIM_PKGVAR/danmu_api_cache，
+// 使文件缓存与永久收藏默认可用且覆盖升级 FPK 不丢缓存。
+func (b *Bridge) ensureBuiltinDanmuCacheDir() {
+	workEnvPath := b.builtinDanmuWorkEnvPath()
+	if workEnvPath == "" {
+		return
+	}
+	workDir := filepath.Dir(filepath.Dir(workEnvPath))
+	workCacheDir := filepath.Join(workDir, ".cache")
+
+	if strings.TrimSpace(b.varDir) != "" {
+		persistCacheDir := filepath.Join(b.varDir, "danmu_api_cache")
+		if err := os.MkdirAll(persistCacheDir, 0o755); err == nil {
+			if _, lerr := os.Lstat(workCacheDir); os.IsNotExist(lerr) {
+				if serr := os.Symlink(persistCacheDir, workCacheDir); serr == nil {
+					return
+				}
+			} else if lerr == nil {
+				return
+			}
+		}
+	}
+	_ = os.MkdirAll(workCacheDir, 0o755)
 }
 
 func fileExists(p string) bool {

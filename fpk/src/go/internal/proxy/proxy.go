@@ -77,17 +77,17 @@ func NewServer(d Deps) *Server {
 	br.SetDestDir(d.DestDir)
 	br.SetSelfPort(d.SelfPort)
 	br.StartBuiltinDanmuIfEnabled()
-	br.StartIptvEngineIfEnabled()
+	br.StartBuiltinIptvIfEnabled()
 	s.bridge = br
 	s.externalAPI = br.ExternalAPIHandler()
-	s.iptvPublic = br.IptvPublicHandler("/iptv")
+	s.iptvPublic = br.BuiltinIptvProxyHandler("/iptv")
 	mux.Handle("/app/anibox/api/bridge/", br.MuxHandler())
 	// 内置 huangxd-/danmu_api 反代入口（供 Web 端与局域网客户端直接调用）
 	mux.HandleFunc("/app/anibox/danmu-api/", br.BuiltinDanmuProxyHandler("/app/anibox/danmu-api"))
 	mux.HandleFunc("/danmu-api/", br.BuiltinDanmuProxyHandler("/danmu-api"))
-	// 内置 IPTV 直播源统一订阅出口（M3U / TXT / JSON / EPG / Relay）
-	mux.HandleFunc("/app/anibox/iptv/", br.IptvPublicHandler("/app/anibox/iptv"))
-	mux.HandleFunc("/iptv/", br.IptvPublicHandler("/iptv"))
+	// 内置 akiralereal/iptv 统一订阅与播放反代入口（M3U / TXT / EPG / Relay / Proxy）
+	mux.HandleFunc("/app/anibox/iptv/", br.BuiltinIptvProxyHandler("/app/anibox/iptv"))
+	mux.HandleFunc("/iptv/", br.BuiltinIptvProxyHandler("/iptv"))
 
 	// 2) 管理页 + 设置/状态/日志 API（管理页 GET 只读；设置/日志可写入）。
 	info := admin.Info{

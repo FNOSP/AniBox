@@ -94,11 +94,11 @@ func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	b.MountCommunity(mux)
 	// [lc-2540] 桌面命令族（trakt_/bgm_/iptv_ 等下划线命名 → 各 desktop_*.go）
 	b.MountDesktop(mux)
-	// NAS 增强服务端管理接口：外部客户端授权码、本地智能片头片尾分析、内置 danmu_api 托管、内置 IPTV 直播源引擎
+	// NAS 增强服务端管理接口：外部客户端授权码、本地智能片头片尾分析、内置 danmu_api 与内置 akiralereal/iptv 托管
 	b.MountClientAuth(mux)
 	b.MountSmartSkip(mux)
 	b.MountBuiltinDanmu(mux)
-	b.MountIptvEngine(mux)
+	b.MountBuiltinIptv(mux)
 }
 
 // webappInvoke 统一命令分发。每个 case 对齐 Rust 侧命令注释里的飞牛端点。

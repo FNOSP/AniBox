@@ -319,11 +319,16 @@ export function SourcePane({
     itemsRef.current = items;
   }, [items]);
 
-  // 「更新于」：每分钟重算一次（只影响栏头文本，内容区不重挂 ⇒ 不重播入场动画）
+  // 「更新于」：每分钟重算一次（非活跃页签或窗口隐藏时跳过，减少后台无效渲染）
   useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 60_000);
+    if (!active) return;
+    setNow(Date.now());
+    const t = window.setInterval(() => {
+      if (document.hidden) return;
+      setNow(Date.now());
+    }, 60_000);
     return () => window.clearInterval(t);
-  }, []);
+  }, [active]);
 
   // 取数：当季/热门各 1 页；即将播出先取第 1 页（3 天本地持久化快照，未满 3 天零请求直出）
   useEffect(() => {

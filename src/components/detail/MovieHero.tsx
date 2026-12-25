@@ -164,10 +164,13 @@ export function MovieHero({
     }
   }, [slideIdx]);
 
-  // 自动轮播：约 5.5s 一张；尊重系统「减弱动态效果」（不自动轮换）。
+  // 自动轮播：约 5.5s 一张；尊重系统「减弱动态效果」（不自动轮换）；窗口隐藏时暂停空转。
   useEffect(() => {
     if (slides.length <= 1 || prefersReducedMotion()) return;
-    const t = window.setInterval(() => setSlideIdx((i) => (i + 1) % slides.length), 5500);
+    const t = window.setInterval(() => {
+      if (document.hidden) return;
+      setSlideIdx((i) => (i + 1) % slides.length);
+    }, 5500);
     return () => window.clearInterval(t);
   }, [slides.length, slideKey]);
 

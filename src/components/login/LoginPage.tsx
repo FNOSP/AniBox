@@ -23,6 +23,7 @@ function LoginBackdrop() {
     if (LOGIN_BACKGROUNDS.length < 2) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       setActive((i) => (i + 1) % LOGIN_BACKGROUNDS.length);
     }, LOGIN_BG_INTERVAL_MS);
     return () => window.clearInterval(timer);

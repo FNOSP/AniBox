@@ -313,7 +313,7 @@ class NasServiceStore(context: Context) {
                 method = "GET",
                 path = "/api/v1/analysis/segments",
                 query = mapOf("episodeGuid" to episodeGuid.trim()),
-                timeoutMs = 1500,
+                timeoutMs = 5000,
             )
             if (status !in 200..299 || root.optInt("code", -1) != 0) return null
             val d = root.optJSONObject("data") ?: return null

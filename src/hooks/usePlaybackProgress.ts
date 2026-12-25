@@ -64,6 +64,9 @@ type MpvEvent = {
 type MpvLoad = {
   phase?: string;
   reason?: string;
+  /** PotPlayer 整季切集恢复会话键用（可选，mpv 不传） */
+  guid?: string;
+  source?: string;
 };
 
 /** 从代理直链 `/api/v1/playvideo/<guid>?...` 解析当前集 guid（旧项目同做法）。 */
@@ -214,7 +217,13 @@ export function usePlaybackProgress(): void {
           // 结算上一集（若位置尚未清零）；再为新一集清位置。
           report(true);
           resetPosition();
-          // 当前集 guid 由随后的 filename 事件给出；先清掉，避免沿用上一集。
+          // 若上集片尾停留超过 FINALIZE_DELAY_MS 导致 s.guid 已被清空，
+          // 由切集事件附带的 guid/source 恢复同一会话，确保后续集继续同步主页进度。
+          if (!s.guid && typeof e.payload?.guid === "string" && e.payload.guid) {
+            s.guid = e.payload.guid;
+            if (typeof e.payload.source === "string") s.source = e.payload.source;
+          }
+          // 当前集 guid 由随后的 filename/path 事件给出；先清掉，避免沿用上一集。
           s.itemGuid = "";
         } else if (phase === "loaded") {
           // 下一集已就绪：确认是切集，取消结束判定。

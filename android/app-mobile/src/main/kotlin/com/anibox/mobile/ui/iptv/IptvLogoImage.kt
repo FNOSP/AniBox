@@ -23,16 +23,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.anibox.core.network.SharedHttpClient
+import com.anibox.mobile.app.ImageMemoryCacheRegistry
+import com.anibox.mobile.app.TrimmableImageCache
 import com.anibox.mobile.ui.components.AniBoxAnimatedIcon
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +52,7 @@ import java.util.concurrent.TimeUnit
  * - 即使未登录飞牛账号、仅配对 NAS 增强服务也能顺畅显示局域网/公网台标；
  * - 不携带 Referer，兼容国内常见台标图床防盗链策略。
  */
-private object IptvLogoCache {
+private object IptvLogoCache : TrimmableImageCache {
     private const val MAX_MEM_BYTES = 12 * 1024 * 1024
     private const val DISK_DIR_NAME = "iptv-logos"
 
@@ -57,11 +60,23 @@ private object IptvLogoCache {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
 
+    init {
+        ImageMemoryCacheRegistry.register(this)
+    }
+
+    override fun trimHalf() {
+        mem.trimToSize(MAX_MEM_BYTES / 2)
+    }
+
+    override fun clearAll() {
+        mem.evictAll()
+    }
+
     private val failedUrls = object : LruCache<String, Long>(256) {}
     private const val RETRY_FAILED_AFTER_MS = 10 * 60 * 1000L
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        SharedHttpClient.newBuilder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -174,7 +189,7 @@ fun IptvLogoStage(
     }
 
     val imgBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
-    val fadeAlpha by animateFloatAsState(
+    val fadeAlphaState = animateFloatAsState(
         targetValue = if (imgBitmap != null) 1f else 0f,
         animationSpec = tween(durationMillis = if (initialHit != null) 0 else 180),
         label = "iptv_logo_fade",
@@ -210,7 +225,7 @@ fun IptvLogoStage(
                     .fillMaxSize()
                     .padding(logoPadding)
                     .clip(RoundedCornerShape(8.dp))
-                    .alpha(fadeAlpha),
+                    .graphicsLayer { alpha = fadeAlphaState.value },
             )
         } else {
             AniBoxAnimatedIcon(

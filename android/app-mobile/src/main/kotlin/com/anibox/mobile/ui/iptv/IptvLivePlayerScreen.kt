@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +82,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -100,8 +102,10 @@ import com.anibox.core.model.ShaderPreset
 import com.anibox.core.model.VideoAspectMode
 import com.anibox.core.player.MpvPlayerController
 import com.anibox.core.player.PlaybackEngineMode
+import com.anibox.mobile.app.AppBackgroundScope
 import com.anibox.mobile.ui.components.AniBoxAnimatedIcon
 import com.anibox.mobile.ui.components.IconMotionStyle
+import com.anibox.mobile.ui.components.rememberAppStarted
 import com.anibox.mobile.ui.player.MpvControlButton
 import com.anibox.mobile.ui.player.PlayerGlassTokens
 import com.anibox.mobile.ui.player.PlayerPipHelper
@@ -168,7 +172,7 @@ fun IptvLivePlayerScreen(
             isExiting = true
             val exitGen = controller.currentGeneration()
             controller.pause()
-            CoroutineScope(Dispatchers.IO).launch {
+            AppBackgroundScope.launchIo {
                 runCatching { controller.stopIfGeneration(exitGen) }
             }
             val win = activity?.window
@@ -235,7 +239,10 @@ fun IptvLivePlayerScreen(
         }
     }
 
-    // 系统音频焦点与线控
+    // 系统音频焦点与线控（rememberUpdatedState 防止切台后闭包读到旧 channelIndex；退后台自动挂起 MediaSession）
+    val isAppStarted = rememberAppStarted()
+    val latestChannelIndex by rememberUpdatedState(channelIndex)
+    val latestChannels by rememberUpdatedState(channels)
     val systemHooks = remember(controller) {
         PlayerSystemHooks(
             context = context,
@@ -243,7 +250,8 @@ fun IptvLivePlayerScreen(
             onPause = { controller.pause() },
             onSeekToSec = {},
             onSkipNext = {
-                if (channels.size > 1) selectChannel((channelIndex + 1) % channels.size)
+                val list = latestChannels
+                if (list.size > 1) selectChannel((latestChannelIndex + 1) % list.size)
             },
             isCurrentlyPlaying = { controller.state.value.isPlaying },
         )
@@ -252,13 +260,16 @@ fun IptvLivePlayerScreen(
         systemHooks.install()
         onDispose { systemHooks.release() }
     }
+    LaunchedEffect(isAppStarted, isInPipMode) {
+        systemHooks.setBackgroundSuspended(!isAppStarted && !isInPipMode)
+    }
 
     DisposableEffect(activity) {
         onDispose {
             PlayerPipHelper.disableAutoEnter(activity)
             if (!isExiting) {
                 val exitGen = controller.currentGeneration()
-                CoroutineScope(Dispatchers.IO).launch {
+                AppBackgroundScope.launchIo {
                     runCatching { controller.stopIfGeneration(exitGen) }
                 }
                 val win = activity?.window
@@ -312,13 +323,6 @@ fun IptvLivePlayerScreen(
             controlsVisible = false
         }
     }
-
-    val livePulse = rememberInfiniteTransition(label = "live_player_dot").animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
-        label = "live_player_alpha",
-    ).value
 
     Box(
         modifier = Modifier
@@ -517,7 +521,6 @@ fun IptvLivePlayerScreen(
         ) {
             LivePlayerBottomBar(
                 isRadio = activeChannel?.isRadio == true,
-                livePulse = livePulse,
                 isPlaying = state.isPlaying,
                 isFavorite = isFavorite,
                 aspectMode = state.aspectMode,
@@ -799,7 +802,6 @@ private fun LivePlayerTopBar(
 @Composable
 private fun LivePlayerBottomBar(
     isRadio: Boolean,
-    livePulse: Float,
     isPlaying: Boolean,
     isFavorite: Boolean,
     aspectMode: VideoAspectMode,
@@ -834,12 +836,7 @@ private fun LivePlayerBottomBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFE5484D).copy(alpha = livePulse)),
-            )
+            LivePulseIndicatorDot()
             Text(
                 text = if (isRadio) "FM 直播" else "LIVE",
                 color = Color.White,
@@ -1212,4 +1209,25 @@ private fun LiveChannelDrawer(
             }
         }
     }
+}
+
+/**
+ * 独立 7dp 呼吸红点组件：仅在直播底栏可见时挂载，并在 graphicsLayer 内读取透明度，
+ * 避免全屏播放直播时每帧触发 1215 行 IptvLivePlayerScreen 全树重组。
+ */
+@Composable
+private fun LivePulseIndicatorDot() {
+    val alphaState = rememberInfiniteTransition(label = "live_player_dot").animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+        label = "live_player_alpha",
+    )
+    Box(
+        modifier = Modifier
+            .size(7.dp)
+            .graphicsLayer { alpha = alphaState.value }
+            .clip(CircleShape)
+            .background(Color(0xFFE5484D)),
+    )
 }

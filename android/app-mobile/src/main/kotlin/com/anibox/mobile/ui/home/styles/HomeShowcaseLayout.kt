@@ -56,10 +56,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -90,7 +92,9 @@ import androidx.compose.ui.util.lerp
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
+import com.anibox.mobile.ui.components.AniBoxPullRefreshCapsule
 import com.anibox.mobile.ui.components.FnPosterImage
+import com.anibox.mobile.ui.components.PullRefreshFeedback
 import com.anibox.mobile.ui.components.prefetchFnImage
 import com.anibox.mobile.ui.components.MediaActionSheetMode
 import com.anibox.mobile.ui.components.MediaActionTarget
@@ -114,6 +118,7 @@ fun HomeShowcaseLayout(
     session: FnSession?,
     scrollToTopSignal: Int = 0,
     isRefreshing: Boolean = false,
+    refreshFeedback: PullRefreshFeedback = PullRefreshFeedback.NONE,
     autoPlayActive: Boolean = true,
     onRefresh: () -> Unit = {},
     onOpenPlayer: (String?) -> Unit,
@@ -126,7 +131,7 @@ fun HomeShowcaseLayout(
     val palette = AniBoxColors.palette
     val listState = rememberLazyListState()
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val itemHeights = remember { androidx.compose.runtime.mutableStateMapOf<Int, Int>() }
+    val itemHeights = remember { HashMap<Int, Int>() }
     val gapPx = with(density) { 20.dp.roundToPx() }
     val layout = LocalAniBoxLayout.current
     val useRippleHero = layout.isTablet || style == HomeStyle.PORTRAIT_FULL
@@ -143,7 +148,10 @@ fun HomeShowcaseLayout(
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val posters = feed.postersByLibrary[activeLib].orEmpty()
 
-    // 监听应用前后台状态：切后台或离开首页时暂停自动轮播，回前台恢复（对齐桌面端 CarouselView.tsx:154-161）
+    // 监听应用前后台状态 + 轮播可见性：切后台、离开首页或向下滚动滑出轮播区时暂停自动轮播与进度点动画
+    val isHeroVisible by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppResumed by remember {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -176,8 +184,8 @@ fun HomeShowcaseLayout(
 
     // 8 秒自动轮播：绝对不要把 currentPage 或 isScrollInProgress 放进 key！
     // 否则 animateScrollToPage 滚过 50% 中线导致 currentPage 变化时，会把自己 cancel 掉卡在半屏！
-    LaunchedEffect(isHeroDragged, feed.slides.size, autoPlayActive, isAppResumed, useRippleHero) {
-        if (feed.slides.size < 2 || !autoPlayActive || !isAppResumed || isHeroDragged) {
+    LaunchedEffect(isHeroDragged, feed.slides.size, autoPlayActive, isAppResumed, isHeroVisible, useRippleHero) {
+        if (feed.slides.size < 2 || !autoPlayActive || !isAppResumed || !isHeroVisible || isHeroDragged) {
             return@LaunchedEffect
         }
         while (true) {
@@ -197,11 +205,14 @@ fun HomeShowcaseLayout(
         }
     }
 
-    // 实时缓存各区块真实测量高度，供回顶单段动画计算精确剩余像素
-    LaunchedEffect(listState.layoutInfo.visibleItemsInfo) {
-        listState.layoutInfo.visibleItemsInfo.forEach { info ->
-            itemHeights[info.index] = info.size
-        }
+    // 仅在跨越首可见项索引边界时异步采样区块高度，彻底消除滑动每帧读取 layoutInfo 触发的整页 1127 行重组风暴
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }
+            .collect {
+                listState.layoutInfo.visibleItemsInfo.forEach { info ->
+                    itemHeights[info.index] = info.size
+                }
+            }
     }
 
     LaunchedEffect(scrollToTopSignal) {
@@ -334,14 +345,11 @@ fun HomeShowcaseLayout(
             state = pullRefreshState,
             modifier = Modifier.fillMaxSize(),
             indicator = {
-                TransparentRefreshIndicator(
+                AniBoxPullRefreshCapsule(
                     state = pullRefreshState,
                     isRefreshing = isRefreshing,
-                    tint = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 6.dp),
+                    feedback = refreshFeedback,
+                    modifier = Modifier.align(Alignment.TopCenter),
                 )
             },
         ) {
@@ -355,7 +363,7 @@ fun HomeShowcaseLayout(
                 verticalArrangement = Arrangement.spacedBy(if (layout.isTablet) 14.dp else layout.sectionGap),
             ) {
             item {
-                val heroAutoPlayPaused = !autoPlayActive || !isAppResumed || isHeroDragged
+                val heroAutoPlayPaused = !autoPlayActive || !isAppResumed || !isHeroVisible || isHeroDragged
                 if (layout.isTablet) {
                     DesktopStyleHomeHero(
                         slides = feed.slides,

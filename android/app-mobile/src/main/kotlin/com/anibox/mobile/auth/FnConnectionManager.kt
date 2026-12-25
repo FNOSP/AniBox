@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 
@@ -92,7 +93,7 @@ class FnConnectionManager(
                 val updated = sessionStore.save(session.copy(server = normNew))
                 currentSession = updated
                 _state.value = FnConnectionState.Connected(updated.server, updated.activeRouteLabel)
-                _routeSwitchTick.value++
+                _routeSwitchTick.update { it + 1 }
                 scope.launch { onSessionUpdated(updated) }
             }
         }
@@ -225,7 +226,7 @@ class FnConnectionManager(
         val updated = sessionStore.saveRoutes(session, lanServer, wanServer, routeMode)
         currentSession = updated
         onSessionUpdated(updated)
-        _routeSwitchTick.value++
+        _routeSwitchTick.update { it + 1 }
         checkNow(force = true)
     }
 
@@ -249,7 +250,7 @@ class FnConnectionManager(
         )
         currentSession = updated
         onSessionUpdated(updated)
-        _routeSwitchTick.value++
+        _routeSwitchTick.update { it + 1 }
         checkNow(force = true)
         return updated
     }
@@ -317,7 +318,7 @@ class FnConnectionManager(
                     val updated = sessionStore.save(session.copy(server = hitBase))
                     currentSession = updated
                     onSessionUpdated(updated)
-                    _routeSwitchTick.value++
+                    _routeSwitchTick.update { it + 1 }
                     updated
                 } else {
                     session
@@ -379,6 +380,10 @@ class FnConnectionManager(
     }
 
     fun release() {
+        apiClient.alternateBaseProvider = null
+        apiClient.onEndpointFailover = null
+        apiClient.onNetworkUnreachable = null
+        apiClient.onRequestSucceeded = null
         stopNetworkObserver()
         debounceJob?.cancel()
         scope.cancel()

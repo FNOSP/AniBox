@@ -70,7 +70,7 @@ object MobileApkUpdater {
     )
 
     private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.anibox.core.network.SharedHttpClient.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -79,7 +79,7 @@ object MobileApkUpdater {
     }
 
     private val probeClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.anibox.core.network.SharedHttpClient.newBuilder()
             .connectTimeout(PROBE_TIMEOUT_SEC, TimeUnit.SECONDS)
             .readTimeout(PROBE_TIMEOUT_SEC, TimeUnit.SECONDS)
             .followRedirects(true)

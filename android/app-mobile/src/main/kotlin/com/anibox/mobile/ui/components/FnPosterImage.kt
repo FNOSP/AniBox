@@ -36,6 +36,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
+import com.anibox.mobile.app.ImageMemoryCacheRegistry
+import com.anibox.mobile.app.TrimmableImageCache
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,10 +45,14 @@ import kotlinx.coroutines.withContext
 /**
  * 按字节大小（上限 32MB）管理的内存 LRU 图片缓存，配合采样解码与系统内存回收杜绝滑动掉帧与 OOM。
  */
-object FnImageMemoryCache {
+object FnImageMemoryCache : TrimmableImageCache {
     private const val MAX_CACHE_BYTES = 32 * 1024 * 1024
     private val cache = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    }
+
+    init {
+        ImageMemoryCacheRegistry.register(this)
     }
 
     fun get(key: String): Bitmap? = cache.get(key)
@@ -54,13 +60,15 @@ object FnImageMemoryCache {
         cache.put(key, bitmap)
     }
 
-    fun trimHalf() {
+    override fun trimHalf() {
         cache.trimToSize(MAX_CACHE_BYTES / 2)
     }
 
     fun clear() {
         cache.evictAll()
     }
+
+    override fun clearAll() = clear()
 }
 
 private val AMBIENT_CROSSFADE_EASING = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -247,7 +255,7 @@ fun FnPosterImage(
             prevBitmap = null
         }
     }
-    val imgAlpha by animateFloatAsState(
+    val imgAlphaState = animateFloatAsState(
         targetValue = if (imageBitmap != null) 1f else 0f,
         animationSpec = tween(durationMillis = if (initialCached != null) 0 else 180),
         label = "posterFadeIn",
@@ -282,7 +290,9 @@ fun FnPosterImage(
             contentDescription = null,
             contentScale = contentScale,
             alignment = alignment,
-            modifier = modifier.alpha(imgAlpha),
+            modifier = modifier.graphicsLayer {
+                alpha = imgAlphaState.value
+            },
         )
     } else if (isTransparentFallback) {
         Box(modifier = modifier)
@@ -375,9 +385,12 @@ private fun decodeSampledBitmap(bytes: ByteArray, targetWidth: Int): Bitmap? {
     while (rawW / (sample * 2) >= targetWidth) {
         sample *= 2
     }
+    // 非透明 JPEG 海报使用 RGB_565 解码，显存与内存缓存占用直接减半，32MB LRU 缓存可容纳翻倍数量图片
+    val isOpaqueJpeg = bounds.outMimeType.equals("image/jpeg", ignoreCase = true) ||
+        (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte())
     val opts = BitmapFactory.Options().apply {
         inSampleSize = sample
-        inPreferredConfig = Bitmap.Config.ARGB_8888
+        inPreferredConfig = if (isOpaqueJpeg) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
     }
     return runCatching {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)

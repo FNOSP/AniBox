@@ -149,16 +149,23 @@ fun BlindBoxMeshBackground(
             null
         }
     }
+    val shaderBrush = remember(shader) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
+            ShaderBrush(shader)
+        } else {
+            null
+        }
+    }
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && shaderBrush != null) {
             shader.setFloatUniform("u_resolution", size.width, size.height)
             shader.setFloatUniform("u_time", elapsedSec)
             shader.setFloatUniform("u_c0", c0.red, c0.green, c0.blue, 1f)
             shader.setFloatUniform("u_c1", c1.red, c1.green, c1.blue, 1f)
             shader.setFloatUniform("u_c2", c2.red, c2.green, c2.blue, 1f)
             shader.setFloatUniform("u_c3", c3.red, c3.green, c3.blue, 1f)
-            drawRect(brush = ShaderBrush(shader))
+            drawRect(brush = shaderBrush)
         } else {
             // API 26-32 李萨如 4 色柔和流动渐变回退
             drawRect(brush = Brush.linearGradient(listOf(c0, c3)))

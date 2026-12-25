@@ -29,6 +29,8 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +38,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.anibox.mobile.device.DeviceShellPrefStore
+import com.anibox.mobile.device.PlayerSeekBarStyle
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -78,6 +83,8 @@ fun PlayerBottomPanel(
     shaderPreset: ShaderPreset,
     danmakuEnabled: Boolean,
     skipActive: Boolean,
+    introRange: ClosedFloatingPointRange<Float>? = null,
+    outroRange: ClosedFloatingPointRange<Float>? = null,
     hasVersions: Boolean = false,
     showBitrate: Boolean = false,
     bitrateLabel: String = "原画",
@@ -104,6 +111,11 @@ fun PlayerBottomPanel(
     val displayPosSec = if (dragging && durationSec > 0.1) dragFraction * durationSec else positionSec
 
     val layout = LocalAniBoxLayout.current
+    val context = LocalContext.current
+    val deviceShellConfig by DeviceShellPrefStore.state.collectAsState()
+    LaunchedEffect(Unit) {
+        DeviceShellPrefStore.ensureLoaded(context)
+    }
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
     val timeTextSize = if (isTabletUi) 14.5.sp else 12.sp
 
@@ -137,9 +149,13 @@ fun PlayerBottomPanel(
                 fontWeight = FontWeight.Medium,
             )
             MpvSeekBar(
+                style = deviceShellConfig.seekBarStyle,
                 fraction = displayFraction,
+                isPlaying = isPlaying,
                 isDragging = dragging,
                 isTabletUi = isTabletUi,
+                introRange = introRange,
+                outroRange = outroRange,
                 onDragStart = { frac ->
                     dragging = true
                     dragFraction = frac
@@ -265,6 +281,11 @@ private fun LeftGroupButtons(
     modifier: Modifier = Modifier,
 ) {
     val layout = LocalAniBoxLayout.current
+    val context = LocalContext.current
+    val deviceShellConfig by DeviceShellPrefStore.state.collectAsState()
+    LaunchedEffect(Unit) {
+        DeviceShellPrefStore.ensureLoaded(context)
+    }
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
     val btnSize = if (isTabletUi) 48.dp else 34.dp
     val dmIconSize = if (isTabletUi) 26.dp else 19.dp
@@ -352,6 +373,11 @@ private fun CenterTransportButtons(
     modifier: Modifier = Modifier,
 ) {
     val layout = LocalAniBoxLayout.current
+    val context = LocalContext.current
+    val deviceShellConfig by DeviceShellPrefStore.state.collectAsState()
+    LaunchedEffect(Unit) {
+        DeviceShellPrefStore.ensureLoaded(context)
+    }
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
     val sideBoxW = if (isTabletUi) 56.dp else 42.dp
     val sideBoxH = if (isTabletUi) 48.dp else 38.dp
@@ -436,6 +462,11 @@ private fun RightGroupButtons(
     modifier: Modifier = Modifier,
 ) {
     val layout = LocalAniBoxLayout.current
+    val context = LocalContext.current
+    val deviceShellConfig by DeviceShellPrefStore.state.collectAsState()
+    LaunchedEffect(Unit) {
+        DeviceShellPrefStore.ensureLoaded(context)
+    }
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
     val btnSize = if (isTabletUi) 48.dp else 34.dp
     Row(
@@ -519,9 +550,13 @@ private fun RightGroupButtons(
 
 @Composable
 private fun MpvSeekBar(
+    style: PlayerSeekBarStyle,
     fraction: Float,
+    isPlaying: Boolean,
     isDragging: Boolean,
     isTabletUi: Boolean = false,
+    introRange: ClosedFloatingPointRange<Float>? = null,
+    outroRange: ClosedFloatingPointRange<Float>? = null,
     onDragStart: (Float) -> Unit,
     onDragChange: (Float) -> Unit,
     onDragEnd: (Float) -> Unit,
@@ -557,34 +592,14 @@ private fun MpvSeekBar(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp),
-        ) {
-            val barH = if (isDragging) 6.dp.toPx() else 4.5.dp.toPx()
-            val cy = size.height / 2f
-            val r = barH / 2f
-            drawRoundRect(
-                color = PlayerGlassTokens.SeekBg,
-                topLeft = Offset(0f, cy - r),
-                size = Size(size.width, barH),
-                cornerRadius = CornerRadius(r, r),
-            )
-            val fillW = (size.width * fraction.coerceIn(0f, 1f)).coerceAtLeast(barH)
-            drawRoundRect(
-                color = PlayerGlassTokens.SeekFg,
-                topLeft = Offset(0f, cy - r),
-                size = Size(fillW.coerceAtMost(size.width), barH),
-                cornerRadius = CornerRadius(r, r),
-            )
-            val handleRadius = if (isDragging) 7.5.dp.toPx() else 5.5.dp.toPx()
-            val cx = (size.width * fraction.coerceIn(0f, 1f)).coerceIn(handleRadius, size.width - handleRadius)
-            drawCircle(
-                color = Color.White,
-                radius = handleRadius,
-                center = Offset(cx, cy),
-            )
-        }
+        StyledSeekBarCanvas(
+            style = style,
+            fraction = fraction,
+            isPlaying = isPlaying,
+            isDragging = isDragging,
+            height = if (isTabletUi) 28.dp else 24.dp,
+            introRange = introRange,
+            outroRange = outroRange,
+        )
     }
 }

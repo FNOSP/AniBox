@@ -1929,6 +1929,26 @@ fun FullPlayerScreen(
                 qualityBundle.options.firstOrNull { it.id == activeQualityId }?.shortLabel ?: "原画"
             }
             val isFnVod = activePlayInfo != null && activePlayInfo?.isLive != true && activeDirectRequest == null
+            val durForSeekMark = state.durationSec
+            val seekIntroRange = if (durForSeekMark > 1.0 && skipConfig.hasIntro) {
+                val s = (skipConfig.introStartSec / durForSeekMark).toFloat().coerceIn(0f, 1f)
+                val e = (skipConfig.introEndSec / durForSeekMark).toFloat().coerceIn(0f, 1f)
+                if (e > s) s..e else null
+            } else {
+                null
+            }
+            val seekOutroRange = if (durForSeekMark > 1.0 && skipConfig.hasOutro) {
+                val endSec = if (skipConfig.outroEndSec > skipConfig.outroStartSec) {
+                    skipConfig.outroEndSec.toDouble().coerceAtMost(durForSeekMark)
+                } else {
+                    durForSeekMark
+                }
+                val s = (skipConfig.outroStartSec / durForSeekMark).toFloat().coerceIn(0f, 1f)
+                val e = (endSec / durForSeekMark).toFloat().coerceIn(0f, 1f)
+                if (e > s) s..e else null
+            } else {
+                null
+            }
             PlayerBottomPanel(
                 positionSec = state.positionSec,
                 durationSec = state.durationSec,
@@ -1937,6 +1957,8 @@ fun FullPlayerScreen(
                 shaderPreset = state.shaderPreset,
                 danmakuEnabled = danmakuConfig.enabled,
                 skipActive = skipConfig.isActive,
+                introRange = seekIntroRange,
+                outroRange = seekOutroRange,
                 hasVersions = isFnVod && mediaVersions.isNotEmpty(),
                 showBitrate = isFnVod,
                 bitrateLabel = activeQualityShort,

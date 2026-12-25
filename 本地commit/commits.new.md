@@ -26335,3 +26335,18 @@ esourcespp.asar`
   4. 归档并验收 `AniBox-1.31.apk`（不升版）
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/SkipConfigStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerSkipSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasServiceStore.kt`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL；已归档并覆盖安装冷启动模拟器验收
+
+## lc-3062
+
+- 时间：2026-12-25 10:52
+- 摘要：
+  1. 手机端进度条片头片尾标记：`PlayerScreen` 将 `skipConfig` 的片头/片尾区间按视频总时长归一化透传至 `PlayerBottomPanel` 与 `StyledSeekBarCanvas`
+  2. 5 款进度条皮肤逐款融合适配：
+     - `CHAPTER`（章节分段）：有真实片头/片尾标记时动态按 OP/ED 区间生成真实分段（高亮琥珀金片头/片尾、天蓝正片、柔灰前情、柔紫彩蛋）
+     - `WAVY`（波浪）：贴合 4dp 留白与波浪轴线的苹果绿区间段 + 端点微刻度（位于滑块下方）
+     - `LIQUID_GLASS`（液态玻璃）：同心圆角冰绿透光内轨 + 玻璃外框高光
+     - `NEON`（霓虹流光）：带外发光底晕的霓虹青绿区间光带
+     - `CAT_EAR`（猫耳萌系）：暖杏琥珀高亮段 + 圆润端点圆点（位于猫耳滑块下方）
+  3. 归档并覆盖安装 `AniBox-1.31.apk`（不升版）至模拟器冷启动验收
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/StyledSeekBarCanvas.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerBottomPanel.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL；已覆盖安装并冷启动模拟器验收

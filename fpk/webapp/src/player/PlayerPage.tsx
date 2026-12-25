@@ -614,10 +614,22 @@ export function PlayerPage({
       try {
         const r = await invoke<any>("skip:fetch-and-fill", [{ guid: activeTarget.guid }]);
         if (!dead && r?.filled) {
-          setServerSkip({
-            skipStart: Number(r.skipStart) || 0,
-            skipEnd: Number(r.skipEnd) || 0,
-          });
+          const skipStart = Number(r.skipStart) || 0;
+          const skipEnd = Number(r.skipEnd) || 0;
+          setServerSkip({ skipStart, skipEnd });
+          // 将 NAS 分析 / 外部库命中的精准 4 值直接回填到播放器「跳过片头片尾」面板
+          const introStart = Number(r.introStart) || 0;
+          const introEnd = Number(r.introEnd) || skipStart;
+          const outroStart = Number(r.outroStart) || 0;
+          const outroEnd = Number(r.outroEnd) || 0;
+          setSkipState((s) => ({
+            ...s,
+            introStart: introEnd > introStart ? introStart : s.introStart,
+            introEnd: introEnd > introStart ? introEnd : s.introEnd,
+            outroStart: outroEnd > outroStart ? outroStart : s.outroStart,
+            outroEnd: outroEnd > outroStart ? outroEnd : s.outroEnd,
+            autoSkip: typeof r.autoSkip === "boolean" ? r.autoSkip : s.autoSkip,
+          }));
         }
       } catch { /* ignore */ }
     })();

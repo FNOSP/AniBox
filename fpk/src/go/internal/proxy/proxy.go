@@ -57,6 +57,7 @@ type Deps struct {
 type Server struct {
 	root        http.Handler // 门禁（可选）+ mux
 	externalAPI http.Handler // /api/v1/** 对外授权码接口（自带 ABK1_ 签名校验，不受 HTML 门禁阻断）
+	iptvPublic  http.Handler // /iptv/** 标准外部订阅出口（受内置可选 token 保护，不受 HTML 门禁阻断）
 	bridge      *bridge.Bridge
 }
 
@@ -76,12 +77,17 @@ func NewServer(d Deps) *Server {
 	br.SetDestDir(d.DestDir)
 	br.SetSelfPort(d.SelfPort)
 	br.StartBuiltinDanmuIfEnabled()
+	br.StartIptvEngineIfEnabled()
 	s.bridge = br
 	s.externalAPI = br.ExternalAPIHandler()
+	s.iptvPublic = br.IptvPublicHandler("/iptv")
 	mux.Handle("/app/anibox/api/bridge/", br.MuxHandler())
 	// 内置 huangxd-/danmu_api 反代入口（供 Web 端与局域网客户端直接调用）
 	mux.HandleFunc("/app/anibox/danmu-api/", br.BuiltinDanmuProxyHandler("/app/anibox/danmu-api"))
 	mux.HandleFunc("/danmu-api/", br.BuiltinDanmuProxyHandler("/danmu-api"))
+	// 内置 IPTV 直播源统一订阅出口（M3U / TXT / JSON / EPG / Relay）
+	mux.HandleFunc("/app/anibox/iptv/", br.IptvPublicHandler("/app/anibox/iptv"))
+	mux.HandleFunc("/iptv/", br.IptvPublicHandler("/iptv"))
 
 	// 2) 管理页 + 设置/状态/日志 API（管理页 GET 只读；设置/日志可写入）。
 	info := admin.Info{
@@ -183,6 +189,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 对外授权码 API（/api/v1/**）自带 ABK1_ 签名/令牌鉴权，独立于 Web 访问密码门禁
 	if s.externalAPI != nil && strings.HasPrefix(r.URL.Path, "/api/v1/") {
 		s.externalAPI.ServeHTTP(w, r)
+		return
+	}
+	// 标准外部 IPTV 订阅出口（/iptv/**）由引擎内置可选 token 保护，确保电视/手机播放器免受 Web 登录门禁阻断
+	if s.iptvPublic != nil && (strings.HasPrefix(r.URL.Path, "/iptv/") || r.URL.Path == "/iptv") {
+		s.iptvPublic.ServeHTTP(w, r)
 		return
 	}
 	s.root.ServeHTTP(w, r)

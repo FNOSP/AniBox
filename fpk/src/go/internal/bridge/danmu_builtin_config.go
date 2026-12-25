@@ -8,11 +8,13 @@
 package bridge
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -233,6 +236,72 @@ func (b *Bridge) syncBuiltinDanmuWorkEnvToPersist() error {
 	return os.WriteFile(persistPath, data, 0o600)
 }
 
+// notifyBuiltinDanmuEnvMutations 在引擎运行时主动通过本机回环调用 /api/env/set|del，
+// 触发 NodeHandler 即时更新内存 globals.reInit() 与 Bangumi/远程映射生命周期，
+// 彻底摆脱 NAS 文件系统 chokidar inotify 延迟或漏触发导致「改了配置没生效」的问题。
+func (b *Bridge) notifyBuiltinDanmuEnvMutations(updates map[string]string, deletes map[string]bool) {
+	if len(updates) == 0 && len(deletes) == 0 {
+		return
+	}
+	rawBase := b.builtinDanmuRawLoopbackBase()
+	if rawBase == "" {
+		return
+	}
+	adminTok := strings.TrimSpace(b.readBuiltinDanmuAdminToken())
+	if adminTok == "" {
+		return
+	}
+
+	client := &http.Client{Timeout: 2500 * time.Millisecond}
+	basePrefix := rawBase + "/" + url.PathEscape(adminTok)
+
+	postOne := func(endpoint string, payload any) bool {
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return false
+		}
+		req, err := http.NewRequest(http.MethodPost, basePrefix+endpoint, bytes.NewReader(body))
+		if err != nil {
+			return false
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			return false
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8192))
+		_ = resp.Body.Close()
+		return resp.StatusCode >= 200 && resp.StatusCode < 300
+	}
+
+	syncedAny := false
+	updateKeys := make([]string, 0, len(updates))
+	for k := range updates {
+		updateKeys = append(updateKeys, k)
+	}
+	sort.Strings(updateKeys)
+	for _, k := range updateKeys {
+		if postOne("/api/env/set", map[string]string{"key": k, "value": updates[k]}) {
+			syncedAny = true
+		}
+	}
+
+	deleteKeys := make([]string, 0, len(deletes))
+	for k := range deletes {
+		deleteKeys = append(deleteKeys, k)
+	}
+	sort.Strings(deleteKeys)
+	for _, k := range deleteKeys {
+		if postOne("/api/env/del", map[string]string{"key": k}) {
+			syncedAny = true
+		}
+	}
+
+	if syncedAny {
+		_ = b.syncBuiltinDanmuWorkEnvToPersist()
+	}
+}
+
 // ensureBuiltinDanmuEnv 确保 $TRIM_PKGVAR/danmu_api.env 存在并带有开箱即用默认值，
 // 并同步写入 workDir/config/.env。
 func (b *Bridge) ensureBuiltinDanmuEnv() (string, error) {
@@ -443,6 +512,9 @@ func (b *Bridge) handleWebBuiltinDanmuEnv(w http.ResponseWriter, r *http.Request
 		}
 		builtinEnvFileMu.Unlock()
 
+		// 引擎运行中时主动通知上游即时热重载，避免仅靠 chokidar 产生延迟或回弹
+		b.notifyBuiltinDanmuEnvMutations(updates, deletes)
+
 		kv := parseEnvMap(nextRaw)
 		if tok := kv["ADMIN_TOKEN"]; tok != "" {
 			kv["ADMIN_TOKEN"] = strings.Repeat("*", len([]rune(tok)))
@@ -529,6 +601,7 @@ func (b *Bridge) handleWebBuiltinDanmuConfig(w http.ResponseWriter, r *http.Requ
 			writeErr(w, http.StatusInternalServerError, "写入持久化配置失败: "+err.Error())
 			return
 		}
+		b.notifyBuiltinDanmuEnvMutations(updates, nil)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":     true,
 			"config": b.readBuiltinDanmuConfig(),

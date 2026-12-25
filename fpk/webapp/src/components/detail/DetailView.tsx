@@ -1025,9 +1025,15 @@ export function DetailView({
       if (e.payload?.phase === "ended") bump();
     });
     const un2 = listen("mpv-end", bump);
+    const un3 = listen<{ ended?: boolean }>("watch-progress", (e) => {
+      if (e.payload?.ended) bump();
+    });
+    window.addEventListener("anibox-page-watch-progress", bump);
     return () => {
       un1.then((f) => f());
       un2.then((f) => f());
+      un3.then((f) => f());
+      window.removeEventListener("anibox-page-watch-progress", bump);
     };
   }, [refreshAll]);
 

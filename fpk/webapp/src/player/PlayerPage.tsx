@@ -377,15 +377,49 @@ export function PlayerPage({
     v.dataset.panscan = visual.panscan ? "1" : "0";
   }, [visual, snap]);
 
+  // 退出播放页前先等待最终播放进度与会话台账落库，避免返回首页/详情页时抢先拉到旧记录
+  const exitingRef = useRef(false);
+  const handleBack = useCallback(() => {
+    if (exitingRef.current) return;
+    exitingRef.current = true;
+    const mgr = mgrRef.current;
+    if (mgr && !liveUrl) {
+      void mgr.stop().finally(() => {
+        exitingRef.current = false;
+        onBack();
+      });
+    } else {
+      exitingRef.current = false;
+      onBack();
+    }
+  }, [liveUrl, onBack]);
+
+  // 刷新页面 / 切换后台 / 关闭标签页时通过 keepalive 抢救上报当前播放进度
+  useEffect(() => {
+    if (liveUrl) return;
+    const onFlush = () => {
+      mgrRef.current?.flushKeepalive();
+    };
+    const onVis = () => {
+      if (document.visibilityState === "hidden") onFlush();
+    };
+    window.addEventListener("pagehide", onFlush);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("pagehide", onFlush);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [liveUrl]);
+
   // 切集执行（播放器内无缝切换）
   const switchToEpisode = useCallback(
-    async (ep: EpisodeItem) => {
+    async (ep: EpisodeItem, overridePosSec?: number) => {
       hoverMenu.closeMenu();
       setEofReached(false);
       setShowNextHint(false);
       autoSkippedIntroRef.current = false;
       autoSkippedOutroRef.current = false;
-      await mgrRef.current?.stop();
+      await mgrRef.current?.stop(overridePosSec);
       setActiveTarget({
         guid: ep.guid,
         title: ep.title || `第 ${ep.episode_number ?? ""} 集`,
@@ -528,11 +562,12 @@ export function PlayerPage({
         setPlaying(false);
         setBuffering(false);
         setEofReached(true);
+        const fullDur = mgr.engineRef?.duration || 0;
         if (nextEpRef.current && playlistLoopRef.current) {
-          void switchToEpisode(nextEpRef.current);
+          void switchToEpisode(nextEpRef.current, fullDur > 0 ? fullDur : undefined);
         } else {
           if (nextEpRef.current) setShowNextHint(true);
-          void mgr.stop();
+          void mgr.stop(fullDur > 0 ? fullDur : undefined);
         }
       },
       onError: (e: Error) => {
@@ -1853,7 +1888,7 @@ export function PlayerPage({
           void document.exitFullscreen().catch(() => {});
           return;
         }
-        onBack();
+        handleBack();
       },
       cycleAudio: () => handleCycleAudio(1),
       cycleSub: () => handleCycleSub(1),
@@ -2078,7 +2113,7 @@ export function PlayerPage({
       onToggleFullscreen: toggleFullscreen,
       onScreenshot: handleScreenshot,
       onTogglePip: togglePip,
-      onExit: onBack,
+      onExit: handleBack,
       onSkipAction: handleSkipAction,
       onToast: showOsdText,
     });
@@ -2128,7 +2163,7 @@ export function PlayerPage({
     toggleFullscreen,
     handleScreenshot,
     togglePip,
-    onBack,
+    handleBack,
     handleSkipAction,
     showOsdText,
   ]);
@@ -2244,14 +2279,14 @@ export function PlayerPage({
           setError("");
           setRetryKey((k) => k + 1);
         }}
-        onBack={onBack}
+        onBack={handleBack}
       />
 
       {/* 5. mpv 透明悬浮顶栏（glass_window_controls, skin=clear） */}
       <MpvTopBar
         visible={osdVisible}
         title={topTitle}
-        onBack={onBack}
+        onBack={handleBack}
         onHoverChange={setHoverChrome}
       />
 

@@ -1,0 +1,699 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   80-mobile-responsive.css —— Web 端手机竖屏与窄屏全站适配层（≤768px / ≤560px）
+
+   设计原则：
+     · 仅在移动端 / 窄屏断点生效，严格零影响桌面宽屏体验；
+     · 消除横向溢出、文字竖排折行、控件相互遮挡、开关/按钮被裁剪等核心移动端缺陷；
+     · 遵循 Apple HIG / Radix 中性材质、同心圆角、≥12px 字号与 prefers-reduced-motion。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* 桌面端隐藏移动端专属元素（设置弹窗顶部内联关闭键与底栏版本区） */
+.spg-nav-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+button.spg-mobile-close-btn,
+.spg-mobile-foot {
+  display: none;
+}
+
+/* ═══════════════════════════ 平板窄屏与手机（≤768px）═══════════════════════════ */
+@media (max-width: 768px) {
+  /* ── 1. 全局顶栏：防面包屑折行、隐藏 Ctrl K、避免品牌字标与左右按钮重叠 ── */
+  .tb-left {
+    gap: 2px;
+    padding-left: 6px;
+    min-width: 0;
+  }
+
+  .tb-right {
+    padding-right: 6px;
+  }
+
+  .tb-crumb,
+  .tb-crumb.tb-crumb-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+    margin-left: 0;
+    padding: 4px 6px;
+  }
+
+  .tb-icon {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+  }
+
+  .tb-brand-logo {
+    height: 20px;
+  }
+
+  .tb-search {
+    margin-right: 2px;
+    padding: 0 10px;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .tb-search-kbd {
+    display: none;
+  }
+
+  /* ── 2. 侧边栏抽屉：顶部让开全局顶栏并增强可读性；底部快捷区改为流式滚动防遮挡分类 ── */
+  .sidebar {
+    width: min(264px, 78vw);
+    padding: 50px var(--sp-3) var(--sp-4);
+    background: rgb(246 247 250 / 95%);
+    gap: 2px;
+  }
+
+  [data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) {
+    background: rgb(20 22 29 / 95%);
+  }
+
+  .sidebar .side-item {
+    padding: 9px 12px;
+  }
+
+  .sidebar .side-head {
+    padding: 8px 12px 4px;
+  }
+
+  .sidebar .side-userrow:not([data-theme="dark"] [data-theme="light"] *) {
+    margin-top: 12px;
+    padding: 8px 4px 10px;
+  }
+
+  .sidebar .side-actions {
+    position: static;
+    bottom: auto;
+    margin-top: 4px;
+  }
+
+  .sidebar .sa-btn {
+    padding: 8px 10px;
+  }
+
+  /* ── 3. 设置弹窗：顶部合并「设置 + ×」，底部左下角展示版本与构建时间，修复全部溢出 ── */
+  .spg-modal-mask {
+    padding: 8px;
+  }
+
+  .spg-modal-dialog {
+    width: 100%;
+    height: calc(100vh - 16px);
+    height: calc(100dvh - 16px);
+    max-height: none;
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .spg-nav {
+    flex-shrink: 0;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    padding: 10px 12px 10px;
+    gap: 8px;
+    overflow: visible;
+  }
+
+  .spg-modal-brand {
+    padding: 0 2px;
+    font-size: 16px;
+  }
+
+  button.spg-mobile-close-btn {
+    display: inline-flex;
+  }
+
+  .spg-modal-head {
+    display: none;
+  }
+
+  .spg-nav .spg-nav-foot {
+    display: none;
+  }
+
+  .spg-nav-list {
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 2px 2px 2px 0;
+  }
+
+  .spg-nav-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .spg-nav-divider {
+    width: 1px;
+    height: 16px;
+    margin: 0 2px;
+    flex-shrink: 0;
+  }
+
+  button.spg-nav-item {
+    flex: 0 0 auto;
+    height: 32px;
+    padding: 0 11px;
+    gap: 6px;
+    border-radius: var(--r-full);
+    background: var(--bg-3);
+    border: 1px solid var(--line);
+    font-size: var(--fs-cap);
+  }
+
+  button.spg-nav-item.on {
+    background: var(--accent-solid);
+    border-color: transparent;
+    color: var(--accent-on);
+  }
+
+  button.spg-nav-item.on .spg-nav-ico {
+    opacity: 1;
+    color: var(--accent-on);
+  }
+
+  /* 移动端已采用胶囊实底高亮，移除垂直蓝线避免双指示器冲突 */
+  button.spg-nav-item::before {
+    display: none;
+  }
+
+  .spg-modal-content {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .spg-main {
+    padding: 14px 12px 20px;
+  }
+
+  .spg-section {
+    gap: 14px;
+  }
+
+  /* 左下角固定底栏：展示版本号与 FPK 构建时间 */
+  .spg-mobile-foot {
+    flex-shrink: 0;
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding: 8px 14px 10px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 分组标题与操作条：防止「直播源引 / 擎状态」「短剧源引擎状 / 态」尴尬断字 */
+  .spg-group-hd {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+  }
+
+  .spg-group-title {
+    white-space: nowrap;
+  }
+
+  .spg-group-act {
+    max-width: 100%;
+  }
+
+  .spg-group-act .spg-inline-group {
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  /* 设置行：允许左侧标签与说明自然换行，彻底根治开关与移除按钮被推到弹窗外裁剪 */
+  .spg-row {
+    min-height: 46px;
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .spg-row + .spg-row::before {
+    left: 12px;
+    right: 12px;
+  }
+
+  .spg-row-label {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    white-space: normal;
+    gap: 3px;
+    line-height: 1.4;
+  }
+
+  .spg-row-label > span {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .spg-row-val {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .spg-row-ctl {
+    flex: 0 0 auto;
+    max-width: 100%;
+  }
+
+  .spg-row.is-stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .spg-row.is-stack .spg-row-ctl {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .spg-row.is-stack .spg-inline-group {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .spg-val-mono,
+  .dme-endpoint-mono {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .spg-row.is-stack .spg-val-mono.dme-endpoint-mono {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+
+  .iptv-endpoint-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .iptv-endpoint-row .dme-endpoint-mono {
+    flex: 1 1 150px;
+    min-width: 0;
+  }
+
+  .dme-subtab-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dme-subtab-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  button.dme-subtab-btn {
+    flex: 0 0 auto;
+  }
+
+  .spg-about-hero {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .spg-select {
+    max-width: 156px;
+  }
+
+  /* ── 4. 悬浮切换胶囊「首页 | 发现」 ── */
+  .navbar {
+    top: 42px;
+  }
+
+  .nav-cap {
+    height: 36px;
+  }
+
+  /* ── 5. 影视详情页（影院版式 & 经典版式）：防止滚动内容穿透透明顶栏造成重叠 ── */
+  .pdt::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 46px;
+    z-index: 42;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      rgba(10, 10, 14, 0.88) 0%,
+      rgba(10, 10, 14, 0.62) 68%,
+      rgba(10, 10, 14, 0) 100%
+    );
+  }
+
+  .pdt-close {
+    top: 48px;
+    left: 14px;
+    width: 38px;
+    height: 34px;
+  }
+
+  .pdt-close svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .pdt-hero {
+    padding: 58px 16px 16px;
+    min-height: calc(var(--vh, 100vh) - 168px);
+  }
+
+  .pdt-console {
+    padding: 20px 16px 36px;
+  }
+
+  .dv2-rail {
+    padding-right: 0;
+  }
+
+  /* ── 6. 发现页五分区胶囊、IPTV、高级检索、短剧与社区适配 ── */
+  .dhub-root {
+    padding-top: 84px;
+  }
+
+  .dhub-bar {
+    width: 100%;
+  }
+
+  .dhub-seg {
+    width: 100%;
+    max-width: 460px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .dhub-tab {
+    padding: 0 4px;
+    gap: 4px;
+    font-size: var(--fs-cap);
+  }
+
+  /* IPTV 顶栏：搜索框与分组胶囊分两行排布，防止右侧被挤压裁剪 */
+  .dip-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .dip-search {
+    flex: none;
+    width: 100%;
+  }
+
+  /* 发现 - 高级检索：主/子标签胶囊允许横滑不溢屏，统计条允许换行 */
+  .dlib-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dlib-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dlib-ov {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  /* 社区主分区标签：允许横滑且按钮不折行，消除「我的动 / 态」 */
+  .cv2-nav-bar {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .cv2-nav-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .cv2-tabs {
+    flex-wrap: nowrap;
+    width: max-content;
+  }
+
+  .cv2-tabs button {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+
+/* ═══════════════════════════ 手机竖屏精细适配（≤560px）═══════════════════════════ */
+@media (max-width: 560px) {
+  /* 顶栏右侧搜索收成简洁图标胶囊，给中间 AniBox 品牌字标让出充裕安全间距 */
+  .tb-search {
+    width: 30px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .tb-search-label {
+    display: none;
+  }
+
+  .tb-brand-logo {
+    height: 19px;
+  }
+
+  /* 首页「放映厅」Hero 与继续观看：解除 64vw 限制与 3 列硬挤，恢复清晰可读比例 */
+  .home-spotlight .hero-stage {
+    --sphot-pad-x: 14px;
+    --sphot-cont-bottom: 14px;
+  }
+
+  .sphot-deck {
+    left: 14px;
+    right: 26px;
+  }
+
+  .sphot-info-shell {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .sphot-stage-stack {
+    min-height: 170px;
+  }
+
+  .sphot-stage-card {
+    gap: 0;
+  }
+
+  .sphot-poster-card {
+    display: none;
+  }
+
+  .sphot-title-btn {
+    margin-bottom: 8px;
+  }
+
+  .sphot-title {
+    font-size: clamp(22px, 6.2vw, 28px);
+  }
+
+  .sphot-logo {
+    max-width: min(210px, 62vw);
+    max-height: 60px;
+  }
+
+  .sphot-meta {
+    gap: 8px;
+    row-gap: 6px;
+    margin-bottom: 8px;
+    font-size: var(--fs-cap);
+  }
+
+  .sphot-overview {
+    margin-bottom: 12px;
+    max-width: 100%;
+    font-size: var(--fs-ctl);
+    line-height: 1.5;
+    -webkit-line-clamp: 2;
+  }
+
+  .sphot-actions {
+    gap: 8px;
+  }
+
+  .sphot-play-pill {
+    height: 42px;
+    padding: 5px 18px 5px 7px;
+    gap: 8px;
+  }
+
+  .sphot-play-circle {
+    width: 28px;
+    height: 28px;
+  }
+
+  .sphot-play-title {
+    font-size: var(--fs-ctl);
+  }
+
+  .sphot-detail-pill {
+    height: 42px;
+    padding: 0 16px;
+    font-size: var(--fs-ctl);
+  }
+
+  .home-spotlight .home-sec-hero {
+    padding: 16px 14px 14px;
+  }
+
+  .home-spotlight .home-sec-hero .section-head {
+    margin-bottom: 8px;
+  }
+
+  .home-spotlight .home-sec-hero .hscroll {
+    gap: 10px;
+  }
+
+  .home-spotlight .home-sec-hero .hscroll .card,
+  .home-spotlight .home-sec-hero .hscroll .continue-card {
+    flex: 0 0 clamp(178px, 56vw, 216px);
+  }
+
+  /* 发现页五分区胶囊：5 等分紧凑单行，隐藏图标保留 5 项清晰文字零拥挤 */
+  .dhub-tab > svg {
+    display: none;
+  }
+
+  .dhub-tab {
+    height: 28px;
+    padding: 0 2px;
+    font-size: var(--fs-cap);
+  }
+
+  /* 发现 - 精选流：标题与刷新按钮置顶同行，分段胶囊自然折至次行 */
+  .pdisc-head {
+    gap: 8px;
+  }
+
+  .pdisc-head .pdisc-title {
+    order: 1;
+    font-size: var(--fs-subtitle);
+  }
+
+  .pdisc-head .pdisc-head-sp {
+    display: none;
+  }
+
+  .pdisc-head .pdisc-refresh-btn {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .pdisc-head .pdisc-seg,
+  .pdisc-head .dwseg.pdisc-bgm-seg {
+    order: 3;
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+
+  /* 发现 - 高级检索时间轴：收窄日期与海报列，释放简介阅读宽度 */
+  .dlib-line {
+    left: 34px;
+  }
+
+  .dlib-row {
+    grid-template-columns: 28px 14px minmax(0, 1fr);
+  }
+
+  .dlib-date {
+    padding-right: 3px;
+  }
+
+  .dlib-day {
+    font-size: var(--fs-ctl);
+  }
+
+  .dlib-card {
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .dlib-cscore {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: 6px;
+    padding: 0;
+    border-left: none;
+  }
+
+  .dlib-ov {
+    max-width: 100%;
+    height: auto;
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: 14px;
+    gap: 6px 10px;
+  }
+
+  /* 发现 - 短剧工具栏：搜索框独立占满宽，按钮同行不折行不溢屏 */
+  .hg-root {
+    padding: 4px 10px 0;
+    gap: 10px;
+  }
+
+  .hg-toolbar {
+    gap: 8px;
+  }
+
+  .hg-toolbar-left {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .hg-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .hg-search {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .hg-tool-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+    height: 30px;
+    padding: 0 10px;
+    font-size: var(--fs-cap);
+  }
+
+  .hg-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 8px;
+  }
+}

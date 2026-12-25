@@ -126,3 +126,6 @@
 
 /* 红果短剧发现页与详情弹层 */
 @import "./79-hongguo-discover.css";
+
+/* 手机竖屏与窄屏全站响应式适配层 */
+@import "./80-mobile-responsive.css";

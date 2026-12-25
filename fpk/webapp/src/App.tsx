@@ -215,12 +215,27 @@ export function WebApp() {
       })
       .catch(() => {});
   }, [sessionOk]);
-  /* [lc-2569] 网页端整体界面缩放：播放页恢复 1:1 原生视口，保证全屏/弹幕/字幕坐标绝对零漂移。 */
+  /* [lc-2569] 网页端整体界面缩放：播放页与手机/窄屏视口（≤768px）恢复 1:1 原生视口，
+     保证全屏/弹幕/字幕坐标零漂移，且避免手机端 390px 屏幕被桌面 1.2x 缩放挤爆。 */
   const uiScale = settings.uiScale;
   const inPlayer = view === "player" && !!(playTarget || livePlay || duanjuPlay);
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth <= 768 : false,
+  );
+  useEffect(() => {
+    const syncViewport = () => setIsCompactViewport(window.innerWidth <= 768);
+    syncViewport();
+    const mq = window.matchMedia?.("(max-width: 768px)");
+    window.addEventListener("resize", syncViewport);
+    mq?.addEventListener?.("change", syncViewport);
+    return () => {
+      window.removeEventListener("resize", syncViewport);
+      mq?.removeEventListener?.("change", syncViewport);
+    };
+  }, []);
   useLayoutEffect(() => {
     const root = document.documentElement;
-    const z = inPlayer ? 1 : Number(uiScale);
+    const z = inPlayer || isCompactViewport ? 1 : Number(uiScale);
     if (Number.isFinite(z) && z > 1 && z <= 1.5) {
       root.style.zoom = String(z);
       root.style.setProperty("--ui-zoom", String(z));
@@ -228,7 +243,7 @@ export function WebApp() {
       root.style.removeProperty("zoom");
       root.style.setProperty("--ui-zoom", "1");
     }
-  }, [uiScale, inPlayer]);
+  }, [uiScale, inPlayer, isCompactViewport]);
   const patchSettings = useCallback(async (patch: Partial<AppSettings>) => {
     // [lc-2569] 用户显式选过缩放：记下来，之后不再被默认值迁移覆盖
     if (patch.uiScale !== undefined) {

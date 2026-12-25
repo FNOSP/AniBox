@@ -3,6 +3,7 @@
    只留 飞牛 NAS 一张卡（网盘与 WebDAV 均走应用内「云盘接入」页）。 */
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Eye, EyeOff } from "../icons";
 import { Config } from "../../types";
 
 /* [lc-17xx] 登录页背景：public/login/ 下的横图随机轮换。
@@ -87,6 +88,7 @@ export function LoginPage({
   const [domain, setDomain] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   // [访问码] fnOS 网关「应用访问码」：可选，留空表示服务器未开启门禁。
   const [accessCode, setAccessCode] = useState("");
   const [remember, setRemember] = useState(false);
@@ -126,8 +128,9 @@ export function LoginPage({
 
   // 填的是 FN ID 或中继域名 → 走 FN ID 授权（中继域名不支持密码登录，见 relayFnId 注释）。
   const fnidVal = isFnId(domain.trim()) ? domain.trim() : relayFnId(domain);
+  const trimmedUsername = username.trim();
   const fnosMode = !!domain.trim(); // 用户打算接飞牛
-  const fnosReady = fnosMode && (!!fnidVal || (!!username && !!password));
+  const fnosReady = fnosMode && (!!fnidVal || (!!trimmedUsername && !!password));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -153,7 +156,7 @@ export function LoginPage({
         // 再回写登录语义字段，避免拿挂载时旧快照把解析出的端口和 token 冲回旧值。
         await invoke("login", {
           server: domain.trim(),
-          username,
+          username: trimmedUsername,
           password,
           accessCode: accessCode.trim(),
         });
@@ -161,7 +164,7 @@ export function LoginPage({
         await invoke("save_config", {
           config: {
             ...fresh,
-            username,
+            username: trimmedUsername,
             password: remember ? password : "",
             auto_login: remember && autoLogin,
             mpv_path: mpvPath,
@@ -181,12 +184,12 @@ export function LoginPage({
   // 记住了密码且开了自动登录 → 用记住的凭据静默重登一次（成功直接进首页）
   useEffect(() => {
     if (autoTried.current || !cfg) return;
-    if (!cfg.auto_login || !cfg.password || !cfg.server || !cfg.username) return;
+    if (!cfg.auto_login || !cfg.password || !cfg.server || !cfg.username.trim()) return;
     autoTried.current = true;
     setBusy(true);
     invoke("login", {
       server: cfg.server,
-      username: cfg.username,
+      username: cfg.username.trim(),
       password: cfg.password,
       accessCode: cfg.access_code || "",
     })
@@ -242,12 +245,24 @@ export function LoginPage({
               <label>用户名</label>
               <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder={fnidVal ? "FN ID 登录时可留空" : ""} />
               <label>密码</label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={fnidVal ? "FN ID 登录时可留空" : ""}
-              />
+              <div className="login-pw-wrap">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={fnidVal ? "FN ID 登录时可留空" : ""}
+                />
+                <button
+                  type="button"
+                  className="login-pw-toggle"
+                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                  aria-pressed={showPassword}
+                  title={showPassword ? "隐藏密码" : "显示密码"}
+                  onClick={() => setShowPassword((v) => !v)}
+                >
+                  {showPassword ? <EyeOff size={16} strokeWidth={1.9} /> : <Eye size={16} strokeWidth={1.9} />}
+                </button>
+              </div>
               <label>访问码（可选）</label>
               <input
                 type="password"

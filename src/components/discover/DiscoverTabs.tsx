@@ -1,17 +1,21 @@
-/* 发现页顶层分页切换：发现 | 追剧 | 社区（强绑定个人数据面板）
-   沿用星期胶囊 .dwseg 的滑动指示器语言 + 无彩中性玻璃底。
-   [lc-2641] 玻璃底换成通用「环境融合胶囊」（.ctab + useCapsuleLens）：
-   与首页浮层胶囊同一套透色折射玻璃，能融入当前环境底色，
-   不再是压在灰底上的不透明白色药丸。 */
+/* 发现页顶层分页切换：发现 | IPTV | 短剧 | 追剧 | 社区
+   沿用星期胶囊 .dwseg 的滑动指示器语言 + 通用「环境融合胶囊」（.ctab + useCapsuleLens）。 */
 import { useRef } from "react";
-import { Compass as IcoCompass, Radio as IcoRadio, Tv as IcoTv, Users as IcoUsers } from "@/components/icons";
+import {
+  Clapperboard as IcoDuanju,
+  Compass as IcoCompass,
+  Radio as IcoRadio,
+  Tv as IcoTv,
+  Users as IcoUsers,
+} from "@/components/icons";
 import { useCapsuleLens } from "../../lib/liquid/useCapsuleLens";
 
-export type DiscoverTabKey = "discover" | "iptv" | "tracking" | "community";
+export type DiscoverTabKey = "discover" | "iptv" | "duanju" | "tracking" | "community";
 
 const TABS: { key: DiscoverTabKey; label: string; icon: typeof IcoCompass }[] = [
   { key: "discover", label: "发现", icon: IcoCompass },
-  { key: "iptv", label: "直播 IPTV", icon: IcoRadio },
+  { key: "iptv", label: "IPTV", icon: IcoRadio },
+  { key: "duanju", label: "短剧", icon: IcoDuanju },
   { key: "tracking", label: "追剧", icon: IcoTv },
   { key: "community", label: "社区", icon: IcoUsers },
 ];

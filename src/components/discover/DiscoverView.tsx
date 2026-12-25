@@ -9,6 +9,7 @@ import { DiscoverTabs, type DiscoverTabKey } from "./DiscoverTabs";
 import { SourcePane } from "./SourcePane";
 import { PolarisDiscoverFlow } from "./polaris/PolarisDiscoverFlow";
 import { DiscoverIptvView } from "./iptv/DiscoverIptvView";
+import { DiscoverDuanjuView } from "./duanju/DiscoverDuanjuView";
 import { TrackingPane } from "./tracking/TrackingPane";
 import { CommunityPage } from "../community/CommunityPage";
 import { BgmCalendarItem, MediaItem, TmdbDiscoverItem } from "../../types";
@@ -21,7 +22,7 @@ type DiscoverMode = "polaris" | "classic";
 function readInitialTab(): DiscoverTabKey {
   try {
     const v = localStorage.getItem(TAB_STORAGE_KEY);
-    if (v === "discover" || v === "iptv" || v === "tracking" || v === "community") return v;
+    if (v === "discover" || v === "iptv" || v === "duanju" || v === "tracking" || v === "community") return v;
   } catch {
     /* ignore */
   }
@@ -146,6 +147,13 @@ export function DiscoverView({
         <div className={`dhub-pane${tab === "iptv" ? " on" : ""}`}>
           <DiscoverIptvView
             active={active && tab === "iptv"}
+            onOpenNasSettings={onOpenNasSettings}
+          />
+        </div>
+
+        <div className={`dhub-pane${tab === "duanju" ? " on" : ""}`}>
+          <DiscoverDuanjuView
+            active={active && tab === "duanju"}
             onOpenNasSettings={onOpenNasSettings}
           />
         </div>

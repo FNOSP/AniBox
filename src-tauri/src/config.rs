@@ -430,6 +430,8 @@ pub struct Config {
     #[serde(default = "default_true")]
     pub nas_service_use_iptv: bool,
     #[serde(default = "default_true")]
+    pub nas_service_use_duanju: bool,
+    #[serde(default = "default_true")]
     pub nas_service_use_skip: bool,
     #[serde(default = "default_true")]
     pub nas_service_auto_skip_intro: bool,
@@ -641,6 +643,7 @@ impl Default for Config {
             nas_service_instance_id: String::new(),
             nas_service_use_danmu: true,
             nas_service_use_iptv: true,
+            nas_service_use_duanju: true,
             nas_service_use_skip: true,
             nas_service_auto_skip_intro: true,
         }

@@ -102,6 +102,7 @@ mod feedback;
 mod fnapi;
 mod nas_service;
 mod nas_iptv;
+mod nas_duanju;
 // [progress] 把播放进度回传飞牛 `play/record`（「继续观看」的数据源；旧项目同名链路）
 mod fnos_progress;
 // [lc-1851] FN ID（飞牛 ID / FN Connect）远程登录：OAuth 窗口 + 伪导航信号（旧项目移植）
@@ -4299,6 +4300,7 @@ async fn player_stop(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
     // （current_playing 会一直返回最后那部短剧）。必须在 stop 后立刻清。
     #[cfg(not(feature = "store"))]
     duanju::clear_auto_next();
+    nas_duanju::clear_queue();
     // mpv：回 idle（实例保留）；PotPlayer：无 IPC，直接结束进程并补 ended 事件。
     player::stop_all(&app, &state, true).await;
     Ok(())
@@ -5961,6 +5963,10 @@ pub fn run() {
                 nas_iptv::nas_iptv_channels_get,
                 nas_iptv::nas_iptv_debug,
                 nas_iptv::nas_iptv_play,
+                nas_duanju::nas_duanju_status,
+                nas_duanju::nas_duanju_api,
+                nas_duanju::nas_duanju_play,
+                nas_duanju::nas_duanju_auto_next,
                 lat_trace,
                 mpv_set_ui_fullscreen,
                 mpv_seek,

@@ -225,6 +225,7 @@ pub struct NasServiceConfigView {
     pub instance_id: String,
     pub use_danmu: bool,
     pub use_iptv: bool,
+    pub use_duanju: bool,
     pub use_skip: bool,
     pub auto_skip_intro: bool,
 }
@@ -240,6 +241,9 @@ pub struct NasServiceActivateResult {
     pub iptv_version: String,
     pub iptv_endpoint: String,
     pub iptv_epg_endpoint: String,
+    pub duanju: bool,
+    pub duanju_version: String,
+    pub duanju_endpoint: String,
     pub ffmpeg: bool,
     pub instance_id: String,
     pub message: String,
@@ -467,6 +471,12 @@ pub async fn activate_and_probe(
         #[serde(default)]
         iptv_epg_endpoint: String,
         #[serde(default)]
+        duanju: bool,
+        #[serde(default)]
+        duanju_version: String,
+        #[serde(default)]
+        duanju_endpoint: String,
+        #[serde(default)]
         ffmpeg: bool,
     }
     let ver: VersionData = signed_request(
@@ -497,6 +507,13 @@ pub async fn activate_and_probe(
             "/iptv/playback.xml".into()
         } else {
             ver.iptv_epg_endpoint
+        },
+        duanju: ver.duanju,
+        duanju_version: ver.duanju_version,
+        duanju_endpoint: if ver.duanju_endpoint.trim().is_empty() {
+            "/api/v1/duanju".into()
+        } else {
+            ver.duanju_endpoint
         },
         ffmpeg: ver.ffmpeg,
         instance_id: instance_id.to_string(),
@@ -667,6 +684,7 @@ pub async fn nas_service_get_config(
         instance_id: cfg.nas_service_instance_id.clone(),
         use_danmu: cfg.nas_service_use_danmu,
         use_iptv: cfg.nas_service_use_iptv,
+        use_duanju: cfg.nas_service_use_duanju,
         use_skip: cfg.nas_service_use_skip,
         auto_skip_intro: cfg.nas_service_auto_skip_intro,
     })
@@ -680,6 +698,7 @@ pub struct NasServiceSaveInput {
     pub auth_code: Option<String>,
     pub use_danmu: Option<bool>,
     pub use_iptv: Option<bool>,
+    pub use_duanju: Option<bool>,
     pub use_skip: Option<bool>,
     pub auto_skip_intro: Option<bool>,
 }
@@ -714,6 +733,9 @@ pub async fn nas_service_save_config(
         if let Some(v) = input.use_iptv {
             cfg.nas_service_use_iptv = v;
         }
+        if let Some(v) = input.use_duanju {
+            cfg.nas_service_use_duanju = v;
+        }
         if let Some(v) = input.use_skip {
             cfg.nas_service_use_skip = v;
         }
@@ -740,6 +762,7 @@ pub async fn nas_service_save_config(
         instance_id: snapshot.nas_service_instance_id,
         use_danmu: snapshot.nas_service_use_danmu,
         use_iptv: snapshot.nas_service_use_iptv,
+        use_duanju: snapshot.nas_service_use_duanju,
         use_skip: snapshot.nas_service_use_skip,
         auto_skip_intro: snapshot.nas_service_auto_skip_intro,
     })

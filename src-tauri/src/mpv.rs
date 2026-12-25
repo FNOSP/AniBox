@@ -1452,7 +1452,9 @@ impl MpvSession {
                                 // [lc-2140] **播完自动切下一集**（用户明确要求）。
                                 // 自绘的「下一集」按钮已删除 —— 用户改为直接用控制栏中间的
                                 // 播放按钮（他实测该按钮在播完时能接着播）。
-                                if has_next {
+                                if crate::nas_duanju::has_next() {
+                                    let _ = app2.emit("nas-duanju-eof", json!({}));
+                                } else if has_next {
                                     let _ = app2.emit("duanju-eof", json!({}));
                                 }
                             }

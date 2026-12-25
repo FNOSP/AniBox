@@ -356,3 +356,12 @@
 .pa-menu button:hover {
   background: var(--hover-strong);
 }
+
+/* [lc-1414] 头像兜底（AvatarSafe / BgmCastRow 全站共用）：内置图标居中 + 按名字取的稳定底色 */
+.avatar-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  opacity: 0.95;
+}

@@ -2,6 +2,7 @@
  * - 拉取 GET /v/api/v1/media/itemfile/:guid 展示单集或电影关联的所有版本文件；
  * - 支持多选版本，底部可执行：删除所选版本 / 解除与当前影片的匹配 / 匹配为其他影片；
  * - 复用 .me-mask / .me-modal / .cam-dialog 材质与 Apple Spring 动效。 */
+import "../../styles/72-meta-edit.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";

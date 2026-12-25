@@ -1,3 +1,4 @@
+import "../../styles/56-multi-ratings.css";
 import type { MultiRatingItem, MultiRatingSource } from "./useMultiRatings";
 
 type Props = {

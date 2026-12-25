@@ -1,6 +1,7 @@
 /* [lc-1615/lc-1616] 观影记录主编排页：
    数据拉取、筛选/视图持久化及弹窗托管；
    统计热力图、三视图列表与作品评分详情已拆至独立模块以降低耦合与隔绝悬停重渲染。 */
+import "../../styles/37-history.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {

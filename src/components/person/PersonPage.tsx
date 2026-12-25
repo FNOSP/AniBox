@@ -6,6 +6,7 @@
  *   · 双分区作品：参演作品（库内已有） + 更多参演作品（库内无） */
 import "../../styles/17-comments.css";
 import "../../styles/55-polaris-detail.css";
+import "../../styles/43-person.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PersonInfo, PersonTarget, PersonWork } from "../../types";
 import { PersonHero } from "./PersonHero";

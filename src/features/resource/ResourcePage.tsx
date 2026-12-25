@@ -9,6 +9,7 @@
  *   · 第二行 `libf-bar` + `libf-open` 胶囊：页面级切换（资源搜索 / 资源站点）。
  *     不再自造 `.rs-tabs` 圆角底容器 —— 那套在项目里没有先例，视觉上与整窗割裂。
  */
+import "../../styles/16-detail-kazumi.css";
 import "../../styles/65-resource.css";
 import "../../styles/64-netdisk.css";
 import { useState } from "react";

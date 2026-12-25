@@ -1,5 +1,9 @@
 /* 详情主视图编排器：组合 useDetailMedia / useDetailExternalMeta / useDetailArtwork 三个领域 Hook，
-   按 detailStyle / movieDetailStyle 分发渲染 Polaris、杂志风、经典电影与双栏选集（EpisodeRail）+ 弹窗宿主。 */import "../../styles/17-comments.css";
+   按 detailStyle / movieDetailStyle 分发渲染 Polaris、杂志风、经典电影与双栏选集（EpisodeRail）+ 弹窗宿主。 */
+import "../../styles/16-detail-kazumi.css";
+import "../../styles/24-review-comment.css";
+import "../../styles/26-detail-info.css";
+import "../../styles/17-comments.css";
 import "../../styles/42-related-tmdb.css";
 import "../../styles/50-movie-editorial.css";
 import "../../styles/52-community.css";

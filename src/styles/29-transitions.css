@@ -62,9 +62,18 @@
   .view-out,
   .view-pane.view-in,
   .view-pane.view-out,
-  .webrs-sub.view-in {
+  .webrs-sub.view-in,
+  .hist-sync-spin {
     animation: none;
     will-change: auto;
   }
+}
+
+/* 通用同步图标旋转动效（观影记录 / 社区路线图 / 发现页同步面板共用） */
+.hist-sync-spin {
+  animation: histSpin 0.9s linear infinite;
+}
+@keyframes histSpin {
+  to { transform: rotate(360deg); }
 }
 

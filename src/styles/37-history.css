@@ -46,12 +46,6 @@
   opacity: 0.6;
   cursor: default;
 }
-.hist-sync-spin {
-  animation: histSpin 0.9s linear infinite;
-}
-@keyframes histSpin {
-  to { transform: rotate(360deg); }
-}
 .hist-retry {
   margin-left: 10px;
   padding: var(--sp-1) var(--sp-3);
@@ -1521,7 +1515,6 @@
   .hist-lrow,
   .hist-grp,
   .hist-vbtn.on,
-  .hist-sync-spin,
   .hist-skel-stats::after,
   .hist-skel::after,
   .hist-toast,
@@ -1537,5 +1530,21 @@
   .wr-hbar,
   .wr-dots i {
     transition: none;
+  }
+}
+
+/* ── 宽屏适配（从 71-widescreen-adapt.css 内聚迁入，保证按需加载级联等价） ── */
+@media (min-width: 1600px) {
+  .hist-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 20px 16px;
+  }
+  .hist-detail {
+    width: min(1180px, 88vw);
+  }
+}
+@media (min-width: 1840px) {
+  .hist-grid {
+    grid-template-columns: repeat(auto-fill, minmax(166px, 1fr));
   }
 }

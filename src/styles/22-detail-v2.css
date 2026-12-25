@@ -1756,3 +1756,8 @@
   font-weight: 400;
   color: var(--muted);
 }
+
+/* 修正 .meta-modal 内 .meta-row 受 09-detail-hero.css flex-wrap:wrap 影响的问题（与 MetadataPickerModal / SubtitlePickerModal 共用） */
+.meta-modal .meta-row {
+  flex-wrap: nowrap;
+}

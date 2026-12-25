@@ -620,39 +620,6 @@
   transform: scale(0.96);
 }
 
-/* ── 详情页里可点击的人物行（保留原版详情页兼容） ── */
-.bgmc-item.clickable {
-  cursor: pointer;
-  transition: background var(--dur-tap) ease;
-}
-
-.bgmc-item.clickable:hover {
-  background: var(--hover);
-}
-
-.bgmc-item.clickable:focus-visible {
-  outline: 2px solid rgb(var(--accent-rgb) / 0.7);
-  outline-offset: -2px;
-  border-radius: var(--r-sm);
-}
-
-.mv-cast-item.clickable {
-  cursor: pointer;
-  margin: -6px;
-  padding: var(--sp-2);
-  border-radius: var(--r-md);
-  transition: background var(--dur-move) ease;
-}
-
-.mv-cast-item.clickable:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.mv-cast-item.clickable:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.65);
-  outline-offset: 2px;
-}
-
 /* ── 响应式适配 ── */
 @media (max-width: 900px) {
   .pp-shell .pp-hero {
@@ -703,13 +670,30 @@ html.perf .pw-card:hover .pw-cv img {
   .pw-cv img,
   .pp-more-btn,
   .pp-retry-btn,
-  .pp-shell .pp-filter-btn,
-  .bgmc-item.clickable,
-  .mv-cast-item.clickable {
+  .pp-shell .pp-filter-btn {
     transition: none;
   }
   .pw-card:hover,
   .pw-card:hover .pw-cv img {
     transform: none;
+  }
+}
+
+/* ── 宽屏适配（从 71-widescreen-adapt.css 内聚迁入，保证按需加载级联等价） ── */
+@media (min-width: 1600px) {
+  .pp-grid,
+  .pp-skel-grid {
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+    gap: 20px;
+  }
+  .pp-avatar,
+  .pp-skel-avatar {
+    width: 180px;
+  }
+}
+@media (min-width: 1840px) {
+  .pp-grid,
+  .pp-skel-grid {
+    grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
   }
 }

@@ -34,6 +34,17 @@ const (
 	builtinDanmuMaxLogs        = 80
 )
 
+// builtinDanmuLoopbackTransport 专用回环反代传输层：
+// 显式禁用环境 HTTP_PROXY 避免 127.0.0.1 被系统代理劫持挂死，并复用连接池。
+var builtinDanmuLoopbackTransport = &http.Transport{
+	Proxy:                 nil,
+	DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	MaxIdleConns:          64,
+	MaxIdleConnsPerHost:   32,
+	IdleConnTimeout:       60 * time.Second,
+	ResponseHeaderTimeout: 90 * time.Second,
+}
+
 // BuiltinDanmuStatus 对外暴露的内置 danmu_api 运行状态。
 type BuiltinDanmuStatus struct {
 	Enabled     bool     `json:"enabled"`
@@ -399,6 +410,7 @@ func (b *Bridge) proxyToBuiltinDanmu(w http.ResponseWriter, r *http.Request, str
 		return
 	}
 	rp := httputil.NewSingleHostReverseProxy(target)
+	rp.Transport = builtinDanmuLoopbackTransport
 	origDirector := rp.Director
 	rp.Director = func(req *http.Request) {
 		origDirector(req)
@@ -602,6 +614,7 @@ func (b *Bridge) handleWebBuiltinDanmuAdminProxy(w http.ResponseWriter, r *http.
 	needRedactAdminToken := cleanSub == "/api/config" && r.Method == http.MethodGet
 
 	rp := httputil.NewSingleHostReverseProxy(target)
+	rp.Transport = builtinDanmuLoopbackTransport
 	origDirector := rp.Director
 	rp.Director = func(req *http.Request) {
 		origDirector(req)

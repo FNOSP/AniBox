@@ -1,7 +1,7 @@
 // components/settings/SystemAboutSection.tsx —— 「缓存与关于」设置分组。
-// 提供浏览器本地缓存实时统计与安全清理、服务运行状态以及复用 DisclaimerModal 查看免责声明。
-import { useState } from "react";
-import { FileText as IcoFile, RefreshCw as IcoRefresh, Trash2 as IcoTrash } from "@/components/icons";
+// 组合关于与项目信息卡片、版本检查更新闭环、服务端状态与浏览器本地缓存管理。
+import { useEffect, useState } from "react";
+import { Trash2 as IcoTrash } from "@/components/icons";
 import {
   clearDiscoverLocalCache,
   clearVisualLocalCache,
@@ -9,14 +9,16 @@ import {
   inspectLocalCaches,
   type LocalCacheSummary,
 } from "../../lib/localCacheStats";
-import { checkWebUpdate, type WebUpdateResult } from "../../lib/webUpdate";
+import { checkWebUpdate, peekCachedWebUpdate, type WebUpdateResult } from "../../lib/webUpdate";
 import { DisclaimerModal } from "../disclaimer/DisclaimerModal";
 import { WebUpdateModal } from "../update/WebUpdateModal";
 import { showAppToast } from "../../lib/metaApply";
+import { AboutProjectCard, type UpdateCheckFeedback } from "./AboutProjectCard";
 import { SettingsGroup, SettingsRow } from "./SettingsControls";
 
 export type ServerStatusInfo = {
   version?: string;
+  version_notes?: string;
   upstream?: string;
   upstream_ok?: boolean;
 };
@@ -32,20 +34,38 @@ export function SystemAboutSection({
   const [disclaimerOpen, setDisclaimerOpen] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<WebUpdateResult | null>(null);
+  const [updateFeedback, setUpdateFeedback] = useState<UpdateCheckFeedback | null>(() => {
+    const cached = peekCachedWebUpdate(serverInfo.version);
+    return cached ? { checkedAt: cached.checkedAt, result: cached.result } : null;
+  });
+
+  useEffect(() => {
+    if (!serverInfo.version || updateFeedback) return;
+    const cached = peekCachedWebUpdate(serverInfo.version);
+    if (cached) {
+      setUpdateFeedback({ checkedAt: cached.checkedAt, result: cached.result });
+    }
+  }, [serverInfo.version, updateFeedback]);
 
   const handleCheckUpdate = async () => {
     if (checkingUpdate) return;
     setCheckingUpdate(true);
     try {
       const res = await checkWebUpdate(true, serverInfo.version);
+      setUpdateFeedback({ checkedAt: Date.now(), result: res });
       if (res.hasUpdate && res.downloadUrl) {
         setUpdateInfo(res);
       } else {
         const ver = res.currentVersion || serverInfo.version || "";
-        showAppToast(ver ? `当前已是最新版本 (v${ver})` : "当前已是最新版本");
+        showAppToast(
+          ver
+            ? `当前已是最新版本 (v${ver})，来源 ${res.sourceLabel}`
+            : `当前已是最新版本，来源 ${res.sourceLabel}`,
+        );
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "检查更新失败，请稍后重试";
+      setUpdateFeedback({ checkedAt: Date.now(), error: msg });
       showAppToast(msg);
     } finally {
       setCheckingUpdate(false);
@@ -73,6 +93,42 @@ export function SystemAboutSection({
 
   return (
     <div className="spg-section">
+      <AboutProjectCard
+        version={serverInfo.version}
+        versionNotes={serverInfo.version_notes}
+        checkingUpdate={checkingUpdate}
+        updateFeedback={updateFeedback}
+        onCheckUpdate={() => void handleCheckUpdate()}
+        onOpenUpdateModal={setUpdateInfo}
+        onOpenDisclaimer={() => setDisclaimerOpen(true)}
+      />
+
+      <SettingsGroup title="运行状态">
+        <SettingsRow
+          label="上游服务"
+          control={
+            <span className="spg-status-pill">
+              <i
+                className={`spg-dot${
+                  serverInfo.upstream_ok === true
+                    ? " ok"
+                    : serverInfo.upstream_ok === false
+                      ? " err"
+                      : ""
+                }`}
+              />
+              {upstreamState}
+            </span>
+          }
+        />
+        {isAdmin && serverInfo.upstream && (
+          <SettingsRow
+            label="上游地址"
+            control={<span className="spg-val-mono">{serverInfo.upstream}</span>}
+          />
+        )}
+      </SettingsGroup>
+
       <SettingsGroup title="浏览器缓存">
         <SettingsRow
           label="发现与追剧缓存"
@@ -110,60 +166,6 @@ export function SystemAboutSection({
                 清理
               </button>
             </div>
-          }
-        />
-      </SettingsGroup>
-
-      <SettingsGroup title="服务与关于">
-        <SettingsRow
-          label="当前版本"
-          control={
-            <div className="spg-inline-group">
-              <span className="spg-val-text">
-                {serverInfo.version ? `AniBox ${serverInfo.version}` : "—"}
-              </span>
-              <button
-                type="button"
-                className="spg-btn"
-                disabled={checkingUpdate}
-                onClick={handleCheckUpdate}
-              >
-                <IcoRefresh size={13} />
-                {checkingUpdate ? "检查中…" : "检查更新"}
-              </button>
-            </div>
-          }
-        />
-        <SettingsRow
-          label="上游服务"
-          control={
-            <span className="spg-status-pill">
-              <i
-                className={`spg-dot${
-                  serverInfo.upstream_ok === true
-                    ? " ok"
-                    : serverInfo.upstream_ok === false
-                      ? " err"
-                      : ""
-                }`}
-              />
-              {upstreamState}
-            </span>
-          }
-        />
-        {isAdmin && serverInfo.upstream && (
-          <SettingsRow
-            label="上游地址"
-            control={<span className="spg-val-mono">{serverInfo.upstream}</span>}
-          />
-        )}
-        <SettingsRow
-          label="免责声明"
-          control={
-            <button type="button" className="spg-btn" onClick={() => setDisclaimerOpen(true)}>
-              <IcoFile size={13} />
-              查看声明
-            </button>
           }
         />
       </SettingsGroup>

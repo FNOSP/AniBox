@@ -26589,3 +26589,16 @@ esourcespp.asar`
   2. PC 桌面端短剧发现页同步升级折叠标签栏与完整观看历史模块（`src/components/discover/duanju/{types,storage,DuanjuHistorySection,DiscoverDuanjuView}.ts*`、`src/styles/80-discover-duanju.css`）：顶部 7 枚平铺标签收拢为单行可折叠抽屉（默认收起，点击胶囊展开全部标签与分类库多维筛选）；新增顶部「继续观看」横滑轨与按「今天 / 昨天 / 更早」分组的「观看记录」模块，支持一键续播、单条删除、清空全部与海报卡视觉升级
 - 主要文件：`src-tauri/src/{nas_duanju,player}.rs`、`src/components/discover/duanju/{types,storage,DuanjuHistorySection,DiscoverDuanjuView}.ts*`、`src/styles/80-discover-duanju.css`、`本地commit/commits.new.md`
 - 验证：`npx tsc --noEmit && npm run build` 0 错误通过（770ms）；`cargo check` 0 错误通过；静态规范审计 0 问题
+
+
+## lc-3084
+
+- 时间：2026-12-25 18:45
+- 摘要：
+  1. Web 设置中心左侧导航更名与结构重排（`SettingsPage.tsx`、`65-settings-web.css`、`NasServicesSection.tsx`、`DanmuEngineSection.tsx`）：将「弹幕」更名为「弹幕与配置」、「弹幕引擎」更名为「弹幕源引擎」、「账号与数据源」更名为「账号与数据」（关联分区与 Toast 文案同步一致）；将「NAS 服务」及其关联的「弹幕源引擎」「直播源引擎」统一归拢至左侧导航最下方，以轻量细分隔线与上方常规设置（外观与布局 / 播放与字幕 / 弹幕与配置 / 账号与数据 / 缓存与关于）清晰区分
+  2. 完善 Web 端「关于」页项目信息、当前版本说明与可视化检查更新闭环（`AboutProjectCard.tsx`、`SystemAboutSection.tsx`、`webUpdate.ts`、`fpk/src/go/cmd/fntvplus/{main,main_test}.go`、`proxy.go`、`admin.go`、`webapp_update.go`）：
+     - Go 后端为更新检测三源（腾讯 CNB / 官网 / GitHub）分别配置 6–7s 独立子超时避免主源挂起拖垮备用源，并在 `/app/anibox/api/status` 实时从 `manifest` 提取当前版本 `version_notes` 下发；
+     - 新增独立组件 `AboutProjectCard.tsx`：补齐 AniBox 品牌说明卡、当前版本更新说明（可展开/收起）、可视化检查更新状态条（持久化展示检测结论、线上正式版号、检查通道与检测时间，发现新版直接呼出下载弹窗），并补全官方网站（`https://690075.xyz`）、GitHub 仓库（`https://github.com/FNOSP/AniBox`）、点星标、版本发布页、GNU AGPL-3.0 开源许可、第三方组件声明（`THIRD_PARTY_NOTICES.md`）、免责声明与 TMDB / Bangumi 数据署名
+  3. 飞牛 FPK 升版至 `1.5.83` 并打包双架构二合一包（`fpk/manifest`、`fpk/src/go/internal/webapp/dist/*`）
+- 主要文件：`fpk/manifest`、`fpk/src/go/cmd/fntvplus/{main,main_test}.go`、`fpk/src/go/internal/admin/admin.go`、`fpk/src/go/internal/proxy/proxy.go`、`fpk/src/go/internal/bridge/webapp_update.go`、`fpk/webapp/src/pages/SettingsPage.tsx`、`fpk/webapp/src/components/settings/{AboutProjectCard,SystemAboutSection,NasServicesSection}.tsx`、`fpk/webapp/src/components/settings/danmuEngine/DanmuEngineSection.tsx`、`fpk/webapp/src/lib/webUpdate.ts`、`fpk/webapp/src/styles/65-settings-web.css`、`fpk/src/go/internal/webapp/dist/*`、`本地commit/commits.new.md`
+- 验证：Go 单测 `cmd/fntvplus`、`internal/bridge`（更新检测 3/3）与 `internal/proxy` 集成测试全绿；WebApp `tsc --noEmit -p tsconfig.build.json && vite build` 0 错误通过；`build-fpk.exe release --arch all --version 1.5.83` 产出 `D:\GitHub\AniBox\release\AniBox-1.5.83-all.fpk`（47,220,689 B，SHA-256 `7DAFCA639478F24777756387A47D703EAF7E8A4CB056521002DB0B0C5AB029E8`），amd64 与 arm64 双架构二进制 5 项本地密钥与 7 项新功能标记全量布尔校验通过；静态 UI 规范审计 0 问题、0 Emoji

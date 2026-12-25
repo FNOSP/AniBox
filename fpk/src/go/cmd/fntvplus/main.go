@@ -62,6 +62,7 @@ func main() {
 	//   解到 TRIM_APPDEST 的只有包内 app.tgz 的内容，故恒读不到 → 一律 fallback "dev"，
 	//   侧栏左下角与设置面板「关于」显示 "vdev"（用户报障）。改为多路兜底，见 resolveAppVersion。
 	appVersion := resolveAppVersion(*versionFlag, *destDir)
+	appVersionNotes := resolveAppVersionNotes(*destDir, appVersion)
 
 	cfgPath := filepath.Join(*etcDir, "config.json")
 	cfg, err := config.Load(cfgPath)
@@ -118,15 +119,16 @@ func main() {
 	gate := security.New(cfg, *varDir)
 
 	srv := proxy.NewServer(proxy.Deps{
-		Upstream: upstream,
-		Config:   cfg,
-		Injector: inj,
-		Stats:    stat,
-		Gate:     gate,
-		VarDir:   *varDir,
-		DestDir:  *destDir,
-		Version:  appVersion,
-		SelfPort: tcpPortNum,
+		Upstream:     upstream,
+		Config:       cfg,
+		Injector:     inj,
+		Stats:        stat,
+		Gate:         gate,
+		VarDir:       *varDir,
+		DestDir:      *destDir,
+		Version:      appVersion,
+		VersionNotes: appVersionNotes,
+		SelfPort:     tcpPortNum,
 	})
 	defer srv.Close()
 
@@ -422,6 +424,67 @@ func readManifestVersion(destDir string) string {
 		return ""
 	}
 	return strings.TrimSpace(m[1])
+}
+
+// resolveAppVersionNotes 从安装目录向上查找 manifest 的 changelog=，截取当前版本对应的更新介绍。
+func resolveAppVersionNotes(destDir, version string) string {
+	dir := destDir
+	for i := 0; i < 4 && dir != ""; i++ {
+		if raw := readManifestChangelog(dir); raw != "" {
+			if notes := extractVersionChangelog(raw, version); notes != "" {
+				return notes
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
+}
+
+func readManifestChangelog(destDir string) string {
+	data, err := os.ReadFile(filepath.Join(destDir, "manifest"))
+	if err != nil {
+		return ""
+	}
+	m := regexp.MustCompile(`(?m)^\s*changelog\s*=\s*(.+)$`).FindStringSubmatch(string(data))
+	if len(m) < 2 {
+		return ""
+	}
+	return strings.TrimSpace(m[1])
+}
+
+var reChangelogSeg = regexp.MustCompile(`(?:^|\s)(\d+\.\d+\.\d+)\s+`)
+
+// extractVersionChangelog 从单行累积的 manifest changelog 中提取目标版本（或最新首条）的更新介绍。
+func extractVersionChangelog(changelog, version string) string {
+	text := strings.TrimSpace(changelog)
+	if text == "" {
+		return ""
+	}
+	locs := reChangelogSeg.FindAllStringSubmatchIndex(text, -1)
+	if len(locs) == 0 {
+		return text
+	}
+	target := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(version, "v"), "V"))
+	pickIdx := 0
+	if target != "" {
+		for i, loc := range locs {
+			segVer := text[loc[2]:loc[3]]
+			if segVer == target {
+				pickIdx = i
+				break
+			}
+		}
+	}
+	start := locs[pickIdx][1]
+	end := len(text)
+	if pickIdx+1 < len(locs) {
+		end = locs[pickIdx+1][0]
+	}
+	return strings.TrimSpace(text[start:end])
 }
 
 func envOr(key, def string) string {

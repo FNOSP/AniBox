@@ -101,12 +101,6 @@
   letter-spacing: -0.01em;
 }
 
-.spg-nav-list {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
 /* ── 右侧主体（固定标题栏 + 独立滚动内容区） ────────────────────── */
 .spg-modal-content {
   min-width: 0;
@@ -219,6 +213,13 @@ html.perf button.spg-back-btn {
   gap: 3px;
 }
 
+.spg-nav-divider {
+  height: 1px;
+  margin: 7px 10px;
+  background: var(--line);
+  flex-shrink: 0;
+}
+
 button.spg-nav-item {
   position: relative;
   display: flex;
@@ -325,6 +326,12 @@ button.spg-nav-item.on .spg-nav-ico {
   .spg-nav-list {
     flex-direction: row;
     overflow-x: auto;
+    align-items: center;
+  }
+  .spg-nav-divider {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
   }
 }
 
@@ -995,6 +1002,177 @@ button.spg-chip.on {
   min-width: 0;
 }
 
+/* ── 关于 AniBox：品牌简介卡、更新检查状态条、当前版本说明与署名 ── */
+.spg-about-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 18px;
+}
+
+.spg-about-hero + .spg-row::before {
+  content: "";
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  top: 0;
+  height: 1px;
+  background: var(--line);
+}
+
+.spg-about-logo {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+.spg-about-head {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spg-about-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.spg-about-name {
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+  letter-spacing: -0.01em;
+}
+
+.spg-about-ver-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-full);
+  background: rgb(var(--accent-rgb) / 0.12);
+  border: 1px solid rgb(var(--accent-rgb) / 0.24);
+  color: var(--accent);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.spg-about-ver-pill.is-subtle {
+  background: var(--hover);
+  border-color: var(--line);
+  color: var(--text-2);
+}
+
+.spg-about-desc {
+  margin: 0;
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.spg-about-upd-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--hover);
+  border: 1px solid var(--line);
+}
+
+.spg-about-upd-state {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.spg-about-upd-state.is-accent {
+  color: var(--accent);
+}
+
+.spg-about-upd-state.is-err {
+  color: var(--danger);
+}
+
+.spg-about-meta-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.spg-about-meta-dim {
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.spg-about-notes {
+  margin: 0;
+  font-size: var(--fs-cap);
+  line-height: 1.65;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.spg-about-notes.is-expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+.spg-about-attrib {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.spg-about-attrib-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.spg-about-attrib a {
+  color: var(--text-2);
+  text-decoration: none;
+  transition: color 140ms ease;
+}
+
+.spg-about-attrib a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 /* ── 大屏适配（≥1600px） ────────────────────────────────────────── */
 @media (min-width: 1600px) {
   .settings-page.spg-shell {
@@ -1050,10 +1228,17 @@ button.spg-chip.on {
 
   .spg-nav-list {
     flex-direction: row;
+    align-items: center;
     gap: 6px;
     overflow-x: auto;
     scrollbar-width: none;
     padding-bottom: 2px;
+  }
+
+  .spg-nav-divider {
+    width: 1px;
+    height: 18px;
+    margin: 0 2px;
   }
 
   .spg-nav-list::-webkit-scrollbar {

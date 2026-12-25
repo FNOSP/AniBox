@@ -47,10 +47,11 @@ type Deps struct {
 	Injector *inject.Injector
 	Stats    *stats.Stats   // 匿名使用统计（nil = 不挂统计路由）
 	Gate     *security.Gate // 访问密码门禁（nil = 不启用，端口直连默认开放）
-	VarDir   string         // TRIM_PKGVAR（日志所在目录，供管理页日志查看）
-	DestDir  string         // TRIM_APPDEST（应用安装目录，用于定位内置 danmu_api）
-	Version  string         // 应用版本（展示用）
-	SelfPort int            // 本服务监听 TCP 端口（上游自动发现时排除自身）
+	VarDir       string // TRIM_PKGVAR（日志所在目录，供管理页日志查看）
+	DestDir      string // TRIM_APPDEST（应用安装目录，用于定位内置 danmu_api）
+	Version      string // 应用版本（展示用）
+	VersionNotes string // 当前版本更新说明（关于页展示）
+	SelfPort     int    // 本服务监听 TCP 端口（上游自动发现时排除自身）
 }
 
 // Server 持有全部路由。
@@ -95,11 +96,12 @@ func NewServer(d Deps) *Server {
 
 	// 2) 管理页 + 设置/状态/日志 API（管理页 GET 只读；设置/日志可写入）。
 	info := admin.Info{
-		Version:   d.Version,
-		VarDir:    d.VarDir,
-		Upstream:  d.Upstream.String(),
-		Injector:  d.Injector,
-		StartTime: time.Now(), // 日志 API 只显示本次启动之后的行
+		Version:      d.Version,
+		VersionNotes: d.VersionNotes,
+		VarDir:       d.VarDir,
+		Upstream:     d.Upstream.String(),
+		Injector:     d.Injector,
+		StartTime:    time.Now(), // 日志 API 只显示本次启动之后的行
 	}
 	// 管理页与系统日志接口：统一网关模式下强制校验 X-Trim-Isadmin == true（普通用户返回 403）。
 	adminPage := gateway.RequireAdmin(admin.Page(d.Config))

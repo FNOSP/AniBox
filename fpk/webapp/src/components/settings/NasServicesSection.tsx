@@ -211,7 +211,7 @@ export function NasServicesSection({
       if (!res.ok && res.error) {
         showAppToast(res.error);
       } else {
-        showAppToast(next ? "内置弹幕引擎已启动" : "内置弹幕引擎已停止");
+        showAppToast(next ? "内置弹幕源引擎已启动" : "内置弹幕源引擎已停止");
       }
     } finally {
       setDanmuBusy(false);
@@ -227,7 +227,7 @@ export function NasServicesSection({
       if (!res.ok && res.error) {
         showAppToast(res.error);
       } else {
-        showAppToast("内置弹幕引擎已重启");
+        showAppToast("内置弹幕源引擎已重启");
       }
     } finally {
       setDanmuBusy(false);
@@ -508,7 +508,7 @@ export function NasServicesSection({
       </SettingsGroup>
 
       <SettingsGroup
-        title="内置多平台弹幕引擎"
+        title="内置多平台弹幕源引擎"
         action={
           <div className="spg-inline-group">
             {onOpenDanmuEngine && (
@@ -536,12 +536,12 @@ export function NasServicesSection({
         }
       >
         <SettingsRow
-          label="启用内置多平台弹幕引擎"
+          label="启用内置多平台弹幕源引擎"
           control={
             <SettingsSwitch
               checked={!!danmuSt?.enabled}
               onChange={(v) => void handleToggleDanmu(v)}
-              ariaLabel="启用内置多平台弹幕引擎"
+              ariaLabel="启用内置多平台弹幕源引擎"
               disabled={!canEditSources || danmuBusy}
             />
           }

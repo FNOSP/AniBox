@@ -94,7 +94,7 @@ func (b *Bridge) handleWebappUpdateCheck(w http.ResponseWriter, r *http.Request)
 		webUpdateCacheMu.Unlock()
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 
 	res, err := b.checkWebUpdate(ctx, curVer)
@@ -116,22 +116,40 @@ func (b *Bridge) handleWebappUpdateCheck(w http.ResponseWriter, r *http.Request)
 
 func (b *Bridge) checkWebUpdate(ctx context.Context, curVer string) (WebUpdateResult, error) {
 	var errs []string
-	if r, err := b.fetchWebUpdateFromCNB(ctx, curVer); err == nil && r != nil {
-		return *r, nil
-	} else if err != nil {
-		errs = append(errs, "CNB: "+err.Error())
+	{
+		subCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		r, err := b.fetchWebUpdateFromCNB(subCtx, curVer)
+		cancel()
+		if err == nil && r != nil {
+			return *r, nil
+		}
+		if err != nil {
+			errs = append(errs, "CNB: "+err.Error())
+		}
 	}
 
-	if r, err := b.fetchWebUpdateFromOfficial(ctx, curVer); err == nil && r != nil {
-		return *r, nil
-	} else if err != nil {
-		errs = append(errs, "官网: "+err.Error())
+	{
+		subCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		r, err := b.fetchWebUpdateFromOfficial(subCtx, curVer)
+		cancel()
+		if err == nil && r != nil {
+			return *r, nil
+		}
+		if err != nil {
+			errs = append(errs, "官网: "+err.Error())
+		}
 	}
 
-	if r, err := b.fetchWebUpdateFromGitHub(ctx, curVer); err == nil && r != nil {
-		return *r, nil
-	} else if err != nil {
-		errs = append(errs, "GitHub: "+err.Error())
+	{
+		subCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+		r, err := b.fetchWebUpdateFromGitHub(subCtx, curVer)
+		cancel()
+		if err == nil && r != nil {
+			return *r, nil
+		}
+		if err != nil {
+			errs = append(errs, "GitHub: "+err.Error())
+		}
 	}
 
 	if len(errs) > 0 {

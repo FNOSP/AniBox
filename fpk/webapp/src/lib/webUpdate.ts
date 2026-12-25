@@ -62,7 +62,7 @@ export function ignoreWebVersion(version: string): void {
   }
 }
 
-function loadCached(currentVersion?: string): WebUpdateResult | null {
+function loadCachedEntry(currentVersion?: string): CachedEntry | null {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return null;
@@ -71,10 +71,23 @@ function loadCached(currentVersion?: string): WebUpdateResult | null {
     if (Date.now() - Number(parsed.checkedAt || 0) > CACHE_TTL_MS) return null;
     const cur = String(currentVersion || "").replace(/^v/i, "").trim();
     if (cur && parsed.appVersion && parsed.appVersion !== cur) return null;
-    return parsed.result;
+    return parsed;
   } catch {
     return null;
   }
+}
+
+function loadCached(currentVersion?: string): WebUpdateResult | null {
+  return loadCachedEntry(currentVersion)?.result ?? null;
+}
+
+/** 读取未过期的本地检查缓存（不触发网络请求），用于关于页回显最近检测状态。 */
+export function peekCachedWebUpdate(
+  currentVersion?: string,
+): { checkedAt: number; result: WebUpdateResult } | null {
+  const entry = loadCachedEntry(currentVersion);
+  if (!entry) return null;
+  return { checkedAt: Number(entry.checkedAt || 0), result: entry.result };
 }
 
 function saveCache(result: WebUpdateResult): void {

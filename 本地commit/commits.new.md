@@ -26499,3 +26499,15 @@ esourcespp.asar`
   3. 清理 `:app-mobile` 缓存全量重编生成干净 DEX（v1.32 Build 139），实机验证进入「发现 → 直播 IPTV」与点击频道起播全链路零闪退，Media3 ExoPlayer 1.5.1 + 异步 MediaCodec Surface 零拷贝直通（AVC / HEVC 连续换台）正常运行
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/iptv/IptvLivePlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/{PlayerScreen,PlayerSideSheet}.kt`、`本地commit/commits.new.md`
 - 验证：`:app-mobile:clean :app-mobile:assembleDebug` 编译通过（v1.32 Build 139，未升版）；归档产物 `D:\GitHub\AniBox\release\AniBox-1.32.apk`（52,162,353 B，SHA-256 `0379b1866f86d461de5053c07f4e92a4647216046cf8976bb3c0d74feef306d6`）；已安装并冷启动拉起模拟器 `127.0.0.1:16416`，实机点击直播源全屏出画、Media3 ExoPlayer 异步硬解直通生效、logcat 零异常
+
+
+
+## lc-3076
+
+- 时间：2026-12-25 16:02
+- 摘要：
+  1. 直播播放器底栏重构严格居中与左右均匀对称（`IptvLivePlayerScreen.kt`）：改用左右对称 `Modifier.weight(1f)` 轨道包裹辅助按钮，中间三枚核心播控按钮（上一台 / 暂停 / 下一台）严格锁定在水平几何中轴，彻底消除原 `Arrangement.SpaceBetween` 因右侧更宽导致的左偏
+  2. 左右辅助按钮均衡分配与胶囊视觉对齐：将「画面比例」移至左区（左：`LIVE` 脉动胶囊 + 重连刷新 + 画面比例；右：收藏星标 + 频道胶囊），统一 `LIVE` 与 `频道` 胶囊等高（32dp）圆角样式与 12sp SemiBold 字重；底栏渐变铺满全宽并采用 `maxOf(cutoutLeft, cutoutRight) + 20dp` 对称安全边距，防止单侧挖孔横屏导致中控相对物理屏幕偏移
+  3. 竖屏窄屏（`< 480dp`）自动切换双行布局（上行核心播控居中、下行 5 枚辅助操作 `SpaceBetween` 均匀铺开），避免挤压裁切或折行
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/iptv/IptvLivePlayerScreen.kt`、`本地commit/commits.new.md`
+- 验证：`:app-mobile:assembleDebug` 编译通过（v1.32 Build 140，未升版）；归档产物 `D:\GitHub\AniBox\release\AniBox-1.32.apk`（52,168,573 B，SHA-256 `c94054b462ec3169464846fbf307966f093cf3fb4bd21f578084957c8892d721`）；已覆盖安装并冷启动拉起模拟器 `127.0.0.1:16416`，实机进入播放页经 `uiautomator` 实测横屏 1280px 宽度下「暂停」中心点精确落于 `640.0px`、「上一台」`526px`（`-114px`）、「下一台」`754px`（`+114px`），静态检查零中点/零 Emoji/零裸 Icon

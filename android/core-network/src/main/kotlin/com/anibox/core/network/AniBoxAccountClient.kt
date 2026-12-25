@@ -57,7 +57,7 @@ class AniBoxAccountClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val mediaType = "application/json; charset=utf-8".toMediaType()
-    private val http = OkHttpClient.Builder()
+    private val http = SharedHttpClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)

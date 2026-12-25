@@ -129,13 +129,13 @@ class MpvPlayerController(
         context = appContext,
         onStateSnapshot = { snap ->
             if (activeEngine != PlaybackEngineMode.EXOPLAYER) return@ExoPlayerEngine
-            _state.value = _state.value.copy(
+            val cur = _state.value
+            val next = cur.copy(
                 isReady = true,
                 isLoading = snap.isLoading,
                 isBuffering = snap.isBuffering,
                 isPlaying = snap.isPlaying,
                 eofReached = snap.eofReached,
-                positionSec = snap.positionSec,
                 durationSec = snap.durationSec,
                 speed = snap.speed,
                 audioTracks = snap.audioTracks,
@@ -150,6 +150,9 @@ class MpvPlayerController(
                 preferredEngineMode = preferredEngineMode,
                 error = snap.error,
             )
+            if (next != cur) {
+                _state.value = next
+            }
         },
         onFallbackToMpv = { req, resumeSec, reason ->
             if (!playerActive) return@ExoPlayerEngine
@@ -165,6 +168,11 @@ class MpvPlayerController(
                 mpv?.setPropertyString("force-window", "yes")
             }
             loadInternal(retryReq, deferStartSeek = true, isRetry = true)
+        },
+        onPositionTick = { posSec, _ ->
+            if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+                updatePlaybackPosition(posSec, forceEmit = false)
+            }
         },
     )
     @Volatile
@@ -217,6 +225,29 @@ class MpvPlayerController(
         )
     )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private val _playbackPositionSec = MutableStateFlow(0.0)
+    /** 高频播放进度流（200ms 节流），由进度条/弹幕/片头跳过单独订阅，避免驱动整棵播放器 UI 树高频重组。 */
+    val playbackPositionSec: StateFlow<Double> = _playbackPositionSec.asStateFlow()
+
+    /** 无节流的最新播放秒数，供手势起手、退出进度上报、切引擎等即时读取。 */
+    @Volatile
+    var currentPositionSec: Double = 0.0
+        private set
+
+    @Volatile
+    private var lastPositionEmitElapsedMs: Long = 0L
+
+    private fun updatePlaybackPosition(posSec: Double, forceEmit: Boolean = false) {
+        val clamped = posSec.coerceAtLeast(0.0)
+        currentPositionSec = clamped
+        val now = android.os.SystemClock.elapsedRealtime()
+        val delta = kotlin.math.abs(clamped - _playbackPositionSec.value)
+        if (forceEmit || now - lastPositionEmitElapsedMs >= 200L || delta >= 0.8) {
+            lastPositionEmitElapsedMs = now
+            _playbackPositionSec.value = clamped
+        }
+    }
 
     private val eventObserver = object : MPVLib.EventObserver {
         override fun event(eventId: Int) {
@@ -388,9 +419,13 @@ class MpvPlayerController(
 
         override fun eventProperty(property: String, value: Double) {
             when (property) {
-                "time-pos" -> _state.value = _state.value.copy(positionSec = value)
-                "duration" -> _state.value = _state.value.copy(durationSec = value)
-                "speed" -> _state.value = _state.value.copy(speed = value)
+                "time-pos" -> updatePlaybackPosition(value, forceEmit = false)
+                "duration" -> if (kotlin.math.abs(_state.value.durationSec - value) > 0.05) {
+                    _state.value = _state.value.copy(durationSec = value)
+                }
+                "speed" -> if (_state.value.speed != value) {
+                    _state.value = _state.value.copy(speed = value)
+                }
             }
         }
 
@@ -646,7 +681,7 @@ class MpvPlayerController(
     fun switchEngine(mode: PlaybackEngineMode) {
         setPreferredEngineMode(mode)
         val req = currentRequest ?: return
-        val resumePos = _state.value.positionSec.coerceAtLeast(0.0)
+        val resumePos = currentPositionSec.coerceAtLeast(0.0)
         skipExoForCurrentLoad = (mode == PlaybackEngineMode.MPV)
         prepareForSwitch()
         load(req.copy(startPositionSec = resumePos), deferStartSeek = true)
@@ -680,6 +715,8 @@ class MpvPlayerController(
                         (request.preferDirectEngine && request.initialShader == ShaderPreset.OFF)
                     ))
             )
+        val startPos = if (request.isLive) 0.0 else request.startPositionSec.coerceAtLeast(0.0)
+        updatePlaybackPosition(startPos, forceEmit = true)
         if (shouldUseExo) {
             activeEngine = PlaybackEngineMode.EXOPLAYER
             mpv?.let {
@@ -1032,11 +1069,12 @@ class MpvPlayerController(
         }
         val instance = mpv ?: return
         val atEof = runCatching { instance.getPropertyBoolean("eof-reached") }.getOrNull() == true ||
-            (_state.value.durationSec > 1.0 && _state.value.positionSec >= _state.value.durationSec - 0.5)
+            (_state.value.durationSec > 1.0 && currentPositionSec >= _state.value.durationSec - 0.5)
         if (atEof) {
             // keep-open=yes 到达片尾后直接设 pause=false 会被 mpv 弹回，必须先 seek 到 0 再恢复播放
             runCatching { instance.command(arrayOf("seek", "0", "absolute")) }
             instance.setPropertyBoolean("pause", false)
+            updatePlaybackPosition(0.0, forceEmit = true)
             _state.value = _state.value.copy(eofReached = false, isPlaying = true, positionSec = 0.0)
             return
         }
@@ -1091,6 +1129,7 @@ class MpvPlayerController(
                 it.command(arrayOf("stop"))
             }
         }
+        updatePlaybackPosition(0.0, forceEmit = true)
         _state.value = _state.value.copy(
             isLoading = true,
             isBuffering = false,
@@ -1147,6 +1186,7 @@ class MpvPlayerController(
 
     fun seekTo(positionSec: Double) {
         val clamped = positionSec.coerceAtLeast(0.0)
+        updatePlaybackPosition(clamped, forceEmit = true)
         if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
             exoEngine.seekTo(clamped)
             return
@@ -1160,6 +1200,8 @@ class MpvPlayerController(
             exoEngine.seekBy(deltaSec)
             return
         }
+        val target = (currentPositionSec + deltaSec).coerceAtLeast(0.0)
+        updatePlaybackPosition(target, forceEmit = true)
         mpv?.command(arrayOf("seek", deltaSec.toString(), "relative"))
     }
 
@@ -1711,6 +1753,8 @@ class MpvPlayerController(
     }
 
     fun destroy() {
+        pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingRetryRunnable = null
         cancelVideoWatchdog()
         cancelAvSyncWatchdog()
         detachSurface()

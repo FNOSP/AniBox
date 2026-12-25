@@ -48,7 +48,7 @@ class BgmAccountClient(
 ) {
     private val diskCache = cacheDir?.let { DiscoverDiskCache(it) }
     private val json = Json { ignoreUnknownKeys = true }
-    private val http = OkHttpClient.Builder()
+    private val http = SharedHttpClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()

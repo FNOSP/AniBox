@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { AppSettings } from "../../../types";
 import { WebrsSourcesSection } from "./WebrsSourcesSection";
 import { ResourceSitesSection } from "./ResourceSitesSection";
@@ -20,10 +20,11 @@ export function SourcesTab({
   onSettings: (patch: Partial<AppSettings>) => void | Promise<void>;
 }) {
   const [sub, setSub] = useState<SourceSubTab>("vod");
+  const segStyle: CSSProperties = { ["--src-cols" as string]: SUB_TABS.length };
 
   return (
     <div className="src-hub">
-      <div className="src-seg" role="tablist" aria-label="源分类">
+      <div className="src-seg" style={segStyle} role="tablist" aria-label="站源分类">
         {SUB_TABS.map((t) => (
           <button
             key={t.key}

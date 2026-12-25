@@ -12,7 +12,9 @@ import {
   Check as IcoCheck,
   CheckCircle2 as IcoOk,
   ChevronDown as IcoChevron,
+  Globe as IcoGlobe,
   KeyRound as IcoNas,
+  ShieldCheck as IcoShield,
   Star as IcoStar,
   X as IcoXL,
   Settings2 as IcoSettings,
@@ -21,7 +23,6 @@ import {
   Subtitles as IcoSubtitles,
   MessageSquare as IcoMsg,
   User as IcoUser,
-  Info as IcoInfo,
 } from "@/components/icons";
 import { DisclaimerModal } from "../disclaimer/DisclaimerModal";
 // [lc-2009] 滤镜速查弹窗（折叠块版式，数据在 src/lib/shaderGuide.ts，可随新版 UI 同步搬走）
@@ -71,6 +72,7 @@ import { auditionLiquidStage, createLiquidAudio, type LiquidAudio } from "../liq
 const SOFTWARE_DESC =
   "AniBox 是一款基于 Tauri + React 的影视与番剧聚合播放器：支持飞牛影视库、Bangumi 追番、" +
   "TMDB 元数据与自建弹幕源。";
+const OFFICIAL_SITE_URL = "https://690075.xyz";
 const PROJECT_URL = "https://github.com/FNOSP/AniBox";
 /** [lc-2196] 随包第三方组件声明（mpv / 脚本 / 着色器 / 字体等）的仓库地址。 */
 const THIRD_PARTY_NOTICES_URL = `${PROJECT_URL}/blob/main/THIRD_PARTY_NOTICES.md`;
@@ -92,22 +94,23 @@ async function openExternal(url: string) {
 let lastCheck: UpdateCheckResult | null = null;
 let lastDownload: UpdateDownloadResult | null = null;
 
-/** 设置面板的标签分类。顺序即展示顺序；新增分类时同时补上对应面板内容，
- *  避免设置项「无处可去」或重复渲染。 */
+/** 设置面板的标签分类（对齐 Web 设置页 5 字结构与双组秩序，视觉等宽对齐）。 */
 const ALL_SET_TABS = [
-  { key: "general", label: "通用", icon: IcoSettings },
-  { key: "playback", label: "播放与画质", icon: IcoPlay },
-  { key: "sources", label: "源", icon: IcoLayers },
-  { key: "danmu", label: "弹幕", icon: IcoMsg },
-  { key: "subtitles", label: "字幕", icon: IcoSubtitles },
-  { key: "nas", label: "NAS 服务", icon: IcoNas },
-  { key: "account", label: "账号", icon: IcoUser },
-  { key: "about", label: "关于与维护", icon: IcoInfo },
+  { key: "general", label: "通用与外观", icon: IcoSettings, group: "primary" },
+  { key: "playback", label: "播放与画质", icon: IcoPlay, group: "primary" },
+  { key: "sources", label: "站源与资源", icon: IcoLayers, group: "primary" },
+  { key: "danmu", label: "弹幕与屏蔽", icon: IcoMsg, group: "primary" },
+  { key: "subtitles", label: "字幕与来源", icon: IcoSubtitles, group: "primary" },
+  { key: "nas", label: "NAS 服务", icon: IcoNas, group: "system" },
+  { key: "account", label: "账号与登录", icon: IcoUser, group: "system" },
+  { key: "about", label: "缓存与关于", icon: IcoShield, group: "system" },
 ] as const;
 type SetTabKey = (typeof ALL_SET_TABS)[number]["key"];
 const SET_TABS = ALLOW_THIRD_PARTY_SOURCES
   ? ALL_SET_TABS
   : ALL_SET_TABS.filter((t) => t.key !== "sources");
+const PRIMARY_SET_TABS = SET_TABS.filter((t) => t.group === "primary");
+const SYSTEM_SET_TABS = SET_TABS.filter((t) => t.group === "system");
 
 /** [bili-account] B 站账号体检结果（Rust `bili_account_status` 返回）。 */
 type BiliStatus = {
@@ -1577,7 +1580,7 @@ export function SettingsPanel({
             aria-label="设置分类"
             onKeyDown={onTabKeyDown}
           >
-            {SET_TABS.map((t) => {
+            {PRIMARY_SET_TABS.map((t) => {
               const TabIcon = t.icon;
               return (
                 <button
@@ -1591,8 +1594,32 @@ export function SettingsPanel({
                   className={`set-tab${tab === t.key ? " on" : ""}`}
                   onClick={() => setTab(t.key)}
                 >
-                  <TabIcon size={15} strokeWidth={1.9} className="set-tab-ico" />
-                  {t.label}
+                  <span className="set-tab-ico-wrap" aria-hidden="true">
+                    <TabIcon size={15} strokeWidth={1.9} className="set-tab-ico" />
+                  </span>
+                  <span className="set-tab-label">{t.label}</span>
+                </button>
+              );
+            })}
+            <div className="set-tab-sep" role="separator" aria-hidden="true" />
+            {SYSTEM_SET_TABS.map((t) => {
+              const TabIcon = t.icon;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  id={`set-tab-${t.key}`}
+                  aria-selected={tab === t.key}
+                  aria-controls={tab === t.key ? `set-panel-${t.key}` : undefined}
+                  tabIndex={tab === t.key ? 0 : -1}
+                  className={`set-tab${tab === t.key ? " on" : ""}`}
+                  onClick={() => setTab(t.key)}
+                >
+                  <span className="set-tab-ico-wrap" aria-hidden="true">
+                    <TabIcon size={15} strokeWidth={1.9} className="set-tab-ico" />
+                  </span>
+                  <span className="set-tab-label">{t.label}</span>
                 </button>
               );
             })}
@@ -2088,10 +2115,10 @@ export function SettingsPanel({
                 </>
               )}
 
-              {/* ── 界面与音效（[lc-2218] 原「外观」并入「通用」） ── */}
+              {/* ── 界面与外观（[lc-2218] 并入「通用与外观」） ── */}
               {tab === "general" && (
                 <>
-                  <div className="set-sec">界面</div>
+                  <div className="set-sec">界面与外观</div>
                   {/* ── [mesh-bg] 动态底色（shaders.paper.design/mesh-gradient）──
                       四项：开关 / 配色 / 速度 / 浓度。默认关闭 = 老用户画面零变化。
                       「自定义颜色」选中后才出现 4 个色块，避免常驻占位。 */}
@@ -2235,30 +2262,29 @@ export function SettingsPanel({
                       onChange={(v) => onSettings({ detailStyle: v as AppSettings["detailStyle"] })}
                     />
                   </div>
-                  {/* [lc-2247] 电影详情页版式：目前只对电影生效（剧集详情页继续用原版式）。
-                      [lc-2396] 详情页版式选了「影院」时本项不生效（polaris 接管整个详情页）。 */}
-                  <div className="set-row">
-                    <div>
-                      <span className="set-k">电影详情页版式</span>
-                      <div className="set-desc">
-                        {(settings.detailStyle ?? "polaris") === "polaris"
-                          ? "当前由「详情页版式 · 影院」接管，本项不生效。"
-                          : "杂志：左标题右海报双栏，标题为艺术字。经典：满幅头图铺满首屏。"}
+                  {/* [lc-2247] 电影详情页版式：仅在「详情页版式」选「原版」时生效并展示，避免影院模式下常驻置灰行。 */}
+                  {(settings.detailStyle ?? "polaris") !== "polaris" && (
+                    <div className="set-row">
+                      <div>
+                        <span className="set-k">电影详情页版式</span>
+                        <div className="set-desc">
+                          杂志：左标题右海报双栏，标题为艺术字。经典：满幅头图铺满首屏。
+                        </div>
                       </div>
+                      <SetSelect
+                        label="电影详情页版式"
+                        value={settings.movieDetailStyle ?? "editorial"}
+                        disabled={busy}
+                        options={[
+                          { value: "editorial", label: "杂志（双栏，默认）" },
+                          { value: "classic", label: "经典（满幅头图）" },
+                        ]}
+                        onChange={(v) =>
+                          onSettings({ movieDetailStyle: v as AppSettings["movieDetailStyle"] })
+                        }
+                      />
                     </div>
-                    <SetSelect
-                      label="电影详情页版式"
-                      value={settings.movieDetailStyle ?? "editorial"}
-                      disabled={busy || (settings.detailStyle ?? "polaris") === "polaris"}
-                      options={[
-                        { value: "editorial", label: "杂志（双栏，默认）" },
-                        { value: "classic", label: "经典（满幅头图）" },
-                      ]}
-                      onChange={(v) =>
-                        onSettings({ movieDetailStyle: v as AppSettings["movieDetailStyle"] })
-                      }
-                    />
-                  </div>
+                  )}
                   <div className="set-row">
                     <div>
                       <span className="set-k">首页轮播样式</span>
@@ -2313,7 +2339,7 @@ export function SettingsPanel({
                     <div>
                       <span className="set-k">主题切换音效</span>
                       <div className="set-desc">
-                        深浅切换时配合液体动画的水声（本地合成，不联网）。浅色转深色偏低沉，深色转浅色偏清亮。
+                        深浅切换时配合液体动画的水声（本地合成，不联网）。
                       </div>
                     </div>
                     <button
@@ -2324,45 +2350,48 @@ export function SettingsPanel({
                       onClick={() => onSettings({ themeSound: !settings.themeSound })}
                     />
                   </div>
-                  <div className={`set-row set-slider-row${settings.themeSound ? "" : " set-row-dim"}`}>
-                    <div>
-                      <span className="set-k">音效音量</span>
-                      <div className="set-desc">仅影响主题切换音效</div>
-                    </div>
-                    <div className="set-range-wrap">
-                      <input
-                        type="range"
-                        className="set-range"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={Math.round((settings.themeSoundVolume ?? 0.45) * 100)}
-                        disabled={!settings.themeSound}
-                        aria-label="主题切换音效音量"
-                        onChange={(e) => onSettings({ themeSoundVolume: Number(e.target.value) / 100 })}
-                      />
-                      <span className="set-range-val">
-                        {Math.round((settings.themeSoundVolume ?? 0.45) * 100)}%
-                      </span>
-                    </div>
-                  </div>
-                  <div className="set-row set-row-col">
-                    <span className="set-k">试听</span>
-                    <div className="set-actions">
-                      <button type="button" className="set-btn" onClick={() => audition("pour", "darken")}>
-                        流出
-                      </button>
-                      <button type="button" className="set-btn" onClick={() => audition("impact", "darken")}>
-                        落底
-                      </button>
-                      <button type="button" className="set-btn" onClick={() => audition("rise", "lighten")}>
-                        上涨
-                      </button>
-                      <button type="button" className="set-btn" onClick={() => audition("settle", "lighten")}>
-                        完成
-                      </button>
-                    </div>
-                  </div>
+                  {settings.themeSound && (
+                    <>
+                      <div className="set-row set-slider-row">
+                        <div>
+                          <span className="set-k">音效音量</span>
+                          <div className="set-desc">仅影响主题切换音效</div>
+                        </div>
+                        <div className="set-range-wrap">
+                          <input
+                            type="range"
+                            className="set-range"
+                            min={0}
+                            max={100}
+                            step={5}
+                            value={Math.round((settings.themeSoundVolume ?? 0.45) * 100)}
+                            aria-label="主题切换音效音量"
+                            onChange={(e) => onSettings({ themeSoundVolume: Number(e.target.value) / 100 })}
+                          />
+                          <span className="set-range-val">
+                            {Math.round((settings.themeSoundVolume ?? 0.45) * 100)}%
+                          </span>
+                        </div>
+                      </div>
+                      <div className="set-row set-row-col">
+                        <span className="set-k">试听</span>
+                        <div className="set-actions">
+                          <button type="button" className="set-btn" onClick={() => audition("pour", "darken")}>
+                            流出
+                          </button>
+                          <button type="button" className="set-btn" onClick={() => audition("impact", "darken")}>
+                            落底
+                          </button>
+                          <button type="button" className="set-btn" onClick={() => audition("rise", "lighten")}>
+                            上涨
+                          </button>
+                          <button type="button" className="set-btn" onClick={() => audition("settle", "lighten")}>
+                            完成
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
 
                 </>
               )}
@@ -2422,7 +2451,7 @@ export function SettingsPanel({
                       {bili === null
                         ? "检测中…"
                         : bili.loggedIn
-                          ? `已登录${bili.uname ? ` · ${bili.uname}` : ""}`
+                          ? `已登录${bili.uname ? `（${bili.uname}）` : ""}`
                           : bili.cookiePresent
                             ? `未登录（Cookie ${bili.status === "expired" ? "已过期" : "无效"}）`
                             : "未登录"}
@@ -2846,7 +2875,7 @@ export function SettingsPanel({
                         纯 Rust 原生引擎（已移除 Node.js 运行时）。
                       </div>
                     </div>
-                    <span className="set-val">Rust</span>
+                    <span className="set-v">Rust</span>
                   </div>
 
                   {/* ── [lc-2364] Pixiv 相关设置**已随图库页一起搁置隐藏**。
@@ -2979,13 +3008,14 @@ export function SettingsPanel({
                   </div>
 
                   </div>
-                  {/* ── [lc-2353] 外部平台弹幕源 ── */}
+                  {/* ── [lc-2353] 外部平台弹幕源（统一左文右开关标准横向行） ── */}
                   <div className="set-sec">外部平台弹幕源</div>
-                  <div className="set-row set-row-col">
-                    <span className="set-k">腾讯视频</span>
-                    <div className="set-desc">
-                      经 360kan 检索腾讯播放页取 vid，再拉取该集弹幕。与自建源、B 站、
-                      弹弹play 并行叠加，按条目去重合并。
+                  <div className="set-row">
+                    <div>
+                      <span className="set-k">腾讯视频</span>
+                      <div className="set-desc">
+                        经 360kan 检索腾讯播放页并拉取弹幕，与自建源、B 站、弹弹play 合并去重。
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -2997,10 +3027,12 @@ export function SettingsPanel({
                       }
                     />
                   </div>
-                  <div className="set-row set-row-col">
-                    <span className="set-k">爱奇艺</span>
-                    <div className="set-desc">
-                      按集检索爱奇艺并拉取该集弹幕。覆盖 B 站没有的国产剧与独播番。
+                  <div className="set-row">
+                    <div>
+                      <span className="set-k">爱奇艺</span>
+                      <div className="set-desc">
+                        按集检索爱奇艺并拉取该集弹幕，覆盖国产剧与独播番剧。
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -3012,11 +3044,12 @@ export function SettingsPanel({
                       }
                     />
                   </div>
-                  <div className="set-row set-row-col">
-                    <span className="set-k">优酷</span>
-                    <div className="set-desc">
-                      优酷没有可用的检索接口，只能按视频 id 拉取，自动播放链路拿不到 id。
-                      开启后仅在手动指定视频时才生效。
+                  <div className="set-row">
+                    <div>
+                      <span className="set-k">优酷</span>
+                      <div className="set-desc">
+                        仅支持按视频 ID 手动拉取，自动播放链路默认不启用。
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -3085,9 +3118,10 @@ export function SettingsPanel({
                 </>
               )}
 
-              {/* ── 账号 ── */}
+              {/* ── 账号与登录 ── */}
               {tab === "account" && (
                 <>
+                  <div className="set-sec">飞牛影视账号</div>
                   <div className="set-row">
                     <span className="set-k">当前账号</span>
                     <span className="set-v">{loggedIn ? user || "—" : "未登录"}</span>
@@ -3139,27 +3173,27 @@ export function SettingsPanel({
                 </>
               )}
 
-              {/* ── 缓存 ── */}
+              {/* ── 手柄操作（按需展开参数，开启前保持简洁） ── */}
               {tab === "general" && (
                 <>
-                  <div className="set-sec">手柄</div>
+                  <div className="set-sec">手柄操作</div>
                   <div className="set-row">
                     <div>
-                      <span className="set-k">手柄操作</span>
-                      <div className="set-desc">用 Xbox 布局手柄浏览界面、控制播放</div>
+                      <span className="set-k">启用手柄操作</span>
+                      <div className="set-desc">用 Xbox 布局手柄浏览界面与控制播放</div>
                     </div>
                     <button
                       type="button"
                       className={`set-sw${padEnabled ? " on" : ""}`}
                       aria-pressed={padEnabled}
-                      aria-label="手柄操作"
+                      aria-label="启用手柄操作"
                       onClick={() => onSettings({ gamepadEnabled: !padEnabled })}
                     />
                   </div>
                   <div className="set-row">
                     <div>
                       <span className="set-k">连接状态</span>
-                      <div className="set-desc">浏览器需先按一下手柄才会识别设备</div>
+                      <div className="set-desc">需先按一下手柄按键以便系统识别</div>
                     </div>
                     <div className="set-pad-status">
                       <span className={`set-pad-dot${padConn.connected ? " on" : " off"}`} />
@@ -3175,101 +3209,109 @@ export function SettingsPanel({
                       </button>
                     </div>
                   </div>
-                  {(
-                    [
-                      {
-                        key: "stickDeadzone",
-                        label: "摇杆死区",
-                        desc: "低于此值视为没有推杆（0.10–0.50）",
-                        fmt: (v: number) => v.toFixed(2),
-                      },
-                      {
-                        key: "directionThreshold",
-                        label: "方向阈值",
-                        desc: "推杆超过此值才触发方向（0.20–0.80）",
-                        fmt: (v: number) => v.toFixed(2),
-                      },
-                      {
-                        key: "repeatDelay",
-                        label: "长按延迟",
-                        desc: "按住多久开始连续移动（100–800ms）",
-                        fmt: (v: number) => `${Math.round(v)}ms`,
-                      },
-                      {
-                        key: "repeatInterval",
-                        label: "连跳间隔",
-                        desc: "连续移动的间隔（50–400ms）",
-                        fmt: (v: number) => `${Math.round(v)}ms`,
-                      },
-                    ] as const
-                  ).map((s) => {
-                    const range = GAMEPAD_RANGES[s.key];
-                    return (
-                      <div className="set-row set-pad-slider" key={s.key}>
-                        <div>
-                          <span className="set-k">{s.label}</span>
-                          <div className="set-desc">{s.desc}</div>
-                        </div>
-                        <div className="set-range-wrap">
-                          <input
-                            type="range"
-                            className="set-range"
-                            min={range.min}
-                            max={range.max}
-                            step={range.step}
-                            value={padValues[s.key]}
-                            disabled={!padEnabled}
-                            aria-label={s.label}
-                            onChange={(e) => setPadNum(s.key, Number(e.target.value))}
-                          />
-                          <span className="set-range-val">{s.fmt(padValues[s.key])}</span>
-                        </div>
+                  {padEnabled && (
+                    <>
+                      {(
+                        [
+                          {
+                            key: "stickDeadzone",
+                            label: "摇杆死区",
+                            desc: "低于此值视为没有推杆（0.10–0.50）",
+                            fmt: (v: number) => v.toFixed(2),
+                          },
+                          {
+                            key: "directionThreshold",
+                            label: "方向阈值",
+                            desc: "推杆超过此值才触发方向（0.20–0.80）",
+                            fmt: (v: number) => v.toFixed(2),
+                          },
+                          {
+                            key: "repeatDelay",
+                            label: "长按延迟",
+                            desc: "按住多久开始连续移动（100–800ms）",
+                            fmt: (v: number) => `${Math.round(v)}ms`,
+                          },
+                          {
+                            key: "repeatInterval",
+                            label: "连跳间隔",
+                            desc: "连续移动的间隔（50–400ms）",
+                            fmt: (v: number) => `${Math.round(v)}ms`,
+                          },
+                        ] as const
+                      ).map((s) => {
+                        const range = GAMEPAD_RANGES[s.key];
+                        return (
+                          <div className="set-row set-pad-slider" key={s.key}>
+                            <div>
+                              <span className="set-k">{s.label}</span>
+                              <div className="set-desc">{s.desc}</div>
+                            </div>
+                            <div className="set-range-wrap">
+                              <input
+                                type="range"
+                                className="set-range"
+                                min={range.min}
+                                max={range.max}
+                                step={range.step}
+                                value={padValues[s.key]}
+                                aria-label={s.label}
+                                onChange={(e) => setPadNum(s.key, Number(e.target.value))}
+                              />
+                              <span className="set-range-val">{s.fmt(padValues[s.key])}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      <div className="set-pad-keys" aria-label="手柄按键说明">
+                        {GAMEPAD_KEY_TABLE.map((k) => (
+                          <div className="set-pad-key" key={k.btn}>
+                            <span className="set-pad-btn">{k.label}</span>
+                            <span className="set-pad-act">{k.action}</span>
+                          </div>
+                        ))}
                       </div>
-                    );
-                  })}
-                  <div className="set-pad-keys" aria-label="手柄按键说明">
-                    {GAMEPAD_KEY_TABLE.map((k) => (
-                      <div className="set-pad-key" key={k.btn}>
-                        <span className="set-pad-btn">{k.label}</span>
-                        <span className="set-pad-act">{k.action}</span>
+                      <div className="set-hint">
+                        播放时 A 暂停、LB/RB 快退/快进 5 秒、LT/RT 调倍速、B 停止；界面中方向键移动焦点，
+                        A 确认。窗口失去焦点时系统会暂停手柄监听，点回窗口即可恢复。
                       </div>
-                    ))}
-                  </div>
-                  <div className="set-hint">
-                    播放时 A 暂停、LB/RB 快退/快进 5 秒、LT/RT 调倍速、B 停止；界面中方向键移动白色焦点框，
-                    A 确认。窗口失去焦点时浏览器会暂停 Gamepad API，重新点回窗口即可恢复。
-                  </div>
-
+                    </>
+                  )}
                 </>
               )}
 
+              {/* ── 缓存与关于（统一合并为：缓存与诊断 / 版本与更新 / 关于 AniBox） ── */}
               {tab === "about" && (
                 <>
-                  <div className="set-sec">存储与诊断</div>
+                  <div className="set-sec">缓存与诊断</div>
                   <div className="set-row">
-                    <span className="set-k">占用上限</span>
-                    <select
-                      className="set-select"
-                      value={limitMb}
+                    <div>
+                      <span className="set-k">缓存上限</span>
+                      <div className="set-desc">
+                        本地图片与元数据缓存目录（{stats?.dir || "读取中"}），超上限按访问时间自动清理
+                      </div>
+                    </div>
+                    <SetSelect
+                      label="缓存上限"
+                      value={String(limitMb)}
                       disabled={busy}
-                      onChange={(e) => setLimit(Number(e.target.value))}
-                    >
-                      {extras.map((mb) => (
-                        <option key={mb} value={mb}>
-                          {fmtSize(mb * 1024 * 1024)}
-                        </option>
-                      ))}
-                      <option value={1024}>1 GB</option>
-                      <option value={2048}>2 GB</option>
-                      <option value={5120}>5 GB</option>
-                      <option value={10240}>10 GB</option>
-                      <option value={0}>不限制</option>
-                    </select>
+                      options={[
+                        ...extras.map((mb) => ({
+                          value: String(mb),
+                          label: fmtSize(mb * 1024 * 1024),
+                        })),
+                        { value: "1024", label: "1 GB" },
+                        { value: "2048", label: "2 GB" },
+                        { value: "5120", label: "5 GB" },
+                        { value: "10240", label: "10 GB" },
+                        { value: "0", label: "不限制" },
+                      ]}
+                      onChange={(v) => void setLimit(Number(v))}
+                    />
                   </div>
                   <div className="set-row">
                     <span className="set-k">当前占用</span>
                     <span className="set-v">
-                      {stats ? `${fmtSize(stats.bytes)} · ${stats.files} 个文件` : "读取中…"}
+                      {stats ? `${fmtSize(stats.bytes)}（${stats.files} 个文件）` : "读取中…"}
                     </span>
                   </div>
                   <div className="set-row">
@@ -3278,20 +3320,11 @@ export function SettingsPanel({
                       立即清理
                     </button>
                   </div>
-                  <div className="set-hint">
-                    图片与演员表缓存在软件数据目录（{stats?.dir || "…"}）：命中本地就不再请求，超上限按最后访问
-                    时间自动淘汰；清理会同时清掉内存与磁盘。
-                  </div>
-                  {note && <div className="set-note">{note}</div>}
-
-                </>
-              )}
-
-              {/* ── 诊断 ── */}
-              {tab === "about" && (
-                <>
                   <div className="set-row">
-                    <span className="set-k">打开目录</span>
+                    <div>
+                      <span className="set-k">诊断与目录</span>
+                      <div className="set-desc">打开诊断日志（anibox.log）、本地缓存或软件数据目录</div>
+                    </div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
                       <button className="set-btn" onClick={() => openPath("log")}>
                         诊断日志
@@ -3304,18 +3337,8 @@ export function SettingsPanel({
                       </button>
                     </div>
                   </div>
-                  <div className="set-hint">
-                    诊断日志在系统临时目录（anibox.log），记录了镜像请求、图片缓存命中与播放链路；
-                    反馈问题时把最后一段贴出来即可。
-                  </div>
                   {note && <div className="set-note">{note}</div>}
 
-                </>
-              )}
-
-              {/* ── 更新与维护 ── */}
-              {tab === "about" && (
-                <>
                   <div className="set-sec">版本与更新</div>
                   <div className="set-row">
                     <span className="set-k">当前版本</span>
@@ -3342,7 +3365,7 @@ export function SettingsPanel({
                           <span className="set-k">检查更新</span>
                           <div className="set-desc">
                             {settings.updateRemindOff
-                              ? "更新提醒已关闭（通用页可重新打开），手动检查一并停用"
+                              ? "更新提醒已关闭（通用与外观页可重新打开），手动检查一并停用"
                               : "热补丁无需重装；全量更新后台下载，完成后提示安装"}
                           </div>
                         </div>
@@ -3360,7 +3383,7 @@ export function SettingsPanel({
                         <div>
                           <span className="set-k">检测源</span>
                           <div className="set-desc">
-                            依次探测 腾讯 CNB → 自建镜像 → 原生 GitHub（只读，不改变更新状态；每源 30 秒冷却）
+                            依次探测 腾讯 CNB → 自建镜像 → 原生 GitHub（只读，每源 30 秒冷却）
                           </div>
                         </div>
                         <button
@@ -3394,8 +3417,8 @@ export function SettingsPanel({
                                 {it.skipped
                                   ? `冷却中 ${it.cooldownRemaining}s`
                                   : it.ok
-                                    ? `正常 · ${it.elapsedMs}ms${it.version ? ` · v${it.version.replace(/^v/i, "")}` : ""}`
-                                    : `${it.status ? `HTTP ${it.status} · ` : ""}${it.elapsedMs}ms${it.error ? ` · ${it.error}` : ""}`}
+                                    ? `正常 ${it.elapsedMs}ms${it.version ? ` / v${it.version.replace(/^v/i, "")}` : ""}`
+                                    : `${it.status ? `HTTP ${it.status} / ` : ""}${it.elapsedMs}ms${it.error ? ` / ${it.error}` : ""}`}
                               </span>
                             </div>
                           ))}
@@ -3500,13 +3523,7 @@ export function SettingsPanel({
                     </>
                   )}
 
-                </>
-              )}
-
-              {/* ── 关于 ── */}
-              {tab === "about" && (
-                <>
-                  <div className="set-sec">关于</div>
+                  <div className="set-sec">关于 AniBox</div>
                   <div className="set-row set-row-col">
                     <span className="set-k">软件说明</span>
                     <div className="set-desc">{softwareDesc}</div>
@@ -3524,7 +3541,7 @@ export function SettingsPanel({
                               ? "未检测到（应用可能无法正常显示界面）"
                               : wv2.outdated
                                 ? `版本过低（v${wv2.version || "?"}，需要 ≥ v${wv2.minimumVersion}）`
-                                : `已安装${wv2.version ? ` · v${wv2.version}` : ""}`
+                                : `已安装${wv2.version ? ` v${wv2.version}` : ""}`
                             : wv2Err
                               ? `检测失败：${wv2Err}`
                               : "未检测"}
@@ -3572,6 +3589,20 @@ export function SettingsPanel({
                       </div>
                     </div>
                   )}
+                  <div className="set-row">
+                    <div>
+                      <span className="set-k">官方网站</span>
+                      <div className="set-desc">{OFFICIAL_SITE_URL}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="set-btn"
+                      onClick={() => void openExternal(OFFICIAL_SITE_URL)}
+                    >
+                      <IcoGlobe size={14} strokeWidth={1.8} style={{ marginRight: 6, verticalAlign: "-2px" }} />
+                      访问官网
+                    </button>
+                  </div>
                   <div className="set-row">
                     <div>
                       <span className="set-k">项目地址</span>
@@ -3887,15 +3918,15 @@ function AiEnhanceRow() {
   return (
     <div className="set-row set-row-col" style={{ gap: 8 }}>
       <div className="set-row" style={{ flex: 1, gap: 10 }}>
-        <span className="set-k">AI 增强 · 补帧与超分组件</span>
+        <span className="set-k">AI 增强（补帧与超分组件）</span>
         <span className="set-desc" style={{ flex: 1 }}>
           {status === null
             ? "检测中…"
             : status.ready
-              ? `已就绪（${status.version}${status.installedAt ? " · " + status.installedAt : ""}）`
+              ? `已就绪（${status.version}${status.installedAt ? " / " + status.installedAt : ""}）`
               : status.installed
                 ? `已安装 ${status.version}，但组件文件不完整——重新下载可修复`
-                : "未安装 · 运行时约 47MB，下载到用户目录（不占安装盘）"}
+                : "未安装，运行时约 47MB，下载到用户目录（不占安装盘）"}
         </span>
         {status?.ready ? (
           <button type="button" className="sub-cred-btn" onClick={() => void remove()} disabled={!!busy}>

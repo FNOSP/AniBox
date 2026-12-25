@@ -360,6 +360,11 @@ pub struct Config {
     /// modernz 不再挂载玻璃 shader，渲染路径与 uosc 皮肤完全一致。
     #[serde(default = "default_true")]
     pub player_glass_blur: bool,
+    /// 是否在 mpv 播放器左下角显示「跳过片头 / 跳过片尾」悬浮按钮（默认 true）。
+    /// 与 `portable_config/script-opts/smart_skip.conf` 的 `show_skip_button` 双向同步；
+    /// 关闭后仅隐藏按钮，仍保留进度条高亮与自动跳过。
+    #[serde(default = "default_true")]
+    pub mpv_show_skip_button: bool,
     /// [lc-2320] NVIDIA RTX 视频增强：超分辨率（VSR）与 SDR→HDR，由显卡驱动在
     /// mpv 的 d3d11vpp 滤镜里完成（无需额外组件）。默认关（对非 RTX 机器无意义）。
     /// 真正落链的是 scripts/fntv_rtx.lua —— 这里只是它 script-opts 的镜像。
@@ -618,6 +623,7 @@ impl Default for Config {
             player_open_mode: default_player_open_mode(),
             player_skin: default_player_skin(),
             player_glass_blur: default_true(),
+            mpv_show_skip_button: default_true(),
             rtx_vsr: false,
             rtx_hdr: false,
             hide_main_on_play: false,
@@ -803,6 +809,84 @@ fn write_skin_conf(opts: &std::path::Path, want: &str) {
 "));
 }
 
+
+/// 从 `portable_config/script-opts/smart_skip.conf` 读取 `show_skip_button`（yes/no）。
+/// 用于与用户在 mpv 播放器菜单内切换的开关保持双向同步。
+pub fn read_smart_skip_show_button(app: &tauri::AppHandle) -> Option<bool> {
+    let base = mpv_portable_config_dir(app)?;
+    let path = base.join("script-opts").join("smart_skip.conf");
+    let text = std::fs::read_to_string(path).ok()?;
+    parse_smart_skip_show_button(&text)
+}
+
+/// 将 `show_skip_button=yes|no` 原地更新或追加至 `portable_config/script-opts/smart_skip.conf`。
+pub fn write_smart_skip_show_button(app: &tauri::AppHandle, show: bool) {
+    let Some(base) = mpv_portable_config_dir(app) else {
+        return;
+    };
+    let opts_dir = base.join("script-opts");
+    let _ = std::fs::create_dir_all(&opts_dir);
+    let path = opts_dir.join("smart_skip.conf");
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let updated = upsert_smart_skip_show_button(&existing, show);
+    let _ = std::fs::write(&path, updated);
+}
+
+fn parse_smart_skip_show_button(content: &str) -> Option<bool> {
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim() == "show_skip_button" {
+                let val = v.trim();
+                if val.eq_ignore_ascii_case("yes")
+                    || val.eq_ignore_ascii_case("true")
+                    || val == "1"
+                {
+                    return Some(true);
+                }
+                if val.eq_ignore_ascii_case("no")
+                    || val.eq_ignore_ascii_case("false")
+                    || val == "0"
+                {
+                    return Some(false);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn upsert_smart_skip_show_button(content: &str, show: bool) -> String {
+    let target_line = format!("show_skip_button={}", if show { "yes" } else { "no" });
+    let mut out: Vec<String> = Vec::new();
+    let mut replaced = false;
+    for raw in content.lines() {
+        let trimmed = raw.trim();
+        if !trimmed.starts_with('#') {
+            if let Some((k, _)) = trimmed.split_once('=') {
+                if k.trim() == "show_skip_button" {
+                    if !replaced {
+                        out.push(target_line.clone());
+                        replaced = true;
+                    }
+                    continue;
+                }
+            }
+        }
+        out.push(raw.to_string());
+    }
+    if !replaced {
+        out.push(target_line);
+    }
+    let mut res = out.join("\n");
+    if !res.ends_with('\n') {
+        res.push('\n');
+    }
+    res
+}
 
 fn path_is_file(p: &str) -> bool {
     !p.trim().is_empty() && std::path::Path::new(p).is_file()
@@ -1097,6 +1181,9 @@ pub async fn load(app: &tauri::AppHandle) -> Config {
     ensure_portable_config(app, &cfg);
     // 启动即把老用户磁盘上旧的 anibox_skin.conf（uosc/glass）同步改写为 skin=clear
     apply_player_skin(app, PLAYER_SKIN_LOCKED);
+    if let Some(show) = read_smart_skip_show_button(app) {
+        cfg.mpv_show_skip_button = show;
+    }
     cfg
 }
 
@@ -1551,5 +1638,20 @@ mod tests {
         );
         assert_eq!(reconcile_bundled_proxy_path(bundled, Some(bundled)), None);
         assert_eq!(reconcile_bundled_proxy_path(stale, None), None);
+    }
+
+    #[test]
+    fn smart_skip_show_button_roundtrip_preserves_other_keys() {
+        let raw = "manual_skip_lead=5\nshow_skip_button=yes\nenabled=yes\n";
+        assert_eq!(parse_smart_skip_show_button(raw), Some(true));
+
+        let off = upsert_smart_skip_show_button(raw, false);
+        assert_eq!(parse_smart_skip_show_button(&off), Some(false));
+        assert!(off.contains("manual_skip_lead=5"));
+        assert!(off.contains("enabled=yes"));
+
+        let appended = upsert_smart_skip_show_button("manual_skip_lead=5\n", false);
+        assert_eq!(parse_smart_skip_show_button(&appended), Some(false));
+        assert!(appended.contains("manual_skip_lead=5"));
     }
 }

@@ -26394,3 +26394,14 @@ esourcespp.asar`
   4. FPK 打包：升级至 `1.5.75` 并打包双架构 `AniBox-1.5.75-357-all.fpk`（5 组密钥完整注入）
 - 主要文件：`src/components/home/SpotlightHero.tsx`、`src/components/home/HeroRippleBackdrop.tsx`、`src/styles/54-spotlight-home.css`、`fpk/webapp/src/components/home/SpotlightHero.tsx`、`fpk/webapp/src/components/home/HeroRippleBackdrop.tsx`、`fpk/webapp/src/styles/54-spotlight-home.css`、`fpk/manifest`
 - 验证：桌面端 `npx tsc --noEmit` PASS；Web 端 `tsc --noEmit && vite build` PASS；`build-fpk.exe --arch all` 双架构打包成功
+
+
+## lc-3067
+
+- 时间：2026-12-25 12:55
+- 摘要：
+  1. 修复桌面端 MPV 跳过片头片尾按钮提前很久显示的问题（本地 `third_party/fntv-mpv` 脚本）：移除 `smart_skip/main.lua` 中基于 `manual_intro_window`（原默认 300s）/ `manual_outro_window`（原默认 180s）的宽窗口触发并归零默认配置，改为严格按真实标记区间起点减去提前量（默认 5 秒）才显示悬浮按钮；点击跳过精准落至区间终点并移除提示中的 Emoji
+  2. 新增「显示跳过片头片尾按钮」开关并打通双向实时同步：桌面端设置面板（`设置 → 播放与画质 → 播放器`）新增 `mpvShowSkipButton` 开关，Rust 侧（`config.rs` / `lib.rs`）读写 `portable_config/script-opts/smart_skip.conf` 的 `show_skip_button=yes|no`，并在变更时通过 IPC `script-message-to smart_skip set-show-button` 实时热更新在播 mpv 会话与播放器内玻璃/uosc 菜单；关闭后仅隐藏左下角悬浮按钮，仍保留进度条高亮与自动跳过
+  3. 补齐 MPV 进度条片头片尾高亮标记（本地 `third_party/fntv-mpv` 脚本）：`smart_skip` 通过 `user-data/smart-skip/ranges` 发布有效 `intro` / `outro` 区间（含命名章节延迟到达与异步回填即时刷新），主力皮肤 `modernz.lua`（主进度条 + 底部常驻迷你条，非 local 函数避开 Lua 200 local 上限）与备用皮肤 `uosc/elements/Timeline.lua` 均高亮绘制 `#76AC32` 区间带与 `#A7E85A` 端点刻度
+- 主要文件：仓内 `src-tauri/src/config.rs`、`src-tauri/src/lib.rs`、`src/types.ts`、`src/components/settings/SettingsPanel.tsx`；本地随包脚本（不入库）`third_party/fntv-mpv/portable_config/scripts/smart_skip/{main,menu,options}.lua`、`third_party/fntv-mpv/portable_config/script-opts/smart_skip.conf`、`third_party/fntv-mpv/portable_config/scripts/modernz.lua`、`third_party/fntv-mpv/portable_config/scripts/uosc/elements/Timeline.lua`
+- 验证：`npx tsc --noEmit` PASS；`cargo test --lib get_settings_covers_every_set_settings_key` & `smart_skip_show_button_roundtrip_preserves_other_keys` PASS；`cargo check --lib` PASS；真实 `mpv.exe` 端到端 11 项行为断言与 ModernZ OSC 渲染零报错 PASS

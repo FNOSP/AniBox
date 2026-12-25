@@ -26809,3 +26809,17 @@ esourcespp.asar`
   3. 修复浅色模式展开侧边栏时顶栏左侧按钮与页名白字叠浅底看不清的问题：通过 `.app-shell:has(.sidebar:not(.collapsed)) .titlebar .tb-left` 自动切换深色前景；升版 `fpk/manifest` 至 `1.5.88` 并构建双架构二合一包 `AniBox-1.5.88-all.fpk`。
 - 主要文件：`fpk/manifest`、`fpk/webapp/src/styles/80-mobile-responsive.css`、`fpk/src/go/internal/webapp/dist/`、`本地commit/commits.new.md`
 - 验证：`80-mobile-responsive.css` 最小字号 `≥12px` 检查通过；`tsc --noEmit -p tsconfig.build.json && vite build` 0 错误通过；`AniBox-1.5.88-all.fpk` 双架构二进制（`anibox` / `anibox-arm64`）5 项本地密钥 + 构建时间 + 新标记 9/9 布尔校验全通过。
+
+
+## lc-3101
+
+- 时间：2026-12-26 00:48
+- 摘要：
+  1. 后端稳健性与 HTTP 连接池收尾：将 `jav_library/scrape.rs` 与 `trakt.rs` 仅存的 2 处 `reqwest::Client::builder().build().expect(...)` 降级为 `.unwrap_or_else(|_| reqwest::Client::new())`，消除极端代理/TLS 异常时的 panic 风险；将 `jav_library/commands.rs` 内置 AI 标题汉化的 90s 超时 HTTP 客户端改为 `OnceLock<reqwest::Client>` 复用连接池。
+  2. 前端后台轮询空转收尾：为 `DiscoverDuanjuView.tsx` 与 `DiscoverIptvView.tsx` 冷启动 `initializing` 阶段的 5s 轮询补充 `document.hidden` 暂停与 `visibilitychange` 切回立即补拉。
+  3. 第三批 8 份独立非首屏 CSS 安全按需下沉与跨页/宽屏规则内聚：
+     - 将跨页共用规则 `.hist-sync-spin`/`@keyframes histSpin` 迁至 `29-transitions.css`、`.avatar-fallback` 迁至 `07-poster-card.css`、`.meta-modal .meta-row` 迁至 `22-detail-v2.css`、详情页演职员可点击态 `.bgmc-item.clickable`/`.mv-cast-item.clickable` 迁至 `55-polaris-detail.css`，并将 `71-widescreen-adapt.css` 中的 `.hist-*` / `.pp-*` 宽屏覆写规则分别内聚迁入 `37-history.css` / `43-person.css` 末尾；
+     - 从 `src/styles/index.css` 移出 `37-history.css`、`72-meta-edit.css`、`43-person.css`、`16-detail-kazumi.css`、`24-review-comment.css`、`49-changelog.css`、`26-detail-info.css`、`56-multi-ratings.css` 共 8 份（源码合计 91.9 kB），按原级联顺序挂载至对应懒加载路由与弹窗；
+     - 首屏入口主 CSS 由 `267.50 kB` 再降至 **`209.05 kB`（gzip `37.60 kB`）**，较重构前 `795.31 kB` 累计瘦身 **73.7%**（共拆出 19 个按需 CSS chunk）。
+- 主要文件：`src-tauri/src/{jav_library/commands.rs,jav_library/scrape.rs,trakt.rs}`、`src/components/discover/{duanju/DiscoverDuanjuView.tsx,iptv/DiscoverIptvView.tsx}`、`src/styles/{index,07-poster-card,22-detail-v2,24-review-comment,29-transitions,37-history,43-person,55-polaris-detail,71-widescreen-adapt,72-meta-edit}.css`、`src/components/{history/WatchHistoryView,person/PersonPage,update/ChangelogPrompt,detail/DetailView,detail/MetaEditModal,detail/MultiRatingsBar,common/CardActionModals,common/DeleteMediaModal,common/ManageVersionsModal}.tsx`、`src/features/resource/ResourcePage.tsx`、`本地commit/commits.new.md`
+- 验证：`npx tsc --noEmit` 0 错误通过；`npx vite build` 0 错误通过（922ms，首屏主 CSS 209.05 kB / gzip 37.60 kB，入口主 JS 349.18 kB / gzip 94.43 kB）；`cargo test --lib` 0 错误、0 编译警告、全量 711 passed / 0 failed（20 ignored）。

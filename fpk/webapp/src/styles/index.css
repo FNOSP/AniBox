@@ -123,3 +123,6 @@
 
 /* NAS 本地片头片尾分析独立管理页 */
 @import "./78-smart-skip.css";
+
+/* 红果短剧发现页与详情弹层 */
+@import "./79-hongguo-discover.css";

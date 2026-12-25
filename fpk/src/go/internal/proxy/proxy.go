@@ -78,6 +78,7 @@ func NewServer(d Deps) *Server {
 	br.SetSelfPort(d.SelfPort)
 	br.StartBuiltinDanmuIfEnabled()
 	br.StartBuiltinIptvIfEnabled()
+	br.StartBuiltinDuanjuIfEnabled()
 	s.bridge = br
 	s.externalAPI = br.ExternalAPIHandler()
 	s.iptvPublic = br.BuiltinIptvProxyHandler("/iptv")
@@ -88,6 +89,9 @@ func NewServer(d Deps) *Server {
 	// 内置 akiralereal/iptv 统一订阅与播放反代入口（M3U / TXT / EPG / Relay / Proxy）
 	mux.HandleFunc("/app/anibox/iptv/", br.BuiltinIptvProxyHandler("/app/anibox/iptv"))
 	mux.HandleFunc("/iptv/", br.BuiltinIptvProxyHandler("/iptv"))
+	// 内置 sunnysky123/hongguo-web 红果短剧反代入口（供 Web 端直接调用，内部自动注入 x-api-key）
+	mux.HandleFunc("/app/anibox/duanju-api/", br.BuiltinDuanjuProxyHandler("/app/anibox/duanju-api"))
+	mux.HandleFunc("/duanju-api/", br.BuiltinDuanjuProxyHandler("/duanju-api"))
 
 	// 2) 管理页 + 设置/状态/日志 API（管理页 GET 只读；设置/日志可写入）。
 	info := admin.Info{

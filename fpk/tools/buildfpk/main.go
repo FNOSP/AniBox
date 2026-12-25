@@ -301,6 +301,7 @@ func buildPackage(kind, arch string) (string, error) {
 	syncWebapp()
 	stageDanmuApi()
 	stageIptvApi()
+	stageHongguoApi()
 	if err := stageLicenses(); err != nil {
 		return "", err
 	}
@@ -376,6 +377,27 @@ func stageIptvApi() {
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		fmt.Printf("[warn] iptv_api 暂存失败（%v），沿用已有 app/iptv_api/\n", err)
+	}
+}
+
+// stageHongguoApi 准备内置 sunnysky123/hongguo-web（MIT）纯 JS 零依赖运行目录到 app/hongguo_api/。
+func stageHongguoApi() {
+	node, _ := exec.LookPath("node")
+	if node == "" {
+		fmt.Println("[skip] 未找到 node，跳过 hongguo_api 暂存（沿用已有 app/hongguo_api）")
+		return
+	}
+	script := filepath.Join(root, "scripts", "stage-hongguo-api.mjs")
+	if _, err := os.Stat(script); err != nil {
+		fmt.Println("[skip] scripts/stage-hongguo-api.mjs 不存在，跳过 hongguo_api 暂存")
+		return
+	}
+	fmt.Println("[duanju] 同步内置 sunnysky123/hongguo-web -> app/hongguo_api/ ...")
+	cmd := exec.Command(node, script)
+	cmd.Dir = root
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("[warn] hongguo_api 暂存失败（%v），沿用已有 app/hongguo_api/\n", err)
 	}
 }
 

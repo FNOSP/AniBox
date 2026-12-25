@@ -1,11 +1,19 @@
-/* 发现页顶层分页切换：发现 | 追剧 | 社区（强绑定个人数据面板）
+/* 发现页顶层分页切换：发现 | IPTV | 短剧 | 追剧 | 社区
    沿用星期胶囊 .dwseg 的滑动指示器语言 + 无彩中性玻璃底。 */
-import { Compass as IcoCompass, Tv as IcoTv, Users as IcoUsers } from "@/components/icons";
+import {
+  Clapperboard as IcoDuanju,
+  Compass as IcoCompass,
+  Radio as IcoRadio,
+  Tv as IcoTv,
+  Users as IcoUsers,
+} from "@/components/icons";
 
-export type DiscoverTabKey = "discover" | "tracking" | "community";
+export type DiscoverTabKey = "discover" | "iptv" | "duanju" | "tracking" | "community";
 
 const TABS: { key: DiscoverTabKey; label: string; icon: typeof IcoCompass }[] = [
   { key: "discover", label: "发现", icon: IcoCompass },
+  { key: "iptv", label: "IPTV", icon: IcoRadio },
+  { key: "duanju", label: "短剧", icon: IcoDuanju },
   { key: "tracking", label: "追剧", icon: IcoTv },
   { key: "community", label: "社区", icon: IcoUsers },
 ];

@@ -29,3 +29,9 @@ export function setWatchedOverride(guid: string, watched: boolean) {
   if (watched) cache.add(guid);
   else cache.delete(guid);
 }
+
+/** 强制失效（退出登录 / 切换账号时调用，避免跨账号污染已看标记） */
+export function invalidateWatchedCache() {
+  cache = null;
+  inflight = null;
+}

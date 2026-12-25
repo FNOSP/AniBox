@@ -1,6 +1,5 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -9,9 +8,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   AlertTriangle as IcoWarn,
   Ban as IcoBan,
-  Check as IcoCheck,
   CheckCircle2 as IcoOk,
-  ChevronDown as IcoChevron,
   Globe as IcoGlobe,
   KeyRound as IcoNas,
   ShieldCheck as IcoShield,
@@ -25,6 +22,8 @@ import {
   User as IcoUser,
 } from "@/components/icons";
 import { DisclaimerModal } from "../disclaimer/DisclaimerModal";
+import { AiEnhanceRow } from "./AiEnhanceRow";
+import { SetSelect } from "./SetSelect";
 // [lc-2009] 滤镜速查弹窗（折叠块版式，数据在 src/lib/shaderGuide.ts，可随新版 UI 同步搬走）
 import { ShaderGuideModal } from "./ShaderGuideModal";
 import { SourcesTab } from "./sources/SourcesTab";
@@ -184,226 +183,6 @@ const asText = (v: unknown): string => {
   if (Array.isArray(v)) return v.map((x) => String(x)).join("\n");
   return v === null || v === undefined ? "" : String(v);
 };
-
-/** 设置面板专用下拉选择器（替换原生 <select>）。
- *
- *  为什么不用原生 select：Windows/WebView2 下它是系统控件，选项面板由 OS 绘制，
- *  无法跟随深浅主题与 --accent，且圆角/内边距与面板其它控件对不齐。
- *
- *  实现要点：
- *  - 触发器是按钮（role=combobox），弹层用 createPortal 挂到 body：
- *    `.ddet-body` 有 overflow-y:auto，绝对定位弹层会被裁切，必须脱离滚动容器。
- *  - 弹层 position:fixed，按触发器 rect 计算坐标；空间不足时向上翻转。
- *  - 交互：点击外部关闭、Esc 关闭（capture 阶段 stopPropagation，
- *    避免同一次 Esc 把整个设置面板也关掉）、↑/↓/Home/End 移动、Enter/Space 选中、
- *    Tab 关闭；focus-visible 有独立描边。 */
-type SetSelectOption = { value: string; label: string };
-
-function SetSelect({
-  value,
-  options,
-  onChange,
-  disabled,
-  label,
-}: {
-  value: string;
-  options: SetSelectOption[];
-  onChange: (value: string) => void;
-  disabled?: boolean;
-  label: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const [pos, setPos] = useState<{
-    left: number;
-    top: number;
-    width: number;
-    maxHeight: number;
-    up: boolean;
-  } | null>(null);
-  const btnRef = useRef<HTMLButtonElement | null>(null);
-  const popRef = useRef<HTMLDivElement | null>(null);
-  const listId = useId();
-  const optionId = (i: number) => `${listId}-opt-${i}`;
-
-  // 旧配置里的未知值（如历史 launch_page="continue"）兜底到第一项显示，不让 UI 空白
-  const selectedIndex = Math.max(0, options.findIndex((o) => o.value === value));
-  const current = options[selectedIndex] ?? options[0];
-
-  const place = useCallback(() => {
-    const el = btnRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const gap = 6;
-    const edge = 8;
-    // 弹层至少与触发器同宽；着色器等长 label 需要 360px 下限，右对齐触发器右缘，不出视口
-    const width = Math.min(
-      Math.max(r.width, 360),
-      Math.max(120, window.innerWidth - edge * 2),
-    );
-    const left = Math.min(
-      Math.max(edge, r.right - width),
-      Math.max(edge, window.innerWidth - width - edge),
-    );
-    const below = window.innerHeight - r.bottom - gap - edge;
-    const above = r.top - gap - edge;
-    const up = below < 140 && above > below;
-    const maxHeight = Math.max(80, Math.min(280, up ? above : below));
-    setPos({ left, top: up ? r.top - gap : r.bottom + gap, width, maxHeight, up });
-  }, []);
-
-  const closeMenu = useCallback((focusBtn = false) => {
-    setOpen(false);
-    if (focusBtn) btnRef.current?.focus();
-  }, []);
-
-  const openMenu = useCallback(() => {
-    if (disabled) return;
-    setActive(Math.max(0, options.findIndex((o) => o.value === value)));
-    setOpen(true);
-  }, [disabled, options, value]);
-
-  const choose = useCallback(
-    (next: string) => {
-      onChange(next);
-      closeMenu(true);
-    },
-    [onChange, closeMenu],
-  );
-
-  // 打开期间：定位 + 跟随滚动/窗口尺寸变化（设置面板内部滚动也要跟上）
-  useLayoutEffect(() => {
-    if (!open) return;
-    place();
-    const onScroll = () => place();
-    const onResize = () => place();
-    window.addEventListener("resize", onResize);
-    document.addEventListener("scroll", onScroll, true);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      document.removeEventListener("scroll", onScroll, true);
-    };
-  }, [open, place]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node | null;
-      if (!t) return;
-      if (popRef.current?.contains(t) || btnRef.current?.contains(t)) return;
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        // capture + stopPropagation：这一次 Esc 只关下拉，不关设置面板
-        e.preventDefault();
-        e.stopPropagation();
-        closeMenu(true);
-        return;
-      }
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        e.stopPropagation();
-        const n = options.length;
-        if (!n) return;
-        setActive((i) =>
-          e.key === "ArrowDown" ? (i + 1) % n : (i - 1 + n) % n,
-        );
-        return;
-      }
-      if (e.key === "Home" || e.key === "End") {
-        e.preventDefault();
-        e.stopPropagation();
-        setActive(e.key === "Home" ? 0 : options.length - 1);
-        return;
-      }
-      if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
-        e.preventDefault();
-        e.stopPropagation();
-        const opt = options[Math.max(0, Math.min(active, options.length - 1))];
-        if (opt) choose(opt.value);
-        return;
-      }
-      if (e.key === "Tab") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown, true);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onDown, true);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open, options, active, choose, closeMenu]);
-
-  return (
-    <>
-      <button
-        ref={btnRef}
-        type="button"
-        className="set-dd"
-        role="combobox"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        aria-activedescendant={open ? optionId(active) : undefined}
-        aria-label={label}
-        disabled={disabled}
-        onClick={() => (open ? closeMenu() : openMenu())}
-        onKeyDown={(e) => {
-          if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-            e.preventDefault();
-            openMenu();
-          }
-        }}
-      >
-        <span className="set-dd-val">{current?.label ?? ""}</span>
-        <IcoChevron className="set-dd-chev" size={14} strokeWidth={2} aria-hidden />
-      </button>
-      {open &&
-        pos &&
-        createPortal(
-          <div
-            ref={popRef}
-            id={listId}
-            className="set-dd-pop"
-            role="listbox"
-            aria-label={label}
-            style={{
-              left: pos.left,
-              top: pos.top,
-              width: pos.width,
-              maxHeight: pos.maxHeight,
-              // 向上翻转时以触发器上缘为基准整体上移
-              transform: pos.up ? "translateY(-100%)" : undefined,
-            }}
-          >
-            {options.map((o, i) => (
-              <div
-                key={o.value}
-                id={optionId(i)}
-                role="option"
-                aria-selected={o.value === value}
-                tabIndex={-1}
-                className={
-                  "set-dd-opt" +
-                  (i === active ? " active" : "") +
-                  (o.value === value ? " selected" : "")
-                }
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => setActive(i)}
-                onClick={() => choose(o.value)}
-              >
-                <span className="set-dd-opt-l">{o.label}</span>
-                {o.value === value && (
-                  <IcoCheck className="set-dd-opt-check" size={14} strokeWidth={2.4} aria-hidden />
-                )}
-              </div>
-            ))}
-          </div>,
-          document.body,
-        )}
-    </>
-  );
-}
 
 export function SettingsPanel({
   onClose,
@@ -1038,10 +817,18 @@ export function SettingsPanel({
         speed: Number.isFinite(speed) && speed > 0 ? speed : 0,
       });
     };
-    const u2 = listen("patch-progress", onPatchProgress);
+    let alive = true;
+    let un2: (() => void) | undefined;
+    listen("patch-progress", onPatchProgress)
+      .then((f) => {
+        if (alive) un2 = f;
+        else f();
+      })
+      .catch(() => {});
     return () => {
+      alive = false;
       unsub();
-      u2.then((f) => f()).catch(() => {});
+      un2?.();
     };
   }, []);
 
@@ -1464,12 +1251,14 @@ export function SettingsPanel({
   // 面板打开即检测（命令只读，不启动任何进程），并监听播放器端切换多元聚合的实时同步
   useEffect(() => {
     void refreshBili();
+    let alive = true;
     let unlisten: (() => void) | null = null;
     void listen<{
       danmuMultiAggregate?: boolean;
       danmuMultiPlatforms?: string[];
       danmuMultiMaxCount?: number;
     }>("danmu-settings-changed", (ev) => {
+      if (!alive) return;
       const patch: Partial<AppSettings> = {};
       if (typeof ev.payload?.danmuMultiAggregate === "boolean") {
         patch.danmuMultiAggregate = ev.payload.danmuMultiAggregate;
@@ -1483,10 +1272,14 @@ export function SettingsPanel({
       if (Object.keys(patch).length > 0) {
         onSettings(patch);
       }
-    }).then((fn) => {
-      unlisten = fn;
-    });
+    })
+      .then((fn) => {
+        if (alive) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
     return () => {
+      alive = false;
       if (unlisten) unlisten();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3740,522 +3533,6 @@ export function SettingsPanel({
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-/* ────────────────────────── 根组件 ────────────────────────── */
-
-
-/* ── [lc-1820] AI 增强（可选组件）：补帧与超分运行时 ──────────────────────
-   运行时（Python+VapourSynth R79+ncnn RIFE v4.6+MVTools+AnimeJaNai 超分，约 46MB）
-   不进安装包，软件内下载到 %APPDATA%/com.anibox.app/ai-enhance（卸载不残留安装目录）。
-   就绪后：插帧引擎 RIFE（仅 720P 及以下源实时）与 MVTools（全显卡）、AI 超分 DML
-   档可用；倍速/HDR/超4K 片源自动让路（安全契约）。
-   [lc-2004] nvidia/rife_dml 引擎档与 quality_tier 运动平滑基线已删除。
-   [lc-2546] TensorRT 扩展大包（引擎档/下载/状态）已整体下线。 */
-function AiEnhanceRow() {
-  const [status, setStatus] = useState<{
-    installed: boolean;
-    ready: boolean;
-    version: string;
-    installedAt: string;
-    engine: string;
-    defaultOn: boolean;
-    superresDmlReady: boolean;
-    mvtoolsReady: boolean;
-    svpReady: boolean;
-    superresEngine: string;
-    tscale: string;
-    gpu?: string;
-  } | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState("");
-  /** [lc-2065] 下载进度：保留一位小数（整数百分比在 120KB/s 下几秒才动一格，看着像卡死）。
-   *  speed 是最近一次采样算出的 B/s（-1 = 还没采样出来），用于显示速度与剩余时间。 */
-  const [pct, setPct] = useState(-1);
-  const [dlSpeed, setDlSpeed] = useState(-1);
-  /** 剩余秒数（-1 = 还没算出来）。由「剩余字节 ÷ 当前速度」得出。 */
-  const [dlRemain, setDlRemain] = useState(-1);
-  // [lc-2013] 组件版本更新检测（远端 manifest 比对；旧版缺 SVP 等新能力要有提示）
-  const [upd, setUpd] = useState<{
-    local: string;
-    remote: string;
-    hasUpdate: boolean;
-    notes?: string;
-    missingSvp?: boolean;
-  } | null>(null);
-
-  const refresh = useCallback(() => {
-    invoke<{
-      installed: boolean;
-      ready: boolean;
-      version: string;
-      installedAt: string;
-      engine: string;
-      defaultOn: boolean;
-      superresDmlReady: boolean;
-      mvtoolsReady: boolean;
-      svpReady: boolean;
-      superresEngine: string;
-      tscale: string;
-      gpu?: string;
-    }>("ai_enhance_status")
-      .then(setStatus)
-      .catch(() => setStatus(null));
-    // 独立并发（8s 超时、失败静默），不拖慢面板首屏
-    invoke<{ local: string; remote: string; hasUpdate: boolean; notes?: string; missingSvp?: boolean }>(
-      "ai_enhance_check_update",
-    )
-      .then(setUpd)
-      .catch(() => setUpd(null));
-  }, []);
-
-  // [lc-1822] 引擎档写入（下次播放生效；当前会话用播放器插帧按钮切）
-  const pickEngine = async (engine: string) => {
-    if (engine === (status?.engine ?? "auto")) return;
-    setErr("");
-    try {
-      await invoke("ai_enhance_set_engine", { engine, defaultOn: null });
-      refresh();
-    } catch (e) {
-      setErr(String(e));
-    }
-  };
-  const toggleDefaultOn = async () => {
-    setErr("");
-    try {
-      await invoke("ai_enhance_set_engine", { engine: status?.engine ?? "auto", defaultOn: !(status?.defaultOn ?? false) });
-      refresh();
-    } catch (e) {
-      setErr(String(e));
-    }
-  };
-  // [lc-2012] 内置平滑三档（电影/动漫/丝滑，照抄 mpv.config n 键循环）；仅 builtin 引擎显示
-  const pickTscale = async (t: string) => {
-    if (t === (status?.tscale ?? "sphinx")) return;
-    setErr("");
-    try {
-      await invoke("ai_enhance_set_tscale", { tscale: t });
-      refresh();
-    } catch (e) {
-      setErr(String(e));
-    }
-  };
-
-  useEffect(() => {
-    refresh();
-    // [lc-2065] 进度改为一位小数 + 速度采样：R2 回源常常只有 100~200KB/s，
-    // 整数百分比要好几秒才动一格，用户会以为下载卡住（实测反馈「停在 0%」）。
-    let lastBytes = -1;
-    let lastAt = 0;
-    const un = listen<{ downloaded: number; total: number }>("ai-enhance-progress", (e) => {
-      const { downloaded, total } = e.payload;
-      setPct(total > 0 ? Math.min(100, (downloaded / total) * 100) : 0);
-      const now = Date.now();
-      if (lastBytes >= 0 && now - lastAt >= 400) {
-        const bps = ((downloaded - lastBytes) * 1000) / (now - lastAt);
-        if (bps > 0) {
-          setDlSpeed(bps);
-          // 剩余秒数：剩余字节 ÷ 当前速度（total 已知时才算，否则 -1）
-          if (total > downloaded) setDlRemain((total - downloaded) / bps);
-          else setDlRemain(-1);
-        }
-        lastBytes = downloaded;
-        lastAt = now;
-      } else if (lastBytes < 0) {
-        lastBytes = downloaded;
-        lastAt = now;
-      }
-    });
-    return () => {
-      un.then((f) => f());
-    };
-  }, [refresh]);
-
-  const download = async () => {
-    setErr("");
-    setBusy("base");
-    setPct(0);
-    setDlSpeed(-1);
-    setDlRemain(-1);
-    try {
-      await invoke("ai_enhance_download");
-      refresh();
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      setBusy(null);
-      setPct(-1);
-      setDlSpeed(-1);
-      setDlRemain(-1);
-    }
-  };
-  const pickSuperres = async (engine: string) => {
-    if (engine === (status?.superresEngine ?? "off")) return;
-    setErr("");
-    try {
-      await invoke("ai_enhance_set_superres", { engine });
-      refresh();
-    } catch (e) {
-      setErr(String(e));
-    }
-  };
-
-  const remove = async () => {
-    setErr("");
-    setBusy("base");
-    try {
-      await invoke("ai_enhance_delete");
-      refresh();
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return (
-    <div className="set-row set-row-col" style={{ gap: 8 }}>
-      <div className="set-row" style={{ flex: 1, gap: 10 }}>
-        <span className="set-k">AI 增强（补帧与超分组件）</span>
-        <span className="set-desc" style={{ flex: 1 }}>
-          {status === null
-            ? "检测中…"
-            : status.ready
-              ? `已就绪（${status.version}${status.installedAt ? " / " + status.installedAt : ""}）`
-              : status.installed
-                ? `已安装 ${status.version}，但组件文件不完整——重新下载可修复`
-                : "未安装，运行时约 47MB，下载到用户目录（不占安装盘）"}
-        </span>
-        {status?.ready ? (
-          <button type="button" className="sub-cred-btn" onClick={() => void remove()} disabled={!!busy}>
-            删除组件
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="sub-cred-btn on"
-            onClick={() => void download()}
-            disabled={!!busy}
-          >
-            {busy === "base"
-              ? "下载中…"
-              : upd?.hasUpdate
-                ? `更新到 ${upd.remote}`
-                : status?.installed
-                  ? "重新下载"
-                  : "下载并启用"}
-          </button>
-        )}
-      </div>
-      {/* [lc-2013] 组件有更新 / 旧版缺新能力：明确提示（旧版有缺陷也不再无声无息） */}
-      {upd?.hasUpdate ? (
-        <div className="set-warn" style={{ paddingLeft: 4 }}>
-          组件有新版本 {upd.local || "?"} → <b>{upd.remote}</b>：修复缺陷并新增能力
-          （1.3.1 起 SVP 补帧按显示器刷新率自适应取档——160Hz 屏补到 160，不再固定 60FPS）。
-          点右上「更新到 {upd.remote}」即可，约 47MB。
-        </div>
-      ) : upd?.missingSvp && status?.ready ? (
-        <div className="set-warn" style={{ paddingLeft: 4 }}>
-          当前组件缺少 SVP 补帧文件（实测最强真实补帧）——建议更新组件获得
-          SVP 补帧档（按显示器刷新率自适应）。
-        </div>
-      ) : null}
-      {/* [lc-1856] 显卡名动态展示：RIFE/超分硬性要求让用户对号入座 */}
-      {status?.gpu ? (
-        <div className="set-row" style={{ paddingLeft: 4 }}>
-          <span className="set-desc">
-            当前显卡：<b style={{ color: "var(--text-strong)" }}>{status.gpu}</b>
-            　·　RIFE 补帧仅 720P 及以下源可实时（需 RTX4060/RX6600 级以上；
-            1080P 源实测 RTX5070 都跟不上，会自动降级 MVTools）
-          </span>
-        </div>
-      ) : null}
-      <div className="set-row set-row-col" style={{ paddingLeft: 4 }}>
-        <div className="set-btn-row">
-        <span className="set-k" style={{ flex: "none" }}>插帧引擎</span>
-        {(
-          [
-            ["builtin", "内置平滑"],
-            ["rife", "RIFE AI 2×"],
-            ["svp", "SVP 补帧"],
-            ["mvtools", "MVTools 2×"],
-          ] as const
-        ).map(([val, label]) => {
-          const cur = status?.engine ?? "auto";
-          const on = cur === val || (cur === "auto" && val === "builtin");
-          const rifeLocked = val === "rife" && !status?.ready;
-          const svpLocked = val === "svp" && !status?.svpReady;
-          const mvtoolsLocked = val === "mvtools" && !status?.mvtoolsReady;
-          return (
-            <button
-              key={val}
-              type="button"
-              className={`sub-cred-btn${on ? " on" : ""}`}
-              style={{ opacity: rifeLocked || svpLocked || mvtoolsLocked ? 0.4 : 1 }}
-              title={
-                rifeLocked
-                  ? "RIFE：AI 在帧间补新帧，效果最好——需先下载 AI 增强组件"
-                  : val === "rife"
-                    ? "RIFE：AI 在帧间补新帧，效果最好（ncnn Vulkan，仅 720P 及以下源实时）。跟不上实时会自动降级 MVTools 60FPS"
-                    : svpLocked
-                      ? "SVP：open-svpflow 按显示器刷新率自适应补帧，OpenCL GPU 加速——需更新 AI 增强组件到 1.3.1+"
-                      : val === "svp"
-                        ? "SVP：open-svpflow 按显示器刷新率补帧（160Hz 屏补到 160，OpenCL GPU 加速，实测 5070 上 1080P 5.8× 实时，性能最好的真实补帧）。跟不上会自动降级 MVTools"
-                        : mvtoolsLocked
-                      ? "MVTools：真实运动补偿补帧，廉价全显卡——需先下载 AI 增强组件（含 mvtools.dll）"
-                      : val === "mvtools"
-                        ? "MVTools：运动补偿补帧到 2×（24→48/30→60），代价低、全显卡；RIFE 跟不上时的兜底档"
-                        : "内置平滑：MPV 自带时间插值，零开销（60Hz 屏适用；高刷屏会自动改用音频同步）"
-              }
-              onClick={() =>
-                rifeLocked
-                  ? setErr("RIFE 档需先下载 AI 增强组件")
-                  : svpLocked
-                    ? setErr("SVP 档需更新 AI 增强组件到 1.3.1+")
-                    : mvtoolsLocked
-                      ? setErr("MVTools 档需先下载 AI 增强组件")
-                      : void pickEngine(val)
-              }
-            >
-              {label}
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          className={`sub-cred-btn${status?.defaultOn ? " on" : ""}`}
-          title="开启后每次播放自动挂所选引擎（倍速/HDR 自动让路）"
-          onClick={() => void toggleDefaultOn()}
-        >
-          {status?.defaultOn ? "播放时自动开 ✓" : "播放时自动开"}
-        </button>
-        </div>
-        {/* [lc-2012] 内置平滑三档（照抄 mpv.config：电影/动漫/极致丝滑），仅 builtin 引擎显示 */}
-        {(status?.engine ?? "auto") === "builtin" || (status?.engine ?? "auto") === "auto" ? (
-          <div className="set-btn-row" style={{ marginTop: 6 }}>
-            <span className="set-k" style={{ flex: "none" }}>内置平滑档位</span>
-            {(
-              [
-                ["oversample", "电影", "去抖动，零模糊——oversample"],
-                ["sphinx", "动漫", "sphinx + 0.65 模糊度：既丝滑又能收紧二次元线条，不发糊"],
-                ["bicubic", "极致丝滑", "bicubic 默认稍糊，param -0.40 稍锐化，压制过度黏糊感"],
-              ] as const
-            ).map(([val, label, tip]) => {
-              const cur = status?.tscale ?? "sphinx";
-              return (
-                <button
-                  key={val}
-                  type="button"
-                  className={`sub-cred-btn${cur === val ? " on" : ""}`}
-                  title={tip}
-                  onClick={() => void pickTscale(val)}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-        <span className="set-desc">
-          插帧 = 动起来更顺滑（不提高清晰度）。引擎切换下次播放生效；
-          正在播放时用播放器右键「AI增强 › 插帧 开/关」实时切。
-        </span>
-      </div>
-      {busy && pct >= 0 && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, paddingLeft: 4 }}>
-          <div
-            style={{
-              flex: 1,
-              height: 6,
-              borderRadius: 999,
-              background: "var(--line)",
-              overflow: "hidden",
-            }}
-          >
-            <div
-              style={{
-                width: `${pct}%`,
-                height: "100%",
-                borderRadius: 999,
-                background: "var(--accent-solid)",
-                transition: "width 0.2s ease",
-              }}
-            />
-          </div>
-          <span className="set-desc" style={{ flex: "none", minWidth: 176, textAlign: "right" }}>
-            {/* [lc-2065] 一位小数 + 速度 + 剩余时间：R2 回源常只有 100~200KB/s，
-                不显示这些，用户只会看到进度几秒不动、以为卡死 */}
-            {pct < 100 ? pct.toFixed(1) : "100"}%
-            {dlSpeed > 0 && pct < 100 && (
-              <>
-                {" · "}
-                {dlSpeed >= 1024 * 1024
-                  ? `${(dlSpeed / 1024 / 1024).toFixed(1)} MB/s`
-                  : `${Math.round(dlSpeed / 1024)} KB/s`}
-                {dlRemain > 0 && (
-                  <>
-                    {" · 剩 "}
-                    {dlRemain >= 60
-                      ? `${Math.ceil(dlRemain / 60)} 分钟`
-                      : `${Math.ceil(dlRemain)} 秒`}
-                  </>
-                )}
-              </>
-            )}
-          </span>
-        </div>
-      )}
-      <div className="set-row set-row-col" style={{ paddingLeft: 4 }}>
-        <div className="set-btn-row">
-        <span className="set-k" style={{ flex: "none" }}>AI 超分引擎</span>
-        {(
-          [
-            ["off", "关闭"],
-            ["dml", "AnimeJaNai · DML"],
-          ] as const
-        ).map(([val, label]) => {
-          const cur = status?.superresEngine ?? "off";
-          const on = cur === val;
-          const locked = val === "dml" && !status?.superresDmlReady;
-          return (
-            <button
-              key={val}
-              type="button"
-              className={`sub-cred-btn${on ? " on" : ""}`}
-              style={{ opacity: locked ? 0.4 : 1 }}
-              title={
-                val === "dml"
-                  ? "AnimeJaNai V2 L1 x2 · DirectML · 全显卡（需基础组件）"
-                  : "不挂 AI 超分（GLSL 着色器链不受影响）"
-              }
-              onClick={() =>
-                locked
-                  ? setErr("需先下载基础组件")
-                  : void pickSuperres(val)
-              }
-            >
-              {label}
-            </button>
-          );
-        })}
-        </div>
-        <span className="set-desc">
-          AI 超分限 SDR 且源 ≤1920x1200，超限自动跳过回退 GLSL 链。
-        </span>
-      </div>
-
-      <div className="set-desc">
-        MVTools 光流补偿补帧（全显卡）+ RIFE AI 补帧（仅 720P 及以下源实时）+ AnimeJaNai AI 超分（可选）。
-        补帧：倍速 / HDR / 超 4K 自动让路；超分：SDR 且 ≤1920x1200（DML 1080P 源可能跟不上实时，自动跳过）。
-        引擎切换下次播放生效，播放中用播放器的「插帧」按钮实时切。
-      </div>
-      {err && <div className="set-warn">{err}</div>}
-      {/* [lc-2320] RTX 视频增强：显卡驱动直接做，不需要下载组件 */}
-      <RtxVideoRow />
-    </div>
-  );
-}
-
-/* ── [lc-2320] NVIDIA RTX 视频增强：超分辨率（VSR）/ SDR→HDR ──────────────
-   与上面那套「AI 增强组件」是两条独立链路：
-     · 上面的 RIFE/MVTools/AnimeJaNai 跑在 VapourSynth 里，需要下载组件；
-     · 这里由显卡驱动在 mpv 的 d3d11vpp 滤镜里完成，零下载、零额外依赖。
-   两者可以同时开（RTX 滤镜永远排在链尾，由 Lua 侧保证）。 */
-function RtxVideoRow() {
-  type RtxStatus = {
-    vsr: boolean;
-    hdr: boolean;
-    gpuOk: boolean;
-    gpuNote: string;
-    systemHdr: boolean;
-    supported: boolean;
-  };
-  const [status, setStatus] = useState<RtxStatus | null>(null);
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const refresh = () => {
-    invoke<RtxStatus>("rtx_video_status")
-      .then(setStatus)
-      .catch((e) => setErr(String(e)));
-  };
-  useEffect(refresh, []);
-
-  const pick = async (vsr: boolean, hdr: boolean) => {
-    setErr("");
-    setBusy(true);
-    try {
-      await invoke("rtx_video_set", { vsr, hdr });
-      refresh();
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const gpuOk = status?.gpuOk ?? false;
-  const hdrUsable = gpuOk && (status?.systemHdr ?? false);
-
-  const switchBtn = (on: boolean, enabled: boolean, title: string, onClick: () => void) => (
-    <button
-      type="button"
-      className={`set-sw${on ? " on" : ""}`}
-      aria-pressed={on}
-      disabled={busy || !enabled}
-      style={{ opacity: enabled ? 1 : 0.4 }}
-      title={title}
-      onClick={onClick}
-    />
-  );
-
-  return (
-    <div className="set-row set-row-col" style={{ paddingLeft: 4, gap: 8 }}>
-      <div className="set-btn-row" style={{ alignItems: "baseline" }}>
-        <span className="set-k" style={{ flex: "none" }}>RTX 视频增强</span>
-        <span className="set-desc" style={{ flex: 1 }}>
-          由显卡驱动直接处理，不用下载组件（RTX 20 系及以上）
-        </span>
-      </div>
-
-      <div className="set-btn-row" style={{ gap: 8 }}>
-        {switchBtn(
-          status?.vsr ?? false,
-          gpuOk,
-          gpuOk
-            ? "由显卡把画面放大到屏幕分辨率（最多 4 倍）；源不比屏幕小时不生效"
-            : status?.gpuNote || "需要 NVIDIA RTX 显卡",
-          () => void pick(!status?.vsr, status?.hdr ?? false)
-        )}
-        <span className="set-desc" style={{ flex: 1 }}>
-          超分辨率：把低清画面重画到屏幕分辨率
-        </span>
-      </div>
-
-      <div className="set-btn-row" style={{ gap: 8 }}>
-        {switchBtn(
-          status?.hdr ?? false,
-          hdrUsable,
-          !gpuOk
-            ? status?.gpuNote || "需要 NVIDIA RTX 显卡"
-            : !status?.systemHdr
-              ? "先在 Windows「设置 → 系统 → 显示 → HDR」打开 HDR"
-              : "把 SDR 片源转换成 HDR 输出；HDR 片源不受影响",
-          () => void pick(status?.vsr ?? false, !status?.hdr)
-        )}
-        <span className="set-desc" style={{ flex: 1 }}>
-          HDR 转换：SDR 片源转成 HDR 输出，需要屏幕已开着 HDR
-        </span>
-      </div>
-
-      <div className="set-desc">
-        还要在 NVIDIA App 的「系统 → 视频 → RTX 视频增强」里打开超分辨率 / HDR，否则画面不会有变化。
-        正在播放时切换立即生效，可以和上面的 AI 超分、补帧同时开。
-      </div>
-      {status && !status.gpuOk && <div className="set-desc">{status.gpuNote}</div>}
-      {err && <div className="set-warn">{err}</div>}
     </div>
   );
 }

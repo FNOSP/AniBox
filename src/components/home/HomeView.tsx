@@ -1,5 +1,5 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Clapperboard as IcoClapL, ImagePlus as IcoImagePlusL, RotateCcw as IcoRotateL, Settings as IcoGearL, X as IcoXL } from "@/components/icons";
 import { PosterCard } from "../common/PosterCard";
@@ -21,7 +21,7 @@ import { imgUrl, pickLargestImg } from "../../lib/images";
 import { loadCustomCovers, resetLibraryCover, resolveDefaultCover, uploadLibraryCover } from "../../lib/libCovers";
 import { ChromeTone, Lib, MediaItem, PlayItem, PlayTarget } from "../../types";
 
-export function HomeView({
+export const HomeView = memo(function HomeView({
   libs,
   hiddenLibs,
   onToggleHiddenLib,
@@ -297,18 +297,21 @@ export function HomeView({
     };
   }, []);
 
-  // [library-cover] 默认封面：复用首页已加载的库条目，取最新一条的横图（内部带 6h TTL 缓存）。
-  //   每个库最多一次 get_item_detail（Rust 侧还有 120 天落盘缓存），不会随滚动重复请求。
+  // [library-cover] 默认封面：只对未计算过的库推导一次，避免 libRows 每次回填都重跑全量遍历
+  const defaultCoverTriedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     let dead = false;
     for (const { lib, items } of libRows) {
-      if (!items.length) continue;
+      if (!items.length || defaultCoverTriedRef.current.has(lib.guid)) continue;
+      defaultCoverTriedRef.current.add(lib.guid);
       resolveDefaultCover(lib.guid, items)
         .then((url) => {
           if (dead || !url) return;
           setDefaultCovers((prev) => (prev[lib.guid] === url ? prev : { ...prev, [lib.guid]: url }));
         })
-        .catch(() => {});
+        .catch(() => {
+          defaultCoverTriedRef.current.delete(lib.guid);
+        });
     }
     return () => {
       dead = true;
@@ -612,41 +615,91 @@ export function HomeView({
       {libRows
         .filter(({ lib }) => !hiddenLibs.includes(lib.guid))
         .map(({ lib, items, total }, rowIdx) =>
-        items.length > 0 ? (
-          <section className="home-sec" key={lib.guid}>
-            {/* [lc-2387] 新样式：媒体库条插在**第一个**库横排的标题之前 */}
-            {carouselStyle === "spotlight" && rowIdx === 0 && libStrip(false)}
-            <div className="section-head">
-              <h3>{lib.title}</h3>
-              {/* [lc-1773] 库总数用服务端 total（分页后 items 恒为首页 60 条，
-                  显示 items.length 会恒为 60）；total 缺失回落已加载数 */}
-              <span className="muted">{total > 0 ? total : items.length} 项</span>
-              <span className="row-more" onClick={() => onOpenLib(lib)}>
-                全部 ›
-              </span>
-            </div>
-            <ScrollRow center>
-              {items.map((it) => (
-                <PosterCard
-                  key={it.guid}
-                  item={it}
-                  showMeta
-                  onMatchMeta={onMatchMeta}
-                  onUnscrapMeta={onUnscrapMeta}
-                  onEditMeta={onEditMeta}
-                  onRefreshMeta={onRefreshMeta}
-                  onDeleteMedia={onDeleteMedia}
-                  onOpen={(x) =>
-                    x.type === "Directory" ? onOpenFolder(lib, x) : onOpenItem(x)
-                  }
-                />
-              ))}
-            </ScrollRow>
-          </section>
-        ) : null,
-      )}
+          items.length > 0 ? (
+            <HomeLibRowSection
+              key={lib.guid}
+              lib={lib}
+              items={items}
+              total={total}
+              headerSlot={carouselStyle === "spotlight" && rowIdx === 0 ? libStrip(false) : null}
+              onOpenLib={onOpenLib}
+              onOpenFolder={onOpenFolder}
+              onOpenItem={onOpenItem}
+              onMatchMeta={onMatchMeta}
+              onUnscrapMeta={onUnscrapMeta}
+              onEditMeta={onEditMeta}
+              onRefreshMeta={onRefreshMeta}
+              onDeleteMedia={onDeleteMedia}
+            />
+          ) : null,
+        )}
     </main>
   );
-}
+});
+
+/** 单个首页媒体库横排（隔离 onOpen 稳定回调，让每张 PosterCard 的 React.memo 真正命中） */
+const HomeLibRowSection = memo(function HomeLibRowSection({
+  lib,
+  items,
+  total,
+  headerSlot,
+  onOpenLib,
+  onOpenFolder,
+  onOpenItem,
+  onMatchMeta,
+  onUnscrapMeta,
+  onEditMeta,
+  onRefreshMeta,
+  onDeleteMedia,
+}: {
+  lib: Lib;
+  items: MediaItem[];
+  total: number;
+  headerSlot?: React.ReactNode;
+  onOpenLib: (lib: Lib) => void;
+  onOpenFolder: (lib: Lib, folder: MediaItem) => void;
+  onOpenItem: (item: MediaItem) => void;
+  onMatchMeta?: (item: MediaItem) => void;
+  onUnscrapMeta?: (item: MediaItem) => void;
+  onEditMeta?: (item: MediaItem) => void;
+  onRefreshMeta?: (item: MediaItem) => void;
+  onDeleteMedia?: (target: DeleteMediaTarget) => void;
+}) {
+  const handleOpen = useCallback(
+    (x: MediaItem) => {
+      if (x.type === "Directory") onOpenFolder(lib, x);
+      else onOpenItem(x);
+    },
+    [lib, onOpenFolder, onOpenItem],
+  );
+
+  return (
+    <section className="home-sec">
+      {headerSlot}
+      <div className="section-head">
+        <h3>{lib.title}</h3>
+        <span className="muted">{total > 0 ? total : items.length} 项</span>
+        <span className="row-more" onClick={() => onOpenLib(lib)}>
+          全部 ›
+        </span>
+      </div>
+      <ScrollRow center>
+        {items.map((it) => (
+          <PosterCard
+            key={it.guid}
+            item={it}
+            showMeta
+            onMatchMeta={onMatchMeta}
+            onUnscrapMeta={onUnscrapMeta}
+            onEditMeta={onEditMeta}
+            onRefreshMeta={onRefreshMeta}
+            onDeleteMedia={onDeleteMedia}
+            onOpen={handleOpen}
+          />
+        ))}
+      </ScrollRow>
+    </section>
+  );
+});
 
 /* ────────────────────────── 媒体库浏览 ────────────────────────── */

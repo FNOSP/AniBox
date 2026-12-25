@@ -10,7 +10,7 @@
  *     · 业务状态（表单、筛选、滚动）全程只有一份，从未被复制或重置
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { createLiquidAudio, type LiquidAudio } from "./audio.ts";
 import { LIQUID_BACKING } from "./palette.ts";
 import { createLiquidReveal, supportsDynamicClipPath, type LiquidRevealHandle } from "./reveal.ts";
@@ -251,5 +251,8 @@ export function useLiquidThemeReveal(options: LiquidThemeHookOptions): LiquidThe
 
   const isAnimating = useCallback(() => busyRef.current, []);
 
-  return { toggle, cancel, isAnimating, audition, audio: builtinRef.current };
+  return useMemo(
+    () => ({ toggle, cancel, isAnimating, audition, audio: builtinRef.current }),
+    [toggle, cancel, isAnimating, audition],
+  );
 }

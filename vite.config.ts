@@ -13,6 +13,22 @@ export default defineConfig(() => ({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
+  build: {
+    // 拆分公共供应商依赖与动态懒加载业务模块，缩减首屏主包解析体积并提升缓存命中率
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor-react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 30 },
+            { name: "vendor-motion", test: /node_modules[\\/](motion|framer-motion)[\\/]/, priority: 25 },
+            { name: "vendor-shaders", test: /node_modules[\\/]@paper-design[\\/]/, priority: 20 },
+            { name: "vendor-icons", test: /node_modules[\\/]lucide-react[\\/]/, priority: 15 },
+            { name: "vendor-tauri", test: /node_modules[\\/]@tauri-apps[\\/]/, priority: 10 },
+          ],
+        },
+      },
+    },
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

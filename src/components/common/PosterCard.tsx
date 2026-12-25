@@ -6,7 +6,7 @@
  *   · 收藏 → 本地收藏 favorite_get / favorite_toggle（飞牛 favorite 接口未实现，沿用本地）
  *   · 更多 → 查看详情 / 编辑元数据 / 刷新元数据（编辑弹窗由父组件注入回调，不塞进卡片）
  *   只对真实媒体条目显示（Movie/TV/Episode/Video）；Directory、discover-* 占位条目保持原样。 */
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Check as IcoCheckL,
@@ -88,7 +88,7 @@ function buildCardMeta(item: MediaItem): { line: string; remain: string } {
 }
 
 
-export function PosterCard({
+export const PosterCard = memo(function PosterCard({
   item,
   onOpen,
   subtitle,
@@ -142,10 +142,12 @@ export function PosterCard({
   const [busyWatched, setBusyWatched] = useState(false);
   const [busyFavorite, setBusyFavorite] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [imgError, setImgError] = useState(false);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const posterSrc = item.poster ? imgUrl(item.poster) : "";
+  const showInteractiveOverlay = hovered || menuOpen;
 
   // 图片地址切换时重置骨架显隐与错误态（图片本身始终可见，绝不走 opacity:0，无竞态风险）
   useEffect(() => {
@@ -187,14 +189,12 @@ export function PosterCard({
     };
   }, [item.guid, isRealMedia, item.is_favorite]);
 
-  // 跨页面实时同步收藏状态（如收藏页取消收藏 → 首页常驻卡片立即熄灭红心）
+  // 跨页面实时同步收藏状态：按 guid 精准订阅（O(1) 派发，不遍历全站数百张卡片）
   useEffect(() => {
-    if (!isRealMedia) return;
-    return subscribeFavoriteChange((changedGuid, nextFav) => {
-      if (changedGuid === item.guid) {
-        setFavorited(nextFav);
-      }
-    });
+    if (!isRealMedia || !item.guid) return;
+    return subscribeFavoriteChange((_changedGuid, nextFav) => {
+      setFavorited(nextFav);
+    }, item.guid);
   }, [item.guid, isRealMedia]);
 
   const stop = (e: MouseEvent) => {
@@ -252,6 +252,7 @@ export function PosterCard({
   };
 
   const menuItems = useMemo<CardMenuItem[]>(() => {
+    if (!menuOpen) return [];
     const groups: CardMenuItem[][] = [];
 
     // 组 1：手动匹配影片 / 解除匹配影片（仅飞牛原生条目）
@@ -332,12 +333,18 @@ export function PosterCard({
       flat.push(...g);
     });
     return flat;
-  }, [canManageFn, item, onMatchMeta, onUnscrapMeta, onRefreshMeta, onEditMeta, onDeleteMedia, onShowDetail, onOpen]);
+  }, [menuOpen, canManageFn, item, onMatchMeta, onUnscrapMeta, onRefreshMeta, onEditMeta, onDeleteMedia, onShowDetail, onOpen]);
 
   return (
     <div
       className={`card${showMeta ? " card-meta-center" : ""}${menuOpen ? " is-menu-open" : ""}`}
       onClick={() => onOpen(item)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setHovered(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHovered(false);
+      }}
       title={item.title}
     >
       <div className="poster-box">
@@ -363,70 +370,75 @@ export function PosterCard({
           <div className="poster-empty"><IcoFilmL size={22} strokeWidth={1.8} /></div>
         )}
         {isRealMedia ? (
-          /* [lc-1654] 飞牛同款四按钮覆盖层：点击一律 stopPropagation，不触发卡片 onOpen */
-          <div className="poster-actions">
-            <button
-              className="pa-play pl-circle pl-md"
-              onClick={onPlay}
-              title="播放"
-              aria-label="播放"
-            >
-              <PlayGlyph size={20} />
-            </button>
-            <div className="pa-row">
+          showInteractiveOverlay ? (
+            /* [lc-1654] 飞牛同款四按钮覆盖层：仅悬停/菜单展开/获焦时按需挂载动态图标，
+               避免首屏 300+ 张静态海报卡片同时常驻上千个 Framer Motion 动画控制器。 */
+            <div className="poster-actions">
               <button
-                type="button"
-                className={`pa-btn${watched ? " is-on" : ""}`}
-                onClick={onToggleWatched}
-                title={watched ? "标记为未观看" : "标记为已观看"}
-                aria-label={watched ? "标记为未观看" : "标记为已观看"}
-                disabled={busyWatched}
+                className="pa-play pl-circle pl-md"
+                onClick={onPlay}
+                title="播放"
+                aria-label="播放"
               >
-                {busyWatched ? (
-                  <IcoLoaderL size={17} strokeWidth={2} className="cam-spin" />
-                ) : watched ? (
-                  <IcoEyeOffL size={18} strokeWidth={1.9} />
-                ) : (
-                  <IcoEyeL size={18} strokeWidth={1.9} />
-                )}
+                <PlayGlyph size={20} />
               </button>
-              <button
-                type="button"
-                className={`pa-btn pa-heart${favorited ? " is-on" : ""}`}
-                onClick={onToggleFavorite}
-                title={favorited ? "取消收藏" : "收藏"}
-                aria-label={favorited ? "取消收藏" : "收藏"}
-                disabled={busyFavorite}
-              >
-                {busyFavorite ? (
-                  <IcoLoaderL size={17} strokeWidth={2} className="cam-spin" />
-                ) : (
-                  <IcoHeartL size={18} strokeWidth={1.9} className={favorited ? "fill" : undefined} />
-                )}
-              </button>
-              <button
-                ref={moreBtnRef}
-                type="button"
-                className={`pa-btn${menuOpen ? " is-menu-active" : ""}`}
-                onClick={(e) => {
-                  stop(e);
-                  setMenuOpen((v) => !v);
-                }}
-                title="更多"
-                aria-label="更多"
-                aria-haspopup="true"
-                aria-expanded={menuOpen}
-              >
-                <IcoMoreL size={18} strokeWidth={2} />
-              </button>
+              <div className="pa-row">
+                <button
+                  type="button"
+                  className={`pa-btn${watched ? " is-on" : ""}`}
+                  onClick={onToggleWatched}
+                  title={watched ? "标记为未观看" : "标记为已观看"}
+                  aria-label={watched ? "标记为未观看" : "标记为已观看"}
+                  disabled={busyWatched}
+                >
+                  {busyWatched ? (
+                    <IcoLoaderL size={17} strokeWidth={2} className="cam-spin" />
+                  ) : watched ? (
+                    <IcoEyeOffL size={18} strokeWidth={1.9} />
+                  ) : (
+                    <IcoEyeL size={18} strokeWidth={1.9} />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={`pa-btn pa-heart${favorited ? " is-on" : ""}`}
+                  onClick={onToggleFavorite}
+                  title={favorited ? "取消收藏" : "收藏"}
+                  aria-label={favorited ? "取消收藏" : "收藏"}
+                  disabled={busyFavorite}
+                >
+                  {busyFavorite ? (
+                    <IcoLoaderL size={17} strokeWidth={2} className="cam-spin" />
+                  ) : (
+                    <IcoHeartL size={18} strokeWidth={1.9} className={favorited ? "fill" : undefined} />
+                  )}
+                </button>
+                <button
+                  ref={moreBtnRef}
+                  type="button"
+                  className={`pa-btn${menuOpen ? " is-menu-active" : ""}`}
+                  onClick={(e) => {
+                    stop(e);
+                    setMenuOpen((v) => !v);
+                  }}
+                  title="更多"
+                  aria-label="更多"
+                  aria-haspopup="true"
+                  aria-expanded={menuOpen}
+                >
+                  <IcoMoreL size={18} strokeWidth={2} />
+                </button>
+              </div>
+              {menuOpen && (
+                <CardActionMenu
+                  open={menuOpen}
+                  anchorRef={moreBtnRef}
+                  items={menuItems}
+                  onClose={() => setMenuOpen(false)}
+                />
+              )}
             </div>
-            <CardActionMenu
-              open={menuOpen}
-              anchorRef={moreBtnRef}
-              items={menuItems}
-              onClose={() => setMenuOpen(false)}
-            />
-          </div>
+          ) : null
         ) : (
           <div className="card-hover">
             <span className="play-pill pl-pill">
@@ -466,7 +478,7 @@ export function PosterCard({
       )}
     </div>
   );
-}
+});
 
 /** [lc-1407] 可横向翻页的一行（首页「继续观看」与各媒体库横排共用）。
  *

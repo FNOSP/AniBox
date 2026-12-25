@@ -280,7 +280,14 @@ export function LibView({
   }
 
   function pop() {
-    // 返回上一层：该层列表还缓存在 levels 里，直接弹栈即可
+    // 返回上一层：先递增强制失效仍在途的子文件夹请求并清空错误态，防止晚到错误污染父层
+    reqSeq.current += 1;
+    loadingRef.current = false;
+    moreBusyRef.current = false;
+    setLoading(false);
+    setMoreBusy(false);
+    setErr("");
+    setMoreErr("");
     setLevels((ls) => (ls.length > 1 ? ls.slice(0, -1) : ls));
   }
 
@@ -383,10 +390,11 @@ export function LibView({
     return Object.keys(o).length ? o : null;
   };
 
-  /** 任一条件变更 → 服务端重拉第 1 页（分页继续服务端）。 */
+  /** 任一条件变更 → 服务端重拉第 1 页并归零滚动位置。 */
   const refetch = (next: Filters) => {
     fRef.current = next;
     setF(next);
+    if (contentRef.current) contentRef.current.scrollTop = 0;
     setLevels((ls) => {
       const i = ls.length - 1;
       if (i < 0) return ls;
@@ -566,7 +574,7 @@ export function LibView({
         </div>
       )}
       {!loading && items.length === 0 && !err && (
-        <div className="empty">"暂无内容"</div>
+        <div className="empty">暂无内容</div>
       )}
       {!loading && moreBusy && <div className="lib-more-busy">加载更多…</div>}
       {!loading && moreErr && (

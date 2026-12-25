@@ -178,13 +178,14 @@ function compileShader(gl: WebGLRenderingContext, type: number, src: string): We
 }
 
 function createGlResources(canvas: HTMLCanvasElement): GlResources | null {
+  // 声明 low-power 避免 7 秒自动轮播在双显卡笔记本频繁拉起独显，降低功耗与切换微卡顿
   const gl = canvas.getContext("webgl", {
     alpha: false,
     antialias: false,
     depth: false,
     stencil: false,
     preserveDrawingBuffer: false,
-    powerPreference: "high-performance",
+    powerPreference: "low-power",
   });
   if (!gl) return null;
 
@@ -315,6 +316,26 @@ export function HeroRippleBackdrop({
   // 每次水波纹结束递增，确保底层 Ken Burns 从 scale(1) 0% 帧起步，撤掉 canvas 时零跳变
   const [mediaKey, setMediaKey] = useState(0);
 
+  // 监听 WebGL 上下文丢失（显卡休眠/驱动重置后及时置空，下次切页自动重建）
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      if (rafRef.current != null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      glRef.current = null;
+      ripplingRef.current = false;
+      setRippling(false);
+    };
+    canvas.addEventListener("webglcontextlost", onContextLost);
+    return () => {
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+    };
+  }, []);
+
   // 组件卸载时彻底释放 WebGL 资源与动画帧
   useEffect(() => {
     return () => {
@@ -385,11 +406,16 @@ export function HeroRippleBackdrop({
       }
 
       const { gl } = res;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // 限制画布像素规模（软水波纹幕布无需 4K 超采样，压低 DPR 与单边上限显著减轻片元着色压力）
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const hostW = host.offsetWidth || host.getBoundingClientRect().width || 1;
       const hostH = host.offsetHeight || host.getBoundingClientRect().height || 1;
-      const cw = Math.max(1, Math.round(hostW * dpr));
-      const ch = Math.max(1, Math.round(hostH * dpr));
+      const rawW = Math.max(1, Math.round(hostW * dpr));
+      const rawH = Math.max(1, Math.round(hostH * dpr));
+      const maxPixels = 1600 * 900;
+      const scale = rawW * rawH > maxPixels ? Math.sqrt(maxPixels / (rawW * rawH)) : 1;
+      const cw = Math.max(1, Math.round(rawW * scale));
+      const ch = Math.max(1, Math.round(rawH * scale));
       if (canvas.width !== cw || canvas.height !== ch) {
         canvas.width = cw;
         canvas.height = ch;
@@ -481,6 +507,7 @@ export function HeroRippleBackdrop({
     return () => {
       cancelled = true;
       stopRaf();
+      ripplingRef.current = false;
     };
   }, [activeSrc, direction, hasSwapped, transitionKey, reduced, durationMs]);
 

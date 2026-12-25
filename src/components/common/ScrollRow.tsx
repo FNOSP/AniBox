@@ -1,7 +1,7 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-export function ScrollRow({
+export const ScrollRow = memo(function ScrollRow({
   children,
   boxClass,
   imgSel = ".poster-box",
@@ -22,46 +22,68 @@ export function ScrollRow({
   const [hover, setHover] = useState(false);
   const [atStart, setAtStart] = useState(true);
   const [atEnd, setAtEnd] = useState(true);
+  const lastImgHRef = useRef(0);
 
-  const sync = useCallback(() => {
+  /** 仅同步左右边界态（滚动热路径只读几何、不写 style，避免强制同步回流） */
+  const syncBounds = useCallback(() => {
     const el = boxRef.current;
     if (!el) return;
-    // 1px 容差：分数缩放（125%/150%）下 scrollLeft 是小数，等于阈值时不该误判成"还能滚"
     const max = el.scrollWidth - el.clientWidth;
-    setAtStart(el.scrollLeft <= 1);
-    setAtEnd(max <= 1 || el.scrollLeft >= max - 1);
-    // [lc-1409] 箭头要**相对图片区域垂直居中**（用户要求），而不是相对整行 ——
-    //   整行还含图片下方的标题/副标题，按整行居中会让箭头落到图片偏下的位置。
-    //   这里量出第一张卡片的图片高度写进 CSS 变量（.poster-box 有 aspect-ratio，
-    //   高度只取决于宽度，不依赖图片是否加载完成，所以量得到就是准的）。
-    const poster = el.querySelector<HTMLElement>(imgSel);
+    const nextStart = el.scrollLeft <= 1;
+    const nextEnd = max <= 1 || el.scrollLeft >= max - 1;
+    setAtStart((prev) => (prev === nextStart ? prev : nextStart));
+    setAtEnd((prev) => (prev === nextEnd ? prev : nextEnd));
+  }, []);
+
+  /** 仅在容器/轨道尺寸变化时测量图片高度并更新 CSS 变量 */
+  const syncLayout = useCallback(() => {
+    syncBounds();
+    const el = boxRef.current;
     const wrap = wrapRef.current;
-    if (wrap) {
-      // 量不到图片高度时（首帧未布局/结构变化）退化为"整行高度" ——
-      // 箭头就变成相对整行居中，比固定一个猜的像素值稳（继续观看与媒体库的图片高度差很多，
-      // 任何写死的兜底值都必然对其中一种不准）。
-      const imgH = poster && poster.offsetHeight > 0 ? poster.offsetHeight : el.clientHeight;
-      if (imgH > 0) wrap.style.setProperty("--srow-img-h", `${imgH}px`);
+    if (!el || !wrap) return;
+    const poster = el.querySelector<HTMLElement>(imgSel);
+    const imgH = poster && poster.offsetHeight > 0 ? poster.offsetHeight : el.clientHeight;
+    if (imgH > 0 && imgH !== lastImgHRef.current) {
+      lastImgHRef.current = imgH;
+      wrap.style.setProperty("--srow-img-h", `${imgH}px`);
     }
-  }, [imgSel]);
+  }, [imgSel, syncBounds]);
 
   useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
-    sync();
-    el.addEventListener("scroll", sync, { passive: true });
+    let rafId = 0;
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        syncBounds();
+      });
+    };
+    const onResize = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        syncLayout();
+      });
+    };
+    syncLayout();
+    el.addEventListener("scroll", onScroll, { passive: true });
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(sync);
+      ro = new ResizeObserver(onResize);
       ro.observe(el);
+      const firstChild = el.firstElementChild;
+      if (firstChild) ro.observe(firstChild);
     }
-    window.addEventListener("resize", sync);
+    window.addEventListener("resize", onResize);
     return () => {
-      el.removeEventListener("scroll", sync);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      el.removeEventListener("scroll", onScroll);
       ro?.disconnect();
-      window.removeEventListener("resize", sync);
+      window.removeEventListener("resize", onResize);
     };
-  }, [sync, children, imgSel]);
+  }, [syncBounds, syncLayout]);
 
   const page = (dir: -1 | 1) => {
     const el = boxRef.current;
@@ -88,9 +110,6 @@ export function ScrollRow({
       >
         {center ? <div className="srow-track">{children}</div> : children}
       </div>
-      {/* [lc-2378] 箭头图标照 Polaris 首页轨道箭头（main.css:31611-31656）：
-          38×38 的粗描边雪佛龙 SVG，而不是文字字形 —— 原来用 `‹`/`›` 字符，
-          字重太细、压在亮海报上几乎看不见（用户反馈「不明显」）。 */}
       <button
         type="button"
         className={`srow-nav srow-prev${hover && !atStart ? " is-on" : ""}`}
@@ -135,7 +154,7 @@ export function ScrollRow({
       </button>
     </div>
   );
-}
+});
 
 /** [lc-1414] 头像兜底：**拉不到图就用内置图标**，绝不显示裂图（用户明确要求）。
  *

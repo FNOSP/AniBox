@@ -24,6 +24,11 @@ export type LibIndex = { state: LibIndexState; titles: Set<string>; byTitle: Map
 
 export let libIndexCache: LibIndex | null = null;
 
+/** 退出登录 / 切换账号时清空库标题索引缓存，避免跨账号误判「已在库」 */
+export function invalidateLibIndexCache() {
+  libIndexCache = null;
+}
+
 /** 库标题索引（active 即拉，与日历并行；不阻塞列表渲染）
  *
  *  [lc-1862] `nonce`：手动刷新（⟳ / 顶栏刷新）时自增 → 绕过会话缓存重拉一次。

@@ -192,58 +192,14 @@ export function useCloudQrLogin(onSuccess: (provider: string) => void | Promise<
       }, 1000);
       const cleanup = () => window.clearInterval(tick);
 
-      let failures = 0;
-      // [lc-1903] 本地 TTL 到点后不立刻换码，先留一段「宽限窗」继续问上游：
-      //   · 上游各家真实有效期不一（阿里实测 15 分钟），本地 5 分钟只是保守估计；
-      //   · 用户常常在最后几秒才点确认，到点就换码会把「已确认的码」直接刷掉 → 「手机点了没反应」；
-      //   · 真过期时上游会回 status=3（expired），下面照样立刻换码，不会白等。
-      const hardDeadline = deadlineRef.current + graceMsRef.current;
-      let graceNoted = false;
-      // 串行轮询：上一轮返回后再等 2s，绝不叠请求
-      while (aliveRef.current && gen === genRef.current) {
-        const now = Date.now();
-        if (now > hardDeadline) {
-          cleanup();
-          if (autorefreshRef.current < MAX_AUTO_REFRESH) {
-            autorefreshRef.current += 1;
-            setPhase("expired");
-            setMessage("二维码已过期，正在刷新…");
-            void start(prov, true);
-          } else {
-            setPhase("expired");
-            setMessage("二维码多次过期，请点「刷新二维码」重试");
-          }
-          return;
-        }
-        const left = deadlineRef.current - now;
-        const wait = left > 0 ? Math.min(pollMs, left) : pollMs;
-        // 没有宽限窗的源（短 TTL 设备码）到点直接换码，别报「正在确认」再问一个作废的码
-        if (left <= 0 && !graceNoted && graceMsRef.current > 0) {
-          graceNoted = true;
-          setMessage("二维码已到展示时限，正在确认登录结果…");
-        }
-        await sleep(wait);
-        if (!aliveRef.current || gen !== genRef.current) return;
-
-        try {
-          const p = await poll();
-          if (!aliveRef.current || gen !== genRef.current) return;
-          failures = 0;
-          if (p.ok) {
-            cleanup();
-            setPhase("success");
-            setMessage(p.userName ? `登录成功：${p.userName}` : "登录成功");
-            setSecondsLeft(0);
-            // 登录已经成功：后续刷新列表/登录态失败只影响展示，不能倒灌成「扫码失败」
-            try {
-              await successRef.current(prov);
-            } catch {
-              /* ignore */
-            }
-            return;
-          }
-          if (p.expired || p.status === 3) {
-            cleanup();
+      try {
+        let failures = 0;
+        const hardDeadline = deadlineRef.current + graceMsRef.current;
+        let graceNoted = false;
+        // 串行轮询：上一轮返回后再等 2s，绝不叠请求
+        while (aliveRef.current && gen === genRef.current) {
+          const now = Date.now();
+          if (now > hardDeadline) {
             if (autorefreshRef.current < MAX_AUTO_REFRESH) {
               autorefreshRef.current += 1;
               setPhase("expired");
@@ -255,34 +211,71 @@ export function useCloudQrLogin(onSuccess: (provider: string) => void | Promise<
             }
             return;
           }
-          if (p.status === 1) {
-            setPhase("scanned");
-            setMessage("已扫码，请在手机上确认登录");
-          } else {
-            setPhase("waiting");
-            setMessage(hintRef.current);
+          const left = deadlineRef.current - now;
+          const wait = left > 0 ? Math.min(pollMs, left) : pollMs;
+          if (left <= 0 && !graceNoted && graceMsRef.current > 0) {
+            graceNoted = true;
+            setMessage("二维码已到展示时限，正在确认登录结果…");
           }
-        } catch (e) {
+          await sleep(wait);
           if (!aliveRef.current || gen !== genRef.current) return;
-          failures += 1;
-          const { kind, detail } = classifyPollError(e);
-          if (failures > MAX_POLL_FAILURES) {
-            cleanup();
-            setPhase("error");
-            setMessage(
-              kind === "network"
-                ? `${failText(kind, detail)}（检查网络/代理后点「刷新二维码」重试）`
-                : kind === "rate"
-                  ? `${failText(kind, detail)}（等 1 分钟后点「刷新二维码」）`
-                  : `${failText(kind, detail)}（点「刷新二维码」重新扫码）`,
-            );
-            return;
+
+          try {
+            const p = await poll();
+            if (!aliveRef.current || gen !== genRef.current) return;
+            failures = 0;
+            if (p.ok) {
+              setPhase("success");
+              setMessage(p.userName ? `登录成功：${p.userName}` : "登录成功");
+              setSecondsLeft(0);
+              try {
+                await successRef.current(prov);
+              } catch {
+                /* ignore */
+              }
+              return;
+            }
+            if (p.expired || p.status === 3) {
+              if (autorefreshRef.current < MAX_AUTO_REFRESH) {
+                autorefreshRef.current += 1;
+                setPhase("expired");
+                setMessage("二维码已过期，正在刷新…");
+                void start(prov, true);
+              } else {
+                setPhase("expired");
+                setMessage("二维码多次过期，请点「刷新二维码」重试");
+              }
+              return;
+            }
+            if (p.status === 1) {
+              setPhase("scanned");
+              setMessage("已扫码，请在手机上确认登录");
+            } else {
+              setPhase("waiting");
+              setMessage(hintRef.current);
+            }
+          } catch (e) {
+            if (!aliveRef.current || gen !== genRef.current) return;
+            failures += 1;
+            const { kind, detail } = classifyPollError(e);
+            if (failures > MAX_POLL_FAILURES) {
+              setPhase("error");
+              setMessage(
+                kind === "network"
+                  ? `${failText(kind, detail)}（检查网络/代理后点「刷新二维码」重试）`
+                  : kind === "rate"
+                    ? `${failText(kind, detail)}（等 1 分钟后点「刷新二维码」）`
+                    : `${failText(kind, detail)}（点「刷新二维码」重新扫码）`,
+              );
+              return;
+            }
+            setMessage(`${failText(kind, detail)}，重试中…（${failures}/${MAX_POLL_FAILURES}）`);
+            await sleep(1000);
           }
-          setMessage(`${failText(kind, detail)}，重试中…（${failures}/${MAX_POLL_FAILURES}）`);
-          await sleep(1000);
         }
+      } finally {
+        cleanup();
       }
-      cleanup();
     } catch (e) {
       if (!aliveRef.current || gen !== genRef.current) return;
       setPhase("error");

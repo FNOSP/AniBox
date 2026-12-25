@@ -1,5 +1,5 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { IcoFolder, IcoGrid, IcoHome, IcoLive, IcoMovie, IcoStar, IcoTv } from "../../icons";
 import { ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Search as IcoSearchL, Settings as IcoGearL, Sparkles as IcoSparklesL } from "@/components/icons";
@@ -57,7 +57,7 @@ export const SIDEBAR_CATS = [
 ];
 
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   activeGuid,
   collapsed,
   sum,
@@ -325,7 +325,7 @@ export function Sidebar({
       </div>
     </aside>
   );
-}
+});
 
 /* ────────────────────────── 设置面板（缓存 + 关于） ────────────────────────── */
 

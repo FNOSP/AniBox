@@ -26440,3 +26440,15 @@ esourcespp.asar`
   4. 升级 `fpk/manifest` 至 `1.5.77` 并通过 `build-fpk.exe release --arch all --version 1.5.77` 打包双架构二合一安装包 `release/AniBox-1.5.77-all.fpk`（完整注入 5 项密钥）
 - 主要文件：`fpk/webapp/src/styles/{65-settings-web,66-danmu-engine}.css`、`fpk/src/go/internal/bridge/{danmu_builtin,danmu_builtin_config}.go`、`fpk/webapp/src/lib/builtinDanmu/{api,catalog}.ts`、`fpk/webapp/src/components/settings/danmuEngine/{DanmuEngineSection,EngineTestTab,EnginePushTab,SourceOrderEditor}.tsx`、`fpk/manifest`、`fpk/src/go/internal/webapp/dist/*`
 - 验证：`go test -v -run TestBuiltinDanmu ./internal/bridge/...` 3/3 PASS；`npx tsc --noEmit -p tsconfig.build.json` & `vite build` 0 错误通过；双架构二进制布尔校验 5 项密钥、样式修复与改动标记全命中；产物 `D:\GitHub\AniBox\release\AniBox-1.5.77-all.fpk`（40,273,494 B，SHA-256 `2ca6dd749778e95d4056f6bebfb1d26e148ad3606581c8364512f0a908172d70`）
+
+
+## lc-3071
+
+- 时间：2026-12-25 13:59
+- 摘要：
+  1. 样式修复（`66-danmu-engine.css`）：修复运行日志页 `.dme-search-box` 在纵向容器中因 `flex: 1 1 240px` 被撑高为 240px 大方块的剩余样式缺陷，并收紧 `.dme-file-input` 默认规则与新增流式聚合进度条/源状态胶囊样式
+  2. 渐进流式多源搜索与自动匹配聚合（`fpk/scripts/danmu-stream-api.js`、`fpk/scripts/stage-danmu-api.mjs`、`danmu_builtin.go`、`api.ts`、`EngineTestTab.tsx`、`EnginePushTab.tsx`）：新增 `/api/stream/search` 与 `/api/stream/match` SSE 流式端点，Go 反代启用 `FlushInterval=-1` 零缓冲透传；并发查询全部已启用数据源，先匹到的源毫秒级立即展示并可直接点选分集/拉弹幕/推送，慢源与海外源在后台持续去重聚合追加，支持随时「停止等待」且完整保留已聚合结果
+  3. 独立「网络代理」设置与纯 Go 零依赖 SOCKS5 代理桥（`danmu_builtin_proxy.go`、`danmu_builtin.go`、`danmu_builtin_config.go`、`EngineProxyTab.tsx`、`DanmuEngineSection.tsx`）：新增 `/proxy` 与 `/proxy-test` 接口，支持 `http://` / `https://` / `socks5://` / `socks5h://`（含账密）、「仅海外源走代理（国内源直连白名单）/ 全部流量走代理」分流、原生 `PROXY_URL` 兼容以及巴哈姆特/TMDB 实时连通与延迟探测，保存后即时热生效
+  4. 升级 `fpk/manifest` 至 `1.5.78` 并通过 `build-fpk.exe release --arch all --version 1.5.78` 打包双架构二合一安装包 `release/AniBox-1.5.78-all.fpk`（完整注入 5 项密钥）
+- 主要文件：`fpk/scripts/{danmu-stream-api.js,stage-danmu-api.mjs}`、`fpk/src/go/internal/bridge/{danmu_builtin,danmu_builtin_config,danmu_builtin_proxy}.go`、`fpk/webapp/src/lib/builtinDanmu/{types,catalog,api}.ts`、`fpk/webapp/src/components/settings/danmuEngine/{EngineProxyTab,DanmuEngineSection,EngineTestTab,EnginePushTab}.tsx`、`fpk/webapp/src/styles/66-danmu-engine.css`、`fpk/manifest`、`fpk/src/go/internal/webapp/dist/*`
+- 验证：`go test -v -run TestBuiltinDanmu ./internal/bridge/...` 4/4 PASS（含 SOCKS5 代理桥与 SSE 透传）；本机全 16 源无代理 SSE 实测搜索首条 `443ms`、自动匹配首条 `450ms`；`tsc --noEmit` & `vite build` 0 错误通过；双架构二进制 5 项密钥与改动标记全命中；产物 `D:\GitHub\AniBox\release\AniBox-1.5.78-all.fpk`（40,355,914 B，SHA-256 `5c6bb76b756ee6e9954d43b6c727cc4f5fbbb6179f8edc82a9fbaa09b9795366`）

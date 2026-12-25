@@ -10,7 +10,7 @@ import {
   type HongguoEpisodeItem,
   type HongguoSeasonLink,
 } from "../../../lib/builtinDuanjuApi";
-import { formatEpisodeLabel, pickDramaCover, pickDramaIntro, pickDramaTags } from "./types";
+import { formatDuanjuClock, formatEpisodeLabel, pickDramaCover, pickDramaIntro, pickDramaTags } from "./types";
 
 const EP_GROUP_SIZE = 30;
 
@@ -18,6 +18,8 @@ export function HongguoDetailModal({
   drama,
   isFav,
   lastEpIndex,
+  lastPositionSec,
+  lastDurationSec,
   onToggleFav,
   onClose,
   onSwitchDrama,
@@ -26,10 +28,12 @@ export function HongguoDetailModal({
   drama: HongguoDramaItem;
   isFav: boolean;
   lastEpIndex?: number;
+  lastPositionSec?: number;
+  lastDurationSec?: number;
   onToggleFav: () => void;
   onClose: () => void;
   onSwitchDrama: (next: HongguoDramaItem) => void;
-  onPlayEpisode: (metaTitle: string, episodes: HongguoEpisodeItem[], index: number) => void;
+  onPlayEpisode: (metaTitle: string, episodes: HongguoEpisodeItem[], index: number, startSec?: number) => void;
 }) {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -104,9 +108,14 @@ export function HongguoDetailModal({
   const coverUrl = hongguoImgUrl(pickDramaCover(meta));
   const intro = pickDramaIntro(meta);
   const tags = pickDramaTags(meta);
-  const resumeIdx =
-    typeof lastEpIndex === "number" && lastEpIndex >= 0 && lastEpIndex < episodes.length
-      ? lastEpIndex
+  const hasResume = typeof lastEpIndex === "number" && lastEpIndex >= 0 && lastEpIndex < episodes.length;
+  const resumeIdx = hasResume ? lastEpIndex : 0;
+  const resumeStartSec =
+    hasResume &&
+    typeof lastPositionSec === "number" &&
+    lastPositionSec > 3 &&
+    (!lastDurationSec || lastPositionSec < lastDurationSec - 5)
+      ? lastPositionSec
       : 0;
 
   return createPortal(
@@ -157,10 +166,14 @@ export function HongguoDetailModal({
                 type="button"
                 className="hg-play-btn"
                 disabled={loading || episodes.length === 0}
-                onClick={() => onPlayEpisode(meta.title || drama.title, episodes, resumeIdx)}
+                onClick={() => onPlayEpisode(meta.title || drama.title, episodes, resumeIdx, resumeStartSec)}
               >
                 <IcoPlay size={15} />
-                <span>{resumeIdx > 0 ? `续播第 ${episodes[resumeIdx]?.index || resumeIdx + 1} 集` : "立即播放"}</span>
+                <span>
+                  {hasResume
+                    ? `续播 第 ${episodes[resumeIdx]?.index || resumeIdx + 1} 集${resumeStartSec > 3 ? ` ${formatDuanjuClock(resumeStartSec)}` : ""}`
+                    : "立即播放"}
+                </span>
               </button>
             </div>
           </div>
@@ -224,7 +237,7 @@ export function HongguoDetailModal({
                       key={`${ep.vid}-${globalIdx}`}
                       type="button"
                       className={`hg-ep-btn${active ? " on" : ""}`}
-                      onClick={() => onPlayEpisode(meta.title || drama.title, episodes, globalIdx)}
+                      onClick={() => onPlayEpisode(meta.title || drama.title, episodes, globalIdx, active ? resumeStartSec : 0)}
                       title={formatEpisodeLabel(ep, globalIdx)}
                     >
                       {ep.index > 0 ? ep.index : globalIdx + 1}

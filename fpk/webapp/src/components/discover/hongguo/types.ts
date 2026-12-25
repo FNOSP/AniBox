@@ -12,6 +12,9 @@ export interface StoredHongguoDrama {
   episode_count?: number;
   score?: string;
   lastEpIndex?: number;
+  lastEpTitle?: string;
+  lastPositionSec?: number;
+  lastDurationSec?: number;
   updatedAt?: number;
   [k: string]: unknown;
 }
@@ -31,6 +34,7 @@ export interface WebDirectPlaySession {
   seriesTitle: string;
   episodes: WebDirectPlayEpisode[];
   initialIndex: number;
+  startPositionSec?: number;
 }
 
 export function pickDramaCover(it: HongguoDramaItem | StoredHongguoDrama): string {
@@ -70,4 +74,38 @@ export function formatEpisodeLabel(ep: HongguoEpisodeItem, idx: number): string 
   const t = String(ep.title || "").trim();
   if (!t || /^第?\s*\d+\s*集?$/.test(t)) return `第 ${epNo} 集`;
   return t;
+}
+
+export function formatDuanjuClock(sec?: number): string {
+  if (!sec || !Number.isFinite(sec) || sec <= 0) return "";
+  const total = Math.floor(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+export function formatDuanjuAgo(ts?: number): string {
+  if (!ts || ts <= 0) return "";
+  const diff = Math.max(0, Date.now() - ts);
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "刚刚";
+  if (mins < 60) return `${mins}分钟前`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}小时前`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return "昨天";
+  if (days < 30) return `${days}天前`;
+  return `${Math.floor(days / 30)}个月前`;
+}
+
+export function duanjuDayBucket(ts?: number): "今天" | "昨天" | "更早" {
+  if (!ts || ts <= 0) return "更早";
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  const today = d.getTime();
+  if (ts >= today) return "今天";
+  if (ts >= today - 86400000) return "昨天";
+  return "更早";
 }

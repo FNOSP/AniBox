@@ -597,41 +597,51 @@ export function PlayerPage({
     }));
 
     void (async () => {
+      let manual: any = null;
       try {
         const eff = await invoke<any>("skip-manual:effective", [{ guid: activeTarget.guid }]);
         if (dead) return;
-        if (eff?.manual) {
-          setSkipState((s) => ({
-            ...s,
-            introStart: Number(eff.manual.introStart) || 0,
-            introEnd: Number(eff.manual.introEnd) || 0,
-            outroStart: Number(eff.manual.outroStart) || 0,
-            outroEnd: Number(eff.manual.outroEnd) || 0,
-          }));
-          return;
-        }
+        if (eff?.manual) manual = eff.manual;
       } catch { /* ignore */ }
+
+      let remote: any = null;
       try {
         const r = await invoke<any>("skip:fetch-and-fill", [{ guid: activeTarget.guid }]);
-        if (!dead && r?.filled) {
-          const skipStart = Number(r.skipStart) || 0;
-          const skipEnd = Number(r.skipEnd) || 0;
-          setServerSkip({ skipStart, skipEnd });
-          // 将 NAS 分析 / 外部库命中的精准 4 值直接回填到播放器「跳过片头片尾」面板
-          const introStart = Number(r.introStart) || 0;
-          const introEnd = Number(r.introEnd) || skipStart;
-          const outroStart = Number(r.outroStart) || 0;
-          const outroEnd = Number(r.outroEnd) || 0;
-          setSkipState((s) => ({
-            ...s,
-            introStart: introEnd > introStart ? introStart : s.introStart,
-            introEnd: introEnd > introStart ? introEnd : s.introEnd,
-            outroStart: outroEnd > outroStart ? outroStart : s.outroStart,
-            outroEnd: outroEnd > outroStart ? outroEnd : s.outroEnd,
-            autoSkip: typeof r.autoSkip === "boolean" ? r.autoSkip : s.autoSkip,
-          }));
-        }
+        if (dead) return;
+        if (r?.filled) remote = r;
       } catch { /* ignore */ }
+
+      // 优先采用更新时间更新的一方（管理页重新分析或微调后立即覆盖浏览器旧 localStorage 缓存）
+      const manualTs = Number(manual?.updatedAt) || 0;
+      const rawRemoteTs = Number(remote?.updatedAt) || 0;
+      const remoteTs = rawRemoteTs > 0 && rawRemoteTs < 1e12 ? rawRemoteTs * 1000 : rawRemoteTs;
+      const useManual = !!manual && (!remote || (manualTs > 0 && remoteTs > 0 && manualTs >= remoteTs));
+
+      if (useManual) {
+        setSkipState((s) => ({
+          ...s,
+          introStart: Number(manual.introStart) || 0,
+          introEnd: Number(manual.introEnd) || 0,
+          outroStart: Number(manual.outroStart) || 0,
+          outroEnd: Number(manual.outroEnd) || 0,
+        }));
+      } else if (remote) {
+        const skipStart = Number(remote.skipStart) || 0;
+        const skipEnd = Number(remote.skipEnd) || 0;
+        setServerSkip({ skipStart, skipEnd });
+        const introStart = Number(remote.introStart) || 0;
+        const introEnd = Number(remote.introEnd) || skipStart;
+        const outroStart = Number(remote.outroStart) || 0;
+        const outroEnd = Number(remote.outroEnd) || 0;
+        setSkipState((s) => ({
+          ...s,
+          introStart: introEnd > introStart ? introStart : s.introStart,
+          introEnd: introEnd > introStart ? introEnd : s.introEnd,
+          outroStart: outroEnd > outroStart ? outroStart : s.outroStart,
+          outroEnd: outroEnd > outroStart ? outroEnd : s.outroEnd,
+          autoSkip: typeof remote.autoSkip === "boolean" ? remote.autoSkip : s.autoSkip,
+        }));
+      }
     })();
 
     void (async () => {

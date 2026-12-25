@@ -31,14 +31,16 @@ export interface MpvSkipPanelProps {
   onToast: (msg: string) => void;
 }
 
-function toInputText(sec: number): string {
-  if (!Number.isFinite(sec) || sec <= 0) return "";
+function toInputText(sec: number, showZero = false): string {
+  if (!Number.isFinite(sec) || sec < 0) return "";
+  if (sec === 0 && !showZero) return "";
   return formatShortTs(sec);
 }
 
 interface TimeFieldProps {
   label: string;
   valueSec: number;
+  showZero?: boolean;
   placeholder: string;
   onCommit: (sec: number) => void;
   onUseCurrent: () => void;
@@ -49,18 +51,19 @@ interface TimeFieldProps {
 function TimeField({
   label,
   valueSec,
+  showZero = false,
   placeholder,
   onCommit,
   onUseCurrent,
   onPinMenu,
   onToast,
 }: TimeFieldProps) {
-  const [text, setText] = useState(() => toInputText(valueSec));
+  const [text, setText] = useState(() => toInputText(valueSec, showZero));
   const [focused, setFocused] = useState(false);
 
   useEffect(() => {
-    if (!focused) setText(toInputText(valueSec));
-  }, [valueSec, focused]);
+    if (!focused) setText(toInputText(valueSec, showZero));
+  }, [valueSec, showZero, focused]);
 
   const commit = () => {
     const trimmed = text.trim();
@@ -71,11 +74,11 @@ function TimeField({
     const parsed = parseTimeInput(trimmed);
     if (parsed === null) {
       onToast("请输入如 1:30 或 90");
-      setText(toInputText(valueSec));
+      setText(toInputText(valueSec, showZero));
       return;
     }
-    if (parsed !== valueSec) onCommit(parsed);
-    else setText(toInputText(parsed));
+    onCommit(parsed);
+    setText(formatShortTs(parsed));
   };
 
   return (
@@ -135,6 +138,7 @@ export const MpvSkipPanel = memo(function MpvSkipPanel({
   onPinMenu,
   onToast,
 }: MpvSkipPanelProps) {
+  const [introStartTouched, setIntroStartTouched] = useState(false);
   const introMarked = skipState.introEnd > skipState.introStart;
   const outroMarked = skipState.outroEnd > skipState.outroStart;
   const curSec = Math.floor(Math.max(0, currentPos));
@@ -143,10 +147,15 @@ export const MpvSkipPanel = memo(function MpvSkipPanel({
 
   const commitIntroStart = (sec: number) => {
     const val = clampSec(sec);
+    setIntroStartTouched(true);
     const patch: { introStart: number; introEnd?: number } = { introStart: val };
     if (skipState.introEnd > 0 && val >= skipState.introEnd) patch.introEnd = clampSec(val + 1);
     onUpdateRange(patch);
-    onToast(`片头起点 ${formatShortTs(val)}`);
+    onToast(
+      skipState.introEnd > 0
+        ? `片头起点 ${formatShortTs(val)}`
+        : `片头起点 ${formatShortTs(val)}（请继续设置片头终点）`,
+    );
   };
 
   const commitIntroEnd = (sec: number) => {
@@ -220,6 +229,7 @@ export const MpvSkipPanel = memo(function MpvSkipPanel({
           <TimeField
             label="起"
             valueSec={skipState.introStart}
+            showZero={introMarked || introStartTouched}
             placeholder="0:00"
             onCommit={commitIntroStart}
             onUseCurrent={() => commitIntroStart(curSec)}
@@ -298,6 +308,7 @@ export const MpvSkipPanel = memo(function MpvSkipPanel({
           className="mpv-skip-clear-btn"
           onClick={() => {
             onPinMenu();
+            setIntroStartTouched(false);
             onClearMarks();
           }}
         >

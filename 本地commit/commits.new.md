@@ -26301,3 +26301,14 @@ esourcespp.asar`
   2. 打包 `AniBox-1.5.72-all.fpk` 双架构包（完整注入 5 组密钥）。
 - 主要文件：`fpk/src/go/internal/bridge/skip.go`、`fpk/webapp/src/platform/skip.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/manifest`
 - 验证：`go test` 通过；`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.72` 打包成功
+
+## lc-3059
+
+- 时间：2026-12-25 10:26
+- 摘要：
+  1. Web 跳过读取：修复 `platform/skip.ts` 中 `smPlayInfo` 仍按旧版 `{data:{item}}` 取值导致在 `invoke` 解包后恒返回 `null`、`skip:fetch-and-fill` 未触发 `/api/bridge/skip/external` 的根因；即使 `play_info` 暂缺也直查 NAS 缓存，并透传 `updatedAt`
+  2. Web 播放器合并优先级：`PlayerPage.tsx` 并行读取本地 `skip-manual:effective` 与 NAS `skip:fetch-and-fill`，按时间戳择新采纳，彻底解决浏览器旧 `localStorage` 锁死覆盖 NAS 最新分析/微调结果的问题
+  3. 手动打点交互与双向同步：修复 `MpvSkipPanel.tsx` 中 `0:00` 起点被 `toInputText` 清空成灰色占位符、手打 `0:00` 回车消失的问题；为 `TimeField` 增加 `showZero` 显式高亮；播放器手动打点/清除同步写回 NAS `smart-skip/segment/update` 与 `smart-skip/delete`
+  4. FPK 打包：递增版本至 `1.5.73` 并打包双架构 `AniBox-1.5.73-355-all.fpk`（5 组密钥完整注入）
+- 主要文件：`fpk/webapp/src/platform/skip.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/components/MpvSkipPanel.tsx`、`fpk/src/go/internal/bridge/skip.go`、`fpk/manifest`
+- 验证：`go test ./internal/bridge/...` PASS；`tsc --noEmit && vite build` PASS；`build-fpk.exe --arch all` 双架构打包成功

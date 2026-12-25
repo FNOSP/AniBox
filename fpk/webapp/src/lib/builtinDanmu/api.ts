@@ -10,11 +10,19 @@ import type {
   DanmuEngineConfigResponse,
   DanmuEpisodeItem,
   DanmuMatchItem,
+  EngineProxyConfig,
+  EngineProxyProbeItem,
   FavoriteListResponse,
   FavoriteSchedule,
   InterfaceTraceDetail,
   LocalDanmuListResponse,
   RequestRecordsResponse,
+  StreamMatchBatchEvent,
+  StreamMatchDoneEvent,
+  StreamMatchParsedEvent,
+  StreamSearchBatchEvent,
+  StreamSearchDoneEvent,
+  StreamSearchStartEvent,
 } from "./types";
 
 const BASE = "/app/anibox/api/bridge/danmu-builtin";
@@ -163,6 +171,157 @@ export async function saveEngineEnvBatch(payload: {
 }): Promise<Record<string, string>> {
   const d = await postJson<{ values?: Record<string, string> }>(`${BASE}/env`, payload);
   return d.values ?? {};
+}
+
+// ── 1b. 网络代理配置与连通性测试 ────────────────────────────────────
+
+export async function fetchEngineProxyConfig(): Promise<EngineProxyConfig> {
+  const d = await requestJson<{ config?: EngineProxyConfig }>(`${BASE}/proxy`);
+  return (
+    d.config ?? {
+      enabled: false,
+      mode: "overseas",
+      server: "",
+      extraNoProxy: "",
+      reverseProxy: "",
+    }
+  );
+}
+
+export async function saveEngineProxyConfig(
+  cfg: EngineProxyConfig,
+): Promise<EngineProxyConfig> {
+  const d = await postJson<{ config?: EngineProxyConfig }>(`${BASE}/proxy`, cfg);
+  return d.config ?? cfg;
+}
+
+export async function testEngineProxy(
+  server?: string,
+): Promise<{ ok: boolean; results: EngineProxyProbeItem[] }> {
+  const d = await postJson<{ ok?: boolean; results?: EngineProxyProbeItem[] }>(
+    `${BASE}/proxy-test`,
+    { server: server ?? "" },
+    { timeoutMs: 20000 },
+  );
+  return { ok: !!d.ok, results: Array.isArray(d.results) ? d.results : [] };
+}
+
+// ── 1c. SSE 渐进流式多源搜索与自动匹配聚合 ───────────────────────────
+
+async function consumeSseStream(
+  url: string,
+  init: RequestInit,
+  onEvent: (eventName: string, data: unknown) => void,
+): Promise<void> {
+  const res = await fetch(url, {
+    credentials: "include",
+    ...init,
+    headers: {
+      Accept: "text/event-stream",
+      ...(init.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    let msg = txt.slice(0, 160) || `HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(txt) as Record<string, unknown>;
+      msg = String(parsed.error || parsed.errorMessage || parsed.message || msg);
+    } catch {
+      /* ignore */
+    }
+    throw new Error(msg);
+  }
+  if (!res.body) {
+    throw new Error("当前浏览器不支持流式响应读取");
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  const flushBlock = (block: string) => {
+    const trimmed = block.trim();
+    if (!trimmed) return;
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const rawLine of trimmed.split(/\r?\n/)) {
+      if (rawLine.startsWith(":")) continue;
+      if (rawLine.startsWith("event:")) {
+        eventName = rawLine.slice(6).trim();
+      } else if (rawLine.startsWith("data:")) {
+        dataLines.push(rawLine.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+    const rawData = dataLines.join("\n");
+    try {
+      onEvent(eventName, JSON.parse(rawData));
+    } catch {
+      onEvent(eventName, rawData);
+    }
+  };
+
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() ?? "";
+      for (const block of parts) {
+        flushBlock(block);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) flushBlock(buffer);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function streamSearchAnime(
+  keyword: string,
+  handlers: {
+    onStart?: (ev: StreamSearchStartEvent) => void;
+    onBatch?: (ev: StreamSearchBatchEvent) => void;
+    onDone?: (ev: StreamSearchDoneEvent) => void;
+  },
+  signal?: AbortSignal,
+): Promise<void> {
+  await consumeSseStream(
+    `${ADMIN}/api/stream/search?keyword=${encodeURIComponent(keyword)}`,
+    { method: "GET", signal },
+    (eventName, data) => {
+      if (eventName === "start") handlers.onStart?.(data as StreamSearchStartEvent);
+      else if (eventName === "batch") handlers.onBatch?.(data as StreamSearchBatchEvent);
+      else if (eventName === "done") handlers.onDone?.(data as StreamSearchDoneEvent);
+    },
+  );
+}
+
+export async function streamMatchAnime(
+  fileName: string,
+  handlers: {
+    onParsed?: (ev: StreamMatchParsedEvent) => void;
+    onMatch?: (ev: StreamMatchBatchEvent) => void;
+    onDone?: (ev: StreamMatchDoneEvent) => void;
+  },
+  signal?: AbortSignal,
+): Promise<void> {
+  await consumeSseStream(
+    `${ADMIN}/api/stream/match`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fileName }),
+      signal,
+    },
+    (eventName, data) => {
+      if (eventName === "parsed") handlers.onParsed?.(data as StreamMatchParsedEvent);
+      else if (eventName === "match") handlers.onMatch?.(data as StreamMatchBatchEvent);
+      else if (eventName === "done") handlers.onDone?.(data as StreamMatchDoneEvent);
+    },
+  );
 }
 
 // ── 2. 引擎实时配置、连通测试与缓存管理 ─────────────────────────────

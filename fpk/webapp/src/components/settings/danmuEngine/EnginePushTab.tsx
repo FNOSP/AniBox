@@ -9,11 +9,15 @@ import {
 import {
   isAbortError,
   saveEngineEnvBatch,
+  streamSearchAnime,
   testGetBangumi,
-  testSearchAnime,
 } from "../../../lib/builtinDanmu/api";
 import { SLOW_OR_OVERSEAS_SOURCES, SOURCE_LABEL_MAP } from "../../../lib/builtinDanmu/catalog";
-import type { DanmuAnimeItem, DanmuEpisodeItem } from "../../../lib/builtinDanmu/types";
+import type {
+  DanmuAnimeItem,
+  DanmuEpisodeItem,
+  StreamSourceProgress,
+} from "../../../lib/builtinDanmu/types";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup } from "../SettingsControls";
 
@@ -25,6 +29,7 @@ export function EnginePushTab({
   activeSources = [],
   hasProxy = false,
   onOpenConfig,
+  onOpenProxy,
   onSavedDefaultUrl,
 }: {
   canEdit: boolean;
@@ -34,6 +39,7 @@ export function EnginePushTab({
   activeSources?: string[];
   hasProxy?: boolean;
   onOpenConfig?: () => void;
+  onOpenProxy?: () => void;
   onSavedDefaultUrl?: () => Promise<void>;
 }) {
   const [pushUrl, setPushUrl] = useState(defaultPushUrl);
@@ -43,6 +49,12 @@ export function EnginePushTab({
   const [searchError, setSearchError] = useState("");
   const [searchChecked, setSearchChecked] = useState(false);
   const [animes, setAnimes] = useState<DanmuAnimeItem[]>([]);
+  const [searchProgress, setSearchProgress] = useState<{
+    done: number;
+    total: number;
+    pending: string[];
+    sources: StreamSourceProgress[];
+  }>({ done: 0, total: 0, pending: [], sources: [] });
   const [selectedAnime, setSelectedAnime] = useState<DanmuAnimeItem | null>(null);
   const [episodes, setEpisodes] = useState<DanmuEpisodeItem[]>([]);
   const [epBusy, setEpBusy] = useState(false);
@@ -97,16 +109,69 @@ export function EnginePushTab({
     setSearchBusy(true);
     setSearchChecked(false);
     setSearchError("");
+    setAnimes([]);
+    setSearchProgress({ done: 0, total: 0, pending: [], sources: [] });
     setSelectedAnime(null);
     setEpisodes([]);
+    let totalFound = 0;
     try {
-      const res = await testSearchAnime(kw, ctrl.signal);
-      setAnimes(res.animes);
+      await streamSearchAnime(
+        kw,
+        {
+          onStart: (ev) => {
+            setSearchProgress({
+              done: 0,
+              total: ev.totalCount,
+              pending: ev.sources,
+              sources: [],
+            });
+          },
+          onBatch: (ev) => {
+            if (Array.isArray(ev.animes) && ev.animes.length > 0) {
+              totalFound += ev.animes.length;
+              setAnimes((prev) => {
+                const seen = new Set(prev.map((a) => a.animeId));
+                const next = [...prev];
+                for (const item of ev.animes) {
+                  if (!seen.has(item.animeId)) {
+                    seen.add(item.animeId);
+                    next.push(item);
+                  }
+                }
+                return next;
+              });
+            }
+            setSearchProgress((prev) => ({
+              done: ev.doneCount,
+              total: ev.totalCount,
+              pending: ev.pending,
+              sources: [
+                ...prev.sources,
+                {
+                  source: ev.source,
+                  label: ev.label,
+                  status: ev.status,
+                  elapsedMs: ev.elapsedMs,
+                  addedCount: ev.addedCount,
+                  error: ev.error,
+                },
+              ],
+            }));
+          },
+          onDone: (ev) => {
+            setSearchChecked(true);
+            if (ev.totalAnimes === 0 && totalFound === 0) {
+              showAppToast("未搜到相关剧集");
+            }
+          },
+        },
+        ctrl.signal,
+      );
       setSearchChecked(true);
-      if (res.animes.length === 0) showAppToast("未搜到相关剧集");
     } catch (e) {
       if (isAbortError(e)) {
-        showAppToast("已取消搜索");
+        setSearchChecked(true);
+        showAppToast(totalFound > 0 ? "已停止继续等待，保留当前结果" : "已取消搜索");
       } else {
         const msg = e instanceof Error ? e.message : String(e);
         setSearchError(msg);
@@ -229,18 +294,41 @@ export function EnginePushTab({
               </button>
             )}
           </div>
-          {searchBusy && searchElapsed >= 4 && (
-            <div className="dme-pending-banner">
-              <span>
-                {slowSourceLabels.length > 0 && !hasProxy
-                  ? `已等待 ${searchElapsed} 秒：当前启用了 ${slowSourceLabels.join("、")} 等海外或高延迟源且未配置代理，全量等待可能需 20–40 秒`
-                  : `已等待 ${searchElapsed} 秒：正在查询全部已启用数据源，请稍候或取消`}
-              </span>
-              {onOpenConfig && (
-                <button type="button" className="spg-btn" onClick={onOpenConfig}>
-                  调整数据源
-                </button>
-              )}
+          {(searchProgress.total > 0 || searchProgress.sources.length > 0) && (
+            <div className="dme-stream-bar">
+              <div className="dme-stream-meta">
+                <span>
+                  {searchBusy
+                    ? `已聚合 ${searchProgress.done} / ${searchProgress.total} 个源，当前 ${animes.length} 条`
+                    : `聚合完成（${searchProgress.done} / ${searchProgress.total} 个源，共 ${animes.length} 条）`}
+                </span>
+                {searchBusy && searchProgress.pending.length > 0 && (
+                  <div className="dme-stream-pills">
+                    {searchProgress.pending.slice(0, 5).map((s) => (
+                      <span className="dme-source-tag is-pending" key={s}>
+                        {SOURCE_LABEL_MAP[s] || s}
+                      </span>
+                    ))}
+                    {searchProgress.pending.length > 5 && (
+                      <span className="dme-source-tag is-pending">
+                        +{searchProgress.pending.length - 5}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="spg-inline-group">
+                {searchBusy && slowSourceLabels.length > 0 && !hasProxy && onOpenProxy && (
+                  <button type="button" className="spg-btn" onClick={onOpenProxy}>
+                    配置代理
+                  </button>
+                )}
+                {searchBusy && onOpenConfig && !onOpenProxy && (
+                  <button type="button" className="spg-btn" onClick={onOpenConfig}>
+                    调整数据源
+                  </button>
+                )}
+              </div>
             </div>
           )}
           {searchError && <div className="spg-feedback err">{searchError}</div>}

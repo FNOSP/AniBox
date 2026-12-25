@@ -9,6 +9,14 @@ export const HIDDEN_ENV_KEYS = new Set<string>([
   "DEPLOY_PLATFROM_PROJECT",
   "DEPLOY_PLATFROM_TOKEN",
   "deployPlatform",
+  "ANIBOX_PROXY_ENABLED",
+  "ANIBOX_PROXY_MODE",
+  "ANIBOX_PROXY_SERVER",
+  "ANIBOX_PROXY_EXTRA_NO_PROXY",
+  "NODE_USE_ENV_PROXY",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
 ]);
 
 export const ENV_CATEGORY_ORDER: EnvCategoryKey[] = [

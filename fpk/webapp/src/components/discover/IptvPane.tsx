@@ -14,8 +14,14 @@ import { DState } from "./shared";
 type IptvChan = { name: string; logo: string; url: string; urls?: string[] };
 type IptvGroup = { name: string; channels: IptvChan[] };
 /** stale=true = 全部数据源拉取失败，回吐的是过期缓存（旧数据比报错强，但要如实说明）；
-    custom=true = 用的是设置面板里自定义的源（非内置默认） */
-type IptvResp = { updated?: number; groups?: IptvGroup[]; stale?: boolean; custom?: boolean };
+    custom=true = 用的是设置面板里自定义的源（非内置默认）；engine=true = 来自内置动态 IPTV 引擎 */
+type IptvResp = {
+  updated?: number;
+  groups?: IptvGroup[];
+  stale?: boolean;
+  custom?: boolean;
+  engine?: boolean;
+};
 
 /** ── 频道收藏（本地持久化）：点击卡片即起播，收藏走卡片右上角的星标（不占点击）。
     键 = 频道 url（同源多频道极少见，重复 url 视为同一频道）。存 localStorage ——
@@ -62,6 +68,7 @@ export function IptvPane({ active }: { active: boolean }) {
   const [groups, setGroups] = useState<IptvGroup[]>([]);
   const [stale, setStale] = useState(false);
   const [custom, setCustom] = useState(false);
+  const [fromEngine, setFromEngine] = useState(false);
   const [updated, setUpdated] = useState(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -83,6 +90,7 @@ export function IptvPane({ active }: { active: boolean }) {
         setGroups(Array.isArray(d?.groups) ? d.groups : []);
         setStale(d?.stale === true);
         setCustom(d?.custom === true);
+        setFromEngine(d?.engine === true);
         setUpdated(typeof d?.updated === "number" ? d.updated : 0);
       })
       .catch((e) => {
@@ -257,9 +265,11 @@ export function IptvPane({ active }: { active: boolean }) {
       {/* 底行：来源注明 + 数据更新时间（直播源新鲜度有意义） */}
       <div className="dip-src">
         <span>
-          {custom
-            ? "自定义直播源"
-            : "内置公共直播源（CF 托管 / vbskycn 等）"}
+          {fromEngine
+            ? "NAS 内置动态直播源引擎"
+            : custom
+              ? "自定义直播源"
+              : "内置公共直播源（CF 托管 / vbskycn 等）"}
         </span>
         {updated > 0 && <span>更新于 {timeLabel(updated)}</span>}
       </div>

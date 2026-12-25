@@ -257,11 +257,20 @@ export function DiscoverDuanjuView({
     void loadList(false, true);
   }, [active, refreshTick, loadList]);
 
-  // NAS 引擎冷启动/内核更新中自动每 5 秒轮询
+  // NAS 引擎冷启动/内核更新中自动每 5 秒轮询（窗口隐藏时暂停，切回立即补拉）
   useEffect(() => {
     if (!active || nasStatus?.status !== "initializing") return;
-    const t = window.setInterval(() => void loadList(false), 5000);
-    return () => window.clearInterval(t);
+    const t = window.setInterval(() => {
+      if (!document.hidden) void loadList(false);
+    }, 5000);
+    const onVis = () => {
+      if (!document.hidden) void loadList(false);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [active, nasStatus?.status, loadList]);
 
   const toggleFav = (it: NasDuanjuDramaItem) => {

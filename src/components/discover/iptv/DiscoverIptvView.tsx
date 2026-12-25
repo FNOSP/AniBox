@@ -128,13 +128,20 @@ export function DiscoverIptvView({
     void fetchCatalog(true, true);
   }, [active, refreshTick, fetchCatalog]);
 
-  // FPK 直播源引擎冷启动初始化中：每 5 秒自动轮询直到就绪
+  // FPK 直播源引擎冷启动初始化中：每 5 秒自动轮询直到就绪（窗口隐藏时暂停，切回立即补拉）
   useEffect(() => {
     if (!active || catalog?.status !== "initializing") return;
     const timer = window.setInterval(() => {
-      void fetchCatalog(true);
+      if (!document.hidden) void fetchCatalog(true);
     }, 5000);
-    return () => window.clearInterval(timer);
+    const onVis = () => {
+      if (!document.hidden) void fetchCatalog(true);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [active, catalog?.status, fetchCatalog]);
 
   // 横向分组胶囊支持鼠标滚轮顺滑横滚

@@ -670,12 +670,13 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
         Err((status, msg)) => return plain(status, &msg),
     };
 
-    // [lc-114] 拿到闸门许可再发上游请求（限流，避免把上游压出错误页）
-    let _permit = img_gate().acquire().await.ok();
-
+    // 优先先查本地文件与内存/磁盘缓存，命中零阻塞、绝不占用上游并发闸门（避免 6 个慢网请求堵死 100 张已缓存海报）
     let (key, nas_path) = match target {
         Target::Public { key, url } => {
-            // 免鉴权上游：不需要登录/配置，命中缓存直接返回（绝不重复请求）
+            if let Some((ct, bytes)) = disk_cache::get(&key) {
+                return cached_response(&ct, bytes);
+            }
+            let _permit = img_gate().acquire().await.ok();
             return proxy_public(app, &key, &url).await;
         }
         Target::Local(name) => {
@@ -694,8 +695,10 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
         }
         Target::Nas(p) => (nas_cache_key(&p, want_w), p),
         Target::Emby { key, account_id, item_id, kind, tag, max_width } => {
-            /* [lc-2614] Emby 图片：内存 → 磁盘 → 带 token 抓取。
-               失败一律降级成 404（前端走裂图占位），绝不让一张图把整页拖垮。 */
+            if let Some((ct, bytes)) = disk_cache::get(&key) {
+                return cached_response(&ct, bytes);
+            }
+            let _permit = img_gate().acquire().await.ok();
             return proxy_emby(&key, &account_id, &item_id, &kind, &tag, max_width).await;
         }
         Target::Gallery(abs) => {
@@ -714,11 +717,19 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
         }
     };
 
+    // [lc-113] 命中本地缓存（内存 → 磁盘）直接返回，既省 NAS 往返也不占并发闸门
+    if let Some((ct, bytes)) = disk_cache::get(&key) {
+        return cached_response(&ct, bytes);
+    }
+
     let cfg = app.state::<AppState>().config.read().await.clone();
     if cfg.server.is_empty() {
         return plain(503, "not logged in");
     }
-    // [lc-113] 命中本地缓存（内存 → 磁盘）直接返回，省掉一次 NAS 往返
+
+    // [lc-114] 仅对真正需要访问上游网络的请求限流（避免压垮 NAS/镜像）
+    let _permit = img_gate().acquire().await.ok();
+    // 拿到许可后二次查缓存：排队期间可能已由并发同键请求写好缓存
     if let Some((ct, bytes)) = disk_cache::get(&key) {
         return cached_response(&ct, bytes);
     }

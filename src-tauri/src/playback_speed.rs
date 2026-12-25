@@ -183,14 +183,14 @@ pub fn record_speed(app: &AppHandle, series_key: &str, speed: f64) {
         }
     };
     let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(FLUSH_DEBOUNCE);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(FLUSH_DEBOUNCE).await;
         let due = {
             let Ok(st) = store().lock() else { return };
             st.generation == generation && st.dirty
         };
         if due {
-            flush(&app);
+            let _ = tokio::task::spawn_blocking(move || flush(&app)).await;
         }
     });
 }

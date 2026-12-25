@@ -13,9 +13,17 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager, State};
 
 use crate::{fnapi, AppState};
+
+/// 进程内本地已看标记缓存：避免前端或高频调用重复同步读盘解析 watched.json。
+static CACHE: OnceLock<Mutex<Option<HashMap<String, bool>>>> = OnceLock::new();
+
+fn cache_slot() -> &'static Mutex<Option<HashMap<String, bool>>> {
+    CACHE.get_or_init(|| Mutex::new(None))
+}
 
 fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -26,7 +34,7 @@ fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("watched.json"))
 }
 
-fn load(app: &AppHandle) -> HashMap<String, bool> {
+fn load_from_disk(app: &AppHandle) -> HashMap<String, bool> {
     let Ok(p) = store_path(app) else {
         return HashMap::new();
     };
@@ -36,10 +44,23 @@ fn load(app: &AppHandle) -> HashMap<String, bool> {
     serde_json::from_str::<HashMap<String, bool>>(&text).unwrap_or_default()
 }
 
+fn load(app: &AppHandle) -> HashMap<String, bool> {
+    let mut guard = cache_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(map) = guard.as_ref() {
+        return map.clone();
+    }
+    let map = load_from_disk(app);
+    *guard = Some(map.clone());
+    map
+}
+
 fn save(app: &AppHandle, map: &HashMap<String, bool>) -> Result<(), String> {
     let p = store_path(app)?;
     let text = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
-    std::fs::write(&p, text).map_err(|e| format!("写已看标记失败: {e}"))
+    std::fs::write(&p, text).map_err(|e| format!("写已看标记失败: {e}"))?;
+    let mut guard = cache_slot().lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(map.clone());
+    Ok(())
 }
 
 /// 写/删本地降级标记（watched=true 写入，false 删除）

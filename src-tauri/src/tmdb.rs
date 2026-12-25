@@ -2564,11 +2564,12 @@ fn parse_ep_air(v: Option<&Value>) -> Option<Value> {
         return None;
     }
     let air_date = obj.get("air_date").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
-    if air_date.len() < 10 {
+    let air_date_10: String = air_date.chars().take(10).collect();
+    if air_date_10.chars().count() < 10 {
         return None;
     }
     Some(json!({
-        "airDate": &air_date[..10],
+        "airDate": air_date_10,
         "season": obj.get("season_number").and_then(|x| x.as_i64()).unwrap_or(0),
         "episode": obj.get("episode_number").and_then(|x| x.as_i64()).unwrap_or(0),
         "episodeTitle": obj.get("name").and_then(|x| x.as_str()).unwrap_or(""),
@@ -2636,11 +2637,12 @@ async fn fetch_season_air_dates(tmdb_id: i64, season: i64) -> Vec<Value> {
             arr.iter()
                 .filter_map(|e| {
                     let ad = e.get("air_date").and_then(|x| x.as_str()).unwrap_or("").trim();
-                    if ad.len() < 10 {
+                    let ad10: String = ad.chars().take(10).collect();
+                    if ad10.chars().count() < 10 {
                         return None;
                     }
                     Some(json!({
-                        "airDate": &ad[..10],
+                        "airDate": ad10,
                         "season": e.get("season_number").and_then(|x| x.as_i64()).unwrap_or(season),
                         "episode": e.get("episode_number").and_then(|x| x.as_i64()).unwrap_or(0),
                         "episodeTitle": e.get("name").and_then(|x| x.as_str()).unwrap_or(""),
@@ -2667,9 +2669,9 @@ pub(crate) async fn schedule_entries_in_range(
 
     if media_type == "movie" {
         let rd = summary.get("releaseDate").and_then(|v| v.as_str()).unwrap_or("").trim();
-        if rd.len() >= 10 {
-            let d10 = &rd[..10];
-            if d10 >= start_ymd && d10 <= end_ymd {
+        let d10: String = rd.chars().take(10).collect();
+        if d10.chars().count() >= 10 {
+            if d10.as_str() >= start_ymd && d10.as_str() <= end_ymd {
                 hits.push(json!({
                     "airDate": d10,
                     "season": 0,

@@ -411,10 +411,13 @@ pub fn mask_auth_code(code: &str) -> String {
     if s.is_empty() {
         return String::new();
     }
-    if s.len() <= 14 {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= 14 {
         return "••••••••".into();
     }
-    format!("{}••••••••••••{}", &s[..9], &s[s.len() - 6..])
+    let head: String = chars[..9].iter().collect();
+    let tail: String = chars[chars.len() - 6..].iter().collect();
+    format!("{head}••••••••••••{tail}")
 }
 
 /// 激活设备并探测服务端能力（版本、智能跳过、内置弹幕）。

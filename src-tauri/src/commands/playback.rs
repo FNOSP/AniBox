@@ -6,4 +6,5 @@ pub mod playlist;
 
 pub use controls::*;
 pub use launch::*;
+#[cfg(test)]
 pub(crate) use playlist::*;

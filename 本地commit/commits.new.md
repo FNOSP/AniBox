@@ -26359,3 +26359,15 @@ esourcespp.asar`
   2. 首页「继续观看」卡片底部三按钮悬停动画优化：重构 `src/styles/76-card-actions.css` 中 `.continue-actions`、`.continue-pa-row` 与 `.pa-btn` 的进退场过渡——常驻半透玻璃合成层彻底消除 hover 进出瞬间 `backdrop-filter` 闪断，升级为 260ms 轻量 Spring 逐颗顺序微浮现（0/26/52ms）+ 160ms 零延迟齐收 + 140ms 柔和悬停缩放与高光描边，兼顾 `html.perf` 性能模式
 - 主要文件：`src-tauri/src/danmaku/server.rs`、`src-tauri/src/nas_service.rs`、`src-tauri/src/lib.rs`、`src/styles/76-card-actions.css`
 - 验证：`npx tsc --noEmit` PASS；`cargo check --lib` PASS
+
+
+## lc-3064
+
+- 时间：2026-12-25 11:23
+- 摘要：
+  1. 修复桌面端登录失败 30 秒防连点冷却键不匹配问题（`src-tauri/src/lib.rs`）：新增 `login_cooldown_key` 与冷却状态机辅助函数，统一归一化服务器地址与裁剪用户名，并在端口探测/访问码重定向前后同步检查、写入与清零，彻底解决用户输入无 `http://` 前缀地址时冷却失效导致短时间高频重试踩中飞牛 `-15` 节流的问题
+  2. 修复 `fnapi::normalize_server` 与 `split_redirect` 在裁剪路径时重复拼接 `//` 产出 `http:////...` 的缺陷，并在 `FnClient::call` / `call_get_query` 入口拦截空 `base` 避免拼出无效 URL 触发 `os error 11001`
+  3. 补齐桌面端未登录飞牛态的首页空态守卫（`has_fnos_session`）：`get_continue_watching`、`get_media_sum`、`get_carousel_items`、`get_favorites` 与 `get_media_libs` 统一校验 `server` 与 `token` 均非空后再请求飞牛，消除游客/未登录态下的并发 DNS 报错日志
+  4. 补齐登录链路用户名 `.trim()`（`login`、`relogin`、`LoginPage.tsx`）并在登录页密码框内嵌 `pqoqubbw/icons` 动态 `Eye`/`EyeOff` 可见性切换开关（`LoginPage.tsx` + `10-login.css`，兼容 `prefers-reduced-motion`）
+- 主要文件：`src-tauri/src/lib.rs`、`src-tauri/src/fnapi.rs`、`src/components/login/LoginPage.tsx`、`src/styles/10-login.css`
+- 验证：`npx tsc --noEmit` 通过；`cargo test --lib` 定向 7 项与 `fnapi::lc1993_tests` 全部 PASS

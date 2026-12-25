@@ -114,14 +114,15 @@ async fn resolve_via_doh(host: &str) -> Vec<String> {
         "https://223.5.5.5/resolve",       // 阿里（国内可达优先）
         "https://1.0.0.1/dns-query",       // Cloudflare（兜底）
     ];
-    for ep in DOH_ENDPOINTS {
-        let url = format!("{ep}?name={host}&type=A");
-        let Ok(cli) = reqwest::Client::builder()
+    static DOH_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let cli = DOH_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(3))
             .build()
-        else {
-            continue;
-        };
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
+    for ep in DOH_ENDPOINTS {
+        let url = format!("{ep}?name={host}&type=A");
         let Ok(resp) = cli
             .get(&url)
             .header("accept", "application/dns-json")

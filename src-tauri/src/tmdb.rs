@@ -9,7 +9,7 @@ mod client;
 pub mod commands;
 mod normalize;
 
-pub(crate) use client::{classify_429, today_ymd, MirrorGet, Throttle429};
+pub(crate) use client::{today_ymd, MirrorGet};
 pub use commands::*;
 
 #[cfg(test)]

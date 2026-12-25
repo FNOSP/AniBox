@@ -7,6 +7,7 @@
 //! 用可控的标签提取 + CDATA/实体解码即可覆盖全部实际形态，零新增依赖）。
 
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 
 /// 解析出的一条播放线路及其选集列表。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,12 +17,17 @@ pub struct XmlRoad {
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("HTTP 客户端初始化失败: {e}"))
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    Ok(CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .danger_accept_invalid_certs(true)
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(20))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
+        .clone())
 }
 
 /// 往基准 API 地址追加 query 参数（保留原有参数）。

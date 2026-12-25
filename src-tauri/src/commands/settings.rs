@@ -156,13 +156,13 @@ pub async fn test_danmu_api(_app: AppHandle, url: String) -> Result<String, Stri
         return Err("地址需以 http:// 或 https:// 开头".into());
     }
     let api = format!("{base}/api/v2/search/anime?keyword=%E6%B5%8B%E8%AF%95");
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => return Err(format!("构造请求失败: {e}")),
-    };
+    static TEST_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = TEST_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(12))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
     match client.get(&api).send().await {
         Ok(resp) => {
             let status = resp.status();

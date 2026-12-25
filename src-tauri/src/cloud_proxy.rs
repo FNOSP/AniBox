@@ -169,7 +169,7 @@ pub async fn register(
         transcode: Mutex::new(None),
         last_used_ms: AtomicU64::new(now_ms()),
     });
-    sessions().lock().unwrap().insert(id.clone(), s);
+    sessions().lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), s);
     // 会话表保洁：过期直链的空会话与转码会话按空闲回收
     tokio::spawn(sweep_later());
     Ok((port, id))
@@ -222,10 +222,10 @@ pub async fn register_webdav(
 async fn sweep_later() {
     tokio::time::sleep(Duration::from_secs(60)).await;
     let now = now_ms();
-    sessions().lock().unwrap().retain(|_, s| {
+    sessions().lock().unwrap_or_else(|e| e.into_inner()).retain(|_, s| {
         // 空闲超时的会话整只回收（含 ffmpeg 子进程）
         if now.saturating_sub(s.last_used_ms.load(Ordering::Relaxed)) > TRANSCODE_IDLE_MS {
-            if let Some(t) = s.transcode.lock().unwrap().as_mut() {
+            if let Some(t) = s.transcode.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 let _ = t.child.kill();
             }
             return false;
@@ -509,14 +509,14 @@ pub fn ffmpeg_path() -> Option<std::path::PathBuf> {
 /// 起转码（幂等）：ffmpeg `-c copy` remux；stderr 出现 codec 报错自动降级 libx264 重起。
 /// 返回 m3u8 路径。
 fn start_transcode(s: &Arc<CloudSession>) -> Result<std::path::PathBuf, String> {
-    let mut guard = s.transcode.lock().unwrap();
+    let mut guard = s.transcode.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(t) = guard.as_mut() {
         // 已在跑：进程还活着就复用
         if t.child.try_wait().ok().flatten().is_none() {
             return Ok(t.dir.join("index.m3u8"));
         }
     }
-    let url = s.url.lock().unwrap().clone();
+    let url = s.url.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let dir = std::env::temp_dir().join(format!("anibox-hls-{}", rand_id(8)));
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建转码目录失败: {e}"))?;
     let ff = ffmpeg_path().ok_or("未检测到 ffmpeg（请安装或加入 PATH 后重试）")?;
@@ -562,7 +562,7 @@ async fn handle_hls(
     let mut it = rest.splitn(2, '/');
     let id = it.next().unwrap_or("").to_string();
     let file = it.next().unwrap_or("index.m3u8").to_string();
-    let Some(s) = sessions().lock().unwrap().get(&id).cloned() else {
+    let Some(s) = sessions().lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned() else {
         let _ = write_head(stream, 404, "Not Found", &[], b"cloud session expired").await;
         return Ok(());
     };

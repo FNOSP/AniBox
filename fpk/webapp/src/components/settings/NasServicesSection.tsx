@@ -2,6 +2,7 @@
 // 管理：外部客户端授权码（供桌面端/手机端接入）、内置 danmu_api 弹幕引擎、NAS 智能片头片尾分析。
 import { useCallback, useEffect, useState } from "react";
 import {
+  ChevronRight as IcoChevronRight,
   Copy as IcoCopy,
   Eye as IcoEye,
   EyeOff as IcoEyeOff,
@@ -25,7 +26,6 @@ import {
   type SmartSkipSummaryInfo,
 } from "../../lib/nasServicesApi";
 import { showAppToast } from "../../lib/metaApply";
-import { BuiltinDanmuConfigPanel } from "./BuiltinDanmuConfigPanel";
 import { SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsControls";
 
 function maskAuthCode(code: string): string {
@@ -78,10 +78,12 @@ export function NasServicesSection({
   canEditSources,
   refreshSeq = 0,
   onOpenSmartSkip,
+  onOpenDanmuEngine,
 }: {
   canEditSources: boolean;
   refreshSeq?: number;
   onOpenSmartSkip?: () => void;
+  onOpenDanmuEngine?: () => void;
 }) {
   const [authSnap, setAuthSnap] = useState<ClientAuthSnapshot | null>(null);
   const [showCode, setShowCode] = useState(false);
@@ -312,26 +314,38 @@ export function NasServicesSection({
       <SettingsGroup
         title="内置多平台弹幕引擎"
         action={
-          canEditSources ? (
-            <button
-              type="button"
-              className="spg-btn"
-              disabled={danmuBusy}
-              onClick={() => void handleRestartDanmu()}
-            >
-              <IcoRefresh size={14} />
-              <span>重启</span>
-            </button>
-          ) : undefined
+          <div className="spg-inline-group">
+            {onOpenDanmuEngine && (
+              <button
+                type="button"
+                className="spg-btn is-primary"
+                onClick={onOpenDanmuEngine}
+              >
+                <span>打开引擎详情</span>
+                <IcoChevronRight size={14} />
+              </button>
+            )}
+            {canEditSources && (
+              <button
+                type="button"
+                className="spg-btn"
+                disabled={danmuBusy}
+                onClick={() => void handleRestartDanmu()}
+              >
+                <IcoRefresh size={14} />
+                <span>重启</span>
+              </button>
+            )}
+          </div>
         }
       >
         <SettingsRow
-          label="启用内置 danmu_api"
+          label="启用内置多平台弹幕引擎"
           control={
             <SettingsSwitch
               checked={!!danmuSt?.enabled}
               onChange={(v) => void handleToggleDanmu(v)}
-              ariaLabel="启用内置 danmu_api"
+              ariaLabel="启用内置多平台弹幕引擎"
               disabled={!canEditSources || danmuBusy}
             />
           }
@@ -339,9 +353,16 @@ export function NasServicesSection({
         <SettingsRow
           label="运行状态"
           value={
-            danmuSt?.running
-              ? `运行中 (127.0.0.1:${danmuSt.port})`
-              : danmuSt?.lastError || "未运行"
+            <span className="spg-status-pill">
+              <i
+                className={`spg-dot${
+                  danmuSt?.running ? " ok" : danmuSt?.lastError ? " err" : ""
+                }`}
+              />
+              {danmuSt?.running
+                ? `运行中 (127.0.0.1:${danmuSt.port})`
+                : danmuSt?.lastError || "未运行"}
+            </span>
           }
         />
         <SettingsRow
@@ -363,11 +384,6 @@ export function NasServicesSection({
           }
         />
       </SettingsGroup>
-
-      <BuiltinDanmuConfigPanel
-        canEditSources={canEditSources}
-        refreshSeq={refreshSeq}
-      />
 
       <SettingsGroup
         title="NAS 智能跳过片头片尾"

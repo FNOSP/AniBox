@@ -143,7 +143,7 @@ export interface BuiltinDanmuConfigInfo {
   sources: string[];
   mergeSourcePairs: string;
   token: string;
-  adminToken: string;
+  adminTokenSet?: boolean;
   rateLimit: number;
   otherServer: string;
   animeTitleSimplified: boolean;
@@ -182,7 +182,7 @@ export async function fetchBuiltinDanmuConfig(): Promise<BuiltinDanmuConfigInfo>
       ],
       mergeSourcePairs: "",
       token: "87654321",
-      adminToken: "",
+      adminTokenSet: true,
       rateLimit: 0,
       otherServer: "",
       animeTitleSimplified: true,

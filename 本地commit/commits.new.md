@@ -26511,3 +26511,15 @@ esourcespp.asar`
   3. 竖屏窄屏（`< 480dp`）自动切换双行布局（上行核心播控居中、下行 5 枚辅助操作 `SpaceBetween` 均匀铺开），避免挤压裁切或折行
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/iptv/IptvLivePlayerScreen.kt`、`本地commit/commits.new.md`
 - 验证：`:app-mobile:assembleDebug` 编译通过（v1.32 Build 140，未升版）；归档产物 `D:\GitHub\AniBox\release\AniBox-1.32.apk`（52,168,573 B，SHA-256 `c94054b462ec3169464846fbf307966f093cf3fb4bd21f578084957c8892d721`）；已覆盖安装并冷启动拉起模拟器 `127.0.0.1:16416`，实机进入播放页经 `uiautomator` 实测横屏 1280px 宽度下「暂停」中心点精确落于 `640.0px`、「上一台」`526px`（`-114px`）、「下一台」`754px`（`+114px`），静态检查零中点/零 Emoji/零裸 Icon
+
+
+
+## lc-3077
+
+- 时间：2026-12-25 16:15
+- 摘要：
+  1. 桌面端 Rust 后端接入 NAS 增强服务 IPTV 直播源（`config.rs`、`nas_service.rs`、`nas_iptv.rs`、`iptv.rs`、`player.rs`、`lib.rs`）：新增 `nas_service_use_iptv`（默认开启）；`nas_service_activate` 探测 `/api/v1/server/version` 中的 `iptv` / `iptvVersion` / `iptvEndpoint` / `iptvEpgEndpoint`；新建独立模块 `nas_iptv.rs` 实现 ABK1_ 签名拉取 `/api/v1/iptv/channels?relay=2`、30 分钟按 NAS 分桶磁盘缓存、未绑定/关闭/初始化中/异常结构化状态分流、一键诊断 `nas_iptv_debug` 与直播起播 `nas_iptv_play`；彻底清空已停更过期的旧公共源 `iptv.690075.xyz`，并在 `player.rs` 直播直链分支补全 `http_persistent=0` 避免代理 HLS 返回 400
+  2. 发现页「发现」标签右侧新增新版「直播 IPTV」页签与模块化大厅（`DiscoverTabs.tsx`、`DiscoverView.tsx`、`App.tsx`、`discover/iptv/{types,storage,IptvGuideCard,IptvChannelCard,DiscoverIptvView}.tsx`、`57-discover-hub.css`、`79-discover-iptv.css`、`index.css`）：顶层胶囊更新为「发现 | 直播 IPTV | 追剧 | 社区」4 列对称滑块；支持绑定 NAS 后自动静默拉取与实时同步、未绑定直达「设置 → NAS 服务」引导卡、引擎冷启动 5 秒自动轮询、最近观看 16:9 横向轨、全量分组胶囊筛选、纯净无遮挡台标舞台（收藏星标置右下角）、多线路弹出选线起播及网格/列表切换
+  3. 清理旧版「短剧」与「IPTV」链路及旧版源设置（`SourcePane.tsx`、`SourcesTab.tsx`、`NasServiceTab.tsx`、`SettingsPanel.tsx`）：保留旧版发现检索双栏（TMDB / Trakt + BGM）但剔除「IPTV」与「短剧」两枚标签及旧声明，切换按钮文案统一为「高级检索」；设置页「源」移除旧版「IPTV 直播」与「短剧」子标签；设置页「NAS 服务」新增「自动接入 NAS 直播源（IPTV）」开关、引擎运行态回显、一键接口诊断并在保存/激活时实时广播刷新发现页
+- 主要文件：`src-tauri/src/{config,nas_service,nas_iptv,iptv,player,lib}.rs`、`src/App.tsx`、`src/components/discover/{DiscoverTabs,DiscoverView,SourcePane}.tsx`、`src/components/discover/iptv/{types,storage,IptvGuideCard,IptvChannelCard,DiscoverIptvView}.tsx`、`src/components/settings/{NasServiceTab,SettingsPanel}.tsx`、`src/components/settings/sources/SourcesTab.tsx`、`src/styles/{57-discover-hub,79-discover-iptv,index}.css`、`本地commit/commits.new.md`
+- 验证：`npx tsc --noEmit && npm run build` 0 错误通过；`cargo test --lib nas_iptv` 3/3 PASS；`cargo test --lib nas_service` 1/1 PASS；`cargo test --lib iptv::tests` 14/14 PASS（1 ignored）；`cargo test --lib config::tests` 全绿；静态规范检查新增前端与样式零中点、零 Emoji、零 `lucide-react` 直引

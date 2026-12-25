@@ -242,12 +242,17 @@ export function LibView({
      列表恰好撑不满一屏时不会有滚动事件，靠哨兵进入视口自动续取，直到填满或到底。 */
   const contentRef = useRef<HTMLElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
-  function onScroll(e: UIEvent<HTMLElement>) {
-    const el = e.currentTarget;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight > 480) return;
-    void loadMore();
-  }
+  const onScroll = useCallback(
+    (e: UIEvent<HTMLElement>) => {
+      const el = e.currentTarget;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight > 480) return;
+      void loadMore();
+    },
+    [loadMore],
+  );
 
   useEffect(() => {
     const root = contentRef.current;
@@ -265,19 +270,19 @@ export function LibView({
     return () => io.disconnect();
   }, [loading, loadMore, items.length, moreBusy, moreErr]);
 
-  async function openItem(item: MediaItem) {
-    // 只有未识别文件夹（Directory）继续逐层钻取；
-    // TV/Movie/Episode/Video 一律进详情页 —— 已识别剧集的「季/集」由详情页走
-    // season/list + episode/list 获取，item/list 白名单里根本没有 Season/Episode。
-    if (item.type !== "Directory") {
-      onOpenItem(item);
-      return;
-    }
-    // 新开一层：上一层的列表原样留在 levels 里，返回时零请求还原
-    const id = nextLevelId.current++;
-    setLevels((ls) => [...ls, { id, folder: item, items: [], page: 0, total: 0 }]);
-    await load(item.guid, id);
-  }
+  // 稳定回调引用：避免大库翻页追加新卡片或展开筛选栏时击穿已渲染几百张 PosterCard 的 React.memo
+  const openItem = useCallback(
+    async (item: MediaItem) => {
+      if (item.type !== "Directory") {
+        onOpenItem(item);
+        return;
+      }
+      const id = nextLevelId.current++;
+      setLevels((ls) => [...ls, { id, folder: item, items: [], page: 0, total: 0 }]);
+      await loadRef.current(item.guid, id);
+    },
+    [onOpenItem],
+  );
 
   function pop() {
     // 返回上一层：先递增强制失效仍在途的子文件夹请求并清空错误态，防止晚到错误污染父层

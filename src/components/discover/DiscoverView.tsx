@@ -60,12 +60,17 @@ export const DiscoverView = memo(function DiscoverView({
 }) {
   const [tab, setTab] = useState<DiscoverTabKey>(readInitialTab);
   const [mode, setMode] = useState<DiscoverMode>(readInitialMode);
+  // 首次激活才挂载 IPTV / 短剧重型页签，避免用户停留在精选流时后台提前挂载和拉取数据
+  const [mountedTabs, setMountedTabs] = useState<Record<string, boolean>>(() => ({
+    [readInitialTab()]: true,
+  }));
   /* [lc-2641] 视图模式切换胶囊的玻璃透镜（按自身尺寸注册，见 useCapsuleLens） */
   const modeSwRef = useRef<HTMLDivElement | null>(null);
   const modeLens = useCapsuleLens(modeSwRef);
 
   const switchTab = (next: DiscoverTabKey) => {
     setTab(next);
+    setMountedTabs((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
     try {
       localStorage.setItem(TAB_STORAGE_KEY, next);
     } catch {
@@ -144,19 +149,23 @@ export const DiscoverView = memo(function DiscoverView({
           )}
         </div>
 
-        <div className={`dhub-pane${tab === "iptv" ? " on" : ""}`}>
-          <DiscoverIptvView
-            active={active && tab === "iptv"}
-            onOpenNasSettings={onOpenNasSettings}
-          />
-        </div>
+        {(mountedTabs.iptv || tab === "iptv") && (
+          <div className={`dhub-pane${tab === "iptv" ? " on" : ""}`}>
+            <DiscoverIptvView
+              active={active && tab === "iptv"}
+              onOpenNasSettings={onOpenNasSettings}
+            />
+          </div>
+        )}
 
-        <div className={`dhub-pane${tab === "duanju" ? " on" : ""}`}>
-          <DiscoverDuanjuView
-            active={active && tab === "duanju"}
-            onOpenNasSettings={onOpenNasSettings}
-          />
-        </div>
+        {(mountedTabs.duanju || tab === "duanju") && (
+          <div className={`dhub-pane${tab === "duanju" ? " on" : ""}`}>
+            <DiscoverDuanjuView
+              active={active && tab === "duanju"}
+              onOpenNasSettings={onOpenNasSettings}
+            />
+          </div>
+        )}
 
         {tab === "tracking" && (
           <div className="dhub-pane on">

@@ -150,8 +150,28 @@ export function PolarisDiscoverFlow({
 
   const { tick: refreshTick, reportBusy } = useRefresh();
   const lastTickRef = useRef(refreshTick);
+  const attemptedShelvesRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<number | null>(null);
+  const showToast = useCallback((msg: string, ms = 2400) => {
+    setToast(msg);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast("");
+    }, ms);
+  }, []);
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const loadShelf = useCallback(async (def: PolarisShelfDef, force = false) => {
+    attemptedShelvesRef.current.add(def.key);
     const cacheKey = `disc.shelf.${def.key}`;
     if (!force) {
       const snap = readPersist<TmdbDiscoverItem[]>(cacheKey);
@@ -253,29 +273,30 @@ export function PolarisDiscoverFlow({
   useEffect(() => {
     if (!active || refreshTick === lastTickRef.current) return;
     lastTickRef.current = refreshTick;
+    attemptedShelvesRef.current.clear();
     reportBusy("polaris-discover", true);
     setLibNonce((n) => n + 1);
     void loadAll(true).finally(() => reportBusy("polaris-discover", false));
   }, [active, refreshTick, loadAll, reportBusy]);
 
-  // 分段切换时若该段未加载则触发加载
+  // 分段切换时若该段未加载且未尝试过则触发加载（不依赖 shelves，防止单个榜单失败后因其他榜单更新反复重试）
   useEffect(() => {
     if (!active || !initedRef.current) return;
     const def = POLARIS_RANK_TABS.find((t) => t.key === rankKey);
-    if (def && !shelves[def.key]) void loadShelf(def, false);
-  }, [active, rankKey, shelves, loadShelf]);
+    if (def && !attemptedShelvesRef.current.has(def.key)) void loadShelf(def, false);
+  }, [active, rankKey, loadShelf]);
 
   useEffect(() => {
     if (!active || !initedRef.current) return;
     const def = POLARIS_AMBIENT_TABS.find((t) => t.key === ambKey);
-    if (def && !shelves[def.key]) void loadShelf(def, false);
-  }, [active, ambKey, shelves, loadShelf]);
+    if (def && !attemptedShelvesRef.current.has(def.key)) void loadShelf(def, false);
+  }, [active, ambKey, loadShelf]);
 
   useEffect(() => {
     if (!active || !initedRef.current) return;
     const def = POLARIS_BRAND_TABS.find((t) => t.key === brandKey);
-    if (def && !shelves[def.key]) void loadShelf(def, false);
-  }, [active, brandKey, shelves, loadShelf]);
+    if (def && !attemptedShelvesRef.current.has(def.key)) void loadShelf(def, false);
+  }, [active, brandKey, loadShelf]);
 
   const isItemInLib = useCallback(
     (it: TmdbDiscoverItem) => {
@@ -311,13 +332,11 @@ export function PolarisDiscoverFlow({
         else s.delete(it.tmdbId);
         return s;
       });
-      setToast(next ? `已将「${it.title}」加入追剧` : `已取消追剧「${it.title}」`);
-      window.setTimeout(() => setToast(""), 2400);
+      showToast(next ? `已将「${it.title}」加入追剧` : `已取消追剧「${it.title}」`, 2400);
     } catch (e) {
-      setToast(String(e));
-      window.setTimeout(() => setToast(""), 2800);
+      showToast(String(e), 2800);
     }
-  }, [followedIds]);
+  }, [followedIds, showToast]);
 
   const activeRankDef = POLARIS_RANK_TABS.find((t) => t.key === rankKey) ?? POLARIS_RANK_TABS[0];
   const activeAmbDef = POLARIS_AMBIENT_TABS.find((t) => t.key === ambKey) ?? POLARIS_AMBIENT_TABS[0];

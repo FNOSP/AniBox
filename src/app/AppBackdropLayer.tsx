@@ -20,6 +20,7 @@ export const AppBackdropLayer = memo(function AppBackdropLayer({
   view: string;
 }) {
   const [mpvPlaying, setMpvPlaying] = useState(false);
+  const [homeHeroCovered, setHomeHeroCovered] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -33,9 +34,15 @@ export const AppBackdropLayer = memo(function AppBackdropLayer({
         else f();
       })
       .catch(() => {});
+    const onHeroCover = (ev: Event) => {
+      const covered = Boolean((ev as CustomEvent<boolean>).detail);
+      setHomeHeroCovered(covered);
+    };
+    window.addEventListener("anibox:home-hero-cover", onHeroCover);
     return () => {
       alive = false;
       un?.();
+      window.removeEventListener("anibox:home-hero-cover", onHeroCover);
     };
   }, []);
 
@@ -52,6 +59,7 @@ export const AppBackdropLayer = memo(function AppBackdropLayer({
       disabled={settings.perfMode}
       paused={
         !winActive ||
+        (view === "home" && homeHeroCovered) ||
         view === "person" ||
         (view === "detail" && (settings.detailStyle ?? "polaris") === "polaris")
       }

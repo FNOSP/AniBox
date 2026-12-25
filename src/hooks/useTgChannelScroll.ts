@@ -4,7 +4,7 @@
  *   3. 增量新消息到达时：贴底浏览自动平滑跟随；翻看历史时保持原地不打断，右下角显示「回到底部 + 未读数」。
  *   4. 上滑接近顶部时：自动拉取更早历史，并通过 scrollHeight 差值锚定当前画面不跳动。
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   countUnreadPosts,
   isCanvasAtBottom,
@@ -72,6 +72,16 @@ export function useTgChannelScroll({
   const saveTimerRef = useRef<number | null>(null);
   const postsRef = useRef(posts);
   postsRef.current = posts;
+  // 缓存 postMap，避免每次滚动帧（rAF）都 O(N) 重建 Map
+  const postMapMemo = useMemo(() => {
+    const map = new Map<string, TgMessageRef>();
+    if (posts) {
+      for (const p of posts) map.set(p.id, p);
+    }
+    return map;
+  }, [posts]);
+  const postMapRef = useRef(postMapMemo);
+  postMapRef.current = postMapMemo;
   const isUnfilteredRef = useRef(isUnfiltered);
   isUnfilteredRef.current = isUnfiltered;
   const hasMoreOlderRef = useRef(hasMoreOlder);
@@ -131,8 +141,7 @@ export function useTgChannelScroll({
       atBottomRef.current = atBottom;
 
       if (isUnfilteredRef.current) {
-        const postMap = new Map<string, TgMessageRef>();
-        for (const p of list) postMap.set(p.id, p);
+        const postMap = postMapRef.current;
 
         if (atBottom) {
           const last = list[list.length - 1];
@@ -149,12 +158,31 @@ export function useTgChannelScroll({
           let maxVisibleTs = readTsRef.current;
           let maxVisibleId = readPostIdRef.current;
 
-          for (let i = 0; i < nodes.length; i += 1) {
+          // 二分查找第一个底边进入视口（rect.bottom > canvasRect.top + 8）的消息节点，
+          // 将长消息流滚动时的 getBoundingClientRect() 调用次数从 O(N) 降至 O(log N + 可见数)
+          let lo = 0;
+          let hi = nodes.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            const r = nodes[mid].getBoundingClientRect();
+            if (r.bottom <= canvasRect.top + 8) lo = mid + 1;
+            else hi = mid;
+          }
+          // 若视口上方存在已滑过消息，直接以紧邻视口上方那条（lo - 1）推进已读水位（消息按时间递增）
+          if (lo > 0) {
+            const prevPid = nodes[lo - 1].dataset.tgPostId;
+            const prevItem = prevPid ? postMap.get(prevPid) : undefined;
+            if (prevItem && (prevItem.createdAt || 0) >= maxVisibleTs) {
+              maxVisibleTs = prevItem.createdAt || 0;
+              maxVisibleId = prevItem.id;
+            }
+          }
+
+          for (let i = lo; i < nodes.length; i += 1) {
             const el = nodes[i];
             const rect = el.getBoundingClientRect();
             // 尚未进入视口底部下方：停止往后扫
             if (rect.top >= canvasRect.bottom - 8) break;
-            // 在视口上方已滑出：也视为已经滚过（已读）
             const pid = el.dataset.tgPostId;
             if (!pid) continue;
             const item = postMap.get(pid);

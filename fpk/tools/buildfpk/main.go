@@ -300,6 +300,7 @@ func buildPackage(kind, arch string) (string, error) {
 	syncPayload()
 	syncWebapp()
 	stageDanmuApi()
+	stageIptvApi()
 	if err := stageLicenses(); err != nil {
 		return "", err
 	}
@@ -354,6 +355,27 @@ func stageDanmuApi() {
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		fmt.Printf("[warn] danmu_api 暂存失败（%v），沿用已有 app/danmu_api/\n", err)
+	}
+}
+
+// stageIptvApi 准备内置 akiralereal/iptv（GPL-3.0）纯 JS/WASM 运行目录到 app/iptv_api/。
+func stageIptvApi() {
+	node, _ := exec.LookPath("node")
+	if node == "" {
+		fmt.Println("[skip] 未找到 node，跳过 iptv_api 暂存（沿用已有 app/iptv_api）")
+		return
+	}
+	script := filepath.Join(root, "scripts", "stage-iptv-api.mjs")
+	if _, err := os.Stat(script); err != nil {
+		fmt.Println("[skip] scripts/stage-iptv-api.mjs 不存在，跳过 iptv_api 暂存")
+		return
+	}
+	fmt.Println("[iptv] 同步内置 akiralereal/iptv -> app/iptv_api/ ...")
+	cmd := exec.Command(node, script)
+	cmd.Dir = root
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("[warn] iptv_api 暂存失败（%v），沿用已有 app/iptv_api/\n", err)
 	}
 }
 

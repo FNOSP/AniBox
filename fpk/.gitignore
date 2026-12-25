@@ -16,6 +16,9 @@ app/LICENSE
 # 内置 huangxd-/danmu_api 构建期暂存目录与缓存（由 scripts/stage-danmu-api.mjs 生成，不入库）
 app/danmu_api/
 .danmu-api-cache/
+# 内置 akiralereal/iptv 构建期暂存目录与缓存（由 scripts/stage-iptv-api.mjs 生成，不入库）
+app/iptv_api/
+.iptv-api-cache/
 
 # 一键打包工具产物（打包器源码在 tools/buildfpk/ 随库管理；fnpack.exe 为官方工具本地副本）
 build-fpk.exe

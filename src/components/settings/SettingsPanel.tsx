@@ -1767,6 +1767,28 @@ export function SettingsPanel({
                       />
                     </div>
                   )}
+                  {(playerKind === "mpv" || playerKind === "mpv-local") && (
+                    <div className="set-row">
+                      <div>
+                        <span className="set-k">显示跳过片头片尾按钮</span>
+                        <div className="set-desc">
+                          关闭后隐藏播放器左下角的跳过悬浮按钮，仍保留进度条高亮与自动跳过。
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`set-sw${settings.mpvShowSkipButton ?? true ? " on" : ""}`}
+                        aria-pressed={settings.mpvShowSkipButton ?? true}
+                        aria-label="显示跳过片头片尾按钮"
+                        disabled={busy}
+                        onClick={() =>
+                          onSettings({
+                            mpvShowSkipButton: !(settings.mpvShowSkipButton ?? true),
+                          })
+                        }
+                      />
+                    </div>
+                  )}
                   {/* 播放器皮肤已统一强制锁定为「透明悬浮（clear）」，原三选一下拉（uosc/glass/clear）已隐藏 */}
                   {/* [lc-2075/lc-2182] 玻璃模糊：个别显卡/驱动上该 shader 的输出中间 pass 会把画面整体染偏
                       （用户反馈「画面发蓝」）。透明悬浮的弹窗菜单仍是玻璃，同样受此开关控制。 */}

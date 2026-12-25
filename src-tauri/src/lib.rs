@@ -4487,9 +4487,12 @@ async fn cache_clear() -> Result<Value, String> {
 
 /// 设置面板读：只回面板关心的字段（**不含密码/token** —— 面板不需要，也不该拿到）。
 #[tauri::command]
-async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
+async fn get_settings(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
     #[allow(unused_mut)]
     let mut cfg = state.config.read().await.clone();
+    if let Some(show) = config::read_smart_skip_show_button(&app) {
+        cfg.mpv_show_skip_button = show;
+    }
     #[cfg(feature = "store")]
     {
         cfg.webrs_panel_enabled = false;
@@ -4561,6 +4564,8 @@ async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
         "playerSkin": cfg.player_skin,
         // [lc-2075] 玻璃模糊开关（发蓝机器的自救：关掉后不挂载玻璃 shader）
         "playerGlassBlur": cfg.player_glass_blur,
+        // 是否在 mpv 播放器左下角显示跳过片头片尾悬浮按钮（与 smart_skip.conf 双向同步）
+        "mpvShowSkipButton": cfg.mpv_show_skip_button,
         // [lc-2057] 播放时自动隐藏主窗（播放器关闭后再显示）
         "hideMainOnPlay": cfg.hide_main_on_play,
         // 软件内一体播放开关（仅自带 mpv 非短剧生效，默认 true）
@@ -4603,6 +4608,7 @@ async fn set_settings(
     let old_glass_blur = cfg.player_glass_blur;
     let old_render_profile = cfg.mpv_render_profile.clone();
     let old_perf_mode = cfg.perf_mode;
+    let mut skip_btn_changed = false;
     if let Some(v) = arg.get("exitMode") {
         let s = v.as_str().unwrap_or("");
         if !matches!(s, "exit" | "tray" | "ask") {
@@ -4842,6 +4848,11 @@ async fn set_settings(
     if let Some(v) = arg.get("playerGlassBlur") {
         cfg.player_glass_blur = v.as_bool().ok_or("playerGlassBlur 必须是布尔值")?;
     }
+    // 是否在 mpv 播放器左下角显示跳过片头片尾悬浮按钮（同步写 smart_skip.conf 并热通知在播会话）
+    if let Some(v) = arg.get("mpvShowSkipButton") {
+        cfg.mpv_show_skip_button = v.as_bool().ok_or("mpvShowSkipButton 必须是布尔值")?;
+        skip_btn_changed = true;
+    }
     // [lc-2057] 播放时自动隐藏主窗（下一次播放生效；正在播放的这次不改）。
     if let Some(v) = arg.get("hideMainOnPlay") {
         cfg.hide_main_on_play = v.as_bool().ok_or("hideMainOnPlay 必须是布尔值")?;
@@ -4909,6 +4920,22 @@ async fn set_settings(
             &crate::danmaku::effective_base(&cfg),
         );
     }
+    if skip_btn_changed {
+        config::write_smart_skip_show_button(&app, cfg.mpv_show_skip_button);
+        let mpv_sess = state.mpv.lock().await.clone();
+        if let Some(m) = mpv_sess {
+            if !m.is_dead().await {
+                let flag = if cfg.mpv_show_skip_button { "yes" } else { "no" };
+                m.command_no_reply(json!([
+                    "script-message-to",
+                    "smart_skip",
+                    "set-show-button",
+                    flag
+                ]))
+                .await;
+            }
+        }
+    }
     let _ = old_engine;
     // [gamepad] 热更新后台轮询线程的阈值/开关（无需重启）
     gamepad::update_settings(&cfg);
@@ -4975,6 +5002,8 @@ async fn set_settings(
         "playerSkin": cfg.player_skin,
         // [lc-2075] 玻璃模糊开关
         "playerGlassBlur": cfg.player_glass_blur,
+        // 是否在 mpv 播放器左下角显示跳过片头片尾悬浮按钮
+        "mpvShowSkipButton": cfg.mpv_show_skip_button,
         // [lc-2057] 播放时自动隐藏主窗（播放器关闭后再显示）
         "hideMainOnPlay": cfg.hide_main_on_play,
         // 软件内一体播放开关（仅自带 mpv 非短剧生效，默认 true）

@@ -673,6 +673,8 @@ export type AppSettings = {
   /** [lc-2075] 玻璃模糊：玻璃面板后面视频的磨砂模糊（glass_blur）。个别显卡/驱动上
    *  该 shader 的输出中间 pass 会整体偏色（画面发蓝），关掉即恢复与原生皮肤相同的渲染路径。 */
   playerGlassBlur?: boolean;
+  /** 是否在 mpv 播放器左下角显示「跳过片头 / 跳过片尾」悬浮按钮（默认 true；关闭后仅隐藏按钮，仍保留进度条高亮与自动跳过）。 */
+  mpvShowSkipButton?: boolean;
   /** mpv 渲染画质档位（默认 auto：按本机显卡与硬件能力自适应降级） */
   mpvRenderProfile?: MpvRenderProfile;
   /** 后端探测到的本机硬件信息与当前生效渲染档位（只读展示） */

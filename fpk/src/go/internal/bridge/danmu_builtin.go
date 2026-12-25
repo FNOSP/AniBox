@@ -9,6 +9,7 @@ package bridge
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fntvplus/internal/gateway"
 )
 
 const (
@@ -41,6 +44,7 @@ type BuiltinDanmuStatus struct {
 	EntryPath   string   `json:"entryPath"`
 	Port        int      `json:"port"`
 	PID         int      `json:"pid"`
+	Token       string   `json:"token,omitempty"`
 	LastError   string   `json:"lastError,omitempty"`
 	StartedAt   int64    `json:"startedAt,omitempty"`
 	RecentLogs  []string `json:"recentLogs,omitempty"`
@@ -311,8 +315,8 @@ func (b *Bridge) BuiltinDanmuStatus() BuiltinDanmuStatus {
 	}
 }
 
-// BuiltinDanmuLocalBase 若内置引擎正在运行，返回内部回环地址（若配置了自定义 TOKEN 自动附加前缀）。
-func (b *Bridge) BuiltinDanmuLocalBase() string {
+// builtinDanmuRawLoopbackBase 返回内置引擎纯回环基址（不附带任何 token 前缀）。
+func (b *Bridge) builtinDanmuRawLoopbackBase() string {
 	if b == nil || b.builtinDanmu == nil || !b.builtinDanmuEnabled() {
 		return ""
 	}
@@ -324,21 +328,72 @@ func (b *Bridge) BuiltinDanmuLocalBase() string {
 	if !running || port <= 0 {
 		return ""
 	}
-	base := fmt.Sprintf("http://127.0.0.1:%d", port)
-	if tok := strings.TrimSpace(b.readBuiltinDanmuConfig().Token); tok != "" && tok != "87654321" {
+	return fmt.Sprintf("http://127.0.0.1:%d", port)
+}
+
+// BuiltinDanmuLocalBase 若内置引擎正在运行，返回内部回环地址（若配置了自定义 TOKEN 自动附加前缀）。
+func (b *Bridge) BuiltinDanmuLocalBase() string {
+	base := b.builtinDanmuRawLoopbackBase()
+	if base == "" {
+		return ""
+	}
+	if tok := strings.TrimSpace(b.readBuiltinDanmuToken()); tok != "" && tok != "87654321" {
 		base += "/" + url.PathEscape(tok)
 	}
 	return base
 }
 
-// proxyToBuiltinDanmu 将去掉 stripPrefix 后的路径透明反代至内置 danmu_api。
+// isBuiltinDanmuNativeUIRequest 判断请求是否试图访问 danmu_api 自带的原生 Web 控制台页面。
+// 原生后台已彻底移除，仅放行弹幕数据接口（/api/v2/*、/danmaku、FongMi ?name=、POST / 等）。
+func isBuiltinDanmuNativeUIRequest(r *http.Request, trimmed string) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	if r.URL.Query().Has("name") {
+		return false
+	}
+	clean := strings.Trim(trimmed, "/")
+	if clean == "" {
+		return true
+	}
+	segs := strings.Split(clean, "/")
+	if len(segs) == 1 {
+		// 单段路径中仅 /danmaku 与 /favicon.ico / /robots.txt 非原生后台入口，其余（如 /<TOKEN>、/<ADMIN_TOKEN>）
+		// 在 danmu_api/worker.js 中均会落到 handleUI() 返回原生管理页 HTML。
+		switch strings.ToLower(segs[0]) {
+		case "danmaku", "favicon.ico", "robots.txt":
+			return false
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func respondNativeDanmuUIRemoved(w http.ResponseWriter, r *http.Request) {
+	if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html") {
+		http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
+		return
+	}
+	writeErr(w, http.StatusGone, "原生弹幕控制台已移除，请在 AniBox 设置页管理内置弹幕引擎")
+}
+
+// proxyToBuiltinDanmu 将去掉 stripPrefix 后的路径反代至内置 danmu_api，并拦截全部原生 HTML 控制台页。
 func (b *Bridge) proxyToBuiltinDanmu(w http.ResponseWriter, r *http.Request, stripPrefix string) {
-	base := b.BuiltinDanmuLocalBase()
-	if base == "" {
+	rawBase := b.builtinDanmuRawLoopbackBase()
+	if rawBase == "" {
 		writeErr(w, http.StatusServiceUnavailable, "内置 danmu_api 服务未运行，请先在设置页启用")
 		return
 	}
-	target, err := url.Parse(base)
+	trimmed := strings.TrimPrefix(r.URL.Path, stripPrefix)
+	if !strings.HasPrefix(trimmed, "/") {
+		trimmed = "/" + trimmed
+	}
+	if isBuiltinDanmuNativeUIRequest(r, trimmed) {
+		respondNativeDanmuUIRemoved(w, r)
+		return
+	}
+	target, err := url.Parse(rawBase)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "无效的内部弹幕地址")
 		return
@@ -347,20 +402,42 @@ func (b *Bridge) proxyToBuiltinDanmu(w http.ResponseWriter, r *http.Request, str
 	origDirector := rp.Director
 	rp.Director = func(req *http.Request) {
 		origDirector(req)
-		trimmed := strings.TrimPrefix(req.URL.Path, stripPrefix)
-		if !strings.HasPrefix(trimmed, "/") {
-			trimmed = "/" + trimmed
-		}
+		pathOut := trimmed
 		// 若客户端直接请求 /api/v2/... 且配置了自定义 TOKEN，自动补齐 /<TOKEN> 前缀防止 401
-		if strings.HasPrefix(trimmed, "/api/v2/") {
-			tok := strings.TrimSpace(b.readBuiltinDanmuConfig().Token)
+		if strings.HasPrefix(pathOut, "/api/v2/") {
+			tok := strings.TrimSpace(b.readBuiltinDanmuToken())
 			if tok != "" && tok != "87654321" {
-				trimmed = "/" + url.PathEscape(tok) + trimmed
+				pathOut = "/" + url.PathEscape(tok) + pathOut
 			}
 		}
-		req.URL.Path = trimmed
+		req.URL.Path = pathOut
 		req.URL.RawPath = ""
 		req.Host = target.Host
+	}
+	// 双保险：若上游意外返回 text/html（原生控制台页），一律拦截不向外暴露
+	rp.ModifyResponse = func(resp *http.Response) error {
+		ct := strings.ToLower(resp.Header.Get("Content-Type"))
+		if strings.Contains(ct, "text/html") {
+			_ = resp.Body.Close()
+			if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html") {
+				resp.StatusCode = http.StatusFound
+				resp.Status = fmt.Sprintf("%d %s", http.StatusFound, http.StatusText(http.StatusFound))
+				resp.Header = make(http.Header)
+				resp.Header.Set("Location", "/app/anibox/web/")
+				resp.Body = io.NopCloser(bytes.NewReader(nil))
+				resp.ContentLength = 0
+				return nil
+			}
+			payload := []byte(`{"ok":false,"error":"原生弹幕控制台已移除，请在 AniBox 设置页管理内置弹幕引擎"}`)
+			resp.StatusCode = http.StatusGone
+			resp.Status = fmt.Sprintf("%d %s", http.StatusGone, http.StatusText(http.StatusGone))
+			resp.Header = make(http.Header)
+			resp.Header.Set("Content-Type", "application/json; charset=utf-8")
+			resp.Header.Set("Content-Length", strconv.Itoa(len(payload)))
+			resp.Body = io.NopCloser(bytes.NewReader(payload))
+			resp.ContentLength = int64(len(payload))
+		}
+		return nil
 	}
 	rp.ErrorHandler = func(rw http.ResponseWriter, _ *http.Request, perr error) {
 		writeErr(rw, http.StatusBadGateway, "内置 danmu_api 转发失败: "+perr.Error())
@@ -387,15 +464,26 @@ func (b *Bridge) handleV1DanmuProxy(w http.ResponseWriter, r *http.Request) {
 
 func (b *Bridge) MountBuiltinDanmu(mux *http.ServeMux) {
 	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/status", b.handleWebBuiltinDanmuStatus)
-	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/toggle", b.handleWebBuiltinDanmuToggle)
-	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/restart", b.handleWebBuiltinDanmuRestart)
+	mux.Handle("/app/anibox/api/bridge/danmu-builtin/toggle", gateway.RequireAdmin(http.HandlerFunc(b.handleWebBuiltinDanmuToggle)))
+	mux.Handle("/app/anibox/api/bridge/danmu-builtin/restart", gateway.RequireAdmin(http.HandlerFunc(b.handleWebBuiltinDanmuRestart)))
 	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/config", b.handleWebBuiltinDanmuConfig)
+	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/env", b.handleWebBuiltinDanmuEnv)
+	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/admin/", b.handleWebBuiltinDanmuAdminProxy)
+}
+
+func isBuiltinDanmuAdminRequest(r *http.Request) bool {
+	u := gateway.FromContext(r.Context())
+	return !u.ViaGateway || u.IsAdmin
 }
 
 func (b *Bridge) handleWebBuiltinDanmuStatus(w http.ResponseWriter, r *http.Request) {
+	st := b.BuiltinDanmuStatus()
+	if isBuiltinDanmuAdminRequest(r) {
+		st.Token = strings.TrimSpace(b.readBuiltinDanmuToken())
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
-		"status": b.BuiltinDanmuStatus(),
+		"status": st,
 	})
 }
 
@@ -424,10 +512,12 @@ func (b *Bridge) handleWebBuiltinDanmuToggle(w http.ResponseWriter, r *http.Requ
 	} else {
 		b.StopBuiltinDanmu()
 	}
+	st := b.BuiltinDanmuStatus()
+	st.Token = strings.TrimSpace(b.readBuiltinDanmuToken())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     startErr == "",
 		"error":  startErr,
-		"status": b.BuiltinDanmuStatus(),
+		"status": st,
 	})
 }
 
@@ -442,9 +532,135 @@ func (b *Bridge) handleWebBuiltinDanmuRestart(w http.ResponseWriter, r *http.Req
 	if err := b.StartBuiltinDanmu(); err != nil {
 		startErr = err.Error()
 	}
+	st := b.BuiltinDanmuStatus()
+	st.Token = strings.TrimSpace(b.readBuiltinDanmuToken())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     startErr == "",
 		"error":  startErr,
-		"status": b.BuiltinDanmuStatus(),
+		"status": st,
 	})
+}
+
+func isBuiltinDanmuNonAdminReadPath(apiPath string) bool {
+	if apiPath == "/api/config" || apiPath == "/api/logs" || apiPath == "/api/reqrecords" ||
+		apiPath == "/api/v2/favorite/list" || apiPath == "/api/local-danmu/list" ||
+		apiPath == "/api/v2/local-danmu/list" {
+		return true
+	}
+	return strings.HasPrefix(apiPath, "/api/interface-detail/")
+}
+
+func isBuiltinDanmuEnvMutatingPath(apiPath string) bool {
+	switch apiPath {
+	case "/api/env/set", "/api/env/add", "/api/env/del", "/api/cookie/save":
+		return true
+	default:
+		return false
+	}
+}
+
+// handleWebBuiltinDanmuAdminProxy 供 AniBox 设置页内部调用内置 danmu_api 全部管理与调试接口。
+// 后端自动注入 ADMIN_TOKEN（绝不暴露给浏览器 URL），并在写入环境变量后同步落盘持久化。
+func (b *Bridge) handleWebBuiltinDanmuAdminProxy(w http.ResponseWriter, r *http.Request) {
+	const prefix = "/app/anibox/api/bridge/danmu-builtin/admin"
+	rawSub := strings.TrimPrefix(r.URL.Path, prefix)
+	cleanSub, ok := gateway.SafeCleanPath(rawSub)
+	if !ok || !strings.HasPrefix(cleanSub, "/api/") {
+		writeErr(w, http.StatusForbidden, "不允许访问非 API 路径")
+		return
+	}
+
+	isAdmin := isBuiltinDanmuAdminRequest(r)
+	if !isAdmin {
+		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || !isBuiltinDanmuNonAdminReadPath(cleanSub) {
+			writeErr(w, http.StatusForbidden, "需要 NAS 管理员权限才能操作内置弹幕引擎")
+			return
+		}
+	}
+
+	rawBase := b.builtinDanmuRawLoopbackBase()
+	if rawBase == "" {
+		writeErr(w, http.StatusServiceUnavailable, "内置弹幕引擎未运行，请先启用引擎")
+		return
+	}
+
+	target, err := url.Parse(rawBase)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "无效的内部弹幕地址")
+		return
+	}
+
+	// 管理员注入 ADMIN_TOKEN，非管理员只读注入普通 TOKEN（上游自动脱敏）
+	injectTok := ""
+	if isAdmin {
+		injectTok = strings.TrimSpace(b.readBuiltinDanmuAdminToken())
+	} else {
+		injectTok = strings.TrimSpace(b.readBuiltinDanmuToken())
+	}
+
+	needSyncPersist := isAdmin && r.Method == http.MethodPost && isBuiltinDanmuEnvMutatingPath(cleanSub)
+	needRedactAdminToken := cleanSub == "/api/config" && r.Method == http.MethodGet
+
+	rp := httputil.NewSingleHostReverseProxy(target)
+	origDirector := rp.Director
+	rp.Director = func(req *http.Request) {
+		origDirector(req)
+		if injectTok != "" {
+			req.URL.Path = "/" + url.PathEscape(injectTok) + cleanSub
+		} else {
+			req.URL.Path = cleanSub
+		}
+		req.URL.RawPath = ""
+		req.Host = target.Host
+		if needRedactAdminToken {
+			req.Header.Del("Accept-Encoding")
+		}
+	}
+	rp.ModifyResponse = func(resp *http.Response) error {
+		if needSyncPersist && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			_ = b.syncBuiltinDanmuWorkEnvToPersist()
+		}
+		if needRedactAdminToken && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+			_ = resp.Body.Close()
+			if readErr == nil {
+				redacted := redactAdminTokenInConfigJSON(raw)
+				resp.Body = io.NopCloser(bytes.NewReader(redacted))
+				resp.ContentLength = int64(len(redacted))
+				resp.Header.Del("Content-Encoding")
+				resp.Header.Set("Content-Length", strconv.Itoa(len(redacted)))
+			} else {
+				resp.Body = io.NopCloser(bytes.NewReader(raw))
+			}
+		}
+		return nil
+	}
+	rp.ErrorHandler = func(rw http.ResponseWriter, _ *http.Request, perr error) {
+		writeErr(rw, http.StatusBadGateway, "内置弹幕引擎响应失败: "+perr.Error())
+	}
+	rp.ServeHTTP(w, r)
+}
+
+func redactAdminTokenInConfigJSON(raw []byte) []byte {
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return raw
+	}
+	changed := false
+	for _, field := range []string{"originalEnvVars", "envs"} {
+		if m, ok := payload[field].(map[string]any); ok {
+			if tok, exists := m["ADMIN_TOKEN"].(string); exists && tok != "" {
+				m["ADMIN_TOKEN"] = strings.Repeat("*", len([]rune(tok)))
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(payload)
+	if err != nil {
+		return raw
+	}
+	return out
 }

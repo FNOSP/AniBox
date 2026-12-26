@@ -1,5 +1,54 @@
 [
     {
+        "stepTitle": "隐私说明与开源许可确认",
+        "items": [
+            {
+                "type": "tips",
+                "field": "wizard_privacy_notice",
+                "label": "隐私与数据说明",
+                "helpText": "AniBox 采用本地优先设计：飞牛账号凭据、第三方授权令牌、缓存及本地片头片尾分析结果仅保存在本机 NAS 应用数据目录，不修改飞牛系统与影视原文件。元数据、弹幕、直播与短剧等请求按需访问对应接口或加速镜像；社区与反馈工单仅在您主动操作时连接；更新检测仅拉取公开版本清单。第三方在线源、采集规则与插件内容由用户自行接入，本软件不内置、不存储、不分发任何影视内容。"
+            },
+            {
+                "type": "tips",
+                "field": "wizard_agpl_notice",
+                "label": "免责声明与开源许可（GNU AGPL-3.0）",
+                "helpText": "本项目为个人开源作品，与飞牛（fnOS）官方无任何隶属、合作或背书关系，基于 GNU AGPL-3.0 协议按「原样」免费提供、无任何担保。根据 AGPL-3.0 第 13 条，若您修改本软件或通过网络向他人提供修改后的服务，须以 AGPL-3.0 开放对应源代码并保留原始版权与 THIRD_PARTY_NOTICES.md 声明。随包已附带 LICENSE 及各内置引擎许可文件。"
+            },
+            {
+                "type": "tips",
+                "field": "wizard_release_channel",
+                "label": "发版频率说明",
+                "helpText": "因更新较频繁且国内访问 GitHub 较慢，GitHub Releases 调整为每月集中发版；最新版本优先通过官网 https://690075.xyz 与国内直连高速下载源发布。"
+            },
+            {
+                "type": "radio",
+                "field": "wizard_agree_terms",
+                "label": "升级前确认",
+                "initValue": "",
+                "options": [
+                    {
+                        "label": "我已阅读并同意上述隐私说明、免责声明及 GNU AGPL-3.0 开源许可协议",
+                        "value": "yes"
+                    },
+                    {
+                        "label": "不同意（取消升级）",
+                        "value": "no"
+                    }
+                ],
+                "rules": [
+                    {
+                        "required": true,
+                        "message": "请先阅读并确认隐私说明、免责声明与 GNU AGPL-3.0 开源许可协议"
+                    },
+                    {
+                        "pattern": "^yes$",
+                        "message": "须同意隐私说明、免责声明及 GNU AGPL-3.0 开源许可协议后才能升级"
+                    }
+                ]
+            }
+        ]
+    },
+    {
         "stepTitle": "AniBox 基础配置",
         "items": [
             {
@@ -24,7 +73,7 @@
                 "field": "wizard_account_mode",
                 "label": "账号使用模式",
                 "initValue": "keep",
-                "helpText": "默认保持当前配置不变；安装后也可随时在设置「账号与数据源」中切换。",
+                "helpText": "默认保持当前配置不变；安装后也可随时在设置「账号与数据」中切换。",
                 "options": [
                     {
                         "label": "保持当前设置不变",

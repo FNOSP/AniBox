@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fntvplus/internal/platform/cache"
 )
 
 // Web 端（fpk）夸克网盘专用 10MiB 分片 + 3 并发边下边吐滑窗代理
@@ -122,18 +124,12 @@ type fpkQuarkMeta struct {
 	Exp         time.Time
 }
 
-var (
-	fpkQuarkMetaMu    sync.Mutex
-	fpkQuarkMetaCache = map[string]fpkQuarkMeta{}
-)
+var fpkQuarkMetaCache = cache.New[string, fpkQuarkMeta](512, 15*time.Minute)
 
 func probeFpkQuarkMeta(ctx context.Context, client *http.Client, targetURL string, headers map[string]string) (fpkQuarkMeta, int, error) {
-	fpkQuarkMetaMu.Lock()
-	if m, ok := fpkQuarkMetaCache[targetURL]; ok && time.Now().Before(m.Exp) {
-		fpkQuarkMetaMu.Unlock()
+	if m, ok := fpkQuarkMetaCache.Get(targetURL); ok && time.Now().Before(m.Exp) {
 		return m, http.StatusPartialContent, nil
 	}
-	fpkQuarkMetaMu.Unlock()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
@@ -165,9 +161,7 @@ func probeFpkQuarkMeta(ctx context.Context, client *http.Client, targetURL strin
 		ct = "application/octet-stream"
 	}
 	m := fpkQuarkMeta{Size: total, ContentType: ct, Exp: time.Now().Add(15 * time.Minute)}
-	fpkQuarkMetaMu.Lock()
-	fpkQuarkMetaCache[targetURL] = m
-	fpkQuarkMetaMu.Unlock()
+	fpkQuarkMetaCache.Set(targetURL, m)
 	return m, resp.StatusCode, nil
 }
 

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"fntvplus/internal/mirror"
+	"fntvplus/internal/platform/cache"
 )
 
 // ───────────────────────── 常量与 HTTP 核心 ─────────────────────────
@@ -422,22 +423,22 @@ type communityCacheEntry struct {
 	at time.Time
 }
 
-var communityJSONCache sync.Map // string → communityCacheEntry
+var communityJSONCache = cache.New[string, communityCacheEntry](512, 0) // string → communityCacheEntry
 
 func communityCacheGet(key string, ttl time.Duration) any {
-	e, ok := communityJSONCache.Load(key)
+	ent, ok := communityJSONCache.Get(key)
 	if !ok {
 		return nil
 	}
-	ent := e.(communityCacheEntry)
 	if time.Since(ent.at) > ttl {
+		communityJSONCache.Delete(key)
 		return nil
 	}
 	return ent.v
 }
 
 func communityCachePut(key string, v any) {
-	communityJSONCache.Store(key, communityCacheEntry{v: v, at: time.Now()})
+	communityJSONCache.Set(key, communityCacheEntry{v: v, at: time.Now()})
 }
 
 // ───────────────────────── 命令分发入口 ─────────────────────────

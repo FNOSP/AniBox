@@ -260,9 +260,13 @@ func (b *Bridge) StartBuiltinDanmu() error {
 			return
 		}
 		sc := bufio.NewScanner(r)
+		// 扩充单行缓冲至 512KB，防止子进程输出超长 JSON/堆栈时 Scanner 中断引发管道写满死锁
+		sc.Buffer(make([]byte, 0, 64*1024), 512*1024)
 		for sc.Scan() {
 			m.appendLog(sc.Text())
 		}
+		// 即便超长报错也继续排干管道，避免阻塞子进程
+		_, _ = io.Copy(io.Discard, r)
 	}
 	go pipeReader(stdout)
 	go pipeReader(stderr)
@@ -297,6 +301,7 @@ func (b *Bridge) StopBuiltinDanmu() {
 	m.mu.Lock()
 	cmd := m.cmd
 	stopCh := m.stopCh
+	sb := m.socksBridge
 	m.running = false
 	m.pid = 0
 	m.cmd = nil
@@ -309,8 +314,8 @@ func (b *Bridge) StopBuiltinDanmu() {
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
 	}
-	if m.socksBridge != nil {
-		m.socksBridge.close()
+	if sb != nil {
+		sb.close()
 	}
 }
 

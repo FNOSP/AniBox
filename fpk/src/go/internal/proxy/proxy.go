@@ -158,27 +158,29 @@ func NewServer(d Deps) *Server {
 
 	// 4) 影视反代：优先 /app/anibox/v/**（桌面入口走这里），
 	//    同时兼容裸 /v/**；反代访问 /v/api/ 强制校验当前用户已完成飞牛授权，绝不透传浏览器原 Trim-MC-token。
-	mux.HandleFunc("/app/anibox/v/", makeProxy(d, "/app/anibox", br.TokenForRequest))
-	mux.HandleFunc("/v/", makeProxy(d, "", br.TokenForRequest))
+	//    复用同一 proxy 实例（及其内部 http.Transport 连接池），严禁在请求回调内重复 new Transport。
+	appAniboxProxy := makeProxy(d, "/app/anibox", br.TokenForRequest)
+	directProxy := makeProxy(d, "", br.TokenForRequest)
+	mux.HandleFunc("/app/anibox/v/", appAniboxProxy)
+	mux.HandleFunc("/v/", directProxy)
 	mux.HandleFunc("/app/anibox/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/app/anibox/" {
 			http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 			return
 		}
-		makeProxy(d, "/app/anibox", br.TokenForRequest)(w, r)
+		appAniboxProxy(w, r)
 	})
 
 	spaEntry := func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 	}
 	mux.HandleFunc("/app/anibox", spaEntry)
-	fallbackProxy := makeProxy(d, "", br.TokenForRequest)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 			return
 		}
-		fallbackProxy(w, r)
+		directProxy(w, r)
 	})
 
 	// 6) 访问密码门禁（可选）：包裹整棵路由树——开启后除验证接口

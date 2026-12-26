@@ -74,11 +74,13 @@ type builtinIptvManager struct {
 	port         int
 	pid          int
 	running      bool
+	starting     bool
 	wantRunning  bool
 	startedAt    int64
 	lastError    string
 	logs         []string
 	stopCh       chan struct{}
+	crashTimes   []time.Time
 	appVersion   string
 	versionCheck bool
 }
@@ -252,12 +254,18 @@ func (b *Bridge) StartBuiltinIptv() error {
 	}
 	m := b.builtinIptv
 	m.mu.Lock()
-	if m.running && m.cmd != nil && m.cmd.Process != nil {
+	if (m.running && m.cmd != nil && m.cmd.Process != nil) || m.starting {
 		m.mu.Unlock()
 		return nil
 	}
+	m.starting = true
 	m.wantRunning = true
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.starting = false
+		m.mu.Unlock()
+	}()
 
 	// 复用内置弹幕引擎的 Node.js 探测逻辑
 	b.builtinDanmu.mu.Lock()
@@ -279,7 +287,7 @@ func (b *Bridge) StartBuiltinIptv() error {
 		return fmt.Errorf("%s", m.lastError)
 	}
 
-	port := pickFreeIptvLocalPort(builtinIptvDefaultPort, danmuPort, b.selfPort)
+	port := pickFreeIptvLocalPort(builtinIptvDefaultPort, danmuPort, b.getSelfPort())
 	workDir := filepath.Dir(entry)
 	dataDir := b.builtinIptvDataDir()
 
@@ -340,14 +348,29 @@ func (b *Bridge) StartBuiltinIptv() error {
 		default:
 		}
 		shouldRespawn := false
+		backoff := 2500 * time.Millisecond
 		if m.cmd == c {
 			m.running = false
 			m.pid = 0
 			m.cmd = nil
 			if !intentionalStop && m.wantRunning && b.isBuiltinIptvEnabled() {
-				shouldRespawn = true
-				if err != nil {
-					m.lastError = "直播源引擎进程已退出，正在自动拉起: " + err.Error()
+				now := time.Now()
+				recent := m.crashTimes[:0]
+				for _, t := range m.crashTimes {
+					if now.Sub(t) < 60*time.Second {
+						recent = append(recent, t)
+					}
+				}
+				recent = append(recent, now)
+				m.crashTimes = recent
+				if len(recent) > 5 {
+					m.lastError = "直播源引擎 1 分钟内连续异常退出超过 5 次，已暂停自动拉起（请查看日志后手动重启）"
+				} else {
+					shouldRespawn = true
+					backoff = time.Duration(len(recent)*2500) * time.Millisecond
+					if err != nil {
+						m.lastError = "直播源引擎进程已退出，正在自动拉起: " + err.Error()
+					}
 				}
 			}
 		}
@@ -359,9 +382,9 @@ func (b *Bridge) StartBuiltinIptv() error {
 			m.appendLog("进程已停止")
 		}
 		if shouldRespawn {
-			time.Sleep(2500 * time.Millisecond)
+			time.Sleep(backoff)
 			m.mu.Lock()
-			stillWant := m.wantRunning && !m.running && b.isBuiltinIptvEnabled()
+			stillWant := m.wantRunning && !m.running && !m.starting && b.isBuiltinIptvEnabled()
 			m.mu.Unlock()
 			if stillWant {
 				m.appendLog("守护进程自动拉起内置直播源引擎...")

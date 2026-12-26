@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"fntvplus/internal/platform/httpclient"
 )
 
 const tmdbImgBase = "https://image.tmdb.org/t/p/w500"
@@ -375,10 +377,9 @@ func (b *Bridge) fetchWithTransport(rawURL, ua string) ([]byte, error) {
 		c   *http.Client
 		via string
 	}
-	attempts := []attempt{{&http.Client{Timeout: 8 * time.Second}, "直连"}}
+	attempts := []attempt{{httpclient.DefaultClient(8 * time.Second), "直连"}}
 	if proxy := b.customProxyURL(); proxy != "" {
-		pu, _ := url.Parse(proxy)
-		attempts = append([]attempt{{&http.Client{Timeout: 12 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}, "自定义代理"}}, attempts...)
+		attempts = append([]attempt{{httpclient.ProxyClient(proxy, 12*time.Second), "自定义代理"}}, attempts...)
 	}
 	var lastErr error
 	for _, a := range attempts {

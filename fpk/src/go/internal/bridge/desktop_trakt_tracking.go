@@ -333,8 +333,9 @@ func (b *Bridge) traktCmdTrackingOverview(a map[string]any, fnPost fnOSPostFunc,
 		return out, nil
 	}
 
-	// 8 路并行
+	// 8 路并行（携带下标按固定槽位写回，杜绝并发完成乱序导致张冠李戴）
 	type resT struct {
+		idx int
 		st  int
 		raw []byte
 		err error
@@ -350,15 +351,18 @@ func (b *Bridge) traktCmdTrackingOverview(a map[string]any, fnPost fnOSPostFunc,
 		"/sync/watchlist/movies/added/asc?limit=40",
 		"/sync/watchlist/shows/added/asc?limit=40",
 	}
-	for _, p := range paths {
-		go func(p string) {
+	for idx, p := range paths {
+		go func(idx int, p string) {
 			st, raw, err := b.traktReqRawFor(r, http.MethodGet, p, "")
-			ch <- resT{st, raw, err}
-		}(p)
+			ch <- resT{idx: idx, st: st, raw: raw, err: err}
+		}(idx, p)
 	}
-	rs := make([]resT, 8)
-	for i := range paths {
-		rs[i] = <-ch
+	rs := make([]resT, len(paths))
+	for range paths {
+		res := <-ch
+		if res.idx >= 0 && res.idx < len(rs) {
+			rs[res.idx] = res
+		}
 	}
 	for _, i := range []int{0, 2, 5} {
 		if rs[i].err != nil {

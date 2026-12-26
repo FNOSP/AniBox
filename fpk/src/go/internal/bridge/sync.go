@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"fntvplus/internal/mirror"
+	"fntvplus/internal/platform/httpclient"
 )
 
 // fnItem fnOS 媒体条目（只取用到的字段，JSON 容错解析）。
@@ -358,6 +359,11 @@ func isAllDigits(s string) bool {
 	return true
 }
 
+var (
+	reDoubanAverage = regexp.MustCompile(`v:average">([0-9.]+)`)
+	reDoubanVotes   = regexp.MustCompile(`v:votes">(\d+)`)
+)
+
 // fetchDoubanRating 抓 movie.douban.com 条目页正则取评分/人数。豆瓣对无 cookie 请求
 // 常拒（418/登录页），[v0.51.0] 起带设置面板粘贴的 doubanCookie（有则大幅提升成功率），失败静默 0。
 func (b *Bridge) fetchDoubanRating(doubanID string) (float64, int64) {
@@ -377,14 +383,12 @@ func (b *Bridge) fetchDoubanRating(doubanID string) (float64, int64) {
 	}
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 	html := string(data)
-	re := regexp.MustCompile(`v:average">([0-9.]+)`)
-	votesRe := regexp.MustCompile(`v:votes">(\d+)`)
 	rating := 0.0
-	if m := re.FindStringSubmatch(html); len(m) > 1 {
+	if m := reDoubanAverage.FindStringSubmatch(html); len(m) > 1 {
 		_, _ = fmt.Sscanf(m[1], "%f", &rating)
 	}
 	votes := int64(0)
-	if m := votesRe.FindStringSubmatch(html); len(m) > 1 {
+	if m := reDoubanVotes.FindStringSubmatch(html); len(m) > 1 {
 		_, _ = fmt.Sscanf(m[1], "%d", &votes)
 	}
 	return rating, votes
@@ -407,22 +411,42 @@ const (
 )
 
 var (
-	bgmDnsMu      sync.Mutex
-	bgmDnsCacheIP string
-	bgmDnsCacheAt time.Time
+	bgmDnsMu         sync.Mutex
+	bgmDnsRefreshMu  sync.Mutex
+	bgmDnsCacheIP    string
+	bgmDnsCacheAt    time.Time
+	bgmDirectCliMu   sync.Mutex
+	bgmDirectCliIP   string
+	bgmDirectCliInst *http.Client
 )
 
-// resolveBangumiPublicIP 公共 DNS 解析 api.bgm.tv 的 A 记录（带缓存）；失败返回 ""。
+// resolveBangumiPublicIP 公共 DNS 解析 api.bgm.tv 的 A 记录（带缓存，UDP 查询全程在快读锁外执行）；失败返回 ""。
 func resolveBangumiPublicIP() string {
 	bgmDnsMu.Lock()
-	defer bgmDnsMu.Unlock()
 	if bgmDnsCacheIP != "" && time.Since(bgmDnsCacheAt) < bgmDNSCacheTTL {
-		return bgmDnsCacheIP
+		ip := bgmDnsCacheIP
+		bgmDnsMu.Unlock()
+		return ip
 	}
+	bgmDnsMu.Unlock()
+
+	bgmDnsRefreshMu.Lock()
+	defer bgmDnsRefreshMu.Unlock()
+
+	bgmDnsMu.Lock()
+	if bgmDnsCacheIP != "" && time.Since(bgmDnsCacheAt) < bgmDNSCacheTTL {
+		ip := bgmDnsCacheIP
+		bgmDnsMu.Unlock()
+		return ip
+	}
+	bgmDnsMu.Unlock()
+
 	ip := dnsQueryA("api.bgm.tv")
 	if ip != "" {
+		bgmDnsMu.Lock()
 		bgmDnsCacheIP = ip
 		bgmDnsCacheAt = time.Now()
+		bgmDnsMu.Unlock()
 	}
 	return ip
 }
@@ -499,20 +523,31 @@ func dnsQueryAFrom(name, server string, timeout time.Duration) string {
 	return ""
 }
 
-// bangumiClient 按优先级返回 bgm.tv 传输客户端：自定义代理 > 公共 DNS 直连 > 系统直连。
+// bangumiClient 按优先级返回 bgm.tv 传输客户端：自定义代理 > 公共 DNS 直连 > 系统直连（全路径复用 Transport）。
 // 恒返回非 nil（系统直连路径返回 b.client）——调用方不再需要判空。
 func (b *Bridge) bangumiClient() (*http.Client, string) {
 	if proxy := b.customProxyURL(); proxy != "" {
 		if pu, err := url.Parse(proxy); err == nil && pu.Scheme != "" && pu.Host != "" {
-			return &http.Client{
-				Timeout:   20 * time.Second,
-				Transport: &http.Transport{Proxy: http.ProxyURL(pu)},
-			}, "自定义代理"
+			return httpclient.ProxyClient(proxy, 20*time.Second), "自定义代理"
 		}
 	}
 	if ip := resolveBangumiPublicIP(); ip != "" {
-		dialer := &net.Dialer{Timeout: 12 * time.Second}
+		bgmDirectCliMu.Lock()
+		if bgmDirectCliInst != nil && bgmDirectCliIP == ip {
+			c := bgmDirectCliInst
+			bgmDirectCliMu.Unlock()
+			return c, "公共DNS直连"
+		}
+		if bgmDirectCliInst != nil {
+			if oldTr, ok := bgmDirectCliInst.Transport.(*http.Transport); ok {
+				oldTr.CloseIdleConnections()
+			}
+		}
+		dialer := &net.Dialer{Timeout: 12 * time.Second, KeepAlive: 30 * time.Second}
 		tr := &http.Transport{
+			MaxIdleConns:        32,
+			MaxIdleConnsPerHost: 16,
+			IdleConnTimeout:     90 * time.Second,
 			DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				host, port, err := net.SplitHostPort(addr)
 				if err != nil {
@@ -525,7 +560,11 @@ func (b *Bridge) bangumiClient() (*http.Client, string) {
 				return tls.Client(raw, &tls.Config{ServerName: host}), nil // SNI/校验用域名
 			},
 		}
-		return &http.Client{Timeout: 20 * time.Second, Transport: tr}, "公共DNS直连"
+		bgmDirectCliIP = ip
+		bgmDirectCliInst = &http.Client{Timeout: 20 * time.Second, Transport: tr}
+		c := bgmDirectCliInst
+		bgmDirectCliMu.Unlock()
+		return c, "公共DNS直连"
 	}
 	return b.client, "系统直连"
 }

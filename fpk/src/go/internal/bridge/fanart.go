@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fntvplus/internal/platform/httpclient"
 )
 
 // fanartBase var 而非 const：单测用 httptest 覆盖指向本地假服务器。
@@ -56,15 +58,13 @@ type fanartCacheEntry struct {
 	exp   time.Time
 }
 
-// extHTTP 扩展数据源通用外网客户端：自定义代理 > 系统直连。
+// extHTTP 扩展数据源通用外网客户端：自定义代理 > 系统直连（复用连接池）。
 // （Fanart/OMDb/Jav 等新渠道共用；TMDB 直连客户端不适用——SNI 绑定 tmdb 域名。）
 func (b *Bridge) extHTTP() *http.Client {
 	if proxy := b.customProxyURL(); proxy != "" {
-		if pu, err := url.Parse(proxy); err == nil && pu.Scheme != "" {
-			return &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
-		}
+		return httpclient.ProxyClient(proxy, 15*time.Second)
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	return httpclient.DefaultClient(15 * time.Second)
 }
 
 // fanartResolveTvdb 剧集：tmdbId → tvdb_id（经 TMDB external_ids）。无 TMDB Key 或查询失败返回 ""。

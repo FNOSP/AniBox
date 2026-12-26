@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"fntvplus/internal/config"
+	"fntvplus/internal/platform/httpclient"
 	"io"
 	"net/http"
 	"net/url"
@@ -42,24 +43,40 @@ var biliWebAPI = "https://api.bilibili.com"
 var biliEncTable = [64]int{46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52}
 
 var biliNavCache struct {
-	mu     sync.Mutex
-	ik, sk string
-	exp    time.Time
+	mu        sync.Mutex
+	refreshMu sync.Mutex
+	ik, sk    string
+	exp       time.Time
 }
 
 // biliUA B站请求统一 UA（匿名/登录态均建议浏览器 UA）
 const biliUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-// biliNav 拉取 wbi_img 两个 key（带过期缓存）。
+// biliNav 拉取 wbi_img 两个 key（带过期缓存，网络 I/O 全程在读锁外执行，避免阻塞所有并发弹幕请求）。
 // [v1.3.0] 旧 sync.Once 版把失败（空 key）也永久缓存——一次网络抖动/风控后所有 WBI 签名全废
 // 且进程内不可恢复。改为：成功缓存 1h，失败只放弃 30s，之后自动重试。
 func biliNavKeys() (string, string) {
 	biliNavCache.mu.Lock()
-	defer biliNavCache.mu.Unlock()
 	if time.Now().Before(biliNavCache.exp) {
-		return biliNavCache.ik, biliNavCache.sk
+		ik, sk := biliNavCache.ik, biliNavCache.sk
+		biliNavCache.mu.Unlock()
+		return ik, sk
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
+	biliNavCache.mu.Unlock()
+
+	// 并发刷新合并：只允许一个协程发网络请求，其余等待刷新完成，但绝不持有快读锁 mu
+	biliNavCache.refreshMu.Lock()
+	defer biliNavCache.refreshMu.Unlock()
+
+	biliNavCache.mu.Lock()
+	if time.Now().Before(biliNavCache.exp) {
+		ik, sk := biliNavCache.ik, biliNavCache.sk
+		biliNavCache.mu.Unlock()
+		return ik, sk
+	}
+	biliNavCache.mu.Unlock()
+
+	client := httpclient.DefaultClient(10 * time.Second)
 	req, _ := http.NewRequest(http.MethodGet, biliWebAPI+"/x/web-interface/nav", nil)
 	req.Header.Set("User-Agent", biliUA)
 	ik, sk := "", ""
@@ -83,6 +100,9 @@ func biliNavKeys() (string, string) {
 			sk = strings.TrimSuffix(sk, ext)
 		}
 	}
+
+	biliNavCache.mu.Lock()
+	defer biliNavCache.mu.Unlock()
 	if ik != "" && sk != "" {
 		biliNavCache.ik, biliNavCache.sk = ik, sk
 		biliNavCache.exp = time.Now().Add(1 * time.Hour)
@@ -535,7 +555,7 @@ func toMapSlice(arr []any) []map[string]any {
 // Go http.Transport 只自动解 gzip → 旧版 parseDanmakuXML 收到二进制 → 正则 0 命中 →
 // 手动选定候选报「该条目没有弹幕」（自动加载同断）。检测 gzip / zlib / raw deflate 逐一解压。
 func (b *Bridge) biliFetchDanmakuXML(cid int64) []map[string]any {
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := httpclient.DefaultClient(15 * time.Second)
 	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/x/v1/dm/list.so?oid=%d", biliWebAPI, cid), nil)
 	req.Header.Set("User-Agent", biliUA)
 	req.Header.Set("Referer", "https://www.bilibili.com/")
@@ -603,34 +623,44 @@ func decompressDanmakuBody(data []byte) []byte {
 	switch {
 	case data[0] == 0x1f && data[1] == 0x8b: // gzip
 		if zr, err := gzip.NewReader(bytes.NewReader(data)); err == nil {
-			if out, ok := readAll(zr); ok {
+			out, ok := readAll(zr)
+			_ = zr.Close()
+			if ok {
 				return out
 			}
 		}
 	case data[0] == 0x78: // zlib（78 01/9C/DA…）
 		zr, zerr := zlib.NewReader(bytes.NewReader(data))
 		if zerr == nil {
-			if out, ok := readAll(zr); ok {
+			out, ok := readAll(zr)
+			_ = zr.Close()
+			if ok {
 				return out
 			}
 		}
 	default:
 		// raw deflate（实测 list.so 形态，0x84 开头）：zlib 头解析不过 → 裸 flate
-		if out, ok := readAll(flate.NewReader(bytes.NewReader(data))); ok {
+		fr := flate.NewReader(bytes.NewReader(data))
+		out, ok := readAll(fr)
+		_ = fr.Close()
+		if ok {
 			return out
 		}
 	}
 	return data
 }
 
+var (
+	reDanmakuD          = regexp.MustCompile(`(?s)<d\s[^>]*p="([^"]+)"[^>]*>(.*?)</d>`)
+	danmakuXMLUnescaper = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", "\"", "&#39;", "'", "&apos;", "'", "&amp;", "&")
+)
+
 // parseDanmakuXML 解析 B站/danmu_api 弹幕 XML（<d p="time,mode,size,color,...">text</d>），
 // 按 time 升序。danmu_api 的 format=xml 输出同构，共用此解析器。
 // 兼容：多行弹幕（(?s)）、<d> 含前置属性、以及 4 段简写 p="time,mode,color,uid" 与标准 8 段格式。
 func parseDanmakuXML(data []byte) []map[string]any {
-	reD := regexp.MustCompile(`(?s)<d\s[^>]*p="([^"]+)"[^>]*>(.*?)</d>`)
-	unescape := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", "\"", "&#39;", "'", "&apos;", "'", "&amp;", "&")
 	items := []map[string]any{}
-	for _, m := range reD.FindAllStringSubmatch(string(data), -1) {
+	for _, m := range reDanmakuD.FindAllStringSubmatch(string(data), -1) {
 		p := strings.Split(m[1], ",")
 		if len(p) < 4 {
 			continue
@@ -655,7 +685,7 @@ func parseDanmakuXML(data []byte) []map[string]any {
 		if dmType != 4 && dmType != 5 {
 			dmType = 1
 		}
-		text := strings.TrimSpace(unescape.Replace(m[2]))
+		text := strings.TrimSpace(danmakuXMLUnescaper.Replace(m[2]))
 		if text == "" {
 			continue
 		}

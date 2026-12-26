@@ -86,6 +86,7 @@ type builtinDuanjuManager struct {
 	port         int
 	pid          int
 	running      bool
+	starting     bool
 	wantRunning  bool
 	startedAt    int64
 	lastError    string
@@ -93,6 +94,7 @@ type builtinDuanjuManager struct {
 	stopCh       chan struct{}
 	autoStopCh   chan struct{}
 	autoStarted  bool
+	crashTimes   []time.Time
 	apiKey       string
 	activeVer    string
 	activeSource string
@@ -335,12 +337,18 @@ func (b *Bridge) StartBuiltinDuanju() error {
 	}
 	m := b.builtinDuanju
 	m.mu.Lock()
-	if m.running && m.cmd != nil && m.cmd.Process != nil {
+	if (m.running && m.cmd != nil && m.cmd.Process != nil) || m.starting {
 		m.mu.Unlock()
 		return nil
 	}
+	m.starting = true
 	m.wantRunning = true
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.starting = false
+		m.mu.Unlock()
+	}()
 
 	b.builtinDanmu.mu.Lock()
 	nodePath, _ := b.builtinDanmu.detectNodeLocked()
@@ -368,7 +376,7 @@ func (b *Bridge) StartBuiltinDuanju() error {
 	// 启动前确保持久化钩子在位（保护升级后或手动替换后的目录）
 	_ = patchHongguoKeystoreFile(rootDir)
 
-	port := pickFreeIptvLocalPort(builtinDuanjuDefaultPort, danmuPort, iptvPort, b.selfPort)
+	port := pickFreeIptvLocalPort(builtinDuanjuDefaultPort, danmuPort, iptvPort, b.getSelfPort())
 	dataDir := b.builtinDuanjuDataDir()
 	cacheDir := b.builtinDuanjuStreamCacheDir()
 	dlDir := filepath.Join(dataDir, "download")
@@ -456,10 +464,11 @@ func (b *Bridge) StartBuiltinDuanju() error {
 		}
 	}(port, stopCh)
 
-	// 守护退出并按退避自动拉起
+	// 守护退出并按指数退避自动拉起（60 秒内超过 5 次连续崩溃即熔断，避免无限重启风暴）
 	go func() {
 		err := cmd.Wait()
 		shouldRestart := false
+		backoff := 3 * time.Second
 		m.mu.Lock()
 		if m.cmd == cmd {
 			m.running = false
@@ -471,15 +480,34 @@ func (b *Bridge) StartBuiltinDuanju() error {
 				if err != nil {
 					m.lastError = "进程退出: " + err.Error()
 				}
-				shouldRestart = m.wantRunning && b.isBuiltinDuanjuEnabled()
+				if m.wantRunning && b.isBuiltinDuanjuEnabled() {
+					now := time.Now()
+					recent := m.crashTimes[:0]
+					for _, t := range m.crashTimes {
+						if now.Sub(t) < 60*time.Second {
+							recent = append(recent, t)
+						}
+					}
+					recent = append(recent, now)
+					m.crashTimes = recent
+					if len(recent) > 5 {
+						m.lastError = "红果短剧引擎 1 分钟内连续异常退出超过 5 次，已暂停自动拉起（请查看日志后手动重启）"
+					} else {
+						shouldRestart = true
+						backoff = time.Duration(len(recent)*3) * time.Second
+					}
+				}
 			}
 		}
 		m.mu.Unlock()
 		m.appendLog("红果短剧引擎进程已退出")
 		if shouldRestart {
-			time.Sleep(3 * time.Second)
+			time.Sleep(backoff)
+			m.updateMu.Lock()
+			updating := m.updating
+			m.updateMu.Unlock()
 			m.mu.Lock()
-			stillWant := m.wantRunning && !m.running && !m.updating
+			stillWant := m.wantRunning && !m.running && !m.starting && !updating
 			m.mu.Unlock()
 			if stillWant && b.isBuiltinDuanjuEnabled() {
 				m.appendLog("异常退出，自动重新拉起红果短剧引擎…")
@@ -491,7 +519,7 @@ func (b *Bridge) StartBuiltinDuanju() error {
 	return nil
 }
 
-// StopBuiltinDuanju 优雅停止内置红果短剧引擎子进程。
+// StopBuiltinDuanju 优雅停止内置红果短剧引擎子进程与后台自动更新调度协程。
 func (b *Bridge) StopBuiltinDuanju() {
 	if b == nil || b.builtinDuanju == nil {
 		return
@@ -501,15 +529,21 @@ func (b *Bridge) StopBuiltinDuanju() {
 	m.wantRunning = false
 	cmd := m.cmd
 	stopCh := m.stopCh
+	autoStopCh := m.autoStopCh
 	m.running = false
 	m.pid = 0
 	m.cmd = nil
 	m.stopCh = nil
+	m.autoStopCh = nil
+	m.autoStarted = false
 	m.apiKey = ""
 	m.mu.Unlock()
 
 	if stopCh != nil {
 		close(stopCh)
+	}
+	if autoStopCh != nil {
+		close(autoStopCh)
 	}
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()

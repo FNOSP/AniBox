@@ -226,6 +226,20 @@ func (b *Bridge) saveSmartSkipLocked() {
 		return list[i].UpdatedAt > list[j].UpdatedAt
 	})
 	if data, err := json.MarshalIndent(list, "", "  "); err == nil {
+		// 原子写盘（tmp + rename），避免 NAS 断电或并发写入损坏片头片尾缓存文件
+		dir := filepath.Dir(p)
+		if f, cerr := os.CreateTemp(dir, ".smart_skip_*.tmp"); cerr == nil {
+			tmpPath := f.Name()
+			_, werr := f.Write(data)
+			clErr := f.Close()
+			if werr == nil && clErr == nil {
+				_ = os.Chmod(tmpPath, 0o600)
+				if os.Rename(tmpPath, p) == nil {
+					return
+				}
+			}
+			_ = os.Remove(tmpPath)
+		}
 		_ = os.WriteFile(p, data, 0o600)
 	}
 }

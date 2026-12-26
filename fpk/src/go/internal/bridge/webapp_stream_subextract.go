@@ -25,8 +25,11 @@ const (
 	subExtractCacheTTL    = 30 * time.Minute
 	subExtractTimeout     = 90 * time.Second
 	subExtractFirstCueMax = 8 * time.Second
-	subExtractInitMaxBuf  = 64 * 1024 // 首条真实对白等待缓冲上限
+	subExtractInitMaxBuf  = 256 * 1024 // 首条真实对白等待缓冲上限（兼容含大样式头的动漫 ASS）
 )
+
+// subExtractSem 限制全局并发 ffmpeg 抽轨进程数，避免并发拖动/切集打满 NAS CPU 与磁盘 IO。
+var subExtractSem = make(chan struct{}, 2)
 
 type subExtractCacheEntry struct {
 	data        []byte
@@ -514,16 +517,19 @@ func (b *Bridge) streamFfmpegSubExtract(
 	var lastErr error
 	for _, mapSpec := range mapSpecs {
 		for _, prof := range profiles {
+			attemptCtx, attemptCancel := context.WithCancel(ctx)
 			args := buildSubExtractArgsAt(input, ua, headers, mapSpec, prof.codec, prof.format, startSec)
-			cmd := exec.CommandContext(ctx, ffmpegBin, args...)
+			cmd := exec.CommandContext(attemptCtx, ffmpegBin, args...)
 			stdout, err := cmd.StdoutPipe()
 			if err != nil {
+				attemptCancel()
 				lastErr = err
 				continue
 			}
 			var errBuf bytes.Buffer
 			cmd.Stderr = &errBuf
 			if err := cmd.Start(); err != nil {
+				attemptCancel()
 				lastErr = err
 				continue
 			}
@@ -547,7 +553,7 @@ func (b *Bridge) streamFfmpegSubExtract(
 					}
 					select {
 					case readCh <- readChunk{data: copied, err: rerr}:
-					case <-ctx.Done():
+					case <-attemptCtx.Done():
 						return
 					}
 					if rerr != nil {
@@ -585,12 +591,14 @@ func (b *Bridge) streamFfmpegSubExtract(
 						break waitFirstCue
 					}
 				case <-firstTimer.C:
+					attemptCancel()
 					_ = cmd.Process.Kill()
 					_ = cmd.Wait()
 					lastErr = fmt.Errorf("map=%s codec=%s 真实首条字幕超时(>%s, buf=%dB)", mapSpec, prof.codec, subExtractFirstCueMax, initBuf.Len())
 					break waitFirstCue
 				case <-ctx.Done():
 					firstTimer.Stop()
+					attemptCancel()
 					_ = cmd.Process.Kill()
 					_ = cmd.Wait()
 					return nil, "", "", false, ctx.Err()
@@ -599,6 +607,7 @@ func (b *Bridge) streamFfmpegSubExtract(
 			firstTimer.Stop()
 
 			if !gotRealCue {
+				attemptCancel()
 				if eofReached {
 					_ = cmd.Wait()
 					errMsg := strings.TrimSpace(errBuf.String())
@@ -621,6 +630,7 @@ func (b *Bridge) streamFfmpegSubExtract(
 			cacheable := startSec <= 2
 			initBytes := initBuf.Bytes()
 			if _, werr := w.Write(initBytes); werr != nil {
+				attemptCancel()
 				_ = cmd.Process.Kill()
 				_ = cmd.Wait()
 				return nil, prof.ct, prof.format, true, nil
@@ -638,6 +648,7 @@ func (b *Bridge) streamFfmpegSubExtract(
 				for ch := range readCh {
 					if len(ch.data) > 0 {
 						if _, werr := w.Write(ch.data); werr != nil {
+							attemptCancel()
 							_ = cmd.Process.Kill()
 							_ = cmd.Wait()
 							return nil, prof.ct, prof.format, true, nil
@@ -656,6 +667,7 @@ func (b *Bridge) streamFfmpegSubExtract(
 					}
 				}
 			}
+			attemptCancel()
 			waitErr := cmd.Wait()
 			// 仅当 ffmpeg 完整正常退出且未超时才写入缓存，严禁缓存超时截断的半截字幕
 			if waitErr == nil && ctx.Err() == nil && cacheable && hasSubtitleCuePayload(cacheBuf.Bytes(), prof.format) {
@@ -751,6 +763,13 @@ func (b *Bridge) handleStreamSubtitleExtract(w http.ResponseWriter, r *http.Requ
 
 	ctx, cancel := context.WithTimeout(r.Context(), subExtractTimeout)
 	defer cancel()
+	select {
+	case subExtractSem <- struct{}{}:
+		defer func() { <-subExtractSem }()
+	case <-ctx.Done():
+		writeErr(w, http.StatusServiceUnavailable, "字幕抽取繁忙，请稍后重试")
+		return
+	}
 	flusher, _ := w.(http.Flusher)
 	startAt := time.Now()
 	cachedData, ct, outFmt, wroteHeaders, err := b.streamFfmpegSubExtract(

@@ -18,8 +18,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"fntvplus/internal/platform/cache"
 )
 
 const danmuSourceLabel = "自建源(danmu_api)"
@@ -136,7 +137,7 @@ type danmuCacheEntry struct {
 	exp time.Time
 }
 
-var danmuSearchCache sync.Map
+var danmuSearchCache = cache.New[string, []any](512, 5*time.Minute)
 
 func (b *Bridge) danmuSearchAnimes(title string, season int64) []map[string]any {
 	base := b.danmuBase()
@@ -144,10 +145,8 @@ func (b *Bridge) danmuSearchAnimes(title string, season int64) []map[string]any 
 	for _, keyword := range danmuKeywordCandidates(title) {
 		key := danmuNormalizeTitle(keyword)
 		var animes []any
-		if v, ok := danmuSearchCache.Load(key); ok {
-			if e, ok2 := v.(danmuCacheEntry); ok2 && time.Now().Before(e.exp) {
-				animes = e.val
-			}
+		if cached, ok := danmuSearchCache.Get(key); ok {
+			animes = cached
 		}
 		if animes == nil {
 			_, j, err := b.danmakuGetJSON(base + "/api/v2/search/anime?keyword=" + url.QueryEscape(keyword))
@@ -161,7 +160,7 @@ func (b *Bridge) danmuSearchAnimes(title string, season int64) []map[string]any 
 			list, _ := j["animes"].([]any)
 			animes = list
 			if animes != nil {
-				danmuSearchCache.Store(key, danmuCacheEntry{animes, time.Now().Add(5 * time.Minute)})
+				danmuSearchCache.Set(key, animes)
 			}
 		}
 		type animeHit struct {

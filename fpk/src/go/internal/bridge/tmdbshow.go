@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fntvplus/internal/platform/httpclient"
 )
 
 // logf bridge 包日志（落 fntvplus.log，管理页「实时日志」可见）。
@@ -1016,9 +1018,7 @@ func (b *Bridge) tmdbFetchMulti(urlStr, bearer string) (int, map[string]any, err
 	}
 	attempts := []tmAttempt{}
 	if proxy := b.customProxyURL(); proxy != "" {
-		if pu, perr := url.Parse(proxy); perr == nil && pu.Scheme != "" {
-			attempts = append(attempts, tmAttempt{&http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}, "自定义代理"})
-		}
+		attempts = append(attempts, tmAttempt{httpclient.ProxyClient(proxy, 30*time.Second), "自定义代理"})
 	}
 	if dc := b.tmdbDirectClient(); dc != nil {
 		attempts = append(attempts, tmAttempt{dc, "免梯子直连"})

@@ -6,7 +6,6 @@
 package admin
 
 import (
-	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,12 +14,16 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"fntvplus/internal/config"
 	"fntvplus/internal/gateway"
 	"fntvplus/internal/inject"
+	"fntvplus/internal/platform/httpclient"
 )
+
+var clientLogMu sync.Mutex
 
 // Info 是状态/日志 API 所需的运行时信息（由 cmd 装配层注入）。
 type Info struct {
@@ -188,13 +191,7 @@ func StatusAPI(cfg *config.Config, info Info) http.HandlerFunc {
 		}
 		upstreamOK := false
 		if effective != "" {
-			client := &http.Client{
-				Timeout: 2 * time.Second,
-				Transport: &http.Transport{
-					Proxy:           nil,
-					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-				},
-			}
+			client := httpclient.DirectClient(2*time.Second, true)
 			if resp, err := client.Get(strings.TrimRight(effective, "/") + "/v/"); err == nil {
 				upstreamOK = resp.StatusCode < 500
 				_ = resp.Body.Close()
@@ -340,6 +337,8 @@ func ClientLogAPI(info Info) http.HandlerFunc {
 			return
 		}
 		path := filepath.Join(info.VarDir, "client.log")
+		clientLogMu.Lock()
+		defer clientLogMu.Unlock()
 		if st, err := os.Stat(path); err == nil && st.Size() > 5*1024*1024 {
 			// 简易轮转：保留末尾 1MB
 			if keep, err := tailFile(path, 1024*1024); err == nil {

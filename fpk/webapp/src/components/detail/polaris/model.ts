@@ -176,6 +176,16 @@ export type PolarisModel = {
   onEpDelete?: (ep: Episode, num: number) => void;
   /** 下载字幕 */
   onSubtitle?: () => void;
+  /** 在线资源搜索是否已开启（对应设置 → 在线源引擎开关） */
+  webrsOn?: boolean;
+  /** 当前是否处于在线源切换视图（库内条目点首屏地球图标切入） */
+  onlineMode?: boolean;
+  /** 切换「本地选集 ↔ 在线源搜索」 */
+  onToggleOnline?: () => void;
+  /** 直达设置 → 在线源引擎 */
+  onOpenWebrsSettings?: () => void;
+  /** 影院版式在线资源面板插槽（PolarisOnlinePanel） */
+  onlineSlot?: ReactNode;
   /** 收藏按钮的条目信息 */
   favItem: Record<string, unknown> | null;
 };

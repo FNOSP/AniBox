@@ -210,6 +210,9 @@ func (b *Bridge) Mount(mux *http.ServeMux) {
 	// [v1.10.x] Jav 番号刮削（个人库整理，默认关）：javbus 抓取 + 封面代理
 	mux.HandleFunc("/app/anibox/api/bridge/jav/lookup", b.javLookupHandler)
 	mux.HandleFunc("/app/anibox/api/bridge/jav/image", b.javImageHandler)
+	// 在线源引擎（SSE 实时流式搜索 + 同源防盗链媒体流中转代理）
+	mux.HandleFunc("/app/anibox/api/bridge/webrs/search-stream", b.handleWebrsSearchStream)
+	mux.HandleFunc("/app/anibox/api/bridge/webrs/stream", b.handleWebrsStreamProxy)
 	// [fpk-webapp] 自建 SPA 的媒体库命令族 + 播放会话层（见 webapp_invoke.go / webapp_stream.go）
 	b.MountWebapp(mux)
 	b.MountWebappStream(mux)

@@ -18,6 +18,7 @@ import {
   CalendarCheck as IcoCalCheck,
   CalendarPlus as IcoCalPlus,
   ChevronDown as IcoChevronDownL,
+  Globe as IcoGlobe,
   MessageSquarePlus as IcoReview,
 } from "@/components/icons";
 import { PlayGlyph } from "../../common/PlayGlyph";
@@ -242,6 +243,18 @@ export function PolarisHero({
                 ) : (
                   <IcoCalPlus size={18} strokeWidth={2.4} aria-hidden="true" />
                 )}
+              </button>
+            )}
+
+            {m.webrsOn && m.onToggleOnline && !m.noFnOS && (
+              <button
+                className={`pdt-icon-btn${m.onlineMode ? " is-online" : ""}`}
+                onClick={m.onToggleOnline}
+                title={m.onlineMode ? "切回本地选集" : "切换在线源搜索"}
+                aria-label={m.onlineMode ? "切回本地选集" : "切换在线源搜索"}
+                aria-pressed={!!m.onlineMode}
+              >
+                <IcoGlobe size={18} strokeWidth={2.2} aria-hidden="true" />
               </button>
             )}
 

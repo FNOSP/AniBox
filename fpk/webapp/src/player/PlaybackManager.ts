@@ -781,7 +781,7 @@ export class PlaybackManager {
     this.engine?.play();
   }
 
-  /** 直链 MP4 媒体播放（红果短剧等独立 HTTP Range 流，不经飞牛会话与进度上报）。 */
+  /** 独立直链/HLS 媒体播放（红果短剧 MP4 Range 流 & 在线源同源代理 HLS/MP4，不经飞牛会话与进度上报）。 */
   async startDirectMedia(
     url: string,
     engineHost: HTMLElement,
@@ -789,6 +789,7 @@ export class PlaybackManager {
     localKey: string,
     title = "播放",
     startSec = 0,
+    streamKind?: "hls" | "direct",
   ): Promise<void> {
     this.target = { guid: localKey, title };
     this.localKey = localKey;
@@ -798,7 +799,14 @@ export class PlaybackManager {
     if (!this.engine) {
       await this.startEngine(new HlsEngine(events), engineHost);
     }
-    await this.engine!.openDirect(url, startSec > 2 ? { startSec } : undefined);
+    const isHls =
+      streamKind === "hls" ||
+      (streamKind !== "direct" && url.toLowerCase().includes(".m3u8"));
+    if (isHls) {
+      await this.engine!.openHls(url, startSec > 2 ? { startSec } : undefined);
+    } else {
+      await this.engine!.openDirect(url, startSec > 2 ? { startSec } : undefined);
+    }
     this.currentLink = url;
     this.emitSnapshot();
     this.ev.onEngineReady?.(this.engine!);

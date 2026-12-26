@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Clapperboard as IcoDuanju,
+  Globe as IcoWebrs,
   HardDrive as IcoCache,
   KeyRound as IcoNas,
   Layers as IcoEngine,
@@ -25,6 +26,7 @@ import { SmartSkipSection } from "../components/settings/SmartSkipSection";
 import { DanmuEngineSection } from "../components/settings/danmuEngine/DanmuEngineSection";
 import { IptvEngineSection } from "../components/settings/iptvEngine/IptvEngineSection";
 import { DuanjuEngineSection } from "../components/settings/duanjuEngine/DuanjuEngineSection";
+import { WebrsEngineSection } from "../components/settings/webrsEngine/WebrsEngineSection";
 import { AccountSourcesSection } from "../components/settings/AccountSourcesSection";
 import { SystemAboutSection, type ServerStatusInfo } from "../components/settings/SystemAboutSection";
 
@@ -38,7 +40,8 @@ export type SettingsTabKey =
   | "smart-skip"
   | "danmu-engine"
   | "iptv-engine"
-  | "duanju-engine";
+  | "duanju-engine"
+  | "webrs-engine";
 
 type SettingsTabItem = {
   key: SettingsTabKey;
@@ -60,6 +63,7 @@ const NAS_TABS: SettingsTabItem[] = [
   { key: "danmu-engine", label: "弹幕源引擎", icon: IcoEngine },
   { key: "iptv-engine", label: "直播源引擎", icon: IcoTv },
   { key: "duanju-engine", label: "短剧源引擎", icon: IcoDuanju },
+  { key: "webrs-engine", label: "在线源引擎", icon: IcoWebrs },
 ];
 
 const TABS: SettingsTabItem[] = [...PRIMARY_TABS, ...NAS_TABS];
@@ -77,7 +81,8 @@ function isValidTab(v: unknown): v is SettingsTabKey {
     v === "smart-skip" ||
     v === "danmu-engine" ||
     v === "iptv-engine" ||
-    v === "duanju-engine"
+    v === "duanju-engine" ||
+    v === "webrs-engine"
   );
 }
 
@@ -340,6 +345,14 @@ export function SettingsPage({
             )}
             {tab === "duanju-engine" && (
               <DuanjuEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+            )}
+            {tab === "webrs-engine" && (
+              <WebrsEngineSection
+                settings={settings}
+                patchSettings={patchSettings}
+                canEditSources={canEditSources}
+                refreshSeq={refreshSeq}
+              />
             )}
           </main>
 

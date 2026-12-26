@@ -80,6 +80,7 @@ export function useAppNavigation({
       if (viewRef.current !== "home" && viewRef.current !== "discover" && viewRef.current !== "login")
         return;
       const target = normalizeLaunchPage(settingsRef.current.launchPage);
+      viewRef.current = target;
       setPage(target);
       setView(target);
     },
@@ -88,6 +89,7 @@ export function useAppNavigation({
 
   const goDiscover = useCallback(() => {
     navSeqRef.current += 1;
+    viewRef.current = "discover";
     setPage("discover");
     setView("discover");
   }, []);
@@ -340,16 +342,27 @@ export function useAppNavigation({
 
   const startPaneTransition = useCallback(
     (target: "home" | "discover") => {
-      if (target === page) return;
+      // 以当前真实激活视图为准判定退场侧（仅在 home ↔ discover 互切时播放双页转场）
+      const from =
+        viewRef.current === "discover"
+          ? "discover"
+          : viewRef.current === "home"
+            ? "home"
+            : null;
+      if (!from || from === target) return;
       if (prefersReducedMotion()) {
         clearPaneAnim();
       } else {
-        setPaneAnim({ dir: target === "discover" ? "to-discover" : "to-home", leaving: page });
+        setPaneAnim({ dir: target === "discover" ? "to-discover" : "to-home", leaving: from });
         if (animTimer.current) window.clearTimeout(animTimer.current);
-        animTimer.current = window.setTimeout(() => setPaneAnim(null), DUR.page + 120);
+        // 转场总时长 = 45ms 错峰延迟 + 260ms 空间落位 = 305ms；兜底定时器留足余量防提前截断
+        animTimer.current = window.setTimeout(() => {
+          animTimer.current = null;
+          setPaneAnim(null);
+        }, DUR.page + 180);
       }
     },
-    [page, clearPaneAnim],
+    [clearPaneAnim],
   );
 
   const paneCls = (which: "home" | "discover") => {

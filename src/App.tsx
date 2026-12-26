@@ -54,8 +54,19 @@ import "./styles/index.css";
 const LoginPage = lazy(() =>
   import("./components/login/LoginPage").then((m) => ({ default: m.LoginPage })),
 );
+let discoverModulePromise: Promise<typeof import("./components/discover/DiscoverView")> | null =
+  null;
+function preloadDiscoverView(): Promise<typeof import("./components/discover/DiscoverView")> {
+  if (!discoverModulePromise) {
+    discoverModulePromise = import("./components/discover/DiscoverView").catch((err) => {
+      discoverModulePromise = null;
+      throw err;
+    });
+  }
+  return discoverModulePromise;
+}
 const DiscoverView = lazy(() =>
-  import("./components/discover/DiscoverView").then((m) => ({ default: m.DiscoverView })),
+  preloadDiscoverView().then((m) => ({ default: m.DiscoverView })),
 );
 const LibView = lazy(() =>
   import("./components/library/LibView").then((m) => ({ default: m.LibView })),
@@ -292,12 +303,40 @@ function App() {
   const goHome = useCallback(() => {
     nav.navSeqRef.current += 1;
     const wasHome = nav.viewRef.current === "home";
+    nav.viewRef.current = "home";
     nav.setPage("home");
     nav.setView("home");
     if (wasHome || home.carousel.length > 0) return;
     if (guest) void home.loadGuestHome();
     else void home.loadHome();
   }, [guest, home.carousel.length, home.loadGuestHome, home.loadHome, nav]);
+
+  const onPreloadDiscover = useCallback(() => {
+    void preloadDiscoverView().catch(() => {});
+  }, []);
+
+  // 首页首屏渲染完成后在空闲期静默预热发现页分包（只预取 JS/CSS，不挂载组件不发数据请求），
+  // 确保首次点击发现页 0ms 命中模块，消除懒加载等待导致的首次切换卡顿/空帧。
+  useEffect(() => {
+    if (booting || nav.view !== "home") return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(
+        () => {
+          void preloadDiscoverView().catch(() => {});
+        },
+        { timeout: 1800 },
+      );
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => {
+      void preloadDiscoverView().catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [booting, nav.view]);
 
   const onNav = useCallback(
     (p: "home" | "discover") => {
@@ -416,6 +455,7 @@ function App() {
   useEffect(() => {
     if (localStorage.getItem("anibox-guest") === "1") {
       setGuest(true);
+      nav.viewRef.current = "home";
       nav.setPage("home");
       nav.setView("home");
       setBooting(false);
@@ -427,6 +467,12 @@ function App() {
       .then(() => {
         const restored = home.restoreHomeSnapshot();
         if (!restored) {
+          // 会话已通过校验，立即切离 "login" 展示首页骨架屏：
+          // 避免 setBooting(false) 后短暂挂载 LoginPage 并触发并发自动登录，
+          // 防止迟到的 LoginPage onDone 回调在用户首次切到发现页后把页面强行拉回首页。
+          nav.viewRef.current = "home";
+          nav.setPage("home");
+          nav.setView("home");
           const s0 = nav.navSeqRef.current;
           void home.loadHome().then(() => nav.applyLaunchPage(s0));
         } else {
@@ -450,6 +496,7 @@ function App() {
               } catch {
                 /* ignore */
               }
+              nav.viewRef.current = "home";
               nav.setPage("home");
               nav.setView("home");
               const s0 = nav.navSeqRef.current;
@@ -555,6 +602,8 @@ function App() {
         <LoginPage
           notice={loginNotice}
           onDone={() => {
+            // 双重守卫：仅当仍处于登录视图时才接管落点，绝不覆盖已切换至发现页/其他页的会话
+            if (nav.viewRef.current !== "login") return;
             setLoginNotice("");
             silentReloadUsed.current = false;
             invalidateFavoritesCache();
@@ -624,7 +673,11 @@ function App() {
         <div className="view-stack">
           {(nav.view === "home" || nav.view === "discover") && (
             <div className="navbar">
-              <NavCapsule page={nav.page} onNav={onNav} />
+              <NavCapsule
+                page={nav.page}
+                onNav={onNav}
+                onPreloadDiscover={onPreloadDiscover}
+              />
             </div>
           )}
           <div
@@ -632,7 +685,10 @@ function App() {
             aria-hidden={nav.view !== "home" || undefined}
             onAnimationEnd={(e) => {
               if (e.target !== e.currentTarget) return;
-              nav.clearPaneAnim();
+              // 仅在进入页的主空间位移动画收官时清场，避免退场（150ms）或进入淡入（225ms）提前截断转场
+              if (nav.view === "home" && e.animationName === "paneSlideFromLeft") {
+                nav.clearPaneAnim();
+              }
             }}
           >
             {homeReady ? (
@@ -673,7 +729,9 @@ function App() {
             aria-hidden={nav.view !== "discover" || undefined}
             onAnimationEnd={(e) => {
               if (e.target !== e.currentTarget) return;
-              nav.clearPaneAnim();
+              if (nav.view === "discover" && e.animationName === "paneSlideFromRight") {
+                nav.clearPaneAnim();
+              }
             }}
           >
             {/* 首次激活前不触发懒加载 chunk 下载，进入发现页后常驻挂载 */}
@@ -981,13 +1039,11 @@ function App() {
   );
 }
 
-/** 延迟激活闸门：发现页在首次切入前不挂载（免加载 590KB 发现流与社区 chunk），一旦激活后常驻保活。 */
+/** 延迟激活闸门：发现页在首次切入前不挂载（免加载发现流与社区 DOM/API），一旦激活首帧即同步挂载并常驻保活。 */
 function DiscoverMountGate({ active, children }: { active: boolean; children: ReactNode }) {
-  const [everActive, setEverActive] = useState(active);
-  useEffect(() => {
-    if (active && !everActive) setEverActive(true);
-  }, [active, everActive]);
-  if (!everActive) return null;
+  const everActiveRef = useRef(active);
+  if (active) everActiveRef.current = true;
+  if (!everActiveRef.current) return null;
   return <>{children}</>;
 }
 

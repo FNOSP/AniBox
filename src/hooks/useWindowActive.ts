@@ -39,6 +39,11 @@ export function useWindowActive(forcedInactive = false): boolean {
       if (!document.hidden) apply(true);
     };
 
+    const onUserInteract = () => {
+      clearBlur();
+      if (!document.hidden) apply(true);
+    };
+
     const onBlur = () => {
       clearBlur();
       blurTimer = window.setTimeout(() => {
@@ -61,12 +66,16 @@ export function useWindowActive(forcedInactive = false): boolean {
     apply(readInitialActive());
     window.addEventListener("focus", onFocus);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("pointerdown", onUserInteract, { capture: true, passive: true });
+    window.addEventListener("keydown", onUserInteract, { capture: true, passive: true });
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       clearBlur();
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("pointerdown", onUserInteract, { capture: true });
+      window.removeEventListener("keydown", onUserInteract, { capture: true });
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);

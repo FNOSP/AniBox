@@ -174,11 +174,11 @@ export function LoginPage({
           },
         });
       }
-      onDone();
+      if (alive.current) onDone();
     } catch (e) {
-      setErr(String(e));
+      if (alive.current) setErr(String(e));
     } finally {
-      setBusy(false);
+      if (alive.current) setBusy(false);
     }
   }
 
@@ -195,8 +195,13 @@ export function LoginPage({
       password: cfg.password,
       accessCode: cfg.access_code || "",
     })
-      .then(() => onDone())
+      .then(() => {
+        // 卸载守卫：组件卸载后迟到的自动登录回调绝不再触发 onDone() 干扰已切换的目标视图
+        if (!alive.current) return;
+        onDone();
+      })
       .catch((e) => {
+        if (!alive.current) return;
         setErr("自动登录失败：" + String(e));
         setBusy(false);
       });

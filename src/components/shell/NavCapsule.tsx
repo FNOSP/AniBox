@@ -27,9 +27,12 @@ const BAR_HEIGHT = 40;
 export function NavCapsule({
   page,
   onNav,
+  onPreloadDiscover,
 }: {
   page: "home" | "discover";
   onNav: (p: "home" | "discover") => void;
+  /** 悬停或聚焦发现按钮时预热发现页懒加载分包（只预取代码与样式，不挂载组件不发请求） */
+  onPreloadDiscover?: () => void;
 }) {
   const [reduced] = useState(() => prefersReducedMotion());
   const [lensReady, setLensReady] = useState(false);
@@ -84,6 +87,7 @@ export function NavCapsule({
       </span>
 
       <button
+        type="button"
         role="tab"
         aria-selected={page === "home"}
         aria-label="首页"
@@ -94,11 +98,14 @@ export function NavCapsule({
         <IcoHouseL size={18} strokeWidth={1.8} />
       </button>
       <button
+        type="button"
         role="tab"
         aria-selected={page === "discover"}
         aria-label="发现"
         title="发现"
         className={`nav-cap-l${page === "discover" ? " on" : ""}`}
+        onPointerEnter={onPreloadDiscover}
+        onFocus={onPreloadDiscover}
         onClick={() => onNav("discover")}
       >
         <IcoSearchL size={18} strokeWidth={1.8} />

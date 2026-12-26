@@ -256,14 +256,34 @@ func ddpCacheGet(m *sync.Map, key string) ([]map[string]any, bool) {
 	return nil, false
 }
 
-// ddpCachePut 写缓存。
+// ddpCachePut 写缓存（附带 512 容量上限与过期淘汰，防止长期运行内存无界增长）。
 func ddpCachePut(m *sync.Map, key string, val []map[string]any) {
 	if len(val) == 0 {
 		return // 空结果不缓存：下次仍可重试（网络抖动/临时故障不应被锁定 6 小时）
 	}
+	now := time.Now()
+	count := 0
+	var oldestKey any
+	var oldestExp time.Time
+	m.Range(func(k, v any) bool {
+		if e, ok := v.(ddpCacheEntry); ok {
+			if now.After(e.exp) {
+				m.Delete(k)
+				return true
+			}
+			count++
+			if oldestKey == nil || e.exp.Before(oldestExp) {
+				oldestKey, oldestExp = k, e.exp
+			}
+		}
+		return true
+	})
+	if count >= 512 && oldestKey != nil {
+		m.Delete(oldestKey)
+	}
 	cp := make([]map[string]any, len(val))
 	copy(cp, val)
-	m.Store(key, ddpCacheEntry{val: cp, exp: time.Now().Add(ddpQueryCacheTTL)})
+	m.Store(key, ddpCacheEntry{val: cp, exp: now.Add(ddpQueryCacheTTL)})
 }
 
 // ddpSearchAnimes 条目搜索：/api/v2/search/episodes?anime=<关键词>

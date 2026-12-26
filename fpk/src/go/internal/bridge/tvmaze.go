@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fntvplus/internal/platform/httpclient"
 )
 
 // tvmazeBase var 而非 const：单测用 httptest 覆盖指向本地假服务器。
@@ -60,14 +62,12 @@ type tvmazeCacheEntry struct {
 	exp      time.Time
 }
 
-// tvmazeHTTP 自定义代理 > 系统直连。
+// tvmazeHTTP 自定义代理 > 系统直连（复用连接池）。
 func (b *Bridge) tvmazeHTTP() *http.Client {
 	if proxy := b.customProxyURL(); proxy != "" {
-		if pu, err := url.Parse(proxy); err == nil && pu.Scheme != "" {
-			return &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
-		}
+		return httpclient.ProxyClient(proxy, 15*time.Second)
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	return httpclient.DefaultClient(15 * time.Second)
 }
 
 // tvmazeGetJSON GET 并解析 JSON（非 200 返回错误）。
@@ -87,12 +87,14 @@ func (b *Bridge) tvmazeGetJSON(path string, out any) error {
 	return json.Unmarshal(data, out)
 }
 
+var reStripHTMLTag = regexp.MustCompile(`<[^>]+>`)
+
 // stripHTMLTag 剥summary 里的 <p>/<br> 等 HTML 标签并还原实体。
 func stripHTMLTag(s string) string {
 	if s == "" {
 		return ""
 	}
-	s = regexp.MustCompile(`<[^>]+>`).ReplaceAllString(s, " ")
+	s = reStripHTMLTag.ReplaceAllString(s, " ")
 	s = html.UnescapeString(s)
 	return strings.Join(strings.Fields(s), " ")
 }

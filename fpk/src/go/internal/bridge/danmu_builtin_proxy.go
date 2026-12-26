@@ -410,7 +410,34 @@ func (b *Bridge) readBuiltinDanmuProxyConfig() BuiltinDanmuProxyConfig {
 	}
 }
 
+func (b *Bridge) getOrCreateDanmuSocksBridge() *danmuSocks5Bridge {
+	m := b.builtinDanmu
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.socksBridge == nil {
+		m.socksBridge = &danmuSocks5Bridge{}
+	}
+	return m.socksBridge
+}
+
+func (b *Bridge) closeDanmuSocksBridge() {
+	m := b.builtinDanmu
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	sb := m.socksBridge
+	m.mu.Unlock()
+	if sb != nil {
+		sb.close()
+	}
+}
+
 // syncBuiltinDanmuProxyRuntime 在引擎启动前根据持久化代理配置准备本地 SOCKS5 桥（如需要）并更新 .env 中实际生效键。
+// 注意：本函数可能在 StartBuiltinDanmu 持有 m.mu 期间被调用，因此单独抽锁内/锁外路径。
 func (b *Bridge) syncBuiltinDanmuProxyRuntime() {
 	if b == nil || b.builtinDanmu == nil {
 		return
@@ -428,7 +455,8 @@ func (b *Bridge) syncBuiltinDanmuProxyRuntime() {
 		}
 		localURL, err := b.builtinDanmu.socksBridge.ensure(cfg.Server)
 		if err != nil {
-			b.builtinDanmu.appendLog("SOCKS5 代理桥初始化失败: " + err.Error())
+			// 注意此处调用方可能已持 m.mu，不直接调 appendLog 避免自死锁
+			logf("[danmu_builtin] SOCKS5 代理桥初始化失败: %v", err)
 			return
 		}
 		updates := map[string]string{
@@ -480,8 +508,12 @@ func (b *Bridge) handleWebBuiltinDanmuProxy(w http.ResponseWriter, r *http.Reque
 				return
 			}
 			u, err := url.Parse(server)
+			if err != nil || u == nil {
+				writeErr(w, http.StatusBadRequest, "代理地址格式无效，支持 http://、https://、socks5://、socks5h://")
+				return
+			}
 			scheme := strings.ToLower(u.Scheme)
-			if err != nil || u.Host == "" || (scheme != "http" && scheme != "https" && scheme != "socks5" && scheme != "socks5h") {
+			if u.Host == "" || (scheme != "http" && scheme != "https" && scheme != "socks5" && scheme != "socks5h") {
 				writeErr(w, http.StatusBadRequest, "代理地址格式无效，支持 http://、https://、socks5://、socks5h://")
 				return
 			}
@@ -504,26 +536,26 @@ func (b *Bridge) handleWebBuiltinDanmuProxy(w http.ResponseWriter, r *http.Reque
 		if in.Enabled && server != "" {
 			effectiveProxy := server
 			if isSocks5Scheme(server) {
-				if b.builtinDanmu.socksBridge == nil {
-					b.builtinDanmu.socksBridge = &danmuSocks5Bridge{}
+				sb := b.getOrCreateDanmuSocksBridge()
+				if sb == nil {
+					writeErr(w, http.StatusInternalServerError, "弹幕管理器未初始化")
+					return
 				}
-				localURL, err := b.builtinDanmu.socksBridge.ensure(server)
+				localURL, err := sb.ensure(server)
 				if err != nil {
 					writeErr(w, http.StatusInternalServerError, err.Error())
 					return
 				}
 				effectiveProxy = localURL
-			} else if b.builtinDanmu != nil && b.builtinDanmu.socksBridge != nil {
-				b.builtinDanmu.socksBridge.close()
+			} else {
+				b.closeDanmuSocksBridge()
 			}
 			updates["NODE_USE_ENV_PROXY"] = "true"
 			updates["HTTP_PROXY"] = effectiveProxy
 			updates["HTTPS_PROXY"] = effectiveProxy
 			updates["NO_PROXY"] = buildEffectiveNoProxy(mode, extraNoProxy)
 		} else {
-			if b.builtinDanmu != nil && b.builtinDanmu.socksBridge != nil {
-				b.builtinDanmu.socksBridge.close()
-			}
+			b.closeDanmuSocksBridge()
 			updates["NODE_USE_ENV_PROXY"] = "false"
 			deletes["HTTP_PROXY"] = true
 			deletes["HTTPS_PROXY"] = true
@@ -581,8 +613,12 @@ func (b *Bridge) handleWebBuiltinDanmuProxyTest(w http.ResponseWriter, r *http.R
 		return
 	}
 	proxyURL, err := url.Parse(server)
+	if err != nil || proxyURL == nil {
+		writeErr(w, http.StatusBadRequest, "代理地址格式无效，支持 http://、https://、socks5://、socks5h://")
+		return
+	}
 	scheme := strings.ToLower(proxyURL.Scheme)
-	if err != nil || proxyURL.Host == "" || (scheme != "http" && scheme != "https" && scheme != "socks5" && scheme != "socks5h") {
+	if proxyURL.Host == "" || (scheme != "http" && scheme != "https" && scheme != "socks5" && scheme != "socks5h") {
 		writeErr(w, http.StatusBadRequest, "代理地址格式无效，支持 http://、https://、socks5://、socks5h://")
 		return
 	}

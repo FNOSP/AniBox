@@ -25,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fntvplus/internal/platform/httpclient"
 )
 
 const (
@@ -117,16 +119,11 @@ func (b *Bridge) saveDuanjuKernelStateLocked(prevVer, newVer string) {
 
 func (b *Bridge) duanjuHTTPClients() []*http.Client {
 	clients := []*http.Client{
-		{Timeout: 25 * time.Second},
+		httpclient.DefaultClient(25 * time.Second),
 	}
-	// 如果用户配了自定义代理或弹幕 HTTP 代理，附带一个代理客户端兜底
+	// 如果用户配了自定义代理或弹幕 HTTP 代理，附带一个复用连接池的代理客户端兜底
 	if p := b.customProxyURL(); p != "" {
-		if pu, err := url.Parse(p); err == nil {
-			clients = append(clients, &http.Client{
-				Timeout:   25 * time.Second,
-				Transport: &http.Transport{Proxy: http.ProxyURL(pu)},
-			})
-		}
+		clients = append(clients, httpclient.ProxyClient(p, 25*time.Second))
 	}
 	return clients
 }

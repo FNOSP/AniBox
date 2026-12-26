@@ -43,6 +43,7 @@ import (
 
 	"fntvplus/internal/config"
 	"fntvplus/internal/mirror"
+	"fntvplus/internal/platform/httpclient"
 )
 
 // 统计服务端地址：与桌面版同一接收端（AniBox 仓库的 stats-server/），
@@ -96,6 +97,9 @@ type Stats struct {
 
 	// client 每台 NAS 一个（复用连接无所谓：一天一个请求）；代理与超时在 Do 时决定。
 	client *http.Client
+
+	stopOnce sync.Once
+	stopCh   chan struct{}
 }
 
 // New 构造统计器。version 为当前应用版本（dev 视为开发模式）。
@@ -104,7 +108,12 @@ func New(cfg *config.Config, version string) *Stats {
 	if v == "" {
 		v = "dev"
 	}
-	return &Stats{cfg: cfg, version: v, client: &http.Client{Timeout: timeout}}
+	return &Stats{
+		cfg:     cfg,
+		version: v,
+		client:  httpclient.DefaultClient(timeout),
+		stopCh:  make(chan struct{}),
+	}
 }
 
 /* ========== 配置读写 ========== */
@@ -366,14 +375,37 @@ func (s *Stats) Start() {
 		return
 	}
 	go func() {
-		time.Sleep(bootDelay)
+		boot := time.NewTimer(bootDelay)
+		select {
+		case <-boot.C:
+		case <-s.stopCh:
+			boot.Stop()
+			return
+		}
 		s.tick()
 		t := time.NewTicker(checkInterval)
 		defer t.Stop()
-		for range t.C {
-			s.tick()
+		for {
+			select {
+			case <-t.C:
+				s.tick()
+			case <-s.stopCh:
+				return
+			}
 		}
 	}()
+}
+
+// Stop 优雅停止后台心跳循环。
+func (s *Stats) Stop() {
+	if s == nil {
+		return
+	}
+	s.stopOnce.Do(func() {
+		if s.stopCh != nil {
+			close(s.stopCh)
+		}
+	})
 }
 
 // tick 一次后台检查：有待报日期就发，没有就什么都不做（不走网络）。
@@ -421,30 +453,63 @@ const (
 	feedbackMaxLogBytes = 512 * 1024 // 附带日志总量上限（后端/前端各取一半）
 )
 
+var (
+	reMaskKV     = regexp.MustCompile(`(?i)(token|cookie|password|passwd|pwd|secret|api[_-]?key|authorization)(["']?\s*[:=]\s*["']?)([^\s"',&}]{6,})`)
+	reMaskBearer = regexp.MustCompile(`Bearer\s+[A-Za-z0-9._\-]+`)
+	reMaskEmail  = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
+	reMaskPhone  = regexp.MustCompile(`1[3-9]\d{9}`)
+)
+
 // maskSensitive 日志脱敏：凭据类键值 / Bearer / 邮箱 / 手机号打码。
 // 保留 NAS 地址与域名（排查网络问题必需，不含凭据）——与桌面版口径一致。
 func maskSensitive(text string) string {
 	if text == "" {
 		return ""
 	}
-	out := regexp.MustCompile(`(?i)(token|cookie|password|passwd|pwd|secret|api[_-]?key|authorization)(["']?\s*[:=]\s*["']?)([^\s"',&}]{6,})`).
-		ReplaceAllString(text, "${1}${2}<MASKED>")
-	out = regexp.MustCompile(`Bearer\s+[A-Za-z0-9._\-]+`).ReplaceAllString(out, "Bearer <MASKED>")
-	out = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`).ReplaceAllString(out, "<EMAIL>")
-	out = regexp.MustCompile(`1[3-9]\d{9}`).ReplaceAllString(out, "<PHONE>")
+	out := reMaskKV.ReplaceAllString(text, "${1}${2}<MASKED>")
+	out = reMaskBearer.ReplaceAllString(out, "Bearer <MASKED>")
+	out = reMaskEmail.ReplaceAllString(out, "<EMAIL>")
+	out = reMaskPhone.ReplaceAllString(out, "<PHONE>")
 	return out
 }
 
-// tailFileBytes 读文件尾部 maxBytes 字节（日志通常几 MB，直接读入后截尾）。
+// truncateRunes 按 Unicode 码点安全截断，避免把中文 UTF-8 多字节字符切半产生乱码。
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
+}
+
+// tailFileBytes 仅读取文件尾部最多 maxBytes 字节（Seek/ReadAt 避免大日志文件整文件读入引发 OOM）。
 func tailFileBytes(path string, maxBytes int) string {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
-	if len(b) > maxBytes {
-		b = b[len(b)-maxBytes:]
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() <= 0 {
+		return ""
 	}
-	return string(b)
+	limit := int64(maxBytes)
+	offset := int64(0)
+	if st.Size() > limit {
+		offset = st.Size() - limit
+	}
+	buf := make([]byte, st.Size()-offset)
+	n, err := f.ReadAt(buf, offset)
+	if err != nil && err != io.EOF {
+		return ""
+	}
+	buf = buf[:n]
+	if offset > 0 {
+		if i := bytes.IndexByte(buf, '\n'); i >= 0 && i+1 < len(buf) {
+			buf = buf[i+1:]
+		}
+	}
+	return string(buf)
 }
 
 // FeedbackHandler 一键上传日志反馈：用户写描述 → 自动附加设备环境块与前后端日志
@@ -470,13 +535,8 @@ func (s *Stats) FeedbackHandler(varDir string, startTime time.Time) http.Handler
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "请先填写问题描述"})
 			return
 		}
-		if len(msg) > 2000 {
-			msg = msg[:2000]
-		}
-		contact := strings.TrimSpace(p.Contact)
-		if len(contact) > 120 {
-			contact = contact[:120]
-		}
+		msg = truncateRunes(msg, 2000)
+		contact := truncateRunes(strings.TrimSpace(p.Contact), 120)
 		// 设备环境块（远程排查需要的版本/时间/机器参数）
 		now := time.Now()
 		kernel := ""
@@ -670,13 +730,7 @@ func (s *Stats) post(rawURL string, payload map[string]any) error {
 	req.Header.Set("Content-Type", "application/json")
 	client := s.client
 	if proxy := s.proxyURL(); proxy != "" {
-		pu, err := url.Parse(proxy)
-		if err == nil {
-			client = &http.Client{
-				Timeout:   timeout,
-				Transport: &http.Transport{Proxy: http.ProxyURL(pu)},
-			}
-		}
+		client = httpclient.ProxyClient(proxy, timeout)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

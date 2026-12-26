@@ -169,13 +169,13 @@ func SafeCleanPath(raw string) (string, bool) {
 	return cleaned, true
 }
 
-// SafePathToken 校验单个路径参数（如 guid、uid 等）不含路径分隔符与穿越字符。
+// SafePathToken 校验单个路径参数（如 guid、uid 等）不含路径分隔符、查询/片段注入符与穿越字符。
 func SafePathToken(s string) bool {
 	s = strings.TrimSpace(s)
 	if s == "" || len(s) > 256 {
 		return false
 	}
-	if strings.Contains(s, "..") || strings.ContainsAny(s, "/\\\x00\r\n") {
+	if strings.Contains(s, "..") || strings.ContainsAny(s, "/\\?#\x00\r\n") {
 		return false
 	}
 	return true

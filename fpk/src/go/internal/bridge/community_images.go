@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"fntvplus/internal/mirror"
+	"fntvplus/internal/platform/cache"
 )
 
 // ───────────────────────── 图片上传 ─────────────────────────
@@ -346,7 +347,7 @@ type tmdbMiniEntry struct {
 	at  time.Time
 }
 
-var tmdbMiniCache sync.Map // "tv:123" → tmdbMiniEntry（30 天）
+var tmdbMiniCache = cache.New[string, tmdbMiniEntry](2048, 30*24*time.Hour) // "tv:123" → tmdbMiniEntry（30 天）
 
 func (b *Bridge) miniMeta(mt string, tmdbID int64) map[string]any {
 	if tmdbID <= 0 {
@@ -356,8 +357,7 @@ func (b *Bridge) miniMeta(mt string, tmdbID int64) map[string]any {
 		mt = "tv"
 	}
 	key := fmt.Sprintf("%s:%d", mt, tmdbID)
-	if e, ok := tmdbMiniCache.Load(key); ok {
-		ent := e.(tmdbMiniEntry)
+	if ent, ok := tmdbMiniCache.Get(key); ok {
 		if time.Since(ent.at) < 30*24*time.Hour {
 			return ent.v
 		}
@@ -400,7 +400,7 @@ func (b *Bridge) miniMeta(mt string, tmdbID int64) map[string]any {
 		"rating":       jsNum(raw["vote_average"]),
 		"votes":        int(int64Of(raw["vote_count"])),
 	}
-	tmdbMiniCache.Store(key, tmdbMiniEntry{v: out, at: time.Now()})
+	tmdbMiniCache.Set(key, tmdbMiniEntry{v: out, at: time.Now()})
 	return out
 }
 

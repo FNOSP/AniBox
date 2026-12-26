@@ -177,25 +177,25 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/item/list", payload) })
 	case "get_item_detail": // GET /v/api/v1/item/{guid}（缓存/元数据覆盖在前端 api 层）
 		guid := strings.TrimSpace(args.str("guid"))
-		if guid == "" {
-			writeErr(w, http.StatusBadRequest, "缺少 guid")
+		if !gateway.SafePathToken(guid) {
+			writeErr(w, http.StatusBadRequest, "缺少或非法 guid")
 			return
 		}
-		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/item/"+guid) })
+		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/item/" + url.PathEscape(guid)) })
 	case "get_seasons": // GET /v/api/v1/season/list/{剧guid}
 		guid := strings.TrimSpace(args.str("guid"))
-		if guid == "" {
-			writeErr(w, http.StatusBadRequest, "缺少 guid")
+		if !gateway.SafePathToken(guid) {
+			writeErr(w, http.StatusBadRequest, "缺少或非法 guid")
 			return
 		}
-		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/season/list/"+guid) })
+		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/season/list/" + url.PathEscape(guid)) })
 	case "get_episodes": // GET /v/api/v1/episode/list/{季guid}
 		guid := strings.TrimSpace(args.str("guid"))
-		if guid == "" {
-			writeErr(w, http.StatusBadRequest, "缺少 guid")
+		if !gateway.SafePathToken(guid) {
+			writeErr(w, http.StatusBadRequest, "缺少或非法 guid")
 			return
 		}
-		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/episode/list/"+guid) })
+		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/episode/list/" + url.PathEscape(guid)) })
 	case "search_items": // GET /v/api/v1/search/list?q=（个别版本仅收 POST，降级重试并按桌面端 search_item_view 归一化，对齐 Rust lib.rs:2121）
 		q := strings.TrimSpace(args.str("query"))
 		cat := args.str("category")
@@ -275,11 +275,11 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		})
 	case "get_stream_list": // GET /v/api/v1/stream/list/{guid}（mediainfo 全量字段原样透传）
 		guid := strings.TrimSpace(args.str("guid"))
-		if guid == "" {
-			writeErr(w, http.StatusBadRequest, "缺少 guid")
+		if !gateway.SafePathToken(guid) {
+			writeErr(w, http.StatusBadRequest, "缺少或非法 guid")
 			return
 		}
-		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/stream/list/"+guid) })
+		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/stream/list/" + url.PathEscape(guid)) })
 	case "play_info": // POST /v/api/v1/play/info {item_guid}（+ 可选 media_guid 定版本）
 		payload := map[string]any{"item_guid": args.str("guid")}
 		if mg := strings.TrimSpace(args.str("mediaGuid")); mg != "" {
@@ -333,11 +333,11 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/item/list", payload) })
 	case "favorite_get": // GET /v/api/v1/favorite/{guid}
 		guid := strings.TrimSpace(args.str("guid"))
-		if guid == "" {
-			writeErr(w, http.StatusBadRequest, "缺少 guid")
+		if !gateway.SafePathToken(guid) {
+			writeErr(w, http.StatusBadRequest, "缺少或非法 guid")
 			return
 		}
-		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/favorite/"+guid) })
+		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/favorite/" + url.PathEscape(guid)) })
 	case "favorite_toggle": // PUT / DELETE /v/api/v1/item/favorite {item_guid}（对齐飞牛实测协议）
 		p := extractPayloadMap(args)
 		itemMap, _ := p["item"].(map[string]any)

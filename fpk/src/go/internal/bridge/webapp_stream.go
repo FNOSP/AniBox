@@ -37,7 +37,15 @@ import (
 	"time"
 
 	"fntvplus/internal/gateway"
+	"fntvplus/internal/platform/cache"
 )
+
+var streamCopyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 256*1024)
+		return &b
+	},
+}
 
 /* ───────────────────────── 凭据与会话客户端 ───────────────────────── */
 
@@ -691,7 +699,21 @@ func newHlsSession(c hlsCred) string {
 			delete(hlsSessionAt, k)
 		}
 	}
-	sid := fmt.Sprintf("h%d", time.Now().UnixNano())
+	// 容量封顶 512，防止长时间高并发播放导致会话表无界膨胀
+	if len(hlsSessions) >= 512 {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, at := range hlsSessionAt {
+			if oldestKey == "" || at.Before(oldestAt) {
+				oldestKey, oldestAt = k, at
+			}
+		}
+		if oldestKey != "" {
+			delete(hlsSessions, oldestKey)
+			delete(hlsSessionAt, oldestKey)
+		}
+	}
+	sid := randomStreamSID("h")
 	hlsSessions[sid] = c
 	hlsSessionAt[sid] = now
 	return sid
@@ -1261,7 +1283,7 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 				}
 			}
 			if !usedCachedResolved && curURL != origURL && resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				directResolvedCache.Store(resolvedKey, resolvedDirectURL{
+				directResolvedCache.Set(resolvedKey, resolvedDirectURL{
 					URL:          curURL,
 					SameUpstream: sameUpstream,
 					Exp:          time.Now().Add(90 * time.Second),
@@ -1286,8 +1308,9 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	buf := make([]byte, 256*1024)
-	_, _ = io.CopyBuffer(w, resp.Body, buf)
+	bufPtr := streamCopyBufPool.Get().(*[]byte)
+	defer streamCopyBufPool.Put(bufPtr)
+	_, _ = io.CopyBuffer(w, resp.Body, *bufPtr)
 }
 
 type resolvedDirectURL struct {
@@ -1296,16 +1319,11 @@ type resolvedDirectURL struct {
 	Exp          time.Time
 }
 
-var directResolvedCache sync.Map // key: scope|mediaGUID -> resolvedDirectURL
+var directResolvedCache = cache.New[string, resolvedDirectURL](512, 90*time.Second)
 
 func lookupResolvedDirect(key string) (resolvedDirectURL, bool) {
-	v, ok := directResolvedCache.Load(key)
-	if !ok {
-		return resolvedDirectURL{}, false
-	}
-	e, ok := v.(resolvedDirectURL)
+	e, ok := directResolvedCache.Get(key)
 	if !ok || time.Now().After(e.Exp) || e.URL == "" {
-		directResolvedCache.Delete(key)
 		return resolvedDirectURL{}, false
 	}
 	return e, true
@@ -1393,8 +1411,10 @@ func (b *Bridge) handleStreamSubtitle(w http.ResponseWriter, r *http.Request, gu
 					return nil, fmt.Errorf("字幕重定向地址非法")
 				}
 				if nextU.Scheme != "" && nextU.Host != "" {
+					curParsed, _ := url.Parse(curURL)
 					curURL = nextU.String()
-					sameUpstream = upstreamParsed != nil && strings.EqualFold(nextU.Host, upstreamParsed.Host)
+					sameUpstream = sameUpstream && ((upstreamParsed != nil && strings.EqualFold(nextU.Host, upstreamParsed.Host)) ||
+						isSameFnOSUpgrade(nextU, curParsed, upstreamParsed, creds.Host))
 				} else if strings.HasPrefix(loc, "/") {
 					if curParsed, cerr := url.Parse(curURL); cerr == nil && curParsed.Scheme != "" && curParsed.Host != "" {
 						curURL = curParsed.Scheme + "://" + curParsed.Host + loc

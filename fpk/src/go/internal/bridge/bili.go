@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"fntvplus/internal/platform/httpclient"
 )
 
 //go:embed qrcode.min.js
@@ -324,8 +326,7 @@ func (b *Bridge) proxyTest(w http.ResponseWriter, r *http.Request) {
 		{"TMDB", "https://api.themoviedb.org/3/trending/all/day"},
 		{"Bangumi", "https://api.bgm.tv/calendar"},
 	}
-	tr := &http.Transport{Proxy: http.ProxyURL(pu)}
-	client := &http.Client{Timeout: 10 * time.Second, Transport: tr}
+	client := httpclient.ProxyClient(raw, 10*time.Second)
 	for _, t := range targets {
 		start := time.Now()
 		resp, e := client.Get(t.url)

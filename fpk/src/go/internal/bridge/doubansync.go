@@ -21,42 +21,39 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fntvplus/internal/platform/cache"
+	"fntvplus/internal/platform/httpclient"
 )
 
-/* ── 会话状态（进程内存；重启即清，豆瓣端重复标记幂等无害）── */
+/* ── 会话状态（进程内存有界 LRU；重启即清，豆瓣端重复标记幂等无害）── */
 
 var (
-	doubanStateMu       sync.RWMutex
-	doubanStateMap      = map[string]string{} // itemGuid → "doing" | "collect"
-	doubanSeriesMu      sync.RWMutex
-	doubanSeriesMuCache = map[string]string{} // "剧名|类型|年代" → douban_id（系列级，防每集搜索触发风控）
-	doubanCkMu          sync.Mutex
-	doubanCkCached      string                   // 会话内 ck 缓存
-	doubanGateCh        = make(chan struct{}, 2) // 豆瓣请求并发闸门（防风控限流）
+	doubanStateCache  = cache.New[string, string](2048, 0) // itemGuid → "doing" | "collect"
+	doubanSeriesCache = cache.New[string, string](2048, 0) // "剧名|类型|年代" → douban_id（系列级，防每集搜索触发风控）
+	doubanCkMu        sync.Mutex
+	doubanCkFetchMu   sync.Mutex
+	doubanCkCached    string                   // 会话内 ck 缓存
+	doubanGateCh      = make(chan struct{}, 2) // 豆瓣请求并发闸门（防风控限流）
+	reCkSetCookie     = regexp.MustCompile(`ck=([^;]+)`)
 )
 
 func doubanStateGet(guid string) string {
-	doubanStateMu.RLock()
-	defer doubanStateMu.RUnlock()
-	return doubanStateMap[guid]
+	v, _ := doubanStateCache.Get(guid)
+	return v
 }
 
 func doubanStateSet(guid, st string) {
-	doubanStateMu.Lock()
-	defer doubanStateMu.Unlock()
-	doubanStateMap[guid] = st
+	doubanStateCache.Set(guid, st)
 }
 
 func doubanSeriesGet(key string) string {
-	doubanSeriesMu.RLock()
-	defer doubanSeriesMu.RUnlock()
-	return doubanSeriesMuCache[key]
+	v, _ := doubanSeriesCache.Get(key)
+	return v
 }
 
 func doubanSeriesSet(key, id string) {
-	doubanSeriesMu.Lock()
-	defer doubanSeriesMu.Unlock()
-	doubanSeriesMuCache[key] = id
+	doubanSeriesCache.Set(key, id)
 }
 
 /* ── 豆瓣 HTTP 工具 ── */
@@ -76,7 +73,7 @@ func doubanGet(url string, cookie string) (int, string, http.Header, error) {
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
-	client := &http.Client{Timeout: 12 * time.Second}
+	client := httpclient.DefaultClient(12 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, "", nil, err
@@ -99,7 +96,7 @@ func doubanPostForm(url string, body string, cookie string, referer string) (int
 	req.Header.Set("Cookie", cookie)
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	req.Header.Set("User-Agent", doubanWebUA)
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := httpclient.DefaultClient(15 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, "", err
@@ -133,7 +130,7 @@ func doubanFetchCk(subjectID, cookie string) string {
 	_ = st
 	if sc := header.Values("Set-Cookie"); len(sc) > 0 {
 		for _, c := range sc {
-			if m := regexp.MustCompile(`ck=([^;]+)`).FindStringSubmatch(c); len(m) > 1 {
+			if m := reCkSetCookie.FindStringSubmatch(c); len(m) > 1 {
 				if dec, derr := url.QueryUnescape(m[1]); derr == nil {
 					return dec
 				}
@@ -144,20 +141,37 @@ func doubanFetchCk(subjectID, cookie string) string {
 	return ""
 }
 
-// doubanGetCk ck 获取：① 会话缓存 ② cookie 内 ③ 拉条目页解析。
+// doubanGetCk ck 获取：① 会话缓存 ② cookie 内 ③ 锁外拉条目页解析（避免持锁阻塞 12s）。
 func (b *Bridge) doubanGetCk(subjectID, cookie string) string {
 	doubanCkMu.Lock()
-	defer doubanCkMu.Unlock()
 	if doubanCkCached != "" {
-		return doubanCkCached
+		ck := doubanCkCached
+		doubanCkMu.Unlock()
+		return ck
 	}
 	if ck := doubanExtractCk(cookie); ck != "" {
 		doubanCkCached = ck
+		doubanCkMu.Unlock()
 		return ck
 	}
+	doubanCkMu.Unlock()
+
+	doubanCkFetchMu.Lock()
+	defer doubanCkFetchMu.Unlock()
+
+	doubanCkMu.Lock()
+	if doubanCkCached != "" {
+		ck := doubanCkCached
+		doubanCkMu.Unlock()
+		return ck
+	}
+	doubanCkMu.Unlock()
+
 	fetched := doubanFetchCk(subjectID, cookie)
 	if fetched != "" {
+		doubanCkMu.Lock()
 		doubanCkCached = fetched
+		doubanCkMu.Unlock()
 	}
 	return fetched
 }

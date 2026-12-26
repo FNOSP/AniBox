@@ -38,6 +38,8 @@ import (
 
 	"fntvplus/internal/config"
 	"fntvplus/internal/mirror"
+	"fntvplus/internal/platform/cache"
+	"fntvplus/internal/platform/httpclient"
 )
 
 // Authx 签名材料不再硬编码进二进制（审核红线：第三方应用内嵌官方签名密钥观感差、
@@ -96,6 +98,9 @@ type Bridge struct {
 	builtinDanmu        *builtinDanmuManager
 	builtinIptv         *builtinIptvManager
 	builtinDuanju       *builtinDuanjuManager
+	tmdbDirectMu        sync.Mutex
+	tmdbDirectKey       string
+	tmdbDirectCachedCli *http.Client
 }
 
 // New 构造 Bridge。
@@ -103,7 +108,7 @@ func New(cfg *config.Config, upstream string) *Bridge {
 	return &Bridge{
 		cfg:           cfg,
 		upstream:      strings.TrimRight(upstream, "/"),
-		client:        &http.Client{Timeout: 20 * time.Second},
+		client:        httpclient.DefaultClient(20 * time.Second),
 		fnClient:      newFnOSClient(20 * time.Second),
 		clientAuth:    newClientAuthManager(),
 		smartSkip:     newSmartSkipManager(),
@@ -148,6 +153,17 @@ func (b *Bridge) SetSelfPort(port int) {
 	b.upstreamMu.Lock()
 	b.selfPort = port
 	b.upstreamMu.Unlock()
+}
+
+// getSelfPort 线程安全读取自身监听端口。
+func (b *Bridge) getSelfPort() int {
+	if b == nil {
+		return 0
+	}
+	b.upstreamMu.RLock()
+	p := b.selfPort
+	b.upstreamMu.RUnlock()
+	return p
 }
 
 // Mount 注册全部 bridge 路由。
@@ -525,8 +541,7 @@ func (b *Bridge) handleTMDBImage(w http.ResponseWriter, r *http.Request) {
 	}
 	attempts := []imgAttempt{}
 	if proxy := b.customProxyURL(); proxy != "" {
-		pu, _ := url.Parse(proxy)
-		attempts = append(attempts, imgAttempt{&http.Client{Timeout: 12 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}, "自定义代理"})
+		attempts = append(attempts, imgAttempt{httpclient.ProxyClient(proxy, 12*time.Second), "自定义代理"})
 	}
 	if dc := b.tmdbDirectClient(); dc != nil {
 		attempts = append(attempts, imgAttempt{dc, "免梯子直连"})
@@ -794,7 +809,10 @@ func (b *Bridge) traktDeviceStart(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	var out map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&out)
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&out)
+	if out == nil {
+		out = map[string]any{}
+	}
 	if resp.StatusCode != http.StatusOK {
 		out["error"] = fmt.Sprintf("device/code %d", resp.StatusCode)
 	}
@@ -1215,7 +1233,7 @@ func (b *Bridge) effectiveUpstream() string {
 	return strings.TrimRight(u, "/")
 }
 
-// tmdbDirectClient 免梯子直连专属客户端（CheckTMDB IP + 域名 SNI）。
+// tmdbDirectClient 免梯子直连专属客户端（CheckTMDB IP + 域名 SNI，按 IP 组合复用 Transport）。
 // 未开启直连或缺 IP 时返回 nil（供多路兜底探测可用性）。
 func (b *Bridge) tmdbDirectClient() *http.Client {
 	if !b.tmdbDirectOn() {
@@ -1225,8 +1243,22 @@ func (b *Bridge) tmdbDirectClient() *http.Client {
 	if apiIP == "" && imgIP == "" {
 		return nil
 	}
-	dialer := &net.Dialer{Timeout: 15 * time.Second}
+	key := apiIP + "|" + imgIP
+	b.tmdbDirectMu.Lock()
+	defer b.tmdbDirectMu.Unlock()
+	if b.tmdbDirectCachedCli != nil && b.tmdbDirectKey == key {
+		return b.tmdbDirectCachedCli
+	}
+	if b.tmdbDirectCachedCli != nil {
+		if oldTr, ok := b.tmdbDirectCachedCli.Transport.(*http.Transport); ok {
+			oldTr.CloseIdleConnections()
+		}
+	}
+	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	tr := &http.Transport{
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
@@ -1246,15 +1278,16 @@ func (b *Bridge) tmdbDirectClient() *http.Client {
 			return tls.Client(rawConn, tlsCfg), nil
 		},
 	}
-	return &http.Client{Timeout: 20 * time.Second, Transport: tr}
+	b.tmdbDirectKey = key
+	b.tmdbDirectCachedCli = &http.Client{Timeout: 20 * time.Second, Transport: tr}
+	return b.tmdbDirectCachedCli
 }
 
 // tmdbClient 返回 TMDB 专用 HTTP 客户端：自定义代理 > 免梯子直连 > 系统 DNS
 // （桌面版 withTransport 语义，[lc-052] 补代理优先分支）。
 func (b *Bridge) tmdbClient() *http.Client {
 	if proxy := b.customProxyURL(); proxy != "" {
-		pu, _ := url.Parse(proxy)
-		return &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
+		return httpclient.ProxyClient(proxy, 20*time.Second)
 	}
 	if c := b.tmdbDirectClient(); c != nil {
 		return c
@@ -1275,22 +1308,11 @@ func (b *Bridge) tmdbUpdateIP(w http.ResponseWriter, r *http.Request) {
 	req2, _ := http.NewRequest(http.MethodGet, ipURL, nil)
 	req2.Header.Set("User-Agent", "AniBox-Web/0.15.0 (https://github.com/FNOSP/AniBox)")
 	// raw.githubusercontent.com 国内可能被墙：若用户配了自定义代理则走代理
+	client := b.client
 	if proxy := b.customProxyURL(); proxy != "" {
-		if pu, err := url.Parse(proxy); err == nil && pu.Scheme != "" {
-			tr := &http.Transport{Proxy: http.ProxyURL(pu)}
-			client := &http.Client{Timeout: 20 * time.Second, Transport: tr}
-			resp, err := client.Do(req2)
-			if err != nil {
-				writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "拉取 CheckTMDB 失败（raw.githubusercontent.com 在国内可能被墙，请手动填 IP 或先开梯子）：" + err.Error()})
-				return
-			}
-			data, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-			_ = resp.Body.Close()
-			b.saveDirectIPs(w, string(data), force)
-			return
-		}
+		client = httpclient.ProxyClient(proxy, 20*time.Second)
 	}
-	resp, err := b.client.Do(req2)
+	resp, err := client.Do(req2)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "拉取 CheckTMDB 失败（raw.githubusercontent.com 在国内可能被墙，请手动填 IP 或先开梯子）：" + err.Error()})
 		return
@@ -1367,7 +1389,7 @@ func (b *Bridge) tmdbGetOpts(path string, params map[string]string, noLang bool)
 // [lc-1274] tmdb logo 查询结果内存缓存（24h TTL，对齐桌面版 getDailyCached 默认时长）。
 // 轮播每次重建/翻页都会为每个条目请求一次 logo，无缓存时反复打 TMDB（慢 + 429 风险）。
 // 仅缓存「有结果」的查询（与桌面版语义一致：失败/无结果不缓存，允许后续重试）。
-var tmdbLogoCache sync.Map // string → tmdbLogoCacheEntry
+var tmdbLogoCache = cache.New[string, tmdbLogoCacheEntry](1024, tmdbLogoCacheTTL)
 
 type tmdbLogoCacheEntry struct {
 	paths []string
@@ -1403,11 +1425,9 @@ func (b *Bridge) tmdbLogo(w http.ResponseWriter, r *http.Request) {
 		mt = "tv"
 	}
 	cacheKey := fmt.Sprintf("logo_%s_%d_%s", mt, req.ID, req.Title)
-	if e, ok := tmdbLogoCache.Load(cacheKey); ok {
-		if ce, ok2 := e.(tmdbLogoCacheEntry); ok2 && time.Since(ce.at) < tmdbLogoCacheTTL {
-			writeJSON(w, http.StatusOK, map[string]any{"ok": len(ce.paths) > 0, "logoPaths": ce.paths, "cached": true})
-			return
-		}
+	if ce, ok := tmdbLogoCache.Get(cacheKey); ok && time.Since(ce.at) < tmdbLogoCacheTTL {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": len(ce.paths) > 0, "logoPaths": ce.paths, "cached": true})
+		return
 	}
 	id := req.ID
 	if id <= 0 && req.Title != "" {
@@ -1438,7 +1458,7 @@ func (b *Bridge) tmdbLogo(w http.ResponseWriter, r *http.Request) {
 	logos, _ := out["logos"].([]any)
 	paths := tmdbRankLogoPaths(logos)
 	if len(paths) > 0 {
-		tmdbLogoCache.Store(cacheKey, tmdbLogoCacheEntry{paths: paths, at: time.Now()})
+		tmdbLogoCache.Set(cacheKey, tmdbLogoCacheEntry{paths: paths, at: time.Now()})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": len(paths) > 0, "logoPaths": paths})
 }

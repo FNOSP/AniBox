@@ -1,6 +1,8 @@
 package bridge
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"fntvplus/internal/gateway"
+	"fntvplus/internal/platform/httpclient"
 )
 
 /* ───────────────────────── STRM / 云盘直链缓存与无转码直连 ───────────────────────── */
@@ -197,6 +200,19 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 			delete(directLinkStore, k)
 		}
 	}
+	// 容量封顶，防止长期运行内存无界膨胀
+	if len(directLinkStore) >= 512 {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, e := range directLinkStore {
+			if oldestKey == "" || e.ExpiresAt.Before(oldestExp) {
+				oldestKey, oldestExp = k, e.ExpiresAt
+			}
+		}
+		if oldestKey != "" {
+			delete(directLinkStore, oldestKey)
+		}
+	}
 	directLinkStore[directLinkCacheKey(scope, mediaGUID)] = directLinkEntry{
 		URL:       rawURL,
 		UserAgent: ua,
@@ -262,13 +278,15 @@ func (b *Bridge) resolveDirectLinkForMedia(r *http.Request, creds streamCreds, s
 /* ───────────────────────── 外部直链 HLS 代理（STRM m3u8 零转码） ───────────────────────── */
 
 type extHlsSession struct {
-	targetURL string
-	ua        string
-	cookie    string
-	referer   string
-	origin    string
-	scope     string
-	at        time.Time
+	targetURL       string
+	origHost        string
+	origAllowPriv   bool
+	ua              string
+	cookie          string
+	referer         string
+	origin          string
+	scope           string
+	at              time.Time
 }
 
 var extHlsClient = &http.Client{
@@ -278,9 +296,25 @@ var extHlsClient = &http.Client{
 		if len(via) >= 10 {
 			return fmt.Errorf("stopped after 10 redirects")
 		}
-		// 云盘外链 HLS（如夸克）跨域重定向时保留 Cookie / Referer / UA
-		if c := via[0].Header.Get("Cookie"); c != "" && req.Header.Get("Cookie") == "" {
-			req.Header.Set("Cookie", c)
+		if req.URL == nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
+			return fmt.Errorf("blocked redirect to unsupported scheme")
+		}
+		origHost := ""
+		if len(via) > 0 && via[0].URL != nil {
+			origHost = via[0].URL.Hostname()
+		}
+		// 禁止从公网直链 302 跳转至内网地址（SSRF 防护）
+		if !httpclient.IsPrivateHost(origHost) && httpclient.IsPrivateHost(req.URL.Hostname()) {
+			return fmt.Errorf("blocked redirect to private host: %s", req.URL.Hostname())
+		}
+		// 仅在同根域内保留网盘高权限 Cookie，跨域重定向强制剥离，防止 Cookie 泄露给第三方
+		if httpclient.SameSiteDomain(origHost, req.URL.Hostname()) {
+			if c := via[0].Header.Get("Cookie"); c != "" && req.Header.Get("Cookie") == "" {
+				req.Header.Set("Cookie", c)
+			}
+		} else {
+			req.Header.Del("Cookie")
+			req.Header.Del("Authorization")
 		}
 		if ref := via[0].Header.Get("Referer"); ref != "" && req.Header.Get("Referer") == "" {
 			req.Header.Set("Referer", ref)
@@ -300,6 +334,14 @@ var (
 	extHlsSessions = map[string]extHlsSession{}
 )
 
+func randomStreamSID(prefix string) string {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return prefix + hex.EncodeToString(b[:])
+	}
+	return fmt.Sprintf("%s%d", prefix, time.Now().UnixNano())
+}
+
 func putExtHlsSession(s extHlsSession) string {
 	extHlsMu.Lock()
 	defer extHlsMu.Unlock()
@@ -309,8 +351,24 @@ func putExtHlsSession(s extHlsSession) string {
 			delete(extHlsSessions, k)
 		}
 	}
+	if len(extHlsSessions) >= 512 {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, v := range extHlsSessions {
+			if oldestKey == "" || v.at.Before(oldestAt) {
+				oldestKey, oldestAt = k, v.at
+			}
+		}
+		if oldestKey != "" {
+			delete(extHlsSessions, oldestKey)
+		}
+	}
+	if u, err := url.Parse(s.targetURL); err == nil {
+		s.origHost = u.Hostname()
+		s.origAllowPriv = httpclient.IsPrivateHost(s.origHost)
+	}
 	s.at = now
-	sid := fmt.Sprintf("e%d", now.UnixNano())
+	sid := randomStreamSID("e")
 	extHlsSessions[sid] = s
 	return sid
 }
@@ -427,7 +485,21 @@ func (b *Bridge) handleStreamExtHls(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "非法外部 HLS 目标地址")
 		return
 	}
-	b.proxyExtHlsTarget(w, r, target, sess.ua, sess.cookie, sess.referer, sess.origin, sid)
+	targetHost := parsed.Hostname()
+	// SSRF 防护：若会话原始直链为公网（网盘/云源），禁止经 u= 探测任何内网地址；
+	// 若原始 STRM 本身就是局域网内网源，仅允许拉取与原始直链同主机的切片。
+	if httpclient.IsPrivateHost(targetHost) {
+		if !sess.origAllowPriv || !strings.EqualFold(targetHost, sess.origHost) {
+			writeErr(w, http.StatusForbidden, "禁止跨主机访问内网 HLS 地址")
+			return
+		}
+	}
+	// Cookie 仅对与原始直链同根域的主机发送，避免查询参数 u= 指向第三方域名盗取网盘高权限 Cookie
+	cookieToSend := ""
+	if sess.cookie != "" && httpclient.SameSiteDomain(sess.origHost, targetHost) {
+		cookieToSend = sess.cookie
+	}
+	b.proxyExtHlsTarget(w, r, target, sess.ua, cookieToSend, sess.referer, sess.origin, sid)
 }
 
 func (b *Bridge) proxyExtHlsTarget(w http.ResponseWriter, r *http.Request, targetURL, ua, cookie, referer, origin, sid string) {

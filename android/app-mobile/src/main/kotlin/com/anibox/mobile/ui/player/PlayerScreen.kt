@@ -102,7 +102,7 @@ import com.anibox.mobile.ui.components.MediaActionStateBus
 import com.anibox.mobile.ui.components.rememberAppStarted
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.app.AppBackgroundScope
-import com.anibox.mobile.device.AppOrientationLock
+import com.anibox.mobile.device.DeviceFormFactor
 import com.anibox.mobile.device.DeviceShellPrefStore
 import com.anibox.mobile.device.SystemBarsController
 import com.anibox.mobile.player.BackgroundAudioService
@@ -288,35 +288,17 @@ fun FullPlayerScreen(
     var loadedMediaKey by remember { mutableStateOf<String?>(null) }
     var manualShaderTouched by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
-    // null = 跟随视频宽高比自动（竖屏视频竖屏播、横屏视频横屏播），true = 手动竖屏，false = 手动横屏
+    // null = 跟随「播放时自动横屏」设置与视频宽高比自动匹配，true = 手动竖屏，false = 手动横屏
     var orientationOverride by remember { mutableStateOf<Boolean?>(null) }
     var videoBoundsRect by remember { mutableStateOf<Rect?>(null) }
-    val isTabletDevice = remember(activity) {
-        activity != null && SystemBarsController.shouldPreferLandscapeHost(activity)
+    val shellConfig by DeviceShellPrefStore.state.collectAsState()
+    val formFactor = remember(activity) {
+        activity?.let { SystemBarsController.resolveFormFactor(it) } ?: DeviceFormFactor.PHONE
     }
+    val preferPortraitInitial = onlinePlayContext?.directStreamMode == true
 
     fun restoreHostWindowOnExit(act: Activity) {
-        val win = act.window ?: return
-        val shellPref = DeviceShellPrefStore.ensureLoaded(act)
-        if (!shellPref.keepScreenAwake) {
-            win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        val lp = win.attributes
-        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        win.attributes = lp
-        SystemBarsController.applySystemBars(
-            activity = act,
-            immersive = shellPref.immersiveFullscreen,
-        )
-        act.requestedOrientation = when (shellPref.orientationLock) {
-            AppOrientationLock.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            AppOrientationLock.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            AppOrientationLock.AUTO -> if (SystemBarsController.shouldPreferLandscapeHost(act)) {
-                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
-        }
+        SystemBarsController.restoreHostWindowAfterPlayer(act, resetBrightness = true)
     }
 
     val handleExit: () -> Unit = {
@@ -394,23 +376,31 @@ fun FullPlayerScreen(
         orientationOverride = null
     }
 
-    // 竖屏视频优化：根据视频真实显示宽高自动决定竖屏或横屏播放，同时支持用户手动切换
-    LaunchedEffect(activity, state.videoWidth, state.videoHeight, orientationOverride, isInPipMode, isExiting) {
-        if (activity == null || isTabletDevice || isExiting || isInPipMode) return@LaunchedEffect
-        val targetOrientation = when (orientationOverride) {
-            true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            false -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            null -> {
-                if (state.videoWidth <= 0 || state.videoHeight <= 0) {
-                    null
-                } else if (state.isPortraitVideo) {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                }
-            }
-        }
-        if (targetOrientation != null && activity.requestedOrientation != targetOrientation) {
+    // 三端统一播放方向策略：
+    // - 手机与平板开启「播放时自动横屏」(默认开) 时，普通影视一进播放器立即横屏，竖屏视频/短剧自动切竖屏；
+    // - 车机保持横屏不扭转；关闭开关时跟随当前方向；手动旋转按钮随时覆盖。
+    LaunchedEffect(
+        activity,
+        formFactor,
+        shellConfig.forceLandscapeInPlayer,
+        preferPortraitInitial,
+        state.videoWidth,
+        state.videoHeight,
+        orientationOverride,
+        isInPipMode,
+        isExiting,
+    ) {
+        if (activity == null || isExiting || isInPipMode) return@LaunchedEffect
+        val targetOrientation = SystemBarsController.resolvePlayerOrientation(
+            formFactor = formFactor,
+            autoLandscape = shellConfig.forceLandscapeInPlayer,
+            manualPortraitOverride = orientationOverride,
+            preferPortraitInitial = preferPortraitInitial,
+            videoWidth = state.videoWidth,
+            videoHeight = state.videoHeight,
+            isLive = activeDirectRequest?.isLive == true || activePlayInfo?.isLive == true,
+        )
+        if (activity.requestedOrientation != targetOrientation) {
             activity.requestedOrientation = targetOrientation
         }
     }
@@ -1591,7 +1581,7 @@ fun FullPlayerScreen(
                 episodeTag = episodeTag,
                 episodeTitle = episodeTitle,
                 shaderPreset = state.shaderPreset,
-                showRotateButton = !isTabletDevice,
+                showRotateButton = formFactor != DeviceFormFactor.CAR,
                 sleepBadgeText = sleepBadge,
                 onBack = handleExit,
                 onOpenSleep = {

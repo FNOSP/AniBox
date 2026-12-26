@@ -2,21 +2,31 @@ package com.anibox.mobile.device
 
 import android.app.Activity
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
+enum class DeviceFormFactor {
+    /** 手机（自然方向竖屏且 smallestScreenWidthDp < 600） */
+    PHONE,
+    /** 平板 / 折叠屏大屏（smallestScreenWidthDp >= 600 且非车机） */
+    TABLET,
+    /** 车机 / 原生固定横屏座舱（UI_MODE_TYPE_CAR 或自然方向横屏且 sw < 600） */
+    CAR,
+}
+
 /**
- * 窗口系统栏与全屏沉浸统一控制器（兼容 Android 8–16 手机、平板与高版本车机）：
- * - 解决高版本 Android 11+ 车机无法再依赖外部工具修改 policy_control 强开沉浸的痛点；
- * - 统一在应用内通过原生 WindowInsetsControllerCompat 控制状态栏与导航栏显隐，
- *   开启沉浸时采用 BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE（边缘轻滑临时呼出后自动收回），
- *   并配置 SHORT_EDGES 挖孔延伸，确保异形屏与车机宽屏不留黑边；
- * - 提供车机 / 宽横屏设备识别，避免播放器退出时误将车机窗口强行拗回竖屏。
+ * 窗口系统栏、全屏沉浸与三端（手机 / 平板 / 车机）播放屏幕方向统一控制器：
+ * - 解决高版本 Android 11+ 车机无法依赖外部工具强开沉浸的问题；
+ * - 通过 Display.rotation + Configuration.orientation 反推物理自然方向，
+ *   100% 区分「真车机原生横屏」与「手机临时旋成的横屏」，杜绝手机横屏误判；
+ * - 统一收口点播与直播播放器的进入方向决策和退出恢复逻辑。
  */
 object SystemBarsController {
 
@@ -26,21 +36,129 @@ object SystemBarsController {
         return uiModeType == Configuration.UI_MODE_TYPE_CAR
     }
 
+    /** 推断当前屏幕物理自然方向（ROTATION_0 时）是否为横屏 */
+    fun isNaturalLandscape(activity: Activity): Boolean {
+        val cfg = activity.resources.configuration
+        @Suppress("DEPRECATION")
+        val rotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            activity.display?.rotation ?: Surface.ROTATION_0
+        } else {
+            activity.windowManager.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        }
+        val rotated90 = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+        val currentLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE
+        return if (rotated90) !currentLandscape else currentLandscape
+    }
+
+    /** 精准区分手机 / 平板 / 车机，避免手机横屏播放时被误判成车机或平板 */
+    fun resolveFormFactor(activity: Activity): DeviceFormFactor {
+        if (isCarUiMode(activity)) return DeviceFormFactor.CAR
+        val cfg = activity.resources.configuration
+        if (cfg.smallestScreenWidthDp >= 600) return DeviceFormFactor.TABLET
+        val naturalLandscape = isNaturalLandscape(activity)
+        val longestDp = maxOf(cfg.screenWidthDp, cfg.screenHeightDp)
+        if (naturalLandscape && longestDp >= 600) {
+            return DeviceFormFactor.CAR
+        }
+        return DeviceFormFactor.PHONE
+    }
+
     /**
-     * 判断当前设备是否属于车机、平板或用户已锁定横屏的宽横屏环境：
-     * 避免 1920x720 / 1280x720 / 1920x1080@320dpi 等 smallestScreenWidthDp < 600 的车机
-     * 在进入或退出播放器时被误判为竖屏手机并强行锁定 SCREEN_ORIENTATION_PORTRAIT。
+     * 判断宿主非播放界面是否应偏好横屏/自由方向（不强制竖屏）：
+     * - 车机、平板及用户手动锁定横屏时返回 true；
+     * - 手机（即使刚退出横屏播放器）稳定返回 false。
      */
     fun shouldPreferLandscapeHost(activity: Activity): Boolean {
-        val cfg = activity.resources.configuration
         val pref = DeviceShellPrefStore.ensureLoaded(activity)
         if (pref.orientationLock == AppOrientationLock.LANDSCAPE) return true
-        if (isCarUiMode(activity)) return true
-        if (cfg.smallestScreenWidthDp >= 600) return true
-        val isNaturalWideLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-            cfg.screenWidthDp >= 600 &&
-            cfg.screenWidthDp > cfg.screenHeightDp
-        return isNaturalWideLandscape
+        return resolveFormFactor(activity) != DeviceFormFactor.PHONE
+    }
+
+    /**
+     * 三端统一播放方向决策：
+     * - 手动旋转覆盖最高优先（手机/平板顶栏旋转按钮）；
+     * - 车机：开启自动横屏时锁定横屏，绝不因竖屏短剧扭转车机屏幕；关闭时跟随车机当前方向；
+     * - 手机 & 平板：
+     *   - 开启「播放时自动横屏」（默认开启）：常规影视与直播一进播放器立即横屏（不再干等首帧解码）；
+     *     若解码确认视频本身为竖屏（videoHeight > videoWidth）或直链竖屏短剧，自动切竖屏满屏观看；
+     *   - 关闭「播放时自动横屏」：返回 UNSPECIFIED 跟随当前握持与系统感应，同时保留手动旋转按钮。
+     */
+    fun resolvePlayerOrientation(
+        formFactor: DeviceFormFactor,
+        autoLandscape: Boolean,
+        manualPortraitOverride: Boolean?,
+        preferPortraitInitial: Boolean = false,
+        videoWidth: Int = 0,
+        videoHeight: Int = 0,
+        isLive: Boolean = false,
+    ): Int {
+        if (manualPortraitOverride != null) {
+            return if (manualPortraitOverride) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        }
+
+        if (formFactor == DeviceFormFactor.CAR) {
+            return if (autoLandscape) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+
+        if (!autoLandscape) {
+            return ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+
+        if (isLive) {
+            return ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+
+        if (videoWidth > 0 && videoHeight > 0) {
+            return if (videoHeight > videoWidth) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        }
+
+        return if (preferPortraitInitial) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+    }
+
+    /** 退出点播 / 直播播放器时统一恢复宿主窗口常亮、亮度、沉浸状态与屏幕方向 */
+    fun restoreHostWindowAfterPlayer(
+        activity: Activity,
+        resetBrightness: Boolean = true,
+    ) {
+        val win = activity.window ?: return
+        val shellPref = DeviceShellPrefStore.ensureLoaded(activity)
+        if (!shellPref.keepScreenAwake) {
+            win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        if (resetBrightness) {
+            val lp = win.attributes
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            win.attributes = lp
+        }
+        applySystemBars(
+            activity = activity,
+            immersive = shellPref.immersiveFullscreen,
+        )
+        val formFactor = resolveFormFactor(activity)
+        activity.requestedOrientation = when (shellPref.orientationLock) {
+            AppOrientationLock.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            AppOrientationLock.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            AppOrientationLock.AUTO -> when (formFactor) {
+                DeviceFormFactor.CAR, DeviceFormFactor.TABLET -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                DeviceFormFactor.PHONE -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
     }
 
     /** 启用 Edge-to-Edge 与挖孔屏全屏延伸（Activity.onCreate 时调用一次） */

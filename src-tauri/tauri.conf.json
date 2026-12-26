@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AniBox",
-  "version": "4.7.0",
+  "version": "4.8.0",
   "identifier": "com.anibox.app",
   "build": {
     "beforeDevCommand": "node tools/stage-bundle-resources.mjs --dev && npm run dev",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://localhost:14200",
     "beforeBuildCommand": "npm run build && node tools/stage-bundle-resources.mjs",
     "beforeBundleCommand": "node tools/build-setup-ui.mjs",
     "frontendDist": "../dist"

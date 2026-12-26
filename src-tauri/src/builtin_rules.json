@@ -312,7 +312,7 @@
   "api": "8",
   "type": "anime",
   "name": "sorani",
-  "version": "1.0",
+  "version": "1.1",
   "muliSources": false,
   "useWebview": true,
   "useNativePlayer": true,
@@ -333,17 +333,14 @@
   "searchApiConfig": {
    "request": {
     "method": "GET",
-    "url": "https://api.sorani.cc/sorani-cms/api/video",
+    "url": "https://api.sorani.cc/sorani-cms/api/video/search",
     "query": {
      "page": 1,
-     "size": 50,
-     "keyword": "@keyword",
-     "enabled": true,
-     "sortMode": "latest",
-     "sortDesc": false
+     "size": 24,
+     "keyword": "@keyword"
     }
    },
-   "listPath": "$.data.records[*]",
+   "listPath": "$.data[*]",
    "namePath": "$.title",
    "sourcePath": "$.id"
   },

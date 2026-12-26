@@ -1,7 +1,7 @@
 [package]
 name = "anibox"
-version = "4.7.0"
-description = "AniBox —— 飞牛影视（fnOS）桌面客户端"
+version = "4.8.0"
+description = "AniBox 是一款面向飞牛影视（fnOS）的开源桌面客户端（AGPL-3.0）：内置独立 mpv 一体播放窗口（RTX 超分、Anime4K、多源弹幕与字幕），支持主流网盘/WebDAV/Emby、在线源与手柄遥控，并可授权联动 Web 端 NAS 服务共享弹幕、IPTV 直播、短剧与片头片尾分析能力。"
 authors = ["AniBox"]
 edition = "2024"
 license = "AGPL-3.0"

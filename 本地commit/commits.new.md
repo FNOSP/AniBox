@@ -26877,3 +26877,14 @@ esourcespp.asar`
   2. 执行 `build-fpk.exe release --arch all --version 1.5.90` 同步内嵌前端分包产物 `fpk/src/go/internal/webapp/dist/` 与 `payload`，并完整注入 5 项本地密钥构建双架构二合一包 `D:\GitHub\AniBox\release\AniBox-1.5.90-all.fpk`。
 - 主要文件：`fpk/manifest`、`fpk/src/go/internal/inject/payload/fntv-plus.user.js`、`fpk/src/go/internal/webapp/dist/`、`本地commit/commits.new.md`
 - 验证：`build-fpk.exe release --arch all --version 1.5.90` 退出码 0；产出 `D:\GitHub\AniBox\release\AniBox-1.5.90-all.fpk`（48,028,099 B / 45.80 MB，构建时间 `2026-12-26T13:09:50+08:00`，SHA-256 `879A080873427D9CF0921EBDC9D64AF3408E372809C1043D2036D13A8E822E19`）；双架构二进制（`fpk/app/server/anibox`、`fpk/app/server/anibox-arm64`）5 项本地密钥 + 版本/构建时间 + 4 项最新分包 + 4 项安全/稳健性新标记 **15/15 ALL_HIT**；同步 `dist` 后 `go test -count=1 ./internal/webapp ./internal/proxy` PASS。
+
+
+## lc-3107
+
+- 时间：2026-12-26 13:50
+- 摘要：
+  1. 重构三端（手机 / 平板 / 车机）统一播放屏幕方向决策器（`device/SystemBarsController.kt`）：新增 `DeviceFormFactor`（`PHONE / TABLET / CAR`）与基于 `Display.rotation + Configuration.orientation` 的物理自然方向反推 `isNaturalLandscape`，彻底根治手机横屏播放时被误判为车机/平板的缺陷；集中收口 `resolvePlayerOrientation` 与 `restoreHostWindowAfterPlayer`。
+  2. 修复手机与平板播放视频未自动横屏的核心缺陷（`PlayerScreen.kt`、`IptvLivePlayerScreen.kt`）：正式接线此前空转的 `DeviceShellConfig.forceLandscapeInPlayer` 开关（默认开启 `true`）；常规影视与直播一进播放器即刻旋转横屏（不再干等首帧解码才旋转），解码确认竖屏视频或直链短剧时自动适配竖屏满屏，车机保持横屏不扭转；为平板端开放顶栏手动旋转按钮，关闭自动横屏时跟随系统握持方向并支持手动覆盖。
+  3. 同步设置页双重开关入口（`PlaybackSettingsPage.kt`、`DeviceShellSettingsPage.kt`）：在「我的 → 播放设置」新增「播放时自动横屏」开关（默认开启），与「设备与交互」同名开关共享同一 `DeviceShellPrefStore` 数据源并实时联动。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/device/SystemBarsController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/iptv/IptvLivePlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/{PlaybackSettingsPage,DeviceShellSettingsPage}.kt`、`android/app-mobile/build-number.properties`、`本地commit/commits.new.md`
+- 验证：`:app-mobile:assembleDebug` 编译通过（`v1.32` Build 160，未升版）；归档产物 `D:\GitHub\AniBox\release\AniBox-1.32.apk`（52,486,365 B，SHA-256 `F23CB16FF4DD4D35730F68FEA902047396FBB91608501D880B9877EBEAF2DB5A`）；覆盖安装并冷启动拉起在线模拟器 `emulator-5556`（`127.0.0.1:16384` 未监听，`TotalTime: 833ms`，PID=5630）；实测首页竖屏 `1080×1920 (ROTATION_0)` → 点击继续观看卡片进入播放器立即自动横屏 `1920×1080 (ROTATION_90, mLastOrientation=6)` → 按返回键退出立即恢复竖屏 `1080×1920 (ROTATION_0)`，`AndroidRuntime:E` 零崩溃。

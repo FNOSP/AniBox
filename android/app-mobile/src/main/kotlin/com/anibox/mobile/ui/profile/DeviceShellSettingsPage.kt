@@ -465,6 +465,7 @@ fun DeviceShellSettingsPage(
                     icon = Icons.Rounded.ScreenRotation,
                     iconBgColor = Color(0xFF12A594),
                     title = "播放时自动横屏",
+                    subtitle = "横屏影片自动横屏，竖屏短剧自动适配",
                     checked = config.forceLandscapeInPlayer,
                     onCheckedChange = { enabled ->
                         DeviceShellPrefStore.update(context) { it.copy(forceLandscapeInPlayer = enabled) }

@@ -156,30 +156,14 @@ fun IptvLivePlayerScreen(
     var videoBoundsRect by remember { mutableStateOf<Rect?>(null) }
     var surfaceViewRef by remember { mutableStateOf<SurfaceView?>(null) }
 
-    val isTabletDevice = remember(activity) {
-        activity != null && com.anibox.mobile.device.SystemBarsController.shouldPreferLandscapeHost(activity)
+    val shellConfig by com.anibox.mobile.device.DeviceShellPrefStore.state.collectAsState()
+    val formFactor = remember(activity) {
+        activity?.let { com.anibox.mobile.device.SystemBarsController.resolveFormFactor(it) }
+            ?: com.anibox.mobile.device.DeviceFormFactor.PHONE
     }
 
     fun restoreHostWindowOnExit(act: Activity) {
-        val win = act.window ?: return
-        val shellPref = com.anibox.mobile.device.DeviceShellPrefStore.ensureLoaded(act)
-        if (!shellPref.keepScreenAwake) {
-            win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        com.anibox.mobile.device.SystemBarsController.applySystemBars(
-            activity = act,
-            immersive = shellPref.immersiveFullscreen,
-        )
-        act.requestedOrientation = when (shellPref.orientationLock) {
-            com.anibox.mobile.device.AppOrientationLock.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            com.anibox.mobile.device.AppOrientationLock.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            com.anibox.mobile.device.AppOrientationLock.AUTO ->
-                if (com.anibox.mobile.device.SystemBarsController.shouldPreferLandscapeHost(act)) {
-                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                }
-        }
+        com.anibox.mobile.device.SystemBarsController.restoreHostWindowAfterPlayer(act, resetBrightness = false)
     }
     val channels = iptvContext.channels
     val activeChannel = channels.getOrNull(channelIndex)
@@ -235,13 +219,15 @@ fun IptvLivePlayerScreen(
         }
     }
 
-    // 默认横屏播电视（平板跟随系统，手机支持一键手动切竖屏）
-    LaunchedEffect(activity, portraitOverride, isInPipMode, isExiting) {
-        if (activity == null || isTabletDevice || isExiting || isInPipMode) return@LaunchedEffect
-        val target = when (portraitOverride) {
-            true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            false, null -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
+    // 三端直播方向策略：默认开启「播放时自动横屏」时手机/平板/车机均自动横屏，关闭时跟随系统，手机与平板支持手动旋转覆盖
+    LaunchedEffect(activity, formFactor, shellConfig.forceLandscapeInPlayer, portraitOverride, isInPipMode, isExiting) {
+        if (activity == null || isExiting || isInPipMode) return@LaunchedEffect
+        val target = com.anibox.mobile.device.SystemBarsController.resolvePlayerOrientation(
+            formFactor = formFactor,
+            autoLandscape = shellConfig.forceLandscapeInPlayer,
+            manualPortraitOverride = portraitOverride,
+            isLive = true,
+        )
         if (activity.requestedOrientation != target) {
             activity.requestedOrientation = target
         }
@@ -496,7 +482,7 @@ fun IptvLivePlayerScreen(
                 channel = activeChannel,
                 lineIndex = lineIndex,
                 activeEngine = state.activeEngine,
-                showRotate = !isTabletDevice,
+                showRotate = formFactor != com.anibox.mobile.device.DeviceFormFactor.CAR,
                 onBack = handleExit,
                 onSwitchLine = {
                     val ch = activeChannel ?: return@LivePlayerTopBar

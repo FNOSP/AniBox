@@ -10,6 +10,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TouchApp
@@ -18,13 +19,17 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.player.PlaybackEngineMode
+import com.anibox.mobile.device.DeviceShellPrefStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -41,6 +46,9 @@ fun PlaybackSettingsPage(
     onDismiss: () -> Unit,
 ) {
     val palette = AniBoxColors.palette
+    val context = LocalContext.current
+    DeviceShellPrefStore.ensureLoaded(context)
+    val shellConfig by DeviceShellPrefStore.state.collectAsState()
 
     ProfileSubPageScaffold(
         title = "播放设置",
@@ -139,6 +147,17 @@ fun PlaybackSettingsPage(
                     )
                 }
                 SettingsCardDivider(startPadding = 16.dp)
+                SettingsGroupSwitchRow(
+                    icon = Icons.Rounded.ScreenRotation,
+                    iconBgColor = Color(0xFF30D158),
+                    title = "播放时自动横屏",
+                    subtitle = "横屏影片自动横屏，竖屏短剧自动适配",
+                    checked = shellConfig.forceLandscapeInPlayer,
+                    onCheckedChange = { enabled ->
+                        DeviceShellPrefStore.update(context) { it.copy(forceLandscapeInPlayer = enabled) }
+                    },
+                )
+                SettingsCardDivider()
                 SettingsGroupSwitchRow(
                     icon = Icons.Rounded.SkipNext,
                     iconBgColor = Color(0xFF0A84FF),

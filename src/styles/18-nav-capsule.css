@@ -33,10 +33,11 @@
 .nav-cap {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   /* 定宽：两个槽各 48px + 左右 4px padding = 104px。
      旧版由按钮的 width:44px 撑开，这版按钮改 flex:1 后没有固有宽度，
-     容器会塌到 44px（实测过），所以这里必须给明确宽度。 */
+     容器会塌到 44px（实测过），所以这里必须给明确宽度。
+     align-items 必须为 stretch，确保两个按钮占满 32px 内高而非缩到 18px 图标高度。 */
   width: 104px;
   height: 40px;
   padding: 4px;
@@ -195,10 +196,12 @@ button.nav-cap-l {
   position: relative;
   z-index: 2;
   flex: 1;
+  height: 100%;
   display: grid;
   place-items: center;
   padding: 0;
   border: none;
+  border-radius: var(--r-full);
   /* [lc-2436] 必须用 `button.nav-cap-l` 提特异性（0,1,1）压过全局
      `button:hover { background: var(--hover-strong) }`。
      血训：`.nav-cap-l`（0,1,0）斗不过 `button:hover`（0,1,1），
@@ -232,11 +235,24 @@ button.nav-cap-l {
   text-shadow: none;
 }
 
-/* 悬停只改图标颜色，背景必须保持透明（否则全局 button:hover 会塞一块深色） */
+/* 悬停只改图标颜色，背景必须保持透明（否则全局 button:hover 会塞一块深色）；
+   同时屏蔽全局 button:active { scale: 0.97 } 对按钮点击热区的收缩，按压反馈仅落到内部图标。 */
 button.nav-cap-l:hover,
 button.nav-cap-l:active {
   background: transparent;
   color: #fff;
+}
+
+button.nav-cap-l:active {
+  scale: 1;
+}
+
+button.nav-cap-l .pqo-icon {
+  transition: transform 120ms var(--ease);
+}
+
+button.nav-cap-l:active .pqo-icon {
+  transform: scale(0.92);
 }
 
 [data-theme="light"] button.nav-cap-l:not([data-theme="light"] [data-theme="dark"] *):hover,
@@ -275,6 +291,11 @@ button.nav-cap-l:focus-visible {
   .nav-cap[data-side="discover"] .nav-cap-ind i,
   .nav-cap-l.on svg {
     animation: none;
+  }
+  button.nav-cap-l .pqo-icon,
+  button.nav-cap-l:active .pqo-icon {
+    transition: none;
+    transform: none;
   }
 }
 

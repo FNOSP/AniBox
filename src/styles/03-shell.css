@@ -55,6 +55,32 @@
    位移继续跑完 —— 新页 ~100ms 起就是主角，旧页只在头 100ms 里做个淡出的"交接"。
    顺带的好处：退场层里的 hero 带一堆 backdrop-filter，opacity 尽快归零后
    浏览器不再逐帧重采样它的背景，切换那一瞬间的掉帧也一起少了。 */
+/* 首页 ↔ 发现页 空间转场动效（Apple 风格错峰净场 + 轨道分离）：
+   · 层级：进入页置 z-index: 2（上方），退场页置 z-index: 1（下方、pointer-events: none）。
+     发现页背景透明、首页顶部为满幅实底影院舞台，将进入页放于上层可避免「发现 → 首页」时
+     透明发现页卡片/文字压在首页人物与继续观看之上形成鬼影重叠；
+   · 时序与缓动严格分轨：
+     - 退场页：150ms --ease-exit（ease-in）干脆清场（opacity 1→0 + 轻缩退让 ±16px / scale 0.992），
+       forwards 停驻在 opacity: 0 等进入页收官；
+     - 进入页：延迟 45ms 微错峰，避开两页高不透明度正撞重影；
+       · 透明度轨道独立走 180ms --ease-enter（常规 ease-out，绝不回弹）；
+       · 位移与景深落位轨道走 260ms --pane-spring（WebView2 113+ 用二阶轻阻尼 linear() 物理弹簧，
+         ζ=0.85 首峰仅 +0.63%，带来柔和空气阻尼收尾；低版本兜底 Apple 平滑减速曲线）。
+   · 仅在转场 305ms 内启用 will-change / transform，结束后由进入页 animationend 摘除动画类，
+     不长期挂层、不影响内部 fixed 弹窗坐标系。 */
+.view-stack {
+  --pane-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  .view-stack {
+    /* 二阶阻尼弹簧（ζ=0.85, ωnT=11.0，25 点精确采样）：起步灵敏、收尾极柔润零晃动 */
+    --pane-spring: linear(
+      0, 0.081, 0.2499, 0.435, 0.6009, 0.7343, 0.8336, 0.903, 0.9488, 0.9771,
+      0.9934, 1.0018, 1.0054, 1.0063, 1.0058, 1.0047, 1.0036, 1.0025, 1.0017,
+      1.0011, 1.0006, 1.0003, 1.0001, 1, 1
+    );
+  }
+}
 .view-pane.leaving {
   position: absolute;
   inset: 0;
@@ -62,82 +88,90 @@
   flex-direction: column;
   visibility: visible;
   opacity: 1;
-  z-index: 2;
+  z-index: 1;
   pointer-events: none;
+}
+.view-pane.active.anim-to-discover,
+.view-pane.active.anim-to-home {
+  z-index: 2;
 }
 .view-pane.anim-to-discover,
 .view-pane.anim-to-home {
   will-change: opacity, transform;
+  contain: layout style;
 }
-.view-pane.anim-to-discover {
-  animation: paneInFromRight var(--dur-page) ease-out both;
+/* 整页切入发现页期间抑制内部子页签 dhubIn 动画，避免双层透明度与横/纵双轴动画叠加 */
+.view-pane.anim-to-discover .dhub-pane.on {
+  animation: none;
+}
+.view-pane.active.anim-to-discover {
+  animation:
+    paneEnterFade 180ms var(--ease-enter) 45ms both,
+    paneSlideFromRight 260ms var(--pane-spring) 45ms both;
 }
 .view-pane.leaving.anim-to-discover {
-  animation: paneOutLeft var(--dur-page) ease-out both;
+  animation: paneOutLeft 150ms var(--ease-exit) both;
 }
-.view-pane.anim-to-home {
-  animation: paneInFromLeft var(--dur-page) ease-out both;
+.view-pane.active.anim-to-home {
+  animation:
+    paneEnterFade 180ms var(--ease-enter) 45ms both,
+    paneSlideFromLeft 260ms var(--pane-spring) 45ms both;
 }
 .view-pane.leaving.anim-to-home {
-  animation: paneOutRight var(--dur-page) ease-out both;
+  animation: paneOutRight 150ms var(--ease-exit) both;
 }
-/* [lc-2637] 退场：opacity 在 35% 处就到 0.06（约 100ms，与进入侧 15%/43ms 的
-   "先显形"接得上，让新页尽快成为主角）；位移继续跑完全程做交接。 */
+
+@keyframes paneEnterFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 @keyframes paneOutLeft {
   from {
     opacity: 1;
-    transform: translateX(0);
-  }
-  35% {
-    opacity: 0.06;
+    transform: translate3d(0, 0, 0) scale(1);
   }
   to {
     opacity: 0;
-    transform: translateX(-22px);
+    transform: translate3d(-16px, 0, 0) scale(0.992);
   }
 }
-/* 进入：opacity 在 15% 处已到 1（约 43ms，内容先清晰），位移继续走完全程（落位）。
-   [lc-2637] 原来停在 25%（71ms）。现在退场层 35% 就淡到 0.06，两侧叠在一起时
-   新页前 100ms 是最关键的"交接窗口" —— 进入侧再早一点（43ms）显形，
-   点击到下个画面可读的间隔就压到一帧左右，点按反馈彻底不延迟。 */
-@keyframes paneInFromRight {
+@keyframes paneSlideFromRight {
   from {
-    opacity: 0;
-    transform: translateX(22px);
-  }
-  15% {
-    opacity: 1;
+    transform: translate3d(20px, 0, 0) scale(0.994);
   }
   to {
-    opacity: 1;
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
-/* [lc-2637] 退场：同 paneOutLeft，opacity 在 35% 处就到 0.06，位移继续跑完全程。 */
 @keyframes paneOutRight {
   from {
     opacity: 1;
-    transform: translateX(0);
-  }
-  35% {
-    opacity: 0.06;
+    transform: translate3d(0, 0, 0) scale(1);
   }
   to {
     opacity: 0;
-    transform: translateX(22px);
+    transform: translate3d(16px, 0, 0) scale(0.992);
   }
 }
-@keyframes paneInFromLeft {
+@keyframes paneSlideFromLeft {
   from {
-    opacity: 0;
-    transform: translateX(-22px);
-  }
-  15% {
-    opacity: 1;
+    transform: translate3d(-20px, 0, 0) scale(0.994);
   }
   to {
-    opacity: 1;
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .view-pane.active.anim-to-discover,
+  .view-pane.leaving.anim-to-discover,
+  .view-pane.active.anim-to-home,
+  .view-pane.leaving.anim-to-home {
+    animation: none;
+    will-change: auto;
   }
 }
 

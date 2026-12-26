@@ -16,11 +16,18 @@
   animation-play-state: paused !important;
 }
 
-/* 隐藏的非激活常驻视图（含发现页后台子页签）内部所有动画与伪元素动画自动休眠 */
-.view-pane:not(.active),
-.view-pane:not(.active) *,
-.view-pane:not(.active) *::before,
-.view-pane:not(.active) *::after,
+/* 隐藏的非激活常驻视图（含发现页后台子页签）内部所有动画与伪元素动画自动休眠。
+   必须排除正在退场的 .leaving / .view-out / .pane-exit 容器本身：
+   否则首页 ↔ 发现页切场时，失去 .active 的退场页会被冻死在第 0 帧（opacity: 1），
+   导致发现页与首页长时间重叠在一起直到兜底定时器硬切消失。
+   同时退场容器内部的子装饰动画（如轮播 Ken Burns / 骨架流光）照常休眠，零冗余重绘。 */
+.view-pane:not(.active):not(.leaving):not(.view-out):not(.pane-exit),
+.view-pane:not(.active):not(.leaving):not(.view-out):not(.pane-exit) *,
+.view-pane:not(.active):not(.leaving):not(.view-out):not(.pane-exit) *::before,
+.view-pane:not(.active):not(.leaving):not(.view-out):not(.pane-exit) *::after,
+.view-pane.leaving *,
+.view-pane.leaving *::before,
+.view-pane.leaving *::after,
 .dhub-pane:not(.on),
 .dhub-pane:not(.on) *,
 .dhub-pane:not(.on) *::before,
@@ -28,8 +35,8 @@
   animation-play-state: paused !important;
 }
 
-/* 窗口切到后台 / 播片遮挡 / 隐藏到托盘：暂停常驻无限装饰动画 */
-html[data-win-inactive="1"] *,
+/* 窗口切到后台 / 播片遮挡 / 隐藏到托盘：暂停常驻无限装饰动画（保留整页切场转场不被误冻） */
+html[data-win-inactive="1"] *:not(.view-pane),
 html[data-win-inactive="1"] *::before,
 html[data-win-inactive="1"] *::after {
   animation-play-state: paused !important;

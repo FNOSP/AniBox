@@ -255,21 +255,15 @@ class AniBoxAccountClient(
     ): kotlinx.serialization.json.JsonElement? {
         if (!isAvailable) error("当前构建未启用官方账号服务")
         val url = "${baseUrl.trimEnd('/')}$path"
-        val tsSec = System.currentTimeMillis() / 1000L
-        val sign = MirrorSigner.sign(
-            secret = bgmSecret,
-            tsSec = tsSec,
-            method = method.uppercase(),
-            pathWithQuery = path,
-            body = "",
-        )
         val reqBody = body?.toString()?.toRequestBody(mediaType)
-        val rb = Request.Builder()
-            .url(url)
-            .header("User-Agent", "AniBox/community")
-            .header("X-App-Id", MirrorSigner.APP_ID)
-            .header("X-Timestamp", tsSec.toString())
-            .header("X-Signature", sign)
+        val rb = MirrorSigner.applyOwnPathAuth(
+            Request.Builder()
+                .url(url)
+                .header("User-Agent", "AniBox/community"),
+            secret = bgmSecret,
+            method = method,
+            pathWithQuery = path,
+        )
         if (!bearerToken.isNullOrBlank()) {
             rb.header("Authorization", "Bearer $bearerToken")
         }

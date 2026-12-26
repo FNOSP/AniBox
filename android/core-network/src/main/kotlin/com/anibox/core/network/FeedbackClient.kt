@@ -134,20 +134,14 @@ class FeedbackClient(
     private fun callJson(method: String, pathWithQuery: String, body: JsonObject?): JsonObject {
         if (!isAvailable) error("当前构建未启用官方反馈服务")
         val url = "${baseUrl.trimEnd('/')}$pathWithQuery"
-        val tsSec = System.currentTimeMillis() / 1000L
-        val sign = MirrorSigner.sign(
+        val rb = MirrorSigner.applyOwnPathAuth(
+            Request.Builder()
+                .url(url)
+                .header("User-Agent", "AniBox/Mobile"),
             secret = bgmSecret,
-            tsSec = tsSec,
-            method = method.uppercase(),
+            method = method,
             pathWithQuery = pathWithQuery,
-            body = "",
         )
-        val rb = Request.Builder()
-            .url(url)
-            .header("User-Agent", "AniBox/Mobile")
-            .header("X-App-Id", MirrorSigner.APP_ID)
-            .header("X-Timestamp", tsSec.toString())
-            .header("X-Signature", sign)
         when (method.uppercase()) {
             "GET" -> rb.get()
             "POST" -> rb.post((body?.toString() ?: "{}").toRequestBody(mediaType))

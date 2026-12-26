@@ -118,7 +118,7 @@ fun DetailScreen(
             bgmDetailClient = BgmDetailClient(BuildConfig.FNTV_BGM_SECRET),
             mdblistClient = MdblistRatingsClient(BuildConfig.FNTV_BGM_SECRET),
             traktCommentsClient = TraktCommentsClient(BuildConfig.FNTV_BGM_SECRET),
-            communityClient = CommunityClient(),
+            communityClient = CommunityClient(bgmSecret = BuildConfig.FNTV_BGM_SECRET),
         )
     }
     val tmdbLogoClient = detailLoader.tmdbLogoClient

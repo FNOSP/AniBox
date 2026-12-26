@@ -224,11 +224,15 @@ fun DiagnosticsLabDialog(
                 if (session != null) {
                     add(ProbeEndpoint("飞牛影视服务器", session.server.trimEnd('/') + "/"))
                 }
-                add(ProbeEndpoint("TMDB 自建镜像", "https://tmdb.690075.xyz/"))
-                add(ProbeEndpoint("Bangumi 镜像", "https://bgm.690075.xyz/"))
-                add(ProbeEndpoint("Trakt 镜像", "https://trakt.690075.xyz/"))
-                add(ProbeEndpoint("社区与账号服务", "https://inbox.690075.xyz/"))
-                add(ProbeEndpoint("工单反馈服务", "https://stats.690075.xyz/"))
+                if (BuildConfig.FNTV_TMDB_SECRET.isNotBlank()) {
+                    add(ProbeEndpoint("TMDB 自建镜像", "https://tmdb.690075.xyz/"))
+                }
+                if (BuildConfig.FNTV_BGM_SECRET.isNotBlank()) {
+                    add(ProbeEndpoint("Bangumi 镜像", "https://bgm.690075.xyz/"))
+                    add(ProbeEndpoint("Trakt 镜像", "https://trakt.690075.xyz/"))
+                    add(ProbeEndpoint("社区与账号服务", "https://inbox.690075.xyz/"))
+                    add(ProbeEndpoint("工单反馈服务", "https://stats.690075.xyz/"))
+                }
                 add(ProbeEndpoint("弹弹play 接口", "https://api.dandanplay.net/api/v2/homepage"))
                 add(ProbeEndpoint("GitHub Releases", "https://api.github.com/repos/FNOSP/AniBox/releases?per_page=1"))
             }
@@ -588,12 +592,17 @@ fun DiagnosticsLabDialog(
                             }
                         }
 
+                        val logBoxBg = if (palette.isDark) {
+                            Color.White.copy(alpha = 0.06f)
+                        } else {
+                            Color.White.copy(alpha = 0.65f)
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(200.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF0E131D))
+                                .background(logBoxBg)
                                 .padding(10.dp),
                         ) {
                             if (logLoading) {
@@ -607,9 +616,9 @@ fun DiagnosticsLabDialog(
                                     items(filteredLines.takeLast(180)) { line ->
                                         val color = when {
                                             line.startsWith("===") -> palette.primary
-                                            line.contains(" E/") || line.contains("[ERR-") || line.contains("[MPV-E]") -> Color(0xFFFF7A85)
-                                            line.contains(" W/") || line.contains("[MPV-W]") -> Color(0xFFFFC86B)
-                                            else -> Color(0xFFD5E1F5)
+                                            line.contains(" E/") || line.contains("[ERR-") || line.contains("[MPV-E]") -> palette.danger
+                                            line.contains(" W/") || line.contains("[MPV-W]") -> palette.warning
+                                            else -> palette.text1
                                         }
                                         Text(
                                             text = line,

@@ -26,7 +26,16 @@ const STAGED = path.join(INSTALLER, "staged");
 const WWW = path.join(INSTALLER, "www");
 const VENDOR = path.join(INSTALLER, "vendor");
 const ICON = path.join(ROOT, "src-tauri", "icons", "icon.ico");
-const MAIN_EXE = path.join(ROOT, "src-tauri", "target", "release", "anibox.exe");
+function resolveCargoTargetDir() {
+  if (process.env.CARGO_TARGET_DIR) return process.env.CARGO_TARGET_DIR;
+  const cfgPath = path.join(ROOT, "src-tauri", ".cargo", "config.toml");
+  if (fs.existsSync(cfgPath)) {
+    const m = fs.readFileSync(cfgPath, "utf8").match(/^\s*target-dir\s*=\s*"([^"]+)"/m);
+    if (m) return m[1];
+  }
+  return path.join(ROOT, "src-tauri", "target");
+}
+const MAIN_EXE = path.join(resolveCargoTargetDir(), "release", "anibox.exe");
 
 function fail(msg) {
   console.error("[setup-ui] ERROR: " + msg);

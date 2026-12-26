@@ -297,7 +297,16 @@ if (-not $SkipCargo) {
     Write-Log "已跳过 Rust 编译（-SkipCargo），复用现有 target/release/anibox.exe。" 'WARN'
 }
 
-$exeSrc = Join-Path $TauriDir 'target/release/anibox.exe'
+$cargoTargetDir = if ($env:CARGO_TARGET_DIR) {
+    $env:CARGO_TARGET_DIR
+} else {
+    $cargoCfg = Join-Path $TauriDir '.cargo/config.toml'
+    $cfgMatch = if (Test-Path -LiteralPath $cargoCfg) {
+        Select-String -LiteralPath $cargoCfg -Pattern '^\s*target-dir\s*=\s*"([^"]+)"' | Select-Object -First 1
+    } else { $null }
+    if ($cfgMatch) { $cfgMatch.Matches[0].Groups[1].Value } else { Join-Path $TauriDir 'target' }
+}
+$exeSrc = Join-Path $cargoTargetDir 'release/anibox.exe'
 if (-not (Test-Path -LiteralPath $exeSrc)) {
     Write-Log "未找到构建产物：$exeSrc" 'ERROR'
     exit 1

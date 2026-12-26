@@ -116,6 +116,8 @@ src-tauri/resources/danmu-api/.cache/
 # 迁移后的本地密钥目录：整个 secrets/ 与所有 *.local 一律不入库
 /secrets/
 *.local
+# 本机 Cargo target-dir 隔离配置（含本机盘符路径，不入库）
+/src-tauri/.cargo/config.toml
 
 # ==== A 级止血：AI 规则 / 凭据 / 二进制 / 生成数据 / 设计稿 / 开发辅助脚本 ====
 # AI 助手规则与配置（个人化，不入库）

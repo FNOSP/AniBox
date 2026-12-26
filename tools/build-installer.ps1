@@ -409,7 +409,16 @@ catch {
     Write-Log "无法从 tauri.conf.json 读取版本：$($_.Exception.Message)" 'WARN'
 }
 
-$bundleDir = Join-Path $RepoRoot 'src-tauri/target/release/bundle/nsis'
+$cargoTargetDir = if ($env:CARGO_TARGET_DIR) {
+    $env:CARGO_TARGET_DIR
+} else {
+    $cargoCfg = Join-Path $RepoRoot 'src-tauri/.cargo/config.toml'
+    $cfgMatch = if (Test-Path -LiteralPath $cargoCfg) {
+        Select-String -LiteralPath $cargoCfg -Pattern '^\s*target-dir\s*=\s*"([^"]+)"' | Select-Object -First 1
+    } else { $null }
+    if ($cfgMatch) { $cfgMatch.Matches[0].Groups[1].Value } else { Join-Path $RepoRoot 'src-tauri/target' }
+}
+$bundleDir = Join-Path $cargoTargetDir 'release/bundle/nsis'
 $expected  = Join-Path $bundleDir "AniBox_${version}_x64-setup.exe"
 
 if (-not (Test-Path -LiteralPath $expected)) {

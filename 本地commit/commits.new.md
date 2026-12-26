@@ -26867,3 +26867,13 @@ esourcespp.asar`
   1. 清理 Web 端已确认的 9 个遗留死文件与未跟踪残留：移除已跟踪零引用源码/样式 6 份（`tcpauth.go`、`DuanjuPane.tsx`、`46-cloud115.css`、`48-javhub.css`、`53-gallery.css`、`49-changelog.css`）及未跟踪本地残留 3 份（`ddpreal.exe`、`tmpdiag_test.go`、`ambientTint` 同步冲突副本）。
 - 主要文件：`fpk/src/go/cmd/fntvplus/tcpauth.go`、`fpk/webapp/src/components/discover/DuanjuPane.tsx`、`fpk/webapp/src/styles/{46-cloud115,48-javhub,53-gallery,49-changelog}.css`、`本地commit/commits.new.md`
 - 验证：`fpk/webapp` 执行 `npm run build` 0 错误通过（3.73s）；`fpk/src/go` 执行 `go vet ./...` 0 告警、`go build ./...` 0 错误、`go test -count=1 ./internal/...` 全部 12 个有测试包 100% PASS。
+
+
+## lc-3106
+
+- 时间：2026-12-26 13:12
+- 摘要：
+  1. 升版 `fpk/manifest` 至 `1.5.90` 并同步写入本轮 Web 端前后端分层解耦、缺陷修复与流畅度优化完整更新日志。
+  2. 执行 `build-fpk.exe release --arch all --version 1.5.90` 同步内嵌前端分包产物 `fpk/src/go/internal/webapp/dist/` 与 `payload`，并完整注入 5 项本地密钥构建双架构二合一包 `D:\GitHub\AniBox\release\AniBox-1.5.90-all.fpk`。
+- 主要文件：`fpk/manifest`、`fpk/src/go/internal/inject/payload/fntv-plus.user.js`、`fpk/src/go/internal/webapp/dist/`、`本地commit/commits.new.md`
+- 验证：`build-fpk.exe release --arch all --version 1.5.90` 退出码 0；产出 `D:\GitHub\AniBox\release\AniBox-1.5.90-all.fpk`（48,028,099 B / 45.80 MB，构建时间 `2026-12-26T13:09:50+08:00`，SHA-256 `879A080873427D9CF0921EBDC9D64AF3408E372809C1043D2036D13A8E822E19`）；双架构二进制（`fpk/app/server/anibox`、`fpk/app/server/anibox-arm64`）5 项本地密钥 + 版本/构建时间 + 4 项最新分包 + 4 项安全/稳健性新标记 **15/15 ALL_HIT**；同步 `dist` 后 `go test -count=1 ./internal/webapp ./internal/proxy` PASS。

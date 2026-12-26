@@ -53,14 +53,10 @@
 @import "./44-update.css";
 /* [lc-1725] 顶栏全局聚合搜索（胶囊入口 + 分类 Tab + 结果覆盖层） */
 @import "./45-search.css";
-/* [lc-1779] 115 网盘面板（扫码登录 + 文件浏览 + 直链/转码播放） */
-@import "./46-cloud115.css";
+/* [lc-1779] 115 网盘 / JavHub / Pixiv 画廊 / 更新说明弹窗为桌面端专属裁剪项，Web 端不打包 */
+
 /* [lc-1796] 库/分类根层筛选条（飞鲸式：类型/年份 chips + 排序） */
 @import "./47-libfilters.css";
-@import "./48-javhub.css";
-/* [lc-1909] 软件内播放（内嵌播放页） */
-/* [lc-2064] 版本更新说明弹窗（每版本只弹一次） */
-@import "./49-changelog.css";
 
 /* [lc-2247] 电影详情页「杂志风」版式（设置项 movieDetailStyle = editorial 时启用） */
 @import "./50-movie-editorial.css";
@@ -70,9 +66,6 @@
 
 /* [lc-2332] 公共评论（作品级，自建服务） */
 @import "./52-community.css";
-
-/* [lc-2354] 画廊页（瀑布流 + 大图预览） */
-@import "./53-gallery.css";
 
 /* 首页轮播「放映厅」原创样式（carouselStyle = spotlight 时生效） */
 @import "./54-spotlight-home.css";

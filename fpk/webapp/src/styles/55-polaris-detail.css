@@ -1684,15 +1684,13 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   z-index: 4;
   padding: 3px 8px;
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.42);
-  color: rgba(255, 255, 255, 0.92);
+  background: rgba(0, 0, 0, 0.64);
+  color: rgba(255, 255, 255, 0.94);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.2px;
   line-height: 1.25;
   pointer-events: none;
-  -webkit-backdrop-filter: blur(10px) saturate(130%);
-  backdrop-filter: blur(10px) saturate(130%);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 .pdt-ep-date {
@@ -1824,17 +1822,14 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   justify-content: center;
   padding: 0;
   border-radius: 50%;
-  /* 未看态 */
-  background: rgba(0, 0, 0, 0.34);
+  /* 未看态：移除长剧集百张卡片的逐卡 backdrop-filter，改为高对比半透明底 */
+  background: rgba(0, 0, 0, 0.56);
   border: 1px solid rgba(255, 255, 255, 0.38);
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.78);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
   cursor: pointer;
   z-index: 6;
   opacity: 1;
-  -webkit-backdrop-filter: blur(10px) saturate(130%);
-  backdrop-filter: blur(10px) saturate(130%);
-  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35));
   transition:
     background 0.2s ease,
     border-color 0.2s ease,

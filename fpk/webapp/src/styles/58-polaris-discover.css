@@ -628,8 +628,7 @@
   background: var(--bg-2);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-card);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
+  contain: layout style paint;
 }
 
 [data-theme="dark"] .pdisc-amb {
@@ -639,19 +638,20 @@
 
 .pdisc-amb-bg {
   position: absolute;
-  inset: -24%;
+  inset: -16%;
   z-index: 0;
   background-size: cover;
   background-position: center;
-  filter: blur(60px) saturate(1.35);
+  filter: blur(28px) saturate(1.25);
+  transform: scale(1.08);
   opacity: 0;
-  transition: opacity 0.8s ease;
+  transition: opacity 0.6s ease;
 }
 
 .pdisc-amb-bg.is-on { opacity: 0.16; }
 
 [data-theme="dark"] .pdisc-amb-bg {
-  filter: blur(60px) saturate(0.75) brightness(0.48);
+  filter: blur(28px) saturate(0.78) brightness(0.48);
 }
 
 [data-theme="dark"] .pdisc-amb-bg.is-on { opacity: 1; }

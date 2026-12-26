@@ -21,8 +21,9 @@ import type {
 } from "../../types";
 
 const SOFTWARE_DESC =
-  "AniBox 是一款基于 Tauri + React 的影视与番剧聚合播放器：支持飞牛影视库、Bangumi 追番、" +
-  "TMDB 元数据与自建弹幕源。";
+  "AniBox 是一款面向飞牛影视（fnOS）的开源桌面客户端（AGPL-3.0）：内置独立 mpv 一体播放窗口" +
+  "（RTX 超分、Anime4K、多源弹幕与字幕），支持主流网盘/WebDAV/Emby、在线源与手柄遥控，" +
+  "并可授权联动 Web 端 NAS 服务共享弹幕、IPTV 直播、短剧与片头片尾分析能力。";
 const OFFICIAL_SITE_URL = "https://690075.xyz";
 const PROJECT_URL = "https://github.com/FNOSP/AniBox";
 /** [lc-2196] 随包第三方组件声明（mpv / 脚本 / 着色器 / 字体等）的仓库地址。 */
@@ -681,6 +682,15 @@ export function AboutCacheUpdateTab({
         <span className="set-k">软件说明</span>
         <div className="set-desc">{softwareDesc}</div>
       </div>
+      {ALLOW_SELF_UPDATE && (
+        <div className="set-row set-row-col">
+          <span className="set-k">发版说明</span>
+          <div className="set-desc">
+            因更新较频繁且国内访问 GitHub 较慢，GitHub Releases 调整为每月集中发版；最新版本优先通过官网{" "}
+            690075.xyz 与国内直连高速下载源同步推送。
+          </div>
+        </div>
+      )}
       <div className="set-row">
         <div>
           <span className="set-k">WebView2 运行时</span>

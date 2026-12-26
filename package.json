@@ -1,8 +1,8 @@
 {
   "name": "anibox",
   "private": true,
-  "version": "4.7.1",
-  "description": "AniBox —— 飞牛影视（fnOS）第三方桌面客户端",
+  "version": "4.8.0",
+  "description": "AniBox —— 面向飞牛影视（fnOS）的开源三端客户端桌面版（Tauri 2 + React + 内置 mpv）",
   "license": "AGPL-3.0",
   "repository": {
     "type": "git",

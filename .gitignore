@@ -174,3 +174,14 @@ src-tauri/resources/danmu-api/.cache/
 *.msix
 *.cer
 *.pfx
+
+# Android 客户端本地状态与构建产物（不入库）
+/android/.gradle/
+/android/**/build/
+/android/local.properties
+/android/*.iml
+/android/**/*.iml
+/android/captures/
+/android/.cxx/
+/android/*.keystore
+/android/*.jks

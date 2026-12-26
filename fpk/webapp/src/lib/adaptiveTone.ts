@@ -133,11 +133,19 @@ function colorLuma(el: Element): number | null {
   return relLuma(r, g, b);
 }
 
+const MAX_IMAGE_CACHE = 48;
 const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
+let toneCanvas: HTMLCanvasElement | null = null;
+let toneCtx: CanvasRenderingContext2D | null = null;
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   const hit = imageCache.get(src);
-  if (hit) return hit;
+  if (hit) {
+    // LRU 触活
+    imageCache.delete(src);
+    imageCache.set(src, hit);
+    return hit;
+  }
   const p = new Promise<HTMLImageElement | null>((resolve) => {
     const img = new Image();
     let settled = false;
@@ -162,6 +170,10 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
     }, 4000);
     img.src = src;
   });
+  if (imageCache.size >= MAX_IMAGE_CACHE) {
+    const oldest = imageCache.keys().next().value;
+    if (oldest !== undefined) imageCache.delete(oldest);
+  }
   imageCache.set(src, p);
   return p;
 }
@@ -234,12 +246,16 @@ async function imageLuma(el: Element, band: ToneBand | null): Promise<number | n
 
   const dw = 64;
   const dh = Math.max(1, Math.min(16, Math.round(dw * (sh / sw))));
-  const cv = document.createElement("canvas");
-  cv.width = dw;
-  cv.height = dh;
-  const ctx = cv.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return null;
+  if (!toneCanvas) {
+    toneCanvas = document.createElement("canvas");
+    toneCtx = toneCanvas.getContext("2d", { willReadFrequently: true });
+  }
+  if (!toneCanvas || !toneCtx) return null;
+  if (toneCanvas.width !== dw) toneCanvas.width = dw;
+  if (toneCanvas.height !== dh) toneCanvas.height = dh;
+  const ctx = toneCtx;
   try {
+    ctx.clearRect(0, 0, dw, dh);
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
     const { data } = ctx.getImageData(0, 0, dw, dh);
     let sum = 0;
@@ -285,7 +301,7 @@ export function useAdaptiveTone(cfg: ToneSampleConfig, deps: unknown[] = []): To
     let timer = 0;
 
     const run = async (force: boolean) => {
-      if (!alive || busyRef.current) return;
+      if (!alive || busyRef.current || document.hidden) return;
       busyRef.current = true;
       try {
         const sig = backdropSignature(cfgRef.current);
@@ -305,12 +321,16 @@ export function useAdaptiveTone(cfg: ToneSampleConfig, deps: unknown[] = []): To
     };
 
     const raf = requestAnimationFrame(() => void run(true));
-    const poll = window.setInterval(() => void run(false), 1000);
+    const poll = window.setInterval(() => void run(false), 1500);
     const onResize = () => schedule(200);
+    const onVis = () => {
+      if (!document.hidden) schedule(60);
+    };
     window.addEventListener("resize", onResize);
-    // 主题切换 = <html> class 变化；页面/轮播内容变化由轮询签名兜住
+    document.addEventListener("visibilitychange", onVis);
+    // 主题切换 = <html data-theme> 或 class 变化；切主题立刻触发重采
     const mo = new MutationObserver(() => schedule(0));
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
 
     return () => {
       alive = false;
@@ -318,6 +338,7 @@ export function useAdaptiveTone(cfg: ToneSampleConfig, deps: unknown[] = []): To
       window.clearInterval(poll);
       window.clearTimeout(timer);
       window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVis);
       mo.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

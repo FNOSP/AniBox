@@ -1,6 +1,6 @@
 // pages/SettingsPage.tsx —— 网页端设置中心（Apple macOS 分组双栏风格）。
-// 职责：管理分类导航、响应顶栏刷新、拉取服务端运行状态与构建时间，组合各独立设置分区组件。
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// 职责：管理分类导航、响应顶栏刷新、拉取服务端运行状态与构建时间，按需懒加载各重型设置分区。
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Clapperboard as IcoDuanju,
   Globe as IcoWebrs,
@@ -19,16 +19,38 @@ import type { GatewayIdentity } from "../components/shell/LoginGate";
 import type { AppSettings } from "../types";
 import { useRefresh } from "../hooks/useRefresh";
 import { AppearanceSection } from "../components/settings/AppearanceSection";
-import { PlaybackSection } from "../components/settings/PlaybackSection";
-import { DanmakuSection } from "../components/settings/DanmakuSection";
-import { AuthLinksSection } from "../components/settings/AuthLinksSection";
-import { SmartSkipSection } from "../components/settings/SmartSkipSection";
-import { DanmuEngineSection } from "../components/settings/danmuEngine/DanmuEngineSection";
-import { IptvEngineSection } from "../components/settings/iptvEngine/IptvEngineSection";
-import { DuanjuEngineSection } from "../components/settings/duanjuEngine/DuanjuEngineSection";
-import { WebrsEngineSection } from "../components/settings/webrsEngine/WebrsEngineSection";
-import { AccountSourcesSection } from "../components/settings/AccountSourcesSection";
-import { SystemAboutSection, type ServerStatusInfo } from "../components/settings/SystemAboutSection";
+import type { ServerStatusInfo } from "../components/settings/SystemAboutSection";
+
+const PlaybackSection = lazy(() =>
+  import("../components/settings/PlaybackSection").then((m) => ({ default: m.PlaybackSection })),
+);
+const DanmakuSection = lazy(() =>
+  import("../components/settings/DanmakuSection").then((m) => ({ default: m.DanmakuSection })),
+);
+const AuthLinksSection = lazy(() =>
+  import("../components/settings/AuthLinksSection").then((m) => ({ default: m.AuthLinksSection })),
+);
+const SmartSkipSection = lazy(() =>
+  import("../components/settings/SmartSkipSection").then((m) => ({ default: m.SmartSkipSection })),
+);
+const DanmuEngineSection = lazy(() =>
+  import("../components/settings/danmuEngine/DanmuEngineSection").then((m) => ({ default: m.DanmuEngineSection })),
+);
+const IptvEngineSection = lazy(() =>
+  import("../components/settings/iptvEngine/IptvEngineSection").then((m) => ({ default: m.IptvEngineSection })),
+);
+const DuanjuEngineSection = lazy(() =>
+  import("../components/settings/duanjuEngine/DuanjuEngineSection").then((m) => ({ default: m.DuanjuEngineSection })),
+);
+const WebrsEngineSection = lazy(() =>
+  import("../components/settings/webrsEngine/WebrsEngineSection").then((m) => ({ default: m.WebrsEngineSection })),
+);
+const AccountSourcesSection = lazy(() =>
+  import("../components/settings/AccountSourcesSection").then((m) => ({ default: m.AccountSourcesSection })),
+);
+const SystemAboutSection = lazy(() =>
+  import("../components/settings/SystemAboutSection").then((m) => ({ default: m.SystemAboutSection })),
+);
 
 export type SettingsTabKey =
   | "appearance"
@@ -305,55 +327,57 @@ export function SettingsPage({
           </header>
 
           <main className="spg-main" key={tab} role="tabpanel">
-            {tab === "appearance" && (
-              <AppearanceSection
-                theme={theme}
-                onChangeTheme={onChangeTheme}
-                settings={settings}
-                patchSettings={patchSettings}
-              />
-            )}
-            {tab === "playback" && <PlaybackSection />}
-            {tab === "danmaku" && (
-              <DanmakuSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
-            )}
-            {tab === "account" && (
-              <AccountSourcesSection
-                gateway={effectiveGateway}
-                mediaUsername={mediaUsername}
-                onLogout={onLogout}
-              />
-            )}
-            {tab === "system" && (
-              <SystemAboutSection serverInfo={serverInfo} isAdmin={isAdmin} />
-            )}
-            {tab === "nas" && (
-              <AuthLinksSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
-            )}
-            {tab === "smart-skip" && (
-              <SmartSkipSection
-                canEditSources={canEditSources}
-                refreshSeq={refreshSeq}
-                onOpenSmartSkip={onOpenSmartSkip}
-              />
-            )}
-            {tab === "danmu-engine" && (
-              <DanmuEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
-            )}
-            {tab === "iptv-engine" && (
-              <IptvEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
-            )}
-            {tab === "duanju-engine" && (
-              <DuanjuEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
-            )}
-            {tab === "webrs-engine" && (
-              <WebrsEngineSection
-                settings={settings}
-                patchSettings={patchSettings}
-                canEditSources={canEditSources}
-                refreshSeq={refreshSeq}
-              />
-            )}
+            <Suspense fallback={<div className="spg-loading">加载中…</div>}>
+              {tab === "appearance" && (
+                <AppearanceSection
+                  theme={theme}
+                  onChangeTheme={onChangeTheme}
+                  settings={settings}
+                  patchSettings={patchSettings}
+                />
+              )}
+              {tab === "playback" && <PlaybackSection />}
+              {tab === "danmaku" && (
+                <DanmakuSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+              )}
+              {tab === "account" && (
+                <AccountSourcesSection
+                  gateway={effectiveGateway}
+                  mediaUsername={mediaUsername}
+                  onLogout={onLogout}
+                />
+              )}
+              {tab === "system" && (
+                <SystemAboutSection serverInfo={serverInfo} isAdmin={isAdmin} />
+              )}
+              {tab === "nas" && (
+                <AuthLinksSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+              )}
+              {tab === "smart-skip" && (
+                <SmartSkipSection
+                  canEditSources={canEditSources}
+                  refreshSeq={refreshSeq}
+                  onOpenSmartSkip={onOpenSmartSkip}
+                />
+              )}
+              {tab === "danmu-engine" && (
+                <DanmuEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+              )}
+              {tab === "iptv-engine" && (
+                <IptvEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+              )}
+              {tab === "duanju-engine" && (
+                <DuanjuEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+              )}
+              {tab === "webrs-engine" && (
+                <WebrsEngineSection
+                  settings={settings}
+                  patchSettings={patchSettings}
+                  canEditSources={canEditSources}
+                  refreshSeq={refreshSeq}
+                />
+              )}
+            </Suspense>
           </main>
 
           {(cleanVersion || buildTimeInfo) && (

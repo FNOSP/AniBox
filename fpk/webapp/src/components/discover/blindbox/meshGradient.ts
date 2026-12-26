@@ -156,6 +156,8 @@ export type MeshGradientLayer = {
   destroy: () => void;
   /** 运行中换色板（入口卡片按主题色动态取色用）。传 null 恢复默认四色。 */
   setPalette: (hexes: string[] | null) => void;
+  /** 控制是否活跃运行（切走 Tab、被弹窗遮挡或滚出视口时真正停表 0% GPU/CPU） */
+  setActive?: (active: boolean) => void;
   /** 测试用：读回中心像素，确认真的画出了东西 */
   sample: () => { r: number; g: number; b: number } | null;
 };
@@ -211,7 +213,7 @@ export function createMeshGradient(
       c2.fillStyle = g;
       c2.fillRect(0, 0, canvas.width, canvas.height);
     }
-    return { destroy() {}, setPalette() {}, sample: () => null };
+    return { destroy() {}, setPalette() {}, setActive() {}, sample: () => null };
   }
 
   /* ------------------------------------------------------------ 编译 shader -- */
@@ -239,7 +241,7 @@ export function createMeshGradient(
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
     console.error("[mesh] program link failed:", gl.getProgramInfoLog(prog));
-    return { destroy() {}, setPalette() {}, sample: () => null };
+    return { destroy() {}, setPalette() {}, setActive() {}, sample: () => null };
   }
   gl.useProgram(prog);
 
@@ -293,7 +295,8 @@ export function createMeshGradient(
   let lastMs = 0;
   let elapsedMs = 0;
   let destroyed = false;
-  let visible = true;
+  let visible = typeof document === "undefined" ? true : !document.hidden;
+  let active = true;
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -311,15 +314,29 @@ export function createMeshGradient(
   }
 
   function drawAt(seconds: number) {
-    if (!gl || destroyed) return;
+    if (!gl || destroyed || gl.isContextLost()) return;
     gl.uniform1f(uTime, seconds);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
-  function tick(nowMs: number) {
-    if (destroyed) return;
+  function stopLoop() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    lastMs = 0;
+  }
+
+  function startLoop() {
+    if (destroyed || reducedMotion || !visible || !active || rafId) return;
+    lastMs = 0;
     rafId = requestAnimationFrame(tick);
-    if (!visible) return;
+  }
+
+  function tick(nowMs: number) {
+    rafId = 0;
+    if (destroyed || !visible || !active) return;
+    rafId = requestAnimationFrame(tick);
     if (nowMs - lastMs < FRAME_MS - 1) return;
     // 用累计时间而不是绝对时间：页面隐藏/恢复时动画不会瞬移
     if (lastMs) elapsedMs += nowMs - lastMs;
@@ -328,32 +345,53 @@ export function createMeshGradient(
   }
 
   resize();
-  new ResizeObserver(() => {
-    resize();
-    drawAt(elapsedMs / 1000);
-  }).observe(canvas);
+  const ro = typeof ResizeObserver !== "undefined"
+    ? new ResizeObserver(() => {
+        if (destroyed) return;
+        resize();
+        drawAt(elapsedMs / 1000 || 12.7);
+      })
+    : null;
+  ro?.observe(canvas);
 
   if (reducedMotion) {
     drawAt(12.7);
   } else {
-    rafId = requestAnimationFrame(tick);
+    drawAt(0);
+    startLoop();
   }
 
   const onVisibility = () => {
     visible = !document.hidden;
-    if (visible && !reducedMotion) lastMs = 0;
+    if (visible) startLoop();
+    else stopLoop();
   };
   document.addEventListener("visibilitychange", onVisibility);
 
   return {
     destroy() {
       destroyed = true;
-      cancelAnimationFrame(rafId);
+      stopLoop();
+      ro?.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
-      gl.deleteProgram(prog);
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
-      gl.deleteBuffer(vbo);
+      if (!gl.isContextLost()) {
+        gl.deleteProgram(prog);
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        gl.deleteBuffer(vbo);
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+      }
+    },
+    setActive(next: boolean) {
+      active = next;
+      if (destroyed) return;
+      if (active) {
+        resize();
+        drawAt(elapsedMs / 1000 || 12.7);
+        startLoop();
+      } else {
+        stopLoop();
+      }
     },
     setPalette(hexes) {
       if (destroyed) return;
@@ -363,7 +401,7 @@ export function createMeshGradient(
       drawAt(elapsedMs / 1000 || 12.7);
     },
     sample() {
-      if (destroyed || !w || !h) return null;
+      if (destroyed || !w || !h || gl.isContextLost()) return null;
       const px = new Uint8Array(4);
       gl.readPixels(Math.floor(w / 2), Math.floor(h / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
       return { r: px[0], g: px[1], b: px[2] };

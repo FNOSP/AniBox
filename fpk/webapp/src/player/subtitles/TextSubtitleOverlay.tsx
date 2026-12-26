@@ -3,7 +3,7 @@
 // 优先采用 video.requestVideoFrameCallback(metadata.mediaTime) 与画面合成帧精确 0 帧差同步，
 // 仅在当前命中的字幕内容真正发生变化时更新 React 状态，消除 timeupdate 倒拨与 30ms 死区滞后。
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { findActiveCues, type SubtitleCue } from "./subtitleParser";
 import { buildSubtitleTextShadow, type SubtitleStyle } from "./subtitleStyle";
 
@@ -31,7 +31,7 @@ function sameActiveCues(a: SubtitleCue[], b: SubtitleCue[]): boolean {
   return true;
 }
 
-export function TextSubtitleOverlay({
+export const TextSubtitleOverlay = memo(function TextSubtitleOverlay({
   cues,
   liveLines = [],
   currentSec,
@@ -231,4 +231,4 @@ export function TextSubtitleOverlay({
       )}
     </>
   );
-}
+});

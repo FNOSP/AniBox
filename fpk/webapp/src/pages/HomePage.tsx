@@ -2,7 +2,7 @@
 // 编排内容：媒体库 / 继续观看 / 轮播 0ms 缓存注水与 600ms 防闪切闸门 /
 // 飞牛详情兜底 + TMDB 首张高清图（横图/竖版海报/Logo/标签行）聚合 /
 // 艺术图偏好批量校对与 artwork://prefs-changed 实时同步 / 动态海报环境光上报。
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRefresh } from "../hooks/useRefresh";
 import { invoke } from "../platform";
 import { listen } from "../platform/events";
@@ -31,7 +31,7 @@ import {
 } from "../lib/homeCarouselCache";
 import type { AppSettings, ChromeTone, Lib, MediaItem, PersonTarget, PlayTarget } from "../types";
 
-export function HomePage({
+export const HomePage = memo(function HomePage({
   active = true,
   libs,
   settings,
@@ -354,26 +354,33 @@ export function HomePage({
         }
       })();
 
-      // 每个库的第一页（并行）；个人视频等特殊库返回空时自动放宽类型与分组过滤兜底重查
-      libsArr.forEach((lib, idx) => {
+      // 每个库的第一页（并行）；校验 loadSeq 防止刷新竞态覆盖，并按 lib.guid 定位更新
+      libsArr.forEach((lib) => {
         fetchLibPage(lib.guid, null, 1)
           .then(async (res) => {
+            if (homeLoadSeqRef.current !== loadSeq) return null;
             if (res.list.length === 0) {
               const relaxed = await fetchLibPage(lib.guid, null, 1, null, null, null, true).catch(() => null);
+              if (homeLoadSeqRef.current !== loadSeq) return null;
               if (relaxed && relaxed.list.length > 0) return relaxed;
               const byParent = await fetchLibPage(lib.guid, lib.guid, 1, null, "sort_title", "ASC", true).catch(() => null);
+              if (homeLoadSeqRef.current !== loadSeq) return null;
               if (byParent && byParent.list.length > 0) return byParent;
             }
             return res;
           })
-          .then(({ list, total }) => {
-            setLibRows((rows) => {
-              const next = [...rows];
-              if (next[idx]) next[idx] = { lib, items: list, total };
-              return next;
-            });
+          .then((res) => {
+            if (!res || homeLoadSeqRef.current !== loadSeq) return;
+            const { list, total } = res;
+            setLibRows((rows) =>
+              rows.map((row) => (row.lib.guid === lib.guid ? { lib, items: list, total } : row)),
+            );
           })
-          .catch((e) => reportErr(e, `加载媒体库「${lib.title}」失败`));
+          .catch((e) => {
+            if (homeLoadSeqRef.current === loadSeq) {
+              reportErr(e, `加载媒体库「${lib.title}」失败`);
+            }
+          });
       });
     } catch (e) {
       reportErr(e);
@@ -399,14 +406,17 @@ export function HomePage({
     void loadHome().finally(() => reportBusy("home", false));
   }, [refreshTick, active, loadHome, reportBusy]);
 
-  // 首页图片偏好后台校对（与桌面 App.tsx:1254 同口径）
+  // 首页图片偏好后台校对：仅在详情页发出 artwork://prefs-changed（artPrefsTick > 0）后触发，
+  // 避免首次加载时与 loadHome 内部的 readDetailArtworkBatch 重复并发拉取 3 次
   useEffect(() => {
-    if (carousel.length === 0) {
+    if (artPrefsTick === 0) return;
+    const list = carouselRef.current;
+    if (list.length === 0) {
       setHomeArtPicks((prev) => (Object.keys(prev).length === 0 ? prev : {}));
       return;
     }
     const pairs: { guid: string; owner: string }[] = [];
-    for (const it of carousel) {
+    for (const it of list) {
       const owner = resolveCarouselOwner(it);
       if (owner) pairs.push({ guid: it.guid, owner });
     }
@@ -450,59 +460,89 @@ export function HomePage({
     return () => {
       alive = false;
     };
-  }, [carousel, artPrefsTick]);
+  }, [artPrefsTick]);
 
-  // 详情页改完艺术图偏好 → 0ms 原地同步首页轮播，并触发一次后台校对
+  // 详情页改完艺术图偏好 → 0ms 原地同步首页轮播，并触发一次后台校对（修复异步 listen 卸载泄漏）
   useEffect(() => {
+    let disposed = false;
     let un: (() => void) | undefined;
     void listen<ArtworkPrefChangedPayload>("artwork://prefs-changed", (e) => {
       setHomeArtPicks((prev) => patchHomeArtPicksFromEvent(carouselRef.current, prev, e.payload));
       setArtPrefsTick((n) => n + 1);
     }).then((f) => {
-      un = f;
+      if (disposed) f();
+      else un = f;
     });
-    return () => un?.();
+    return () => {
+      disposed = true;
+      un?.();
+    };
   }, []);
 
-  // 「继续观看」刷新信号（播放器上报后 1.2s 防抖重拉，照桌面语义）
+  // 「继续观看」刷新信号（仅监听 App 统一转发的单一通道，彻底消除双发请求 + 补齐防抖与卸载清理）
   useEffect(() => {
+    let alive = true;
+    let timer: number | null = null;
     const refreshContinue = () => {
-      window.setTimeout(() => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (!alive) return;
         invoke<any>("get_continue_watching")
           .then((c) => {
+            if (!alive) return;
             const arr = Array.isArray(c?.data) ? c.data : Array.isArray(c) ? c : [];
             setContinueList(arr);
           })
           .catch(() => {});
       }, 1200);
     };
-    const un1 = listen("watch-progress", refreshContinue);
     window.addEventListener("anibox-page-watch-progress", refreshContinue);
     return () => {
-      un1.then((f) => f()).catch(() => {});
+      alive = false;
+      if (timer !== null) window.clearTimeout(timer);
       window.removeEventListener("anibox-page-watch-progress", refreshContinue);
     };
   }, []);
 
-  const [, setHdStillsTick] = useState(0);
+  const [hdStillsTick, setHdStillsTick] = useState(0);
   useEffect(() => {
     const onChanged = () => setHdStillsTick((n) => n + 1);
     window.addEventListener("anibox:hd-stills-changed", onChanged);
     return () => window.removeEventListener("anibox:hd-stills-changed", onChanged);
   }, []);
 
-  if (!loaded && carousel.length === 0 && libRows.every((r) => r.items.length === 0)) {
-    return <HomeSkeleton />;
-  }
-
   const {
-    bds: rawCarouselBdsWithPrefs,
+    bds: carouselBdsWithPrefs,
     posters: carouselPostersWithPrefs,
     logos: carouselLogosWithPrefs,
-  } = composeCarouselMedia(carousel, carouselBds, carouselPosters, carouselLogos, homeArtPicks);
-  const carouselBdsWithPrefs: Record<string, string> = {};
-  for (const [k, v] of Object.entries(rawCarouselBdsWithPrefs)) {
-    carouselBdsWithPrefs[k] = syncTmdbBackdropQuality(v);
+  } = useMemo(() => {
+    const composed = composeCarouselMedia(carousel, carouselBds, carouselPosters, carouselLogos, homeArtPicks);
+    const bds: Record<string, string> = {};
+    for (const [k, v] of Object.entries(composed.bds)) {
+      bds[k] = syncTmdbBackdropQuality(v);
+    }
+    return { bds, posters: composed.posters, logos: composed.logos };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carousel, carouselBds, carouselPosters, carouselLogos, homeArtPicks, hdStillsTick]);
+
+  const handleOpenFolder = useCallback(
+    (lib: Lib, folder: MediaItem) => (onOpenFolder ? onOpenFolder(lib, folder) : onOpenLib(lib)),
+    [onOpenFolder, onOpenLib],
+  );
+
+  const handleRemoveContinue = useCallback((guid: string, playGuid: string) => {
+    setContinueList((prev) =>
+      prev.filter((raw) => {
+        const g = String(pick(raw, ["guid"]) ?? "");
+        const pg = String(pick(raw, ["playGuid", "play_guid"]) ?? "") || g;
+        return g !== guid && pg !== playGuid;
+      }),
+    );
+  }, []);
+
+  if (!loaded && carousel.length === 0 && libRows.every((r) => r.items.length === 0)) {
+    return <HomeSkeleton />;
   }
 
   return (
@@ -523,7 +563,7 @@ export function HomePage({
       launchPage={settings.launchPage === "discover" ? "home" : (settings.launchPage as any) ?? "home"}
       libRows={libRows}
       onOpenLib={onOpenLib}
-      onOpenFolder={(lib, folder) => (onOpenFolder ? onOpenFolder(lib, folder) : onOpenLib(lib))}
+      onOpenFolder={handleOpenFolder}
       onPlay={onPlay as any}
       onOpenItem={onOpenItem}
       onHeroTone={onHeroTone}
@@ -533,15 +573,7 @@ export function HomePage({
       onEditMeta={onEditMeta}
       onRefreshMeta={onRefreshMeta}
       onDeleteMedia={onDeleteMedia}
-      onRemoveContinue={(guid, playGuid) => {
-        setContinueList((prev) =>
-          prev.filter((raw) => {
-            const g = String(pick(raw, ["guid"]) ?? "");
-            const pg = String(pick(raw, ["playGuid", "play_guid"]) ?? "") || g;
-            return g !== guid && pg !== playGuid;
-          }),
-        );
-      }}
+      onRemoveContinue={handleRemoveContinue}
     />
   );
-}
+});

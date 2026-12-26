@@ -6,6 +6,7 @@
 //   5. smart_skip 跳过片头/片尾浮标 + fntv_next_hint.lua（L35, L101-106）播完提示；
 //   6. 加载环、自动静音解锁条、错误重试卡片。
 
+import { memo } from "react";
 import { MpvIcon } from "../icons/mpvIcons";
 import { formatTime } from "../formatTime";
 import type { MediaSourceStats } from "../PlaybackManager";
@@ -57,7 +58,7 @@ export function deriveFormatBadges(meta?: MediaSourceStats): FormatBadgeItem[] {
   return badges;
 }
 
-export function MpvOverlays({
+export const MpvOverlays = memo(function MpvOverlays({
   seekFeedback,
   fastForwardRate,
   osdMessage,
@@ -223,4 +224,4 @@ export function MpvOverlays({
       )}
     </>
   );
-}
+});

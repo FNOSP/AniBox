@@ -3,7 +3,7 @@
    点击后弹出全屏拆包舞台，从用户媒体库中随机抽取 5 张电影/剧集盲盒卡。
    卡包中央是与全屏舞台同一个活体角色（官网 .bbox-orb 那 6 层 webp），
    卡片底色跟着卡包主题色动态取色，不再写死白/深两套。 */
-import { useEffect, useRef, type CSSProperties, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { Sparkles as IcoSparkles } from "@/components/icons";
 import { PACK_COPY, type PackTheme } from "./packThemes";
 import { createOrbFace, type OrbFaceController } from "./orbFace";
@@ -44,12 +44,14 @@ function themePalette(theme: PackTheme): string[] {
 }
 
 export function BlindBoxPackTile({
+  active = true,
   theme,
   unwatchedCount,
   totalCount,
   loading,
   onOpen,
 }: {
+  active?: boolean;
   theme: PackTheme;
   unwatchedCount: number;
   totalCount: number;
@@ -60,12 +62,30 @@ export function BlindBoxPackTile({
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const meshRef = useRef<MeshGradientLayer | null>(null);
   const orbFaceRef = useRef<OrbFaceController | null>(null);
+  const [inViewport, setInViewport] = useState(true);
+  const running = active && inViewport;
+
+  // 仅当卡片位于可视区域内且 Tab 激活未被拆包弹窗遮挡时才运行 WebGL2 与表情动画
+  useEffect(() => {
+    const el = tileRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const hit = entries[0];
+        if (hit) setInViewport(hit.isIntersecting);
+      },
+      { threshold: 0.05 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
   /* WebGL 流动背景：与全屏舞台同一套 shader，色板取当前主题色。
      首次挂载建一次，后续主题变化只换色板不重建上下文。 */
   useEffect(() => {
     if (!bgCanvasRef.current) return;
     const mesh = createMeshGradient(bgCanvasRef.current, themePalette(theme));
+    mesh.setActive?.(running);
     meshRef.current = mesh;
     return () => {
       mesh.destroy();
@@ -88,14 +108,22 @@ export function BlindBoxPackTile({
     const orbEl = tile.querySelector<HTMLElement>(".bbox-orb");
     const packEl = tile.querySelector<HTMLElement>(".bbox-mini-pack");
     if (!orbEl || !packEl) return;
-    orbFaceRef.current = createOrbFace(orbEl, packEl, {
+    const ctrl = createOrbFace(orbEl, packEl, {
       reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     });
+    ctrl.setActive?.(running);
+    orbFaceRef.current = ctrl;
     return () => {
-      orbFaceRef.current?.destroy();
+      ctrl.destroy();
       orbFaceRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    meshRef.current?.setActive?.(running);
+    orbFaceRef.current?.setActive?.(running);
+  }, [running]);
 
   const handleMouseMove = (e: MouseEvent<HTMLButtonElement>) => {
     const el = tileRef.current;

@@ -179,10 +179,19 @@ export function HongguoDiscoverView({
     [mode, genre, filters, submittedQuery, nextOffset, checkStatus],
   );
 
+  const loadListRef = useRef(loadList);
+  loadListRef.current = loadList;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const loadedFilterSigRef = useRef("");
+
   useEffect(() => {
     if (!active) return;
-    void loadList(false);
-  }, [active, mode, genre, filters, submittedQuery]);
+    const sig = `${mode}|${genre}|${JSON.stringify(filters)}|${submittedQuery}`;
+    if (loadedFilterSigRef.current === sig && items.length > 0) return;
+    loadedFilterSigRef.current = sig;
+    void loadListRef.current(false);
+  }, [active, mode, genre, filters, submittedQuery, items.length]);
 
   // 分类库筛选项按 genre 加载
   useEffect(() => {
@@ -200,14 +209,15 @@ export function HongguoDiscoverView({
     };
   }, [active, mode, genre, status?.running]);
 
-  // 引擎状态变更广播刷新
+  // 引擎状态变更广播刷新（通过 ref 读取最新 loadList，不随翻页反复解绑重绑）
   useEffect(() => {
     const onChanged = () => {
-      void loadList(false);
+      loadedFilterSigRef.current = "";
+      if (activeRef.current) void loadListRef.current(false);
     };
     window.addEventListener("anibox:duanju-changed", onChanged);
     return () => window.removeEventListener("anibox:duanju-changed", onChanged);
-  }, [loadList]);
+  }, []);
 
   const toggleFav = (it: HongguoDramaItem) => {
     setFavs((prev) => {

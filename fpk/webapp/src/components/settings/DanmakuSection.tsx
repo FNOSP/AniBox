@@ -122,15 +122,24 @@ export function DanmakuSection({
     expired: boolean;
   }>({ open: false, loading: false, imgUrl: "", status: "", expired: false });
   const qrTimerRef = useRef<number | null>(null);
+  const qrSeqRef = useRef(0);
+  const mountedRef = useRef(true);
 
   const stopQrPoll = useCallback(() => {
+    qrSeqRef.current++;
     if (qrTimerRef.current !== null) {
-      window.clearInterval(qrTimerRef.current);
+      window.clearTimeout(qrTimerRef.current);
       qrTimerRef.current = null;
     }
   }, []);
 
-  useEffect(() => () => stopQrPoll(), [stopQrPoll]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopQrPoll();
+    };
+  }, [stopQrPoll]);
 
   const reloadServer = useCallback(async () => {
     const snap = await fetchDanmakuServerSnapshot();
@@ -290,39 +299,56 @@ export function DanmakuSection({
     }
   };
 
-  // ── B 站扫码与 Cookie 操作 ──
+  // ── B 站扫码与 Cookie 操作（串行 setTimeout + mounted/seq 守卫，彻底杜绝卸载后永久 2s 轮询泄漏）──
   const startBiliQrLogin = async () => {
     stopQrPoll();
+    const mySeq = qrSeqRef.current;
     setBiliManualOpen(false);
     setQrState({ open: true, loading: true, imgUrl: "", status: "正在获取二维码…", expired: false });
     try {
       const gen = await generateBiliQr();
+      if (!mountedRef.current || qrSeqRef.current !== mySeq) return;
       if (!gen.ok || !gen.key || !gen.url) {
         setQrState({ open: true, loading: false, imgUrl: "", status: gen.error || "获取二维码失败", expired: true });
         return;
       }
       const dataUrl = await buildQrDataUrl(gen.url);
+      if (!mountedRef.current || qrSeqRef.current !== mySeq) return;
       setQrState({ open: true, loading: false, imgUrl: dataUrl, status: "请用 B 站手机客户端扫码", expired: false });
       const qrKey = gen.key;
-      qrTimerRef.current = window.setInterval(async () => {
+
+      const pollOnce = async () => {
+        if (!mountedRef.current || qrSeqRef.current !== mySeq) return;
         try {
           const p = await pollBiliQr(qrKey);
+          if (!mountedRef.current || qrSeqRef.current !== mySeq) return;
           if (p.code === 0) {
             stopQrPoll();
             setQrState({ open: false, loading: false, imgUrl: "", status: "", expired: false });
-            setBiliStatus(await fetchBiliStatus().catch(() => ({ exists: true })));
+            const st = await fetchBiliStatus().catch(() => ({ exists: true }));
+            if (mountedRef.current) setBiliStatus(st);
             showAppToast("B 站弹幕账号登录成功");
-          } else if (p.expired || p.code === 86038 || p.code === 86039) {
+            return;
+          }
+          if (p.expired || p.code === 86038 || p.code === 86039) {
             stopQrPoll();
             setQrState((prev) => ({ ...prev, status: "二维码已过期，请刷新", expired: true }));
-          } else if (p.status) {
+            return;
+          }
+          if (p.status) {
             setQrState((prev) => ({ ...prev, status: p.status || prev.status }));
           }
         } catch {
           /* 单次轮询抖动忽略 */
         }
-      }, 2000);
+        if (mountedRef.current && qrSeqRef.current === mySeq) {
+          qrTimerRef.current = window.setTimeout(() => void pollOnce(), 2000);
+        }
+      };
+
+      qrTimerRef.current = window.setTimeout(() => void pollOnce(), 2000);
     } catch (e) {
+      if (!mountedRef.current || qrSeqRef.current !== mySeq) return;
       setQrState({
         open: true,
         loading: false,

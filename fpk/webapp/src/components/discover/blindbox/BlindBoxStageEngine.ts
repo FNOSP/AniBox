@@ -292,6 +292,8 @@ export class BlindBoxStageEngine {
     steer: number;
   } | null = null;
   private didDragMove = false;
+  private flipTimers = new Set<number>();
+  private pausedByHidden = false;
   private packFall: { y: number; v: number } | null = null;
   private stripFlight: {
     x: number;
@@ -1145,6 +1147,13 @@ export class BlindBoxStageEngine {
     this.els.packEl.style.visibility = "";
     this.els.jetAnchorEl.style.visibility = "";
     this.els.packEl.classList.remove("tearing", "wincing", "tugging");
+    this.els.packAuraEl.classList.remove("active");
+    if (this.peekAuraTimer !== null) {
+      window.clearTimeout(this.peekAuraTimer);
+      this.peekAuraTimer = null;
+    }
+    for (const id of this.flipTimers) window.clearTimeout(id);
+    this.flipTimers.clear();
     this.els.sceneEl.classList.remove("flat");
 
     this.measureStage();
@@ -1254,11 +1263,13 @@ export class BlindBoxStageEngine {
       .filter((c) => !c.revealed)
       .sort((a, b) => a.entry.rarityRank - b.entry.rarityRank);
     pending.forEach((c, idx) => {
-      window.setTimeout(() => {
+      const id = window.setTimeout(() => {
+        this.flipTimers.delete(id);
         if (!this.destroyed && this.cards.includes(c) && !c.revealed) {
           this.flipCard(c);
         }
       }, idx * 145);
+      this.flipTimers.add(id);
     });
   }
 
@@ -1290,6 +1301,10 @@ export class BlindBoxStageEngine {
     this.stageState = "open";
     this.openedAtSec = this.clockSec;
     this.dragSession = null;
+    if (this.peekAuraTimer !== null) {
+      window.clearTimeout(this.peekAuraTimer);
+      this.peekAuraTimer = null;
+    }
     this.els.packAuraEl.classList.remove("active", "god-mode");
 
     this.tearState.p.x = this.tearState.p.to = 1;
@@ -1782,6 +1797,21 @@ export class BlindBoxStageEngine {
       }
     };
 
+    const onVisibilityChange = () => {
+      if (this.destroyed) return;
+      if (document.hidden) {
+        this.pausedByHidden = true;
+        if (this.rafId) {
+          cancelAnimationFrame(this.rafId);
+          this.rafId = 0;
+        }
+      } else if (this.pausedByHidden) {
+        this.pausedByHidden = false;
+        this.lastFrameMs = performance.now();
+        if (!this.rafId) this.rafId = requestAnimationFrame(this.tick);
+      }
+    };
+
     grabZoneEl.addEventListener("pointerdown", onGrabDown);
     grabZoneEl.addEventListener("pointermove", onGrabMove);
     grabZoneEl.addEventListener("pointerup", endDrag);
@@ -1789,11 +1819,12 @@ export class BlindBoxStageEngine {
     grabZoneEl.addEventListener("lostpointercapture", endDrag);
     grabZoneEl.addEventListener("click", onGrabClick);
     stageEl.addEventListener("click", onStageClick);
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerUp);
-    window.addEventListener("resize", onResize);
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("pointerup", onPointerUp, { passive: true });
+    window.addEventListener("pointercancel", onPointerUp, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     this.cleanups.push(() => {
       grabZoneEl.removeEventListener("pointerdown", onGrabDown);
@@ -1808,11 +1839,13 @@ export class BlindBoxStageEngine {
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
       window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     });
   }
 
   private tick = (nowMs: number) => {
-    if (this.destroyed) return;
+    this.rafId = 0;
+    if (this.destroyed || this.pausedByHidden) return;
     const dt = Math.min(0.05, (nowMs - this.lastFrameMs) / 1000);
     this.lastFrameMs = nowMs;
     this.clockSec += dt;
@@ -2262,10 +2295,14 @@ export class BlindBoxStageEngine {
     }
 
     if (this.confettiBits.length) {
+      let aliveBits = 0;
       for (const bit of this.confettiBits) {
         if (bit.age === undefined) continue;
         bit.age += dt;
-        if (bit.age < 0) continue;
+        if (bit.age < 0) {
+          aliveBits++;
+          continue;
+        }
 
         if (bit.insidePouch) {
           bit.ly -= (bit.upSpeed * dt * 100) / this.packHeight;
@@ -2299,6 +2336,7 @@ export class BlindBoxStageEngine {
           continue;
         }
 
+        aliveBits++;
         const scale = bit.scale * persp;
         const flipY = Math.cos(bit.age * 9 + bit.phase);
         ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2311,15 +2349,19 @@ export class BlindBoxStageEngine {
         this.confettiDirty = true;
       }
       ctx2d.globalAlpha = 1;
+      if (aliveBits === 0) this.confettiBits.length = 0;
     }
   }
 
   public destroy() {
     this.destroyed = true;
     cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
     if (this.bannerTimer !== null) window.clearTimeout(this.bannerTimer);
     if (this.enterTimer !== null) window.clearTimeout(this.enterTimer);
     if (this.peekAuraTimer !== null) window.clearTimeout(this.peekAuraTimer);
+    for (const id of this.flipTimers) window.clearTimeout(id);
+    this.flipTimers.clear();
     for (const fn of this.cleanups) fn();
     this.cleanups = [];
     for (const c of this.cards) c.el.remove();

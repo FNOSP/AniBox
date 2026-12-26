@@ -220,12 +220,14 @@ export function TrackingPane({
     }
   }, []);
 
+  const weekSeqRef = useRef(0);
   const loadWeek = useCallback(async (startStr: string, force = false) => {
+    const mySeq = ++weekSeqRef.current;
     const wkKey = `${TRACK_PREFIX}week.${startStr}`;
     if (!force) {
       const snap = readPersist<TraktCalendarItem[]>(wkKey);
       if (snap.fresh && snap.data && snap.data.length > 0) {
-        setTraktItems(snap.data);
+        if (weekSeqRef.current === mySeq) setTraktItems(snap.data);
         return;
       }
     }
@@ -237,15 +239,16 @@ export function TrackingPane({
       d.setDate(d.getDate() - 1);
       const queryStart = toYmd(d);
       const res = await fetchTraktCalendarWeek(queryStart, 9, force);
+      if (weekSeqRef.current !== mySeq) return;
       const nextItems = Array.isArray(res?.items) ? res.items : [];
       if (nextItems.length > 0) {
         writePersist(wkKey, nextItems);
       }
       setTraktItems(nextItems);
     } catch (e) {
-      setErr(String(e));
+      if (weekSeqRef.current === mySeq) setErr(String(e));
     } finally {
-      setBusy(false);
+      if (weekSeqRef.current === mySeq) setBusy(false);
     }
   }, []);
 
@@ -797,7 +800,10 @@ export function TrackingPane({
                       );
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") e.preventDefault();
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        (e.currentTarget as HTMLElement).click();
+                      }
                     }}
                   >
                     <div className="pdisc-pc-art">

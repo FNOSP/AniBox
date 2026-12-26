@@ -184,7 +184,7 @@ function createGlResources(canvas: HTMLCanvasElement): GlResources | null {
     depth: false,
     stencil: false,
     preserveDrawingBuffer: false,
-    powerPreference: "high-performance",
+    powerPreference: "default",
   });
   if (!gl) return null;
 
@@ -262,10 +262,13 @@ function createGlResources(canvas: HTMLCanvasElement): GlResources | null {
 function disposeGlResources(res: GlResources | null) {
   if (!res) return;
   const { gl } = res;
-  gl.deleteTexture(res.texFrom);
-  gl.deleteTexture(res.texTo);
-  gl.deleteBuffer(res.buffer);
-  gl.deleteProgram(res.program);
+  if (!gl.isContextLost()) {
+    gl.deleteTexture(res.texFrom);
+    gl.deleteTexture(res.texTo);
+    gl.deleteBuffer(res.buffer);
+    gl.deleteProgram(res.program);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
 }
 
 function sampleMediaTransform(el: HTMLDivElement | null): [number, number, number, number] {
@@ -288,6 +291,7 @@ function sampleMediaTransform(el: HTMLDivElement | null): [number, number, numbe
 }
 
 export function HeroRippleBackdrop({
+  active = true,
   activeSrc,
   direction,
   hasSwapped,
@@ -295,6 +299,7 @@ export function HeroRippleBackdrop({
   reduced = false,
   durationMs = 900,
 }: {
+  active?: boolean;
   activeSrc: string;
   direction: 1 | -1;
   hasSwapped: boolean;
@@ -315,9 +320,22 @@ export function HeroRippleBackdrop({
   // 每次水波纹结束递增，确保底层 Ken Burns 从 scale(1) 0% 帧起步，撤掉 canvas 时零跳变
   const [mediaKey, setMediaKey] = useState(0);
 
-  // 组件卸载时彻底释放 WebGL 资源与动画帧
+  // 组件卸载时彻底释放 WebGL 资源与动画帧，并监听 webglcontextlost 防止休眠/GPU 复位后黑屏
   useEffect(() => {
+    const canvas = canvasRef.current;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      if (rafRef.current != null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      ripplingRef.current = false;
+      setRippling(false);
+      glRef.current = null;
+    };
+    canvas?.addEventListener("webglcontextlost", onContextLost);
     return () => {
+      canvas?.removeEventListener("webglcontextlost", onContextLost);
       if (rafRef.current != null) {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
@@ -338,16 +356,17 @@ export function HeroRippleBackdrop({
     };
 
     const prevSrc = prevSrcRef.current;
+    const isHidden = typeof document !== "undefined" && document.hidden;
 
-    // 首次加载、同图刷新或开启减弱动效：不跑水波纹，直接更新静态背景
-    if (!activeSrc || !hasSwapped || reduced || !prevSrc || prevSrc === activeSrc) {
+    // 首次加载、同图刷新、开启减弱动效、或首页处于非激活/隐藏态：不唤醒 WebGL，直接更新静态背景
+    if (!activeSrc || !hasSwapped || reduced || !active || isHidden || !prevSrc || prevSrc === activeSrc) {
       stopRaf();
       ripplingRef.current = false;
       setRippling(false);
       if (activeSrc) {
         prevSrcRef.current = activeSrc;
         setDisplaySrc(activeSrc);
-        prefetchRippleImage(activeSrc);
+        if (active && !isHidden) prefetchRippleImage(activeSrc);
       } else {
         setDisplaySrc("");
       }
@@ -372,7 +391,7 @@ export function HeroRippleBackdrop({
         return;
       }
 
-      if (!glRef.current) {
+      if (!glRef.current || glRef.current.gl.isContextLost()) {
         glRef.current = createGlResources(canvas);
       }
       const res = glRef.current;
@@ -482,7 +501,7 @@ export function HeroRippleBackdrop({
       cancelled = true;
       stopRaf();
     };
-  }, [activeSrc, direction, hasSwapped, transitionKey, reduced, durationMs]);
+  }, [active, activeSrc, direction, hasSwapped, transitionKey, reduced, durationMs]);
 
   return (
     <div

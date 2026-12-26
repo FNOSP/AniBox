@@ -460,6 +460,7 @@ export function SpotlightHero({
     >
       {/* 1. WebGL 水波纹幕布背景转场（静止时零 GPU 开销并保留 Ken Burns 呼吸，切页时 960ms 硬件水波揭开） */}
       <HeroRippleBackdrop
+        active={active && !docHidden}
         activeSrc={activeSrc}
         direction={slideDir}
         hasSwapped={hasSwapped}

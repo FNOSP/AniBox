@@ -1,7 +1,7 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { type UIEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type UIEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@/platform";
-import { emit, listen } from "@/platform/events";
+import { listen } from "@/platform/events";
 import { createPortal } from "react-dom";
 import {
   Check as IcoCheckL,
@@ -59,18 +59,32 @@ import { loadWatchedOverrides, setWatchedOverride } from "../../lib/watched";
 import { bgmImg, imgUrl, pickLargestImg, syncTmdbBackdropQuality, tmdbBackdropSize, tmdbImg } from "../../lib/images";
 import { DUR, prefersReducedMotion } from "../../lib/motion";
 import {
-  artworkOwner,
   artworkUrl,
-  getArtworkRev,
-  getCachedDetailArtwork,
-  getPersistedDetailArtwork,
   invalidateDetailArtworkCache,
-  readArtworkSources,
-  readDetailArtwork,
-  setDetailArtwork,
   type ArtworkRole,
-  type ArtworkSources,
 } from "../../lib/detailArtwork";
+import {
+  EP_LABEL_KEY,
+  EP_LABEL_MODES,
+  EP_VIEW_KEY,
+  chooseMediaVersion,
+  readEpLabelMode,
+  readEpViewMode,
+  saveMediaVersion,
+  versionLabel,
+  versionLabels,
+  versionMeta,
+  type EpLabelMode,
+  type EpViewMode,
+} from "./detailMediaVersion";
+import {
+  epLabelOf,
+  findEpisodeElement,
+  looksLikeSeason,
+  resolveEpisodeLocateTarget,
+  seasonLabelOf,
+} from "./detailEpisodeLocate";
+import { useDetailArtwork } from "./hooks/useDetailArtwork";
 import {
   clearCachedTmdb,
   getCachedTmdb,
@@ -83,361 +97,8 @@ import {
 import { useRefresh } from "../../hooks/useRefresh";
 import { BgmCharacter, BgmComment, BgmEpisodeRow, BgmMatch, BgmPerson, BgmRelated, BgmReview, BgmTag, Episode, MediaItem, MediaSpecs, MediaVersion, PersonTarget, PlayItem, Season, TmdbCreditPerson, TmdbCredits } from "../../types";
 
-/* ══════════════════ 选集显示样式（用户可切换，localStorage 持久化） ══════════════════
-   · num = 纯数字（1 2 3）
-   · ep  = 第 N 集（默认）
-   只影响**标签文本**：点击/播放/进度/已看徽标仍绑定 ep.guid，与样式无关。 */
-type EpLabelMode = "num" | "ep";
-const EP_LABEL_KEY = "fntv-ep-label-mode";
-const EP_LABEL_MODES: { key: EpLabelMode; label: string; hint: string }[] = [
-  { key: "num", label: "1 2 3", hint: "纯数字集号（1 2 3）" },
-  { key: "ep", label: "第N集", hint: "第 N 集" },
-];
-
-/** 读取已保存的集数样式；非法/首次默认「第N集」。 */
-function readEpLabelMode(): EpLabelMode {
-  try {
-    const v = localStorage.getItem(EP_LABEL_KEY);
-    if (v === "num" || v === "ep") return v;
-    // 旧版本保存过 sxe：已移除该模式，回落到默认「第N集」
-    if (v === "sxe") return "ep";
-  } catch {
-    /* 隐私模式等拿不到 localStorage：静默回落，不阻断页面 */
-  }
-  return "ep";
-}
-
-/* ══════════════════ 选集视图（网格 / 列表，localStorage 持久化） ══════════════════
-   · list = 现有竖向列表（默认，保持老用户观感）
-   · grid = 数字方块网格（用户截图样式）
-   两种视图共用同一份 episodes 数据与播放逻辑。 */
-type EpViewMode = "list" | "grid";
-const EP_VIEW_KEY = "fntv-ep-view-mode";
-/* [追更重拉] 同一季「缺剧照集号签名」变化后的最小请求间隔（60s）：
-   防止接口抖动 / 集列表反复变化时来回重拉，形成请求循环。 */
+/* [追更重拉] 同一季「缺剧照集号签名」变化后的最小请求间隔（60s） */
 const STILL_RETRY_COOLDOWN_MS = 60_000;
-
-function readEpViewMode(): EpViewMode {
-  try {
-    return localStorage.getItem(EP_VIEW_KEY) === "grid" ? "grid" : "list";
-  } catch {
-    return "list";
-  }
-}
-
-/* ══════════════════ [版本] 同一剧/集的多版本（多文件）══════════════════
-   照抄 FlyNarwhal（lib/ui/features/movie_detail/movie_detail_screen.dart）：
-   · 飞牛服务端把同一剧集的多个版本归到同一个 item；`stream/list` 的
-     `video_streams[]` 每个文件一条（各自 media_guid），长度 > 1 即「多版本」。
-   · 展示标签 = 分辨率大写 + 色域；`DolbyVision` 显示「杜比视界」。
-   · 默认选中 = play/info 的 media_guid（服务端记住的上次播放版本）→ 本地记忆 → 第一条。
-   · 用户选择写入 localStorage（每个条目/集 guid 一条），下次进入沿用。 */
-const MEDIA_VERSION_KEY_PREFIX = "fntv-media-version:";
-
-function readMediaVersion(guid: string): string {
-  try {
-    return localStorage.getItem(MEDIA_VERSION_KEY_PREFIX + guid)?.trim() ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function saveMediaVersion(guid: string, mediaGuid: string) {
-  try {
-    if (guid && mediaGuid) localStorage.setItem(MEDIA_VERSION_KEY_PREFIX + guid, mediaGuid);
-  } catch {
-    /* localStorage 不可用：仅本次会话生效 */
-  }
-}
-
-/** 去掉文件扩展名（仅取文件名，不含目录；用于版本标签兜底）。 */
-function stripExt(name: string): string {
-  const base = String(name ?? "").trim().split(/[\\/]/).pop() ?? "";
-  return base.replace(/\.[A-Za-z0-9]{1,5}$/, "").trim();
-}
-
-/** 版本盒子文案（与 FlyNarwhal `_MediaSourceBoxes` 同口径）。
- *  [版本文案] 上游 title 常为空、云端/STRM 条目分辨率与色域也空，故补回退链：
- *  分辨率+色域 → 高度P+编码+位深 → title → 文件名去扩展名 → 「默认版本」。 */
-function versionLabel(v: MediaVersion): string {
-  const res = String(v.resolution_type ?? "").trim().toUpperCase();
-  const colorRaw = String(v.color_range_type ?? "").trim();
-  const color = colorRaw === "DolbyVision" ? "杜比视界" : colorRaw;
-  const primary = [res, color].filter(Boolean).join(" ").trim();
-  if (primary) return primary;
-
-  const h = Number(v.height ?? 0);
-  const spec = [
-    h > 0 ? `${h}P` : "",
-    String(v.codec_name ?? "").trim(),
-    Number(v.bit_depth ?? 0) > 0 ? `${v.bit_depth}bit` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  if (spec) return spec;
-
-  const title = String(v.title ?? "").trim();
-  if (title) return title;
-
-  const file = stripExt(String(v.file_name ?? ""));
-  return file || "默认版本";
-}
-
-/** 批量生成版本标签：重复时追加 ` · 文件名`，仍重复则追加 ` · 序号`，保证可区分。 */
-function versionLabels(versions: MediaVersion[]): string[] {
-  const base = versions.map((v) => versionLabel(v));
-  const count = new Map<string, number>();
-  for (const b of base) count.set(b, (count.get(b) ?? 0) + 1);
-
-  const withFile = base.map((b, i) => {
-    if ((count.get(b) ?? 0) <= 1) return b;
-    const file = stripExt(String(versions[i]?.file_name ?? ""));
-    return file ? `${b} · ${file}` : b;
-  });
-  const count2 = new Map<string, number>();
-  for (const b of withFile) count2.set(b, (count2.get(b) ?? 0) + 1);
-  return withFile.map((b, i) => ((count2.get(b) ?? 0) > 1 ? `${b} · ${i + 1}` : b));
-}
-
-/** [lc-2245] 电影版本卡的元信息行：**大小 · 编码 · 位深**（缺的项自动跳过）。
- *  [lc-2246] 用户要求「要显示关键信息」，而体积是最关键的一条 ——
- *  优先用后端给的 `file_size`（真实字节数）；没有时退回 `bps × duration` 估算；
- *  再没有就不显示体积，绝不编一个数字出来。
- *  [lc-2246] 分辨率/色域已由 versionLabel 放在第一行，这里不重复。 */
-function versionMeta(v: MediaVersion): string {
-  const codec = String(v.codec_name ?? "").trim();
-  const depth = Number(v.bit_depth ?? 0);
-
-  // 体积：真实字节数优先，其次码率×时长估算
-  const rawSize = Number(v.file_size ?? 0);
-  const bps = Number(v.bps ?? 0);
-  const dur = Number(v.duration ?? 0);
-  const bytes = rawSize > 0 ? rawSize : bps > 0 && dur > 0 ? (bps * dur) / 8 : 0;
-  const size =
-    bytes >= 1024 ** 3
-      ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
-      : bytes >= 1024 ** 2
-        ? `${Math.round(bytes / 1024 ** 2)} MB`
-        : "";
-
-  // 大小放最前：三个版本并排时，用户最先要比的就是"这个多大"
-  return [size, codec, depth > 0 ? `${depth}bit` : ""].filter(Boolean).join(" · ");
-}
-
-/** 默认版本优先级：本地记忆 → play/info（服务端上次播放）→ 第一条。 */
-function chooseMediaVersion(guid: string, versions: MediaVersion[], serverSelected?: string): string {
-  const remembered = readMediaVersion(guid);
-  if (remembered && versions.some((v) => v.media_guid === remembered)) return remembered;
-  if (serverSelected && versions.some((v) => v.media_guid === serverSelected)) return serverSelected;
-  return versions[0]?.media_guid ?? "";
-}
-
-/* ══════════════════ [选集定位] 上次观看集自动定位 ══════════════════
-   目标：打开剧集详情页时，把右栏选集滚到「上次观看的那一集」，而不是停在顶部。
-   数据来源（全部复用现有能力，不新增接口）：
-     ① 继续观看 play/list（App 的 continueList）—— 条目级最近记录，含 guid/parent_guid/
-        season_number/episode_number；
-     ② 本机集列表自带的进度（episode.ts / duration / watched）—— 当前季兜底；
-     ③ 详情页 base 自带的 season_number / episode_number —— 最后兜底。
-   匹配优先级：父季 guid / 条目 guid（当前季） > 父剧 guid > 标题匹配 > 本地进度 > base。
-   跨季时先切季，等该季 episodes 到位后再定位；每个条目只自动定位一次。 */
-
-type EpisodeLocateTarget = {
-  /** 目标季下标；-1 = 未知（沿用当前季） */
-  seasonIdx: number;
-  /** 目标集 guid（最可靠） */
-  guid?: string;
-  /** 目标集号（guid 找不到时按集号兜底） */
-  num?: number;
-};
-
-/** play/list 字段双格式读取（snake_case / camelCase）。 */
-function locateStr(it: PlayItem, keys: string[]): string {
-  for (const k of keys) {
-    const v = it[k];
-    if (typeof v === "string" && v.trim()) return v.trim();
-    if (typeof v === "number" && Number.isFinite(v)) return String(v);
-  }
-  return "";
-}
-
-function locateNum(it: PlayItem, keys: string[]): number | null {
-  for (const k of keys) {
-    const v = it[k];
-    const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
-    if (Number.isFinite(n)) return n;
-  }
-  return null;
-}
-
-/** 标题归一化：忽略大小写、空白与常见分隔符（play/list 的 tv_title 与库内标题常有细微差异）。 */
-function locateTitleKey(s: string): string {
-  return s.trim().toLowerCase().replace(/[\s·:：\-—_]+/g, "");
-}
-
-/** 解析「上次观看」目标集。返回 null = 没有任何可用记录（保持默认：第一集/顶部）。 */
-function resolveEpisodeLocateTarget(args: {
-  base: MediaItem;
-  seasons: Season[];
-  episodes: Episode[];
-  seasonIdx: number;
-  continueList: PlayItem[];
-}): EpisodeLocateTarget | null {
-  const { base, seasons, episodes, seasonIdx, continueList } = args;
-  const seasonIdxByGuid = new Map<string, number>();
-  const seasonIdxByNo = new Map<number, number>();
-  seasons.forEach((s, i) => {
-    if (s.guid) seasonIdxByGuid.set(s.guid, i);
-    const n = Number(s.season_number);
-    if (Number.isFinite(n)) seasonIdxByNo.set(n, i);
-  });
-  const names = new Set(
-    [locateTitleKey(base.title), locateTitleKey(base.tv_title ?? "")].filter(Boolean),
-  );
-
-  // 强匹配（guid / 季 guid / 剧 guid）与弱匹配（仅标题）分开：弱匹配排在本地进度之后，
-  // 避免同名作品把用户带到错误的一集。
-  let best: { rank: number; at: number; order: number; target: EpisodeLocateTarget } | null = null;
-  let titleOnly: EpisodeLocateTarget | null = null;
-
-  for (let order = 0; order < continueList.length; order++) {
-    const it = continueList[order];
-    if (!it || typeof it !== "object") continue;
-    const type = locateStr(it, ["type"]).toLowerCase();
-    if (type.includes("movie")) continue;
-    const guid = locateStr(it, ["guid"]);
-    const parent = locateStr(it, ["parent_guid", "parentGuid"]);
-    const series = locateStr(it, ["series_guid", "seriesGuid"]);
-    const seasonNo = locateNum(it, ["season_number", "seasonNumber"]);
-    const epNo = locateNum(it, ["episode_number", "episodeNumber"]);
-    const name = locateStr(it, ["tv_title", "tvTitle"]) || locateStr(it, ["title"]);
-
-    let rank = 0;
-    let sIdx = -1;
-    if (guid && episodes.some((e) => e.guid === guid)) {
-      // ① 条目 guid 命中当前季集列表：最可靠
-      rank = 5;
-      sIdx = seasonIdx;
-    } else if (parent && seasonIdxByGuid.has(parent)) {
-      // ② 父季 guid 命中：跨季也能定位
-      rank = 4;
-      sIdx = seasonIdxByGuid.get(parent)!;
-    } else if (series && series === base.guid) {
-      // ③ 富化后的父剧 guid 命中
-      rank = 4;
-    } else if (parent && parent === base.guid) {
-      // ④ 部分接口把剧 guid 直接放在 parent_guid
-      rank = 3;
-    } else if (name && names.has(locateTitleKey(name)) && epNo != null && epNo > 0) {
-      // ⑤ 仅标题匹配：弱信号，放最后
-      rank = 1;
-    } else {
-      continue;
-    }
-    if (sIdx < 0 && seasonNo != null && seasonIdxByNo.has(seasonNo)) sIdx = seasonIdxByNo.get(seasonNo)!;
-    const target: EpisodeLocateTarget = { seasonIdx: sIdx, guid: guid || undefined, num: epNo ?? undefined };
-    if (rank === 1) {
-      if (!titleOnly) titleOnly = target;
-      continue;
-    }
-    const at =
-      locateNum(it, [
-        "played_at",
-        "playedAt",
-        "last_played",
-        "lastPlayed",
-        "last_played_at",
-        "lastPlayedAt",
-        "watchedAt",
-        "watched_at",
-      ]) ?? 0;
-    if (
-      !best ||
-      rank > best.rank ||
-      (rank === best.rank && (at > best.at || (at === best.at && order < best.order)))
-    ) {
-      best = { rank, at, order, target };
-    }
-  }
-  if (best) {
-    const b = best as { target: EpisodeLocateTarget };
-    return b.target;
-  }
-
-  // 本地进度兜底（当前季）：
-  //   ① 优先「有进度且未看完」的最大集号（与「继续看」按钮同口径）；
-  //   ② 若整季都看完了，则回退到「有观看痕迹（进度>0 或 watched=1）」的最大集号
-  //      —— 避免看完最后一集后进详情页又跳回顶部。
-  const numbered = episodes
-    .map((e, i) => ({ e, num: Number(e.episode_number ?? i + 1) }))
-    .filter(({ num }) => Number.isFinite(num) && num > 0);
-  const inProgress = numbered.filter(
-    ({ e }) => (e.ts ?? 0) > 0 && !(e.duration && e.ts! >= e.duration),
-  );
-  const touched = numbered.filter(({ e }) => (e.ts ?? 0) > 0 || Number(e.watched) === 1);
-  const pool = inProgress.length ? inProgress : touched;
-  if (pool.length) {
-    const picked = pool.reduce((b, c) => (c.num > b.num ? c : b));
-    return { seasonIdx, guid: picked.e.guid, num: picked.num };
-  }
-
-  if (titleOnly) return titleOnly;
-
-  // 详情页 base 自带的当前集（例如从「继续观看」条目直接进详情）。
-  const baseNum = Number(base.episode_number ?? 0);
-  if (Number.isFinite(baseNum) && baseNum > 0) {
-    const bSeason = Number(base.season_number ?? NaN);
-    let sIdx = seasonIdx;
-    if (Number.isFinite(bSeason)) {
-      const i = seasons.findIndex((s) => Number(s.season_number) === bSeason);
-      if (i >= 0) sIdx = i;
-    }
-    return { seasonIdx: sIdx, num: baseNum };
-  }
-  return null;
-}
-
-/** 在选集容器里找目标集元素（列表行 / 网格方块都带 data-ep-guid / data-ep-num）。 */
-function findEpisodeElement(list: HTMLElement, t: EpisodeLocateTarget): HTMLElement | null {
-  const nodes = Array.from(list.querySelectorAll<HTMLElement>("[data-ep-guid], [data-ep-num]"));
-  if (t.guid) {
-    const byGuid = nodes.find((n) => n.dataset.epGuid === t.guid);
-    if (byGuid) return byGuid;
-  }
-  if (t.num != null) {
-    const byNum = nodes.find((n) => n.dataset.epNum === String(t.num));
-    if (byNum) return byNum;
-  }
-  return null;
-}
-
-/** 集号 → 展示文本。 */
-function epLabelOf(num: number, _seasonNo: number, mode: EpLabelMode): string {  if (mode === "num") return String(num);
-  return `第 ${num} 集`;
-}
-
-/** 季 → {季号文案, 可选季名}。飞牛多数把 title 直接写成「第 N 季」，此时不重复展示。 */
-function seasonLabelOf(sn: Season, i: number): { no: string; name: string } {
-  const rawNo = Number(sn.season_number);
-  const n = Number.isFinite(rawNo) ? rawNo : i + 1;
-  const no = n === 0 ? "特别篇" : `第 ${n} 季`;
-  const raw = String(sn.title || "").trim();
-  const name = raw && raw !== no && !new RegExp(`^第\\s*${n}\\s*季$`).test(raw) ? raw : "";
-  return { no, name };
-}
-
-/** [lc-1728] 判断 Bangumi 条目名是否明确指向第 n 季（用于校验季匹配是否真的命中当前季，
- *  而不是 bgm_match 去掉季后缀后回落到的第一季）。 */
-function looksLikeSeason(name: string, n: number): boolean {
-  const s = name.trim().toLowerCase();
-  if (!s || n <= 0) return false;
-  const zh = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"][n] ?? "";
-  if (s.includes(`第${n}季`) || s.includes(`第${n}期`)) return true;
-  if (zh && (s.includes(`第${zh}季`) || s.includes(`第${zh}期`))) return true;
-  if (s.includes(`season ${n}`) || s.includes(`season${n}`)) return true;
-  if (s.includes(`${n}nd season`) || s.includes(`${n}rd season`) || s.includes(`${n}th season`)) return true;
-  return false;
-}
 
 export function DetailView({
   base,
@@ -883,7 +544,7 @@ export function DetailView({
   /** [lc-128] TMDB 精确锚点：飞牛条目 `trim_id` 形如 `tm63578`（TMDB id）/ `tt325158`（IMDb id）/
    *  `bg456080`（Bangumi，无 TMDB id）；另有显式 `tmdb_id`/`imdb_id` 字段时优先。有锚点就**直接定位**，
    *  没有才回落标题搜索（Rust 侧搜索带相似度门槛，并回传 matched_by 说明"这条是谁给的 id"）。 */
-  const tmdbAnchor = (() => {
+  const tmdbAnchor = useMemo(() => {
     const d = data ?? {};
     const str = (v: unknown): string => (v == null ? "" : String(v).trim());
     const directTmdb = str(pick(d, ["tmdbId", "tmdb_id"]));
@@ -893,11 +554,11 @@ export function DetailView({
     if (!tmdbId) {
       const m = /^(?:tm)(\d+)$/i.exec(trim);
       if (m) tmdbId = m[1];
-      else if (/^\d+$/.test(trim)) tmdbId = trim; // 纯数字：老口径当 TMDB id
+      else if (/^\d+$/.test(trim)) tmdbId = trim;
     }
     const imdbId = imdb || (/^tt\d+$/i.test(trim) ? trim.toLowerCase() : "");
     return { trimId: trim, tmdbId, imdbId };
-  })();
+  }, [data]);
 
   /* [单集封面兜底 / 追更重拉] 当前季有集缺 `poster` 时，向 TMDB 拉该季剧照（`tmdb_season_stills`），
      按 episode_number 建映射。规则：
@@ -953,6 +614,7 @@ export function DetailView({
 
   // [lc-1629] 统一的「带 force 重取」：置三个 force ref + bump progTick，让条目详情/季/集都跳过缓存。
   //   播放结束（lc-1595）与元数据写操作成功后（编辑/匹配/刷新/解除）共用同一条路径。
+  const bumpArtworkTickRef = useRef<() => void>(() => {});
   const refreshAll = useCallback(() => {
     forceSeasonRef.current = true;
     forceEpsRef.current = true;
@@ -968,7 +630,7 @@ export function DetailView({
     stillReqRef.current.clear();
     setCreditsNonce((n) => n + 1);
     setTmdbTick((n) => n + 1);
-    setArtworkTick((n) => n + 1);
+    bumpArtworkTickRef.current();
   }, [base.guid]);
 
   /* ── [lc-1640] 顶栏 ⟳：复用 refreshAll（带 force 重取条目详情/季/集，跳过 120 天/10 分钟缓存）──
@@ -1021,21 +683,36 @@ export function DetailView({
     });
   }, []);
 
-  // [lc-1595] 监听播放结束事件 → 触发一次带 force 的重取（见上）。
+  // [lc-1595] 监听播放结束事件 → 触发一次带 force 的重取（单一通道 + 防抖合并 + 卸载安全解绑）。
   useEffect(() => {
-    const bump = () => refreshAll();
-    const un1 = listen<{ phase?: string }>("mpv-load", (e) => {
-      if (e.payload?.phase === "ended") bump();
-    });
-    const un2 = listen("mpv-end", bump);
-    const un3 = listen<{ ended?: boolean }>("watch-progress", (e) => {
-      if (e.payload?.ended) bump();
-    });
+    let disposed = false;
+    let debounceTimer: number | null = null;
+    const unsubs: Array<() => void> = [];
+    const bump = () => {
+      if (disposed) return;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        if (!disposed) refreshAll();
+      }, 150);
+    };
+    const bind = (p: Promise<() => void>) => {
+      void p.then((f) => {
+        if (disposed) f();
+        else unsubs.push(f);
+      });
+    };
+    bind(
+      listen<{ phase?: string }>("mpv-load", (e) => {
+        if (e.payload?.phase === "ended") bump();
+      }),
+    );
+    bind(listen("mpv-end", bump));
     window.addEventListener("anibox-page-watch-progress", bump);
     return () => {
-      un1.then((f) => f());
-      un2.then((f) => f());
-      un3.then((f) => f());
+      disposed = true;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      unsubs.forEach((f) => f());
       window.removeEventListener("anibox-page-watch-progress", bump);
     };
   }, [refreshAll]);
@@ -2399,106 +2076,21 @@ export function DetailView({
     Number(persistedVisual?.tmdbId || 0) ||
     getCachedTmdbId(base.guid) ||
     0;
-  const artworkOwnerStr = resolvedArtworkTmdbId
-    ? artworkOwner(resolvedArtworkTmdbId, isSeries ? "tv" : "movie")
-    : "";
-  const [artworkPicks, setArtworkPicks] = useState<Partial<Record<ArtworkRole, string>>>(() =>
-    artworkOwnerStr ? getPersistedDetailArtwork(artworkOwnerStr) ?? {} : {},
-  );
-  /** 已完成偏好读取的 owner（命中本会话或跨重启持久化镜像时挂载首帧即等于 artworkOwnerStr，零等待零闪切） */
-  const [artworkSettledOwner, setArtworkSettledOwner] = useState<string>(() =>
-    artworkOwnerStr && getPersistedDetailArtwork(artworkOwnerStr) !== undefined ? artworkOwnerStr : "",
-  );
-  /** 已存偏好对应的 TMDB 源路径映射（用于艺术图列表去重，避免保存后重复显示） */
-  const [artworkSources, setArtworkSources] = useState<ArtworkSources>(() =>
-    artworkOwnerStr ? readArtworkSources(artworkOwnerStr) : {},
-  );
-  /** 重读偏好用的计数器（保存失败/外部改动时 bump 一次即可重新拉） */
-  const [artworkTick, setArtworkTick] = useState(0);
-  /** 偏好变化后真正生效的图（供首屏背景/海报/Logo 使用）；null = 用默认 */
-  const [artworkApplied, setArtworkApplied] = useState<Partial<Record<ArtworkRole, string | null>>>({});
-  const lastArtworkOwnerRef = useRef(artworkOwnerStr);
-  useEffect(() => {
-    if (lastArtworkOwnerRef.current !== artworkOwnerStr) {
-      lastArtworkOwnerRef.current = artworkOwnerStr;
-      setArtworkApplied({});
-      if (!artworkOwnerStr) {
-        setArtworkPicks({});
-        setArtworkSources({});
-        setArtworkSettledOwner("");
-        return;
-      }
-      const persisted = getPersistedDetailArtwork(artworkOwnerStr);
-      if (persisted !== undefined) {
-        setArtworkPicks(persisted);
-        setArtworkSettledOwner(artworkOwnerStr);
-      } else {
-        setArtworkPicks({});
-        setArtworkSettledOwner("");
-      }
-      setArtworkSources(readArtworkSources(artworkOwnerStr));
-    }
-  }, [artworkOwnerStr]);
-  useEffect(() => {
-    if (!artworkOwnerStr) return;
-    if (artworkTick === 0 && getCachedDetailArtwork(artworkOwnerStr) !== undefined) {
-      setArtworkSettledOwner(artworkOwnerStr);
-      return;
-    }
-    let alive = true;
-    readDetailArtwork(artworkOwnerStr)
-      .then((p) => {
-        if (!alive) return;
-        setArtworkPicks((prev) =>
-          (prev.poster ?? "") === (p.poster ?? "") &&
-          (prev.backdrop ?? "") === (p.backdrop ?? "") &&
-          (prev.logo ?? "") === (p.logo ?? "")
-            ? prev
-            : p,
-        );
-        setArtworkSettledOwner(artworkOwnerStr);
-      })
-      .catch((e) => {
-        // 读不到偏好不影响详情页可用性（默认图照常显示），只记日志
-        console.warn("[detail:artwork:preferences]", e);
-        if (!alive) return;
-        setArtworkSettledOwner(artworkOwnerStr);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [artworkOwnerStr, artworkTick]);
-
-  /** 设为偏好 / 恢复默认。src === null → 恢复默认。
-      对应源实现 `window.wwPlayer.setDetailArtwork({owner, role, src})`。 */
-  const saveArtwork = useCallback(
-    async (role: ArtworkRole, src: string | null) => {
-      if (!artworkOwnerStr) throw new Error("当前条目还没有 TMDB 匹配，无法保存图片偏好");
-      const localPath = await setDetailArtwork(artworkOwnerStr, role, src);
-      setArtworkPicks((prev) => {
-        const next = { ...prev };
-        if (localPath) next[role] = localPath;
-        else delete next[role];
-        return next;
-      });
-      setArtworkSources(readArtworkSources(artworkOwnerStr));
-      // 让加载 effect 重跑一次：以磁盘为准再校一遍（保存与读取口径必须一致）
-      setArtworkTick((t) => t + 1);
-      /* [lc-2420] 广播一次：首页轮播也要同步替换（携带 rev/guid/tmdbId/mediaType 供 0ms 原地生效）。 */
-      void emit("artwork://prefs-changed", {
-        owner: artworkOwnerStr,
-        role,
-        path: localPath || null,
-        rev: localPath ? getArtworkRev(localPath) : 0,
-        guid: base.guid,
-        tmdbId: resolvedArtworkTmdbId,
-        mediaType: isSeries ? "tv" : "movie",
-      });
-      /* [lc-2419] 返回规范保存值（网页端为 tmdb-pref:/xxx.jpg）：调用方拿它送进 artworkUrl() 做展示源。 */
-      return localPath;
-    },
-    [artworkOwnerStr, base.guid, resolvedArtworkTmdbId, isSeries],
-  );
+  const {
+    artworkOwnerStr,
+    artworkPicks,
+    artworkSettledOwner,
+    artworkSources,
+    artworkApplied,
+    setArtworkApplied,
+    bumpArtworkTick,
+    saveArtwork,
+  } = useDetailArtwork({
+    baseGuid: base.guid,
+    resolvedArtworkTmdbId,
+    isSeries,
+  });
+  bumpArtworkTickRef.current = bumpArtworkTick;
   const fetchMediaVersions = useCallback(async (guid: string) => {
     const cached = versionCacheRef.current.get(guid);
     if (cached) return cached;

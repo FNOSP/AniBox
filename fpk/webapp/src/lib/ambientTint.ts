@@ -17,6 +17,34 @@ const SAMPLE_H = 18;
 const MAX_CACHE = 120;
 
 const ambientCache = new Map<string, RgbTriplet | null>();
+const ambientInflight = new Map<string, Promise<RgbTriplet | null>>();
+let sharedCanvas: HTMLCanvasElement | null = null;
+let sharedCtx: CanvasRenderingContext2D | null = null;
+
+function getSampleCtx(): CanvasRenderingContext2D | null {
+  if (sharedCtx) return sharedCtx;
+  if (typeof document === "undefined") return null;
+  sharedCanvas = document.createElement("canvas");
+  sharedCanvas.width = SAMPLE_W;
+  sharedCanvas.height = SAMPLE_H;
+  sharedCtx = sharedCanvas.getContext("2d", { willReadFrequently: true });
+  return sharedCtx;
+}
+
+/** 对 TMDB 剧照/海报自动降档为 w185 再取色（32×18 采样无需重复下载 4K/w1280 原图）。 */
+function downgradeSampleUrl(src: string): string {
+  return src
+    .replace(/(\/t\/p\/)(?:original|w1280|w780|w500)\//i, "$1w185/")
+    .replace(/(\/__tmdb\/)(?:original|w1280|w780|w500)\//i, "$1w185/");
+}
+
+function setAmbientCache(key: string, val: RgbTriplet | null): void {
+  if (ambientCache.size >= MAX_CACHE) {
+    const oldest = ambientCache.keys().next().value;
+    if (oldest !== undefined) ambientCache.delete(oldest);
+  }
+  ambientCache.set(key, val);
+}
 
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   const rn = r / 255;

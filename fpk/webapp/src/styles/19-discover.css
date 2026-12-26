@@ -3560,7 +3560,7 @@ button.arc-card:hover .arc-cv {
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  min-width: 340px;
+  min-width: min(340px, calc(100vw - 56px));
 }
 .sor-input {
   font-family: inherit;
@@ -3581,6 +3581,54 @@ button.arc-card:hover .arc-cv {
   font-size: 12px;
   line-height: 1.5;
   color: #d5393e;
+}
+.sor-tip {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--accent);
+}
+.sor-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--hover);
+  margin-left: auto;
+}
+.sor-tab {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color var(--dur-tap) ease, color var(--dur-tap) ease;
+}
+.sor-tab.on {
+  background: var(--panel);
+  color: var(--text-strong);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+.sor-email-row,
+.sor-code-row {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: stretch;
+}
+.sor-email-row .sor-input:first-child,
+.sor-code-row .sor-input:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.sor-domain {
+  flex: none;
+  padding: 0 var(--sp-3);
+}
+.sor-send-btn {
+  flex: none;
+  white-space: nowrap;
 }
 .sor-cap-tip {
   font-size: var(--fs-ctl);

@@ -609,12 +609,49 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     "bgm_search", "bgm_match_override", "bgm_match_clear",
     // [lc-2681] 详情页与首页轮播艺术图偏好服务端持久化（Go bridge/desktop_artwork.go）
     "read_detail_artwork", "read_detail_artwork_batch", "set_detail_artwork",
+    // 在线源引擎（TVBox 单链接导入）
+    "tvbox_import",
   ];
   const DESKTOP_ARG_WRAP = ["tmdb_credits", "tmdb_person", "match_library_works", "bgm_person", "bgm_person_works"]; // 桌面 Tauri { arg: {...} } 包裹族
   if (
     typeof cmd === "string" &&
-    (cmd.startsWith("trakt_") || cmd.startsWith("bgm_") || DESKTOP_CMDS.includes(cmd))
+    (cmd.startsWith("trakt_") ||
+      cmd.startsWith("bgm_") ||
+      cmd.startsWith("webrs_") ||
+      cmd.startsWith("sorani_") ||
+      DESKTOP_CMDS.includes(cmd))
   ) {
+    if (cmd === "webrs_play") {
+      // 桌面端此处拉起 mpv；网页端改派本地事件交由 Web 内置播放器播放
+      const epUrl = String(args?.episodeUrl ?? args?.url ?? "");
+      const streamUrl = String(args?.proxyUrl ?? args?.url ?? "");
+      const title = String(args?.title ?? "在线播放");
+      const epName = String(args?.episode ?? "正片");
+      const ruleName = String(args?.ruleName ?? "在线源");
+      const kind = streamUrl.toLowerCase().includes("m3u8") ? "hls" : "direct";
+      emitLocal("webapp-play-webrs", {
+        seriesId: `webrs:${ruleName}:${title}`,
+        seriesTitle: title,
+        episodes: [
+          {
+            guid: `webrs:${epUrl || streamUrl}`,
+            vid: epUrl || streamUrl,
+            title: epName,
+            episodeNumber: 1,
+            streamUrl,
+            streamKind: kind,
+            webrsRuleName: ruleName,
+            webrsEpisodeUrl: epUrl,
+          },
+        ],
+        initialIndex: 0,
+        sourceKind: "webrs",
+        ruleName,
+        poster: typeof args?.poster === "string" ? args.poster : undefined,
+        returnView: "detail",
+      });
+      return undefined as T;
+    }
     let payload = (args ?? {}) as Record<string, unknown>;
     if (DESKTOP_ARG_WRAP.includes(cmd) && payload.arg && typeof payload.arg === "object") {
       payload = payload.arg as Record<string, unknown>;

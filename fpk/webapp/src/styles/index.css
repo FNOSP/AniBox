@@ -111,6 +111,7 @@
 @import "./65-settings-web.css";
 @import "./66-danmu-engine.css";
 @import "./67-iptv-engine.css";
+@import "./68-webrs-engine.css";
 
 /* [lc-2695] 详情页元数据操作弹窗（苹果风分段式重构） */
 @import "./72-meta-edit.css";

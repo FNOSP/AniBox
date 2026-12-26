@@ -830,4 +830,31 @@ button.spg-mobile-close-btn,
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px 8px;
   }
+
+  /* 影院详情页在线资源搜索面板移动端适配 */
+  .pdt-ol-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .pdt-ol-search {
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .pdt-ol-input {
+    flex: 1;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+  }
+
+  .pdt-ol-ep-grid {
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  }
+
+  .pdt-ol-mask {
+    padding: 12px;
+  }
 }

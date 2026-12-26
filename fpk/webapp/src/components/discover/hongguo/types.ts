@@ -25,8 +25,13 @@ export interface WebDirectPlayEpisode {
   title: string;
   episodeNumber: number;
   streamUrl: string;
+  /** 明确区分 HLS (.m3u8) 与直链文件 (.mp4/.flv)；缺省时按 URL 后缀推断 */
+  streamKind?: "hls" | "direct";
   prewarmUrl?: string;
   duration?: number;
+  /** 在线源懒解析字段：切集时若 streamUrl 为空，自动调用 webrs_resolve 获取同源代理流 */
+  webrsRuleName?: string;
+  webrsEpisodeUrl?: string;
 }
 
 export interface WebDirectPlaySession {
@@ -35,6 +40,11 @@ export interface WebDirectPlaySession {
   episodes: WebDirectPlayEpisode[];
   initialIndex: number;
   startPositionSec?: number;
+  /** 区分红果短剧与在线源（webrs），避免互相写入历史记录 */
+  sourceKind?: "hongguo" | "webrs";
+  ruleName?: string;
+  poster?: string;
+  returnView?: "discover" | "detail";
 }
 
 export function pickDramaCover(it: HongguoDramaItem | StoredHongguoDrama): string {

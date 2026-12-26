@@ -48,6 +48,8 @@ import { MovieHeroEditorial } from "./MovieHeroEditorial";
 import { PolarisDetail } from "./polaris/PolarisDetail";
 import { PolarisSkeleton } from "./polaris/PolarisSkeleton";
 import { PolarisArtwork, type ImagePools } from "./polaris/PolarisArtwork";
+import { PolarisOnlinePanel } from "./polaris/PolarisOnlinePanel";
+import { WebrsPanel } from "../webrs/WebrsPanel";
 // [lc-1747] 在线播放恢复挂载（lc-1627 曾因功能搁置而注释，配套 Rust 加固已就位）。
 // [lc-1783] 应用内下载字幕弹窗（迅雷/assrt/OpenSubtitles 扇出，下载自动挂载）
 import { SubtitlePickerModal } from "../common/SubtitlePickerModal";
@@ -444,6 +446,7 @@ export function DetailView({
   onOpenPerson,
   continueList = [],
   webrsOn = false,
+  onOpenWebrsSettings,
   movieDetailStyle = "editorial",
   detailStyle = "polaris",
   onAmbientSrc,
@@ -459,6 +462,8 @@ export function DetailView({
   /** [lc-1753] 在线资源搜索开关（App 的 settings.webrsPanelEnabled）：开启后才在
    *  无资源的剧集/动漫详情页挂 WebrsPanel；关闭时维持「未查询到资源/暂无剧集」占位。 */
   webrsOn?: boolean;
+  /** 直达「设置 → 在线源引擎」 */
+  onOpenWebrsSettings?: () => void;
   /** [lc-2247/lc-2293] 电影详情页版式（App 的 settings.movieDetailStyle）：
    *  "editorial" = 双栏杂志风（默认）| "classic" = 满幅头图旧版。
    *  **只影响电影**，剧集详情页不受影响（detailStyle = polaris 时整页由它接管，本项不生效）。 */
@@ -700,10 +705,8 @@ export function DetailView({
        ③ isSeries && episodes.length===0 && noFnOS && webrsOn && !epsLoading → 面板
      （③ 里 epsLoading 时右栏是"加载中…"占位，此时头部仍该显示本地集数，
        所以不把它算进"显示面板"。） */
-  /* [lc-2568] web 端不做在线资源：右上 Switch 已移除、WebrsPanel 已从渲染树删除，
-     showingWebrs 恒 false（头部永远显示本地选集信息，右栏永远走本地集列表）。 */
   const showingWebrs =
-    false &&
+    webrsOn &&
     (onlineMode ||
       (noFnOS && !isSeries) ||
       (noFnOS && isSeries && !epsLoading && episodes.length === 0));
@@ -2705,7 +2708,16 @@ export function DetailView({
           {TAB_LABEL[id]}
         </button>
       ))}
-      {/* [lc-2568] web 端不做在线资源：Switch 与 WebrsPanel 一律不渲染（用户明确要求）。 */}
+      {webrsOn && !noFnOS && (
+        <button
+          type="button"
+          className={`dseg-btn dv2-switch-btn${onlineMode ? " active" : ""}`}
+          title="切换右列：本地选集 / 在线资源搜索"
+          onClick={() => setOnlineMode((v) => !v)}
+        >
+          {onlineMode ? "本地选集" : "在线源"}
+        </button>
+      )}
     </nav>
   );
   /* [lc-2417] 艺术图候选池与默认图（新旧版详情页共用同一套数据与保存回调） */
@@ -3415,6 +3427,24 @@ export function DetailView({
               });
             },
             onSubtitle: () => setSubPickerOpen(true),
+            webrsOn,
+            onlineMode,
+            onToggleOnline: () => setOnlineMode((v) => !v),
+            onOpenWebrsSettings,
+            onlineSlot: webrsOn ? (
+              <PolarisOnlinePanel
+                title={title || base.title}
+                kind={
+                  Number(base.bgm_id ?? 0) > 0 ||
+                  Number(bgm?.subject_id ?? 0) > 0 ||
+                  detectIsAnime(data, genres) === true
+                    ? undefined
+                    : "maccms"
+                }
+                poster={poster || movieBackdrop || undefined}
+                onOpenSettings={onOpenWebrsSettings}
+              />
+            ) : undefined,
             favItem: {
               guid: base.guid,
               title,
@@ -3885,15 +3915,36 @@ export function DetailView({
               autoLocateRef.current.userTouched = true;
             }}
           >
-            {/* [lc-1759/1761] Switch 模式（独立按钮触发）：右列整体切为在线资源搜索
-                （本地有资源也可切换到在线）。开关未开时给指引而不是硬挂面板。 */}
-            {/* [lc-2568] web 端不做在线资源：onlineMode 恒 false，此分支不再可达，
-               这里直接展开原本的 else 链（本地选集）。 */}
-            {!isSeries ? (
-              /* [lc-1768→1842] 电影右列：**库内条目默认不自动挂搜索面板**（用户口径：
-                  有库内资源就优先库内——点上方「播放」起播本片，要看在线资源用 Switch
-                  显式切换）；仅无源条目（发现页）保留自动挂面板——在线搜索是它唯一看点。 */
-              <div className="empty">本条目不是剧集</div>
+            {onlineMode && webrsOn ? (
+              <WebrsPanel
+                title={title || base.title}
+                kind={
+                  Number(base.bgm_id ?? 0) > 0 ||
+                  Number(bgm?.subject_id ?? 0) > 0 ||
+                  detectIsAnime(data, genres) === true
+                    ? undefined
+                    : "maccms"
+                }
+                poster={poster || movieBackdrop || undefined}
+                onOpenSettings={onOpenWebrsSettings}
+              />
+            ) : !isSeries ? (
+              noFnOS && webrsOn ? (
+                <WebrsPanel
+                  title={title || base.title}
+                  kind={
+                    Number(base.bgm_id ?? 0) > 0 ||
+                    Number(bgm?.subject_id ?? 0) > 0 ||
+                    detectIsAnime(data, genres) === true
+                      ? undefined
+                      : "maccms"
+                  }
+                  poster={poster || movieBackdrop || undefined}
+                  onOpenSettings={onOpenWebrsSettings}
+                />
+              ) : (
+                <div className="empty">本条目不是剧集</div>
+              )
             ) : episodes.length === 0 && seasons.length === 0 && !noFnOS ? (
               /* [lc-1420] **分块骨架**：条目详情（data）到得很快，所以整页骨架一闪就没了；
                  但季/集是另外两条请求 —— 它们没回来之前右栏是空的，用户看着就是"还在等数据"。
@@ -3925,8 +3976,33 @@ export function DetailView({
                  暂无集）默认保持库内视角，只给 Switch 指引——用户口径：库内优先。 */
               epsLoading ? (
                 <div className="empty">加载中…</div>
+              ) : noFnOS && webrsOn ? (
+                <WebrsPanel
+                  title={title || base.title}
+                  kind={
+                    Number(base.bgm_id ?? 0) > 0 ||
+                    Number(bgm?.subject_id ?? 0) > 0 ||
+                    detectIsAnime(data, genres) === true
+                      ? undefined
+                      : "maccms"
+                  }
+                  poster={poster || movieBackdrop || undefined}
+                  onOpenSettings={onOpenWebrsSettings}
+                />
               ) : noFnOS ? (
-                <div className="empty">未查询到资源</div>
+                <div className="empty">
+                  <div>未查询到资源</div>
+                  {onOpenWebrsSettings && (
+                    <button
+                      type="button"
+                      className="webrs-go"
+                      style={{ marginTop: 10 }}
+                      onClick={onOpenWebrsSettings}
+                    >
+                      前往开启在线源搜索
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="empty">暂无剧集</div>
               )

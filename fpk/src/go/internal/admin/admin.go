@@ -69,6 +69,7 @@ var userPrefSettingKeys = map[string]bool{
 	"detailBoxless":         true,
 	"wheelHScroll":          true,
 	"smartSkipEnabled":      true,
+	"webrsPanelEnabled":     true,
 	"biliDanmakuBlockTypes": true,
 	"biliDanmakuBlacklist":  true,
 	"playerAutoPlayNext":    true,

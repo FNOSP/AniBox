@@ -239,6 +239,52 @@ func (b *Bridge) desktopDispatch(r *http.Request, cmd string, a map[string]any, 
 	case "usage_stats_set":
 		return b.handleUsageStatsSet(r, a)
 
+	/* ── 在线源引擎（webrs_* / tvbox_import / sorani_*，对齐桌面端）── */
+	case "webrs_rules":
+		return b.webrsCmdRules()
+	case "webrs_search":
+		return b.webrsCmdSearch(a)
+	case "webrs_search_multi":
+		return b.webrsCmdSearchMulti(a)
+	case "webrs_add_rule":
+		return b.webrsCmdAddRule(a)
+	case "webrs_remove_rule":
+		return b.webrsCmdRemoveRule(a)
+	case "webrs_chapters":
+		return b.webrsCmdChapters(a)
+	case "webrs_resolve":
+		return b.webrsCmdResolve(a)
+	case "webrs_catalog":
+		return b.webrsCmdCatalog(a)
+	case "webrs_install_rule":
+		return b.webrsCmdInstallRule(a)
+	case "webrs_update_rule":
+		return b.webrsCmdUpdateRule(a)
+	case "webrs_check_updates":
+		return b.webrsCmdCheckUpdates()
+	case "webrs_maccms_catalog":
+		return b.webrsCmdMaccmsCatalog(a)
+	case "webrs_maccms_install":
+		return b.webrsCmdMaccmsInstall(a)
+	case "tvbox_import":
+		return b.webrsCmdTvboxImport(a)
+	case "sorani_account_status":
+		return b.soraniCmdAccountStatus()
+	case "sorani_login_config":
+		return b.soraniCmdLoginConfig()
+	case "sorani_register_config":
+		return b.soraniCmdRegisterConfig()
+	case "sorani_captcha":
+		return b.soraniCmdCaptcha(a)
+	case "sorani_send_code":
+		return b.soraniCmdSendCode(a)
+	case "sorani_register":
+		return b.soraniCmdRegister(a)
+	case "sorani_login":
+		return b.soraniCmdLogin(a)
+	case "sorani_logout":
+		return b.soraniCmdLogout()
+
 	/* ── trakt_scrobble_guid（播放页打点：play/info 解析 → scrobble；桌面 trakt_sync.rs:1564）── */
 	case "trakt_scrobble_guid":
 		{

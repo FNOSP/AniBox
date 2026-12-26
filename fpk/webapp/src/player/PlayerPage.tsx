@@ -141,7 +141,15 @@ export function PlayerPage({
     }
   }, [directPlaylist?.seriesId, directPlaylist?.initialIndex]);
   const isDirectMode = Boolean(directPlaylist && directPlaylist.episodes.length > 0);
+  const isWebrsDirect = isDirectMode && directPlaylist?.sourceKind === "webrs";
+  const isHongguoDirect = isDirectMode && !isWebrsDirect;
   const activeDirectEp = isDirectMode ? directPlaylist!.episodes[directEpIdx] ?? directPlaylist!.episodes[0] : null;
+  const [resolvedDirectMap, setResolvedDirectMap] = useState<
+    Record<string, { url: string; kind: "hls" | "direct" }>
+  >({});
+  useEffect(() => {
+    setResolvedDirectMap({});
+  }, [directPlaylist?.seriesId]);
   const directLastSaveRef = useRef<number>(0);
   const directInitialStartUsedRef = useRef<string>("");
 
@@ -464,10 +472,26 @@ export function PlayerPage({
     exitingRef.current = true;
     landscape.exitAllFullscreen();
     const mgr = mgrRef.current;
-    if (isDirectMode && directPlaylist && activeDirectEp) {
+    if (isHongguoDirect && directPlaylist && activeDirectEp) {
       const curP = mgr?.engineRef?.position ?? pos;
       const curD = mgr?.engineRef?.duration ?? duration;
       updateHongguoRecentProgress(directPlaylist.seriesId, directEpIdx, activeDirectEp.title, curP, curD);
+    } else if (isWebrsDirect && directPlaylist && activeDirectEp) {
+      const curP = mgr?.engineRef?.position ?? pos;
+      const curD = mgr?.engineRef?.duration ?? duration;
+      void invoke("record_watch_session", {
+        guid: activeDirectEp.guid,
+        watchedMs: Math.round(Math.max(0, curP) * 1000),
+        durationMs: Math.round(Math.max(0, curD) * 1000),
+        meta: {
+          title: directPlaylist.seriesTitle,
+          episode: activeDirectEp.title,
+          source: "webrs",
+          sourceName: directPlaylist.ruleName || "",
+          poster: directPlaylist.poster || "",
+          type: "webrs",
+        },
+      }).catch(() => {});
     }
     if (mgr && !liveUrl && !isDirectMode) {
       void mgr.stop().finally(() => {
@@ -508,14 +532,30 @@ export function PlayerPage({
       if (isDirectMode && directPlaylist) {
         const idx = directPlaylist.episodes.findIndex((x) => x.guid === ep.guid);
         if (idx >= 0) {
-          if (activeDirectEp && idx !== directEpIdx) {
+          if (isHongguoDirect && activeDirectEp && idx !== directEpIdx) {
             const curP = mgrRef.current?.engineRef?.position ?? pos;
             const curD = mgrRef.current?.engineRef?.duration ?? duration;
             updateHongguoRecentProgress(directPlaylist.seriesId, directEpIdx, activeDirectEp.title, curP, curD);
           }
           setDirectEpIdx(idx);
           const next = directPlaylist.episodes[idx];
-          updateHongguoRecentEpisode(directPlaylist.seriesId, idx, next.title);
+          if (isHongguoDirect) {
+            updateHongguoRecentEpisode(directPlaylist.seriesId, idx, next.title);
+          } else if (isWebrsDirect) {
+            void invoke("record_watch_session", {
+              guid: next.guid,
+              watchedMs: 0,
+              durationMs: 0,
+              meta: {
+                title: directPlaylist.seriesTitle,
+                episode: next.title,
+                source: "webrs",
+                sourceName: directPlaylist.ruleName || "",
+                poster: directPlaylist.poster || "",
+                type: "webrs",
+              },
+            }).catch(() => {});
+          }
           setActiveTarget({
             guid: next.guid,
             title: next.title,
@@ -627,13 +667,13 @@ export function PlayerPage({
         setPos(p);
         setDuration(d);
         if (p < d - 0.5) setEofReached(false);
-        if (isDirectMode && directPlaylist && activeDirectEp) {
+        if (isHongguoDirect && directPlaylist && activeDirectEp) {
           const now = Date.now();
           if (p > 1 && now - directLastSaveRef.current >= 4000) {
             directLastSaveRef.current = now;
             updateHongguoRecentProgress(directPlaylist.seriesId, directEpIdx, activeDirectEp.title, p, d);
           }
-        } else {
+        } else if (!isDirectMode) {
           mgr.setCurrent(p, d);
         }
       },
@@ -712,22 +752,53 @@ export function PlayerPage({
           ? Number(directPlaylist.startPositionSec)
           : 0;
       if (resumeSec > 0) directInitialStartUsedRef.current = startKey;
-      void mgr
-        .startDirectMedia(
-          activeDirectEp.streamUrl,
+
+      const startDirectOrResolve = async () => {
+        const cached = resolvedDirectMap[activeDirectEp.guid];
+        let playUrl = cached?.url || activeDirectEp.streamUrl;
+        let playKind: "hls" | "direct" | undefined = cached?.kind ?? activeDirectEp.streamKind;
+        if (!playUrl && activeDirectEp.webrsRuleName && activeDirectEp.webrsEpisodeUrl) {
+          const r = await invoke<{
+            url: string;
+            proxyUrl?: string;
+            streamKind?: "hls" | "direct";
+          }>("webrs_resolve", {
+            ruleName: activeDirectEp.webrsRuleName,
+            url: activeDirectEp.webrsEpisodeUrl,
+          });
+          if (dead) return;
+          playUrl = r?.proxyUrl || r?.url || "";
+          playKind =
+            r?.streamKind === "hls" || r?.streamKind === "direct"
+              ? r.streamKind
+              : playUrl.toLowerCase().includes("m3u8")
+                ? "hls"
+                : "direct";
+          if (!playUrl) throw new Error("未解析到可用视频地址");
+          setResolvedDirectMap((prev) => ({
+            ...prev,
+            [activeDirectEp.guid]: { url: playUrl, kind: playKind ?? "hls" },
+          }));
+        }
+        if (!playUrl) throw new Error("播放地址为空");
+        await mgr.startDirectMedia(
+          playUrl,
           stage,
           engineEvents,
           activeDirectEp.guid,
           `${directPlaylist.seriesTitle} ${activeDirectEp.title}`.trim(),
           resumeSec,
-        )
-        .catch((e) => {
-          if (!dead) {
-            setBooting(false);
-            setBuffering(false);
-            setError(String(e?.message ?? e));
-          }
-        });
+          playKind,
+        );
+      };
+
+      void startDirectOrResolve().catch((e) => {
+        if (!dead) {
+          setBooting(false);
+          setBuffering(false);
+          setError(String(e?.message ?? e));
+        }
+      });
     } else {
       void mgr.start(activeTarget, stage, engineEvents).catch((e) => {
         if (!dead) {

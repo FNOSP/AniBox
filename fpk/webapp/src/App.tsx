@@ -673,7 +673,8 @@ export function WebApp() {
     setView("player");
   }, []);
   const closePlayer = useCallback(() => {
-    const wasDiscoverPlay = Boolean(livePlay || duanjuPlay);
+    const returnToDetail = duanjuPlay?.returnView === "detail";
+    const wasDiscoverPlay = Boolean(livePlay || (duanjuPlay && !returnToDetail));
     if (playerExitTimerRef.current !== null) {
       window.clearTimeout(playerExitTimerRef.current);
     }
@@ -682,7 +683,7 @@ export function WebApp() {
       playerExitTimerRef.current = null;
       setPlayerExiting(false);
       setPlayTarget(null);
-      /* [lc-2585] livePlay / duanjuPlay 也必须清 —— 点过一次直播或短剧后避免滞留 */
+      /* [lc-2585] livePlay / duanjuPlay 也必须清 —— 点过一次直播或短剧/在线源后避免滞留 */
       setLivePlay(null);
       setDuanjuPlay(null);
       setView(wasDiscoverPlay ? "discover" : detailItem ? "detail" : "home");
@@ -721,12 +722,28 @@ export function WebApp() {
     });
     const un2 = listen<{ title: string; url: string }>("webapp-play-live", (e) => {
       // [lc-2540] IPTV 直播：PlaybackManager.startLive 直播 HLS（不经飞牛会话）
+      setPlayTarget(null);
+      setDuanjuPlay(null);
       setLivePlay({ title: String(e.payload?.title ?? "直播"), url: String(e.payload?.url ?? "") });
+      setView("player");
+    });
+    const un3 = listen<WebDirectPlaySession>("webapp-play-webrs", (e) => {
+      const sess = e.payload;
+      if (!sess || !Array.isArray(sess.episodes) || sess.episodes.length === 0) return;
+      if (playerExitTimerRef.current !== null) {
+        window.clearTimeout(playerExitTimerRef.current);
+        playerExitTimerRef.current = null;
+      }
+      setPlayerExiting(false);
+      setPlayTarget(null);
+      setLivePlay(null);
+      setDuanjuPlay(sess);
       setView("player");
     });
     return () => {
       un.then((f) => f()).catch(() => {});
       un2.then((f) => f()).catch(() => {});
+      un3.then((f) => f()).catch(() => {});
     };
   }, []);
 
@@ -1142,6 +1159,8 @@ export function WebApp() {
               base={detailItemNonNull as any}
               detailStyle={settings.detailStyle ?? "polaris"}
               movieDetailStyle={settings.movieDetailStyle === "classic" ? "classic" : "editorial"}
+              webrsOn={!!settings.webrsPanelEnabled}
+              onOpenWebrsSettings={() => openSettings("webrs-engine")}
               onAmbientSrc={onDetailAmbientSrc}
               onBack={() => {
                 setView(

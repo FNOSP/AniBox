@@ -31,11 +31,23 @@ fi
 
 WIZ_PORT="${wizard_service_port:-}"
 WIZ_MODE="${wizard_account_mode:-}"
+WIZ_AGREE="${wizard_agree_terms:-}"
 {
   echo "==== install_callback ($(date '+%Y-%m-%d %H:%M:%S')) ===="
+  echo "wizard_agree_terms=${WIZ_AGREE:-<unset>}"
   echo "wizard_service_port=${WIZ_PORT:-<unset>} existing=${CUR_SVC:-<unset>}"
   echo "wizard_account_mode=${WIZ_MODE:-<unset>} existing=${CUR_MODE:-<unset>}"
 } >> "$LOGFILE" 2>&1
+
+if [ -n "$WIZ_AGREE" ] && [ "$WIZ_AGREE" != "yes" ]; then
+  msg="安装已取消：须阅读并同意隐私说明、免责声明及 GNU AGPL-3.0 开源许可协议后才能安装。"
+  [ -n "${TRIM_TEMP_LOGFILE:-}" ] && printf '%s\n' "$msg" > "$TRIM_TEMP_LOGFILE" 2>/dev/null || true
+  echo "$msg" >&2
+  exit 1
+fi
+if [ "$WIZ_AGREE" = "yes" ]; then
+  printf 'accepted_at=%s\nversion=%s\nlicense=AGPL-3.0\n' "$(date -Iseconds 2>/dev/null || date)" "${TRIM_APPVER:-}" > "$TRIM_PKGVAR/.agpl_privacy_accepted" 2>/dev/null || true
+fi
 
 # 覆盖安装时如果向导传的是默认 22350 且用户此前已改过其他端口，仅当向导非空且（尚无旧值或明确改值）时更新：
 # 若用户此前改过非默认端口且本次升级直接点下一步，保留原端口；若用户手动填了新端口则生效。

@@ -1,3 +1,9 @@
 #!/bin/bash
-# 升级前置钩子：Go 后端无状态迁移（config.json 兼容旧字段，缺省自动补默认值），无需操作。
+# 升级前置钩子：校验用户确认状态（配合向导 wizard_agree_terms 防止跳过 AGPL-3.0 与隐私确认）。
+if [ -n "${wizard_agree_terms:-}" ] && [ "${wizard_agree_terms}" != "yes" ]; then
+  msg="升级已取消：须阅读并同意隐私说明、免责声明及 GNU AGPL-3.0 开源许可协议后才能升级。"
+  [ -n "${TRIM_TEMP_LOGFILE:-}" ] && printf '%s\n' "$msg" > "$TRIM_TEMP_LOGFILE" 2>/dev/null || true
+  echo "$msg" >&2
+  exit 1
+fi
 exit 0

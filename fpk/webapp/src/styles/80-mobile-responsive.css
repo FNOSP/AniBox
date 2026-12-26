@@ -857,4 +857,14 @@ button.spg-mobile-close-btn,
   .pdt-ol-mask {
     padding: 12px;
   }
+
+  /* 移动端 GPU 预算有限：收敛高频滚动区非弹窗元素的 backdrop-filter，显著提升触屏跟手度 */
+  .pdt-glass-stair1,
+  .pdt-glass-stair2,
+  .dlib-badge,
+  .dlib-gscore,
+  .pdt-ep-pa-row .pa-btn {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }

@@ -8,6 +8,11 @@
 .card {
   cursor: pointer;
   animation: pageIn var(--dur-page) ease both;
+  contain: layout style;
+}
+.grid > .card {
+  content-visibility: auto;
+  contain-intrinsic-size: 160px 280px;
 }
 .poster-box {
   position: relative;
@@ -103,24 +108,22 @@
   position: absolute;
   top: 7px;
   left: 7px;
-  background: rgba(10, 12, 18, 0.78);
+  background: rgba(10, 12, 18, 0.8);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--r-sm);
   font-size: var(--fs-cap);
   color: var(--gold);
   font-weight: 600;
-  backdrop-filter: blur(6px);
 }
 .ep-badge {
   position: absolute;
   top: 7px;
   right: 7px;
-  background: rgba(10, 12, 18, 0.78);
+  background: rgba(10, 12, 18, 0.8);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--r-sm);
   font-size: var(--fs-cap);
-  color: rgba(233, 235, 244, 0.9);
-  backdrop-filter: blur(6px);
+  color: rgba(233, 235, 244, 0.92);
 }
 .watched-badge {
   position: absolute;
@@ -129,10 +132,7 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  /* [lc-1425] 同 .ep-mark.seen：压在海报上，改深色毛玻璃底（不再是主色渐变+反白） */
-  background: rgba(10, 12, 18, 0.72);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  background: rgba(10, 12, 18, 0.78);
   color: rgba(255, 255, 255, 0.94);
   font-size: var(--fs-cap);
   display: flex;
@@ -221,11 +221,17 @@
   inset: 0;
   z-index: 3;
   opacity: 0;
-  transition: opacity var(--dur-move);
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--dur-move), visibility 0s linear var(--dur-move);
   background: linear-gradient(180deg, rgba(10, 12, 18, 0.08), rgba(10, 12, 18, 0.62));
 }
-.card:hover .poster-actions {
+.card:hover .poster-actions,
+.card.is-menu-open .poster-actions {
   opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity var(--dur-move), visibility 0s linear 0s;
 }
 /* [lc-2321] 外观交给 51-play-controls.css 的 .pl-circle（玻璃底 + 主色三角）；
    这里只保留定位。原来 62px 实心蓝盘在整面海报墙上过响，且 `margin-left:2px`
@@ -264,9 +270,7 @@
   align-items: center;
   justify-content: center;
   color: rgba(255, 255, 255, 0.92);
-  background: rgba(10, 12, 18, 0.35);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  background: rgba(10, 12, 18, 0.56);
   transition: background var(--dur-tap), color var(--dur-tap), transform var(--dur-tap);
 }
 .pa-btn:hover {
@@ -343,4 +347,14 @@
 }
 .pa-menu button:hover {
   background: var(--hover-strong);
+}
+
+/* 长列表/大网格渲染隔离：跳过屏外卡片布局与绘制，大幅提升大媒体库与多集剧集滚动帧率 */
+.wh-grid > *,
+.hg-grid > *,
+.dip-grid > *,
+.pdt-ep-grid > *,
+.dlib-grid > * {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
 }

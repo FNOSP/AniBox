@@ -167,6 +167,13 @@
   animation: sphotKenBurns 36s ease-in-out 480ms infinite alternate;
 }
 
+/* 切离首页或窗口隐藏时彻底暂停后台 Ken Burns 与合成层提升，消除隐藏首页 60fps 后台 GPU 空转 */
+.sphot-hero.is-inactive .sphot-bg,
+.sphot-hero.is-inactive .sphot-bg-media {
+  animation-play-state: paused !important;
+  will-change: auto;
+}
+
 /* 切页进场：整幅物理弹簧非线性推镜 + 边缘立体暗影叠压旧银幕 */
 .sphot-bg[data-anim="enter"] {
   z-index: 2;

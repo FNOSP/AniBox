@@ -54,7 +54,7 @@ pub(super) fn today_key() -> String {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let secs = now_ms() / 1000;
+        let secs = super::store::now_ms() / 1000;
         let days = (secs / 86400) as i64;
         let z = days + 719_468;
         let era = if z >= 0 { z } else { z - 146_096 } / 146_097;

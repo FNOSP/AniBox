@@ -72,6 +72,15 @@ end`,
 }
 
 export function patchMenuGlassSimple(text) {
+  // [lc-3067] 本地新版 menu.lua 已在极简版基础上合入「显示跳过按钮」开关并改用 ±1 秒步进，
+  // 且移除了 [lc-3020] 注释标记；直接幂等跳过，避免回退或靶串失配阻断打包。
+  if (
+    text.includes("g_action('显示跳过按钮'") &&
+    text.includes("g_action('清除标记'") &&
+    !text.includes("items = glass_detect_items()")
+  ) {
+    return { changed: false, text };
+  }
   return replaceUnique(
     text,
     [

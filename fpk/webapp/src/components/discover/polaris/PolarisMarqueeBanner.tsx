@@ -8,12 +8,14 @@ import type { TmdbDiscoverItem } from "../../../types";
 const CYCLE_MS = 7000;
 
 export function PolarisMarqueeBanner({
+  active = true,
   items,
   libChecker,
   followedIds,
   onOpen,
   onFollow,
 }: {
+  active?: boolean;
   items: TmdbDiscoverItem[];
   libChecker: (it: TmdbDiscoverItem) => boolean;
   followedIds: Set<number>;
@@ -23,18 +25,26 @@ export function PolarisMarqueeBanner({
   const list = items.filter((x) => x.backdropPath || x.poster).slice(0, 5);
   const [idx, setIdx] = useState(0);
   const [hovering, setHovering] = useState(false);
+  const [docHidden, setDocHidden] = useState(() => typeof document !== "undefined" && document.hidden);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
 
   useEffect(() => {
     setIdx(0);
   }, [list.length]);
 
   useEffect(() => {
-    if (list.length < 2 || hovering) return;
+    if (!active || docHidden || list.length < 2 || hovering) return;
     const t = window.setTimeout(() => {
-      if (!document.hidden) setIdx((i) => (i + 1) % list.length);
+      setIdx((i) => (i + 1) % list.length);
     }, CYCLE_MS);
     return () => window.clearTimeout(t);
-  }, [idx, list.length, hovering]);
+  }, [active, docHidden, idx, list.length, hovering]);
 
   if (!list.length) {
     return <div className="pdisc-mq pdisc-mq-skel" aria-hidden="true" />;

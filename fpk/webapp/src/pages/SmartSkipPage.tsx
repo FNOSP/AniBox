@@ -134,16 +134,25 @@ export function SmartSkipPage({
 
   useEffect(() => {
     if (pollTimer.current !== null) {
-      window.clearInterval(pollTimer.current);
+      window.clearTimeout(pollTimer.current);
       pollTimer.current = null;
     }
     if (!hasActiveTask) return;
-    pollTimer.current = window.setInterval(() => {
-      void loadList(true);
-    }, 2500);
+    let alive = true;
+    const tick = async () => {
+      if (!alive) return;
+      if (!document.hidden) {
+        await loadList(true).catch(() => {});
+      }
+      if (alive) {
+        pollTimer.current = window.setTimeout(() => void tick(), 2500);
+      }
+    };
+    pollTimer.current = window.setTimeout(() => void tick(), 2500);
     return () => {
+      alive = false;
       if (pollTimer.current !== null) {
-        window.clearInterval(pollTimer.current);
+        window.clearTimeout(pollTimer.current);
         pollTimer.current = null;
       }
     };

@@ -245,11 +245,14 @@ export function WatchHistoryView({
     noteTimer.current = window.setTimeout(() => setNote(""), 2600);
   }
 
+  const loadSeqRef = useRef(0);
   const load = useCallback(async (isRefresh = false) => {
+    const mySeq = ++loadSeqRef.current;
     if (isRefresh) setBusy(true);
     setErr("");
     try {
       const r = await invoke<HistoryResp>("get_watch_history");
+      if (loadSeqRef.current !== mySeq) return;
       const list = Array.isArray(r?.items) ? r.items : [];
       setData({
         items: list,
@@ -267,9 +270,9 @@ export function WatchHistoryView({
       setMyRatings(map);
       if (isRefresh) showNote(`已刷新：共 ${list.length} 部作品`);
     } catch (e) {
-      setErr(String(e));
+      if (loadSeqRef.current === mySeq) setErr(String(e));
     } finally {
-      if (isRefresh) setBusy(false);
+      if (isRefresh && loadSeqRef.current === mySeq) setBusy(false);
     }
   }, []);
 

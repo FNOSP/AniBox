@@ -322,11 +322,14 @@ export function SourcePane({
     itemsRef.current = items;
   }, [items]);
 
-  // 「更新于」：每分钟重算一次（只影响栏头文本，内容区不重挂 ⇒ 不重播入场动画）
+  // 「更新于」：仅在页面激活且可见时每分钟刷新，避免隐藏页无谓重渲染
   useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 60_000);
+    if (!active) return;
+    const t = window.setInterval(() => {
+      if (!document.hidden) setNow(Date.now());
+    }, 60_000);
     return () => window.clearInterval(t);
-  }, []);
+  }, [active]);
 
   // 取数：当季/热门各 1 页；即将播出先取第 1 页（3 天本地持久化快照，未满 3 天零请求直出）
   useEffect(() => {
@@ -454,9 +457,15 @@ export function SourcePane({
     page < upLastPage &&
     (total === 0 || items.length < total);
 
-  // 「加载更多」：**只追加**、不重置已显示内容（先出列表，追加失败只在尾部提示）
+  // 「加载更多」：带请求序列号防飞行中切换媒体类型/子标签导致旧分页混入新列表
+  const loadMoreSeqRef = useRef(0);
+  useEffect(() => {
+    loadMoreSeqRef.current++;
+  }, [mediaType, subTab, src]);
+
   async function loadMore() {
     if (moreBusy) return;
+    const mySeq = ++loadMoreSeqRef.current;
     const next = page + 1;
     setMoreBusy(true);
     setMoreErr("");
@@ -464,6 +473,7 @@ export function SourcePane({
       const d = await invoke<DiscoverResp>("tmdb_discover", {
         arg: { mode: "upcoming", mediaType, page: next, force: false },
       });
+      if (loadMoreSeqRef.current !== mySeq) return;
       const more = Array.isArray(d?.items) ? d.items : [];
       setItems((prev) => {
         const seen = new Set(prev.map(keyOf));
@@ -473,9 +483,9 @@ export function SourcePane({
       if (typeof d?.total === "number" && d.total > 0) setTotal(d.total);
       if (typeof d?.totalPages === "number" && d.totalPages > 0) setTotalPages(d.totalPages);
     } catch (e) {
-      setMoreErr(String(e));
+      if (loadMoreSeqRef.current === mySeq) setMoreErr(String(e));
     } finally {
-      setMoreBusy(false);
+      if (loadMoreSeqRef.current === mySeq) setMoreBusy(false);
     }
   }
 
@@ -531,6 +541,10 @@ export function SourcePane({
   useEffect(() => {
     if (!active || refreshTick === lastRefreshTick.current) return;
     lastRefreshTick.current = refreshTick;
+    if (src !== "tmdb" && src !== "trakt") {
+      // 非 TMDB/Trakt 子源不触发 tmdb effect，直接释放避免顶栏旋转卡死 12 秒
+      return;
+    }
     refreshingRef.current = true;
     reportBusy("tmdb", true);
     if (src === "trakt") {

@@ -1,7 +1,7 @@
 // player/danmaku/DanmakuLayer.tsx —— 弹幕画布层 + 命令式控制器（供 mpv 风格 MpvMenuPopup 统一操控）。
 // 画布与控制面板解耦：画布只负责叠放渲染；所有 UI 菜单严格走 mpv clear 浅灰纱底弹窗，不再自带第二套样式弹层。
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { DanmakuEngine, DEFAULT_DANMAKU_STYLE, sanitizeDanmakuStyle, type DanmakuStyle } from "./DanmakuEngine";
 import { DanmakuService, type DanmakuMeta, type FilterConfig } from "./DanmakuService";
 
@@ -59,7 +59,7 @@ export interface DanmakuLayerProps {
   onControllerChange?: (ctrl: DanmakuController) => void;
 }
 
-export function DanmakuLayer({
+export const DanmakuLayer = memo(function DanmakuLayer({
   stageRef,
   guid,
   enabled,
@@ -91,6 +91,7 @@ export function DanmakuLayer({
   }, [enabled]);
 
   useEffect(() => {
+    let alive = true;
     const svc = new DanmakuService();
     serviceRef.current = svc;
     setFilter(svc.getFilter());
@@ -105,29 +106,39 @@ export function DanmakuLayer({
       svc.setContextMeta(mediaMeta);
     }
 
-    svc.onLoaded = (items, m) => {
-      setMeta(m);
-      setCount(items.length);
-      setError("");
-      setLoading(false);
-      engineRef.current?.loadItems(items);
-    };
-    svc.onError = (e) => {
-      setError(e);
-      setLoading(false);
-    };
-    svc.onMaxScreen = (n) => engineRef.current?.setMaxScreen(n || maxScreen);
-
     const eng = new DanmakuEngine();
     eng.setMaxScreen(maxScreen);
     eng.setStyle(style);
     eng.setTimeOffset(svc.getOffset());
     engineRef.current = eng;
 
+    // 绑定本地 alive 守卫与当前 eng 引用：彻底杜绝慢网切集时旧集弹幕延迟返回污染新集引擎
+    svc.onLoaded = (items, m) => {
+      if (!alive || engineRef.current !== eng) return;
+      setMeta(m);
+      setCount(items.length);
+      setError("");
+      setLoading(false);
+      eng.loadItems(items);
+    };
+    svc.onError = (e) => {
+      if (!alive || serviceRef.current !== svc) return;
+      setError(e);
+      setLoading(false);
+    };
+    svc.onMaxScreen = (n) => {
+      if (!alive || engineRef.current !== eng) return;
+      eng.setMaxScreen(n || maxScreen);
+    };
+
     return () => {
+      alive = false;
+      svc.onLoaded = undefined;
+      svc.onError = undefined;
+      svc.onMaxScreen = undefined;
       eng.detach();
-      engineRef.current = null;
-      serviceRef.current = null;
+      if (engineRef.current === eng) engineRef.current = null;
+      if (serviceRef.current === svc) serviceRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [guid]);
@@ -183,8 +194,15 @@ export function DanmakuLayer({
 
   useEffect(() => {
     if (!guid || !enabled) return;
+    let alive = true;
+    const svc = serviceRef.current;
     setLoading(true);
-    void serviceRef.current?.load(guid).finally(() => setLoading(false));
+    void svc?.load(guid).finally(() => {
+      if (alive && serviceRef.current === svc) setLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
   }, [guid, enabled]);
 
   useEffect(() => {
@@ -324,4 +342,4 @@ export function DanmakuLayer({
       style={{ display: enabled ? "block" : "none", pointerEvents: "none" }}
     />
   );
-}
+});

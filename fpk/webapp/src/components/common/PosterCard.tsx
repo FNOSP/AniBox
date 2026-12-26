@@ -6,7 +6,7 @@
  *   · 收藏 → 本地收藏 favorite_get / favorite_toggle（飞牛 favorite 接口未实现，沿用本地）
  *   · 更多 → 查看详情 / 编辑元数据 / 刷新元数据（编辑弹窗由父组件注入回调，不塞进卡片）
  *   只对真实媒体条目显示（Movie/TV/Episode/Video）；Directory、discover-* 占位条目保持原样。 */
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { invoke } from "@/platform";
 import {
   Check as IcoCheckL,
@@ -89,7 +89,7 @@ function buildCardMeta(item: MediaItem): { line: string; remain: string } {
 }
 
 
-export function PosterCard({
+export const PosterCard = memo(function PosterCard({
   item,
   onOpen,
   subtitle,
@@ -470,7 +470,7 @@ export function PosterCard({
       )}
     </div>
   );
-}
+});
 
 /** [lc-1407] 可横向翻页的一行（首页「继续观看」与各媒体库横排共用）。
  *

@@ -5,7 +5,7 @@
 //   · 左上角返回按钮 wc_back（34×30，hover 圆角 15px，图标 menu_back 18px，下方 tooltip「返回」）；
 //   · 间距 6px + 剧集标题 windowtitle（#FFFFFF，17px semibold，超出省略截断，modernz.lua:1075, 5624-5653）。
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { MpvIcon } from "../icons/mpvIcons";
 
 export interface MpvTopBarProps {
@@ -15,7 +15,7 @@ export interface MpvTopBarProps {
   onHoverChange?: (hovering: boolean) => void;
 }
 
-export function MpvTopBar({ visible, title, onBack, onHoverChange }: MpvTopBarProps) {
+export const MpvTopBar = memo(function MpvTopBar({ visible, title, onBack, onHoverChange }: MpvTopBarProps) {
   const [backHover, setBackHover] = useState(false);
 
   return (
@@ -54,4 +54,4 @@ export function MpvTopBar({ visible, title, onBack, onHoverChange }: MpvTopBarPr
       </div>
     </header>
   );
-}
+});

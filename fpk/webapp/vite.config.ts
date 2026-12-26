@@ -41,9 +41,11 @@ export default defineConfig({
     // 计划书 §7：encode 侧 wasm 是 GPL 传染源，严禁进包（buildfpk 校验产物无 dist/encode）
     rollupOptions: {
       output: {
+        // 仅将首屏公共运行时独立缓存；hls.js / jassub 等随 PlayerPage 异步分包，不再污染首屏加载
         manualChunks: {
           vendor: ["react", "react-dom"],
-          player: ["hls.js"],
+          motion: ["motion"],
+          icons: ["lucide-react"],
         },
       },
     },

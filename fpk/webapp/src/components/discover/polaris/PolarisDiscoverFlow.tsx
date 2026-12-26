@@ -258,24 +258,34 @@ export function PolarisDiscoverFlow({
     void loadAll(true).finally(() => reportBusy("polaris-discover", false));
   }, [active, refreshTick, loadAll, reportBusy]);
 
-  // 分段切换时若该段未加载则触发加载
+  const shelvesRef = useRef(shelves);
+  shelvesRef.current = shelves;
+  const toastTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    },
+    [],
+  );
+
+  // 分段切换时若该段未加载则触发加载（用 ref 读 shelves，避免任一 shelf 返回空数组时连锁重触发）
   useEffect(() => {
     if (!active || !initedRef.current) return;
     const def = POLARIS_RANK_TABS.find((t) => t.key === rankKey);
-    if (def && !shelves[def.key]) void loadShelf(def, false);
-  }, [active, rankKey, shelves, loadShelf]);
+    if (def && !shelvesRef.current[def.key]) void loadShelf(def, false);
+  }, [active, rankKey, loadShelf]);
 
   useEffect(() => {
     if (!active || !initedRef.current) return;
     const def = POLARIS_AMBIENT_TABS.find((t) => t.key === ambKey);
-    if (def && !shelves[def.key]) void loadShelf(def, false);
-  }, [active, ambKey, shelves, loadShelf]);
+    if (def && !shelvesRef.current[def.key]) void loadShelf(def, false);
+  }, [active, ambKey, loadShelf]);
 
   useEffect(() => {
     if (!active || !initedRef.current) return;
     const def = POLARIS_BRAND_TABS.find((t) => t.key === brandKey);
-    if (def && !shelves[def.key]) void loadShelf(def, false);
-  }, [active, brandKey, shelves, loadShelf]);
+    if (def && !shelvesRef.current[def.key]) void loadShelf(def, false);
+  }, [active, brandKey, loadShelf]);
 
   const isItemInLib = useCallback(
     (it: TmdbDiscoverItem) => {
@@ -312,10 +322,18 @@ export function PolarisDiscoverFlow({
         return s;
       });
       setToast(next ? `已将「${it.title}」加入追剧` : `已取消追剧「${it.title}」`);
-      window.setTimeout(() => setToast(""), 2400);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setToast("");
+      }, 2400);
     } catch (e) {
       setToast(String(e));
-      window.setTimeout(() => setToast(""), 2800);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setToast("");
+      }, 2800);
     }
   }, [followedIds]);
 
@@ -329,6 +347,7 @@ export function PolarisDiscoverFlow({
 
       <div className="pdisc-hero-row">
         <PolarisMarqueeBanner
+          active={active && !packOpen}
           items={marqueeItems}
           libChecker={isItemInLib}
           followedIds={followedIds}
@@ -337,6 +356,7 @@ export function PolarisDiscoverFlow({
         />
 
         <BlindBoxPackTile
+          active={active && !packOpen}
           theme={packTheme}
           unwatchedCount={unwatchedCount}
           totalCount={libItems.length}

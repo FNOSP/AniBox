@@ -1,8 +1,6 @@
 // components/detail/NasSkipAnalyzeButton.tsx —— 剧集详情页「分析片头片尾」胶囊按钮。
-// 点击后调用后端 /app/anibox/api/bridge/smart-skip/analyze-season，
-// 由 NAS 后端严格鉴别本季本地磁盘文件（自动排除网盘/STRM/FUSE 远程挂载）并排队分析，
-// 分析结果同步供 Web / 桌面 / 手机三端跳过片头片尾。
-import { useEffect, useRef, useState } from "react";
+// 串行定时轮询 + AbortController + alive 守卫，彻底消除并发叠罗汉与卸载/切季泄漏。
+import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw as IcoRefresh } from "@/components/icons";
 import { showAppToast } from "../../lib/metaApply";
 import { triggerAnalyzeSeason } from "../../lib/smartSkipApi";
@@ -27,71 +25,103 @@ export function NasSkipAnalyzeButton({
 }) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
-  const pollRef = useRef<number | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const pollSeqRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  const stopPoll = () => {
-    if (pollRef.current !== null) {
-      window.clearInterval(pollRef.current);
-      pollRef.current = null;
+  const stopPoll = useCallback(() => {
+    pollSeqRef.current++;
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
     }
-  };
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
 
-  useEffect(() => () => stopPoll(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopPoll();
+    };
+  }, [stopPoll]);
 
   useEffect(() => {
     stopPoll();
     setBusy(false);
     setProgress(null);
-  }, [seasonGuid]);
+  }, [seasonGuid, stopPoll]);
 
   if (!seasonGuid || episodes.length < 2) return null;
 
-  const startPoll = () => {
+  const startPoll = (targetSeasonGuid: string) => {
     stopPoll();
-    pollRef.current = window.setInterval(async () => {
+    const mySeq = pollSeqRef.current;
+
+    const tick = async () => {
+      if (!mountedRef.current || pollSeqRef.current !== mySeq) return;
+      const ac = new AbortController();
+      abortRef.current = ac;
       try {
         const res = await fetch(
-          `/app/anibox/api/bridge/smart-skip/status?type=SEASON&guid=${encodeURIComponent(seasonGuid)}`,
-          { credentials: "include" },
+          `/app/anibox/api/bridge/smart-skip/status?type=SEASON&guid=${encodeURIComponent(targetSeasonGuid)}`,
+          { credentials: "include", signal: ac.signal },
         );
         const data = await res.json();
+        if (!mountedRef.current || pollSeqRef.current !== mySeq) return;
         const task: TaskStatus | undefined = data?.task;
-        if (!task) return;
-        setProgress(task.progress ?? 0);
-        if (task.status === "COMPLETED") {
-          stopPoll();
-          setBusy(false);
-          setProgress(null);
-          showAppToast(task.message || "本季片头片尾分析完成");
-        } else if (task.status === "FAILED") {
-          stopPoll();
-          setBusy(false);
-          setProgress(null);
-          showAppToast(task.message || "片头片尾分析失败");
+        if (task) {
+          setProgress(task.progress ?? 0);
+          if (task.status === "COMPLETED") {
+            stopPoll();
+            setBusy(false);
+            setProgress(null);
+            showAppToast(task.message || "本季片头片尾分析完成");
+            return;
+          }
+          if (task.status === "FAILED") {
+            stopPoll();
+            setBusy(false);
+            setProgress(null);
+            showAppToast(task.message || "片头片尾分析失败");
+            return;
+          }
         }
       } catch {
-        /* ignore transient */
+        /* ignore abort / transient */
+      } finally {
+        if (abortRef.current === ac) abortRef.current = null;
       }
-    }, 2000);
+      if (mountedRef.current && pollSeqRef.current === mySeq) {
+        pollTimerRef.current = window.setTimeout(() => void tick(), 2000);
+      }
+    };
+
+    pollTimerRef.current = window.setTimeout(() => void tick(), 2000);
   };
 
   const handleAnalyze = async () => {
     if (busy) return;
+    const targetGuid = seasonGuid;
     setBusy(true);
     setProgress(0);
     try {
       const res = await triggerAnalyzeSeason({
-        seasonGuid,
+        seasonGuid: targetGuid,
         seriesTitle,
         seasonTitle,
       });
+      if (!mountedRef.current || targetGuid !== seasonGuid) return;
       showAppToast(
         res.excludedCount > 0
           ? `已提交本季 ${res.localEpisodes} 集本地分析（自动排除 ${res.excludedCount} 集网盘/非本地文件）`
           : `已提交本季 ${res.localEpisodes} 集片头片尾分析`,
       );
-      startPoll();
+      startPoll(targetGuid);
     } catch (e) {
+      if (!mountedRef.current) return;
       setBusy(false);
       setProgress(null);
       showAppToast(String(e));
@@ -101,20 +131,12 @@ export function NasSkipAnalyzeButton({
   return (
     <button
       type="button"
-      className="ep-mode-btn"
+      className={`pdt-act-pill pdt-skip-analyze-btn${busy ? " is-busy" : ""}`}
+      onClick={handleAnalyze}
       disabled={busy}
-      onClick={() => void handleAnalyze()}
-      title="仅对 NAS 本地硬盘文件执行片头片尾分析（网盘/STRM 自动排除）"
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 5,
-        height: 30,
-        padding: "0 10px",
-        borderRadius: 999,
-      }}
+      title="使用 NAS 本地音频指纹自动分析本季片头片尾（仅限 NAS 本地硬盘文件）"
     >
-      <IcoRefresh size={13} />
+      <IcoRefresh size={14} className={busy ? "spin" : undefined} />
       <span>{busy ? `分析中 ${progress ?? 0}%` : "分析片头片尾"}</span>
     </button>
   );

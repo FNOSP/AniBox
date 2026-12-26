@@ -1,19 +1,26 @@
 /* [discover-hub] 发现页：
    · 顶层五页签：发现 | IPTV | 短剧 | 追剧 | 社区
-   · 每个页签首次激活才拉取数据，并记住上次选中的页签与发现模式。 */
-import { useState } from "react";
+   · 每个页签首次激活才按需懒加载与拉取数据，并记住上次选中的页签与发现模式。 */
+import { Suspense, lazy, useState } from "react";
 import { LayoutGrid as IcoClassic, Sparkles as IcoSparkles } from "@/components/icons";
-import { BgmPane } from "./BgmPane";
 import { DiscoverTabs, type DiscoverTabKey } from "./DiscoverTabs";
-import { IptvPane } from "./IptvPane";
-import { SourcePane } from "./SourcePane";
-import { HongguoDiscoverView } from "./hongguo/HongguoDiscoverView";
-import type { WebDirectPlaySession } from "./hongguo/types";
 import { PolarisDiscoverFlow } from "./polaris/PolarisDiscoverFlow";
-import { TrackingPane } from "./tracking/TrackingPane";
-import { CommunityPage } from "../community/CommunityPage";
+import type { WebDirectPlaySession } from "./hongguo/types";
 import { BgmCalendarItem, MediaItem, TmdbDiscoverItem } from "../../types";
 import type { SettingsTabKey } from "../../pages/SettingsPage";
+
+const BgmPane = lazy(() => import("./BgmPane").then((m) => ({ default: m.BgmPane })));
+const IptvPane = lazy(() => import("./IptvPane").then((m) => ({ default: m.IptvPane })));
+const SourcePane = lazy(() => import("./SourcePane").then((m) => ({ default: m.SourcePane })));
+const HongguoDiscoverView = lazy(() =>
+  import("./hongguo/HongguoDiscoverView").then((m) => ({ default: m.HongguoDiscoverView })),
+);
+const TrackingPane = lazy(() =>
+  import("./tracking/TrackingPane").then((m) => ({ default: m.TrackingPane })),
+);
+const CommunityPage = lazy(() =>
+  import("../community/CommunityPage").then((m) => ({ default: m.CommunityPage })),
+);
 
 const TAB_STORAGE_KEY = "anibox.discover.tab";
 const MODE_STORAGE_KEY = "anibox.discover.mode";
@@ -119,70 +126,72 @@ export function DiscoverView({
       </div>
 
       <div className="dhub-body">
-        <div className={`dhub-pane${tab === "discover" ? " on" : ""}`}>
-          {mode === "polaris" ? (
-            <div className="dhub-scroll pdisc-scroll">
-              <PolarisDiscoverFlow
-                active={active && tab === "discover" && mode === "polaris"}
+        <Suspense fallback={<div className="dhub-loading">加载中…</div>}>
+          <div className={`dhub-pane${tab === "discover" ? " on" : ""}`}>
+            {mode === "polaris" ? (
+              <div className="dhub-scroll pdisc-scroll">
+                <PolarisDiscoverFlow
+                  active={active && tab === "discover" && mode === "polaris"}
+                  onOpenDetail={onOpenDetail}
+                  onOpenBgm={onOpenBgm}
+                  onOpenLib={onOpenLib}
+                />
+              </div>
+            ) : (
+              <div className="discover">
+                <SourcePane
+                  active={active && tab === "discover" && mode === "classic"}
+                  onOpenDetail={onOpenDetail}
+                />
+                <BgmPane
+                  active={active && tab === "discover" && mode === "classic"}
+                  onOpen={onOpenBgm}
+                  onOpenLib={onOpenLib}
+                />
+              </div>
+            )}
+          </div>
+
+          {visited.iptv && (
+            <div className={`dhub-pane${tab === "iptv" ? " on" : ""}`}>
+              <IptvPane active={active && tab === "iptv"} />
+            </div>
+          )}
+
+          {visited.duanju && (
+            <div className={`dhub-pane${tab === "duanju" ? " on" : ""}`}>
+              <HongguoDiscoverView
+                active={active && tab === "duanju"}
+                onPlaySession={(sess) => onPlayDuanju?.(sess)}
+                onOpenSettings={onOpenSettings}
+              />
+            </div>
+          )}
+
+          {visited.tracking && (
+            <div className={`dhub-pane${tab === "tracking" ? " on" : ""}`}>
+              <TrackingPane
+                active={active && tab === "tracking"}
                 onOpenDetail={onOpenDetail}
                 onOpenBgm={onOpenBgm}
                 onOpenLib={onOpenLib}
               />
             </div>
-          ) : (
-            <div className="discover">
-              <SourcePane
-                active={active && tab === "discover" && mode === "classic"}
+          )}
+
+          {visited.community && (
+            <div className={`dhub-pane${tab === "community" ? " on" : ""}`}>
+              <CommunityPage
+                embedded
+                active={active && tab === "community"}
+                guest={guest}
                 onOpenDetail={onOpenDetail}
-              />
-              <BgmPane
-                active={active && tab === "discover" && mode === "classic"}
-                onOpen={onOpenBgm}
                 onOpenLib={onOpenLib}
+                onRequireLogin={onRequireLogin}
               />
             </div>
           )}
-        </div>
-
-        {visited.iptv && (
-          <div className={`dhub-pane${tab === "iptv" ? " on" : ""}`}>
-            <IptvPane active={active && tab === "iptv"} />
-          </div>
-        )}
-
-        {visited.duanju && (
-          <div className={`dhub-pane${tab === "duanju" ? " on" : ""}`}>
-            <HongguoDiscoverView
-              active={active && tab === "duanju"}
-              onPlaySession={(sess) => onPlayDuanju?.(sess)}
-              onOpenSettings={onOpenSettings}
-            />
-          </div>
-        )}
-
-        {visited.tracking && (
-          <div className={`dhub-pane${tab === "tracking" ? " on" : ""}`}>
-            <TrackingPane
-              active={active && tab === "tracking"}
-              onOpenDetail={onOpenDetail}
-              onOpenBgm={onOpenBgm}
-              onOpenLib={onOpenLib}
-            />
-          </div>
-        )}
-
-        {visited.community && (
-          <div className={`dhub-pane${tab === "community" ? " on" : ""}`}>
-            <CommunityPage
-              embedded
-              active={active && tab === "community"}
-              guest={guest}
-              onOpenDetail={onOpenDetail}
-              onOpenLib={onOpenLib}
-              onRequireLogin={onRequireLogin}
-            />
-          </div>
-        )}
+        </Suspense>
       </div>
     </div>
   );

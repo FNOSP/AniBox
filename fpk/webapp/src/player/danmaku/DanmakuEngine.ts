@@ -84,7 +84,7 @@ const LANE_GRACE_SEC = 1.5;
 const PENDING_QUEUE_MAX = 64;
 const DUP_TEXT_SEC = 1.0;
 const RECENT_TEXTS_MAX = 2048;
-const RECT_SYNC_EVERY = 30;
+const CANVAS_POOL_MAX = 64;
 const BACKWARD_RELOCATE_SEC = 0.4;
 const BACKWARD_JITTER_DELETE_SEC = -0.6;
 
@@ -170,6 +170,7 @@ export class DanmakuEngine {
 
   // 渲染态
   private active = new Map<number, ActiveState>();
+  private canvasPool: HTMLCanvasElement[] = [];
   private pending: number[] = [];
   private cursor = 0;
   private recentTexts = new Map<string, number>();
@@ -185,7 +186,6 @@ export class DanmakuEngine {
   private appliedSignature: string | null = null;
   private autoScaleK = -1;
   private needRectSync = true;
-  private rectTicks = 0;
   private rectRO: ResizeObserver | null = null;
   private cleanupListeners: (() => void) | null = null;
   private enabled = true;
@@ -194,6 +194,35 @@ export class DanmakuEngine {
   private readonly frameSmoother = new DanmakuFrameTimeSmoother();
   private smoothTime = -1;
   private lastRafMs = 0;
+
+  private acquireCanvas(w: number, h: number): HTMLCanvasElement {
+    const cvs = this.canvasPool.pop() ?? document.createElement("canvas");
+    if (cvs.width !== w) cvs.width = w;
+    if (cvs.height !== h) cvs.height = h;
+    return cvs;
+  }
+
+  private releaseCanvas(cvs: HTMLCanvasElement): void {
+    if (this.canvasPool.length < CANVAS_POOL_MAX) {
+      this.canvasPool.push(cvs);
+    } else {
+      cvs.width = 0;
+      cvs.height = 0;
+    }
+  }
+
+  private clearActiveMap(): void {
+    for (const a of this.active.values()) {
+      this.releaseCanvas(a.cvs);
+    }
+    this.active.clear();
+  }
+
+  private wakeLoop(): void {
+    if (!this.enabled || !this.canvas || !this.video) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (!this.rafId) this.startRender();
+  }
 
   /** 外部驱动入口：引擎在 rAF 里读 video.currentTime（暂停跳帧省电）。 */
   attach(canvas: HTMLCanvasElement, video: HTMLVideoElement): void {
@@ -210,22 +239,38 @@ export class DanmakuEngine {
     const markDirty = () => {
       this.needRectSync = true;
       this.renderDirty = true;
+      this.wakeLoop();
     };
     const onSeeked = () => {
       this.pendingSeekRelocate = true;
       this.renderDirty = true;
       this.lastPausedDraw = false;
+      this.wakeLoop();
     };
     const onPlayWake = () => {
       this.renderDirty = true;
       this.lastPausedDraw = false;
-      if (this.enabled && !this.rafId) this.startRender();
+      this.wakeLoop();
     };
     const onLoadedMeta = () => {
       this.needRectSync = true;
       this.sizeChanged = true;
       this.renderDirty = true;
       this.lastPausedDraw = false;
+      this.wakeLoop();
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (this.rafId) {
+          cancelAnimationFrame(this.rafId);
+          this.rafId = 0;
+        }
+        this.lastRafMs = 0;
+      } else {
+        this.renderDirty = true;
+        this.lastPausedDraw = false;
+        this.wakeLoop();
+      }
     };
 
     if (typeof ResizeObserver !== "undefined") {
@@ -239,6 +284,7 @@ export class DanmakuEngine {
     video.addEventListener("seeked", onSeeked);
     window.addEventListener("resize", markDirty);
     document.addEventListener("fullscreenchange", markDirty);
+    document.addEventListener("visibilitychange", onVisibility);
     this.cleanupListeners = () => {
       video.removeEventListener("loadedmetadata", onLoadedMeta);
       video.removeEventListener("loadeddata", onPlayWake);
@@ -247,6 +293,7 @@ export class DanmakuEngine {
       video.removeEventListener("seeked", onSeeked);
       window.removeEventListener("resize", markDirty);
       document.removeEventListener("fullscreenchange", markDirty);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }
 
@@ -293,6 +340,7 @@ export class DanmakuEngine {
     this.timeOffset = v;
     this.pendingOffsetRelocate = true;
     this.renderDirty = true;
+    this.wakeLoop();
   }
 
   getTimeOffset(): number {
@@ -302,6 +350,7 @@ export class DanmakuEngine {
   setStyle(patch: Partial<DanmakuStyle>): void {
     this.style = sanitizeDanmakuStyle(patch, this.style);
     this.renderDirty = true;
+    this.wakeLoop();
   }
 
   getStyle(): DanmakuStyle {
@@ -333,6 +382,11 @@ export class DanmakuEngine {
   detach(): void {
     this.stopRender();
     this.cleanupAttach();
+    for (const c of this.canvasPool) {
+      c.width = 0;
+      c.height = 0;
+    }
+    this.canvasPool.length = 0;
     this.smoothTime = -1;
     this.lastRafMs = 0;
     this.frameSmoother.reset();
@@ -485,7 +539,7 @@ export class DanmakuEngine {
 
   /** seek / 首次加载 / 尺寸或样式变化时的二分定位 + 在飞弹幕回填。 */
   private relocateCursor(t: number, fontSize: number): void {
-    this.active.clear();
+    this.clearActiveMap();
     this.pending = [];
     this.resetLanes();
     this.recentTexts.clear();
@@ -543,7 +597,7 @@ export class DanmakuEngine {
   }
 
   private resetRenderState(): void {
-    this.active.clear();
+    this.clearActiveMap();
     this.pending = [];
     this.cursor = 0;
     this.recentTexts.clear();
@@ -556,9 +610,20 @@ export class DanmakuEngine {
 
   private startRender(): void {
     if (this.rafId || !this.enabled) return;
+    if (typeof document !== "undefined" && document.hidden) return;
     const loop = () => {
-      this.rafId = requestAnimationFrame(loop);
+      this.rafId = 0;
+      if (!this.enabled || (typeof document !== "undefined" && document.hidden)) return;
       this.render();
+      // 暂停且已完成当前帧绘制、没有待同步尺寸/脏标记时自动休眠，0% 空转消耗；play/seek/resize 立刻唤醒
+      const video = this.video;
+      const shouldSleep =
+        !video ||
+        !video.isConnected ||
+        (video.paused && this.lastPausedDraw && !this.renderDirty && !this.needRectSync);
+      if (!shouldSleep && this.enabled) {
+        this.rafId = requestAnimationFrame(loop);
+      }
     };
     this.rafId = requestAnimationFrame(loop);
   }
@@ -586,12 +651,15 @@ export class DanmakuEngine {
     const bw = box.w + pad * 2;
     const bh = box.h + pad * 2;
     const dpr = window.devicePixelRatio || 1;
-    const cvs = document.createElement("canvas");
-    cvs.width = Math.max(1, Math.round(bw * dpr));
-    cvs.height = Math.max(1, Math.round(bh * dpr));
+    const cwPx = Math.max(1, Math.round(bw * dpr));
+    const chPx = Math.max(1, Math.round(bh * dpr));
+    const cvs = this.acquireCanvas(cwPx, chPx);
     const c = cvs.getContext("2d");
     if (c) {
-      c.scale(dpr, dpr);
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c.clearRect(0, 0, bw, bh);
+      c.shadowColor = "transparent";
+      c.shadowBlur = 0;
       c.font = this.currentFont(fontSize);
       c.textBaseline = "alphabetic";
       const drawX = pad + box.leftOver + 1;
@@ -648,10 +716,9 @@ export class DanmakuEngine {
     if (!ctx || !canvas || !this.enabled) return;
     if (!video || !video.isConnected) return;
 
-    if (this.needRectSync || ++this.rectTicks >= RECT_SYNC_EVERY) {
-      this.rectTicks = 0;
+    if (this.needRectSync) {
       if (!this.syncCanvasRect()) {
-        // 暂未拿到有效尺寸时保留 needRectSync，下一帧立即重试而非空等 30 帧
+        // 暂未拿到有效尺寸时保留 needRectSync，下一帧立即重试
         this.needRectSync = true;
         return;
       }
@@ -800,16 +867,18 @@ export class DanmakuEngine {
       this.cursor++;
     }
 
-    // ③ 绘制活跃弹幕（容忍 MSE 轻微时间回抖，避免刚发射弹幕被误删）
+    // ③ 绘制活跃弹幕（容忍 MSE 轻微时间回抖，避免刚发射弹幕被误删；过期弹幕画布归还对象池）
     for (const [i, a] of this.active) {
       const d = this.items[i];
       if (!d || a.cvs.width <= 0 || a.cvs.height <= 0) {
+        this.releaseCanvas(a.cvs);
         this.active.delete(i);
         continue;
       }
       const dur = a.fix ? fixDuration : st.scrollDuration;
       const rawElapsed = drawTime - a.appear;
       if (rawElapsed >= dur || rawElapsed < BACKWARD_JITTER_DELETE_SEC) {
+        this.releaseCanvas(a.cvs);
         this.active.delete(i);
         continue;
       }

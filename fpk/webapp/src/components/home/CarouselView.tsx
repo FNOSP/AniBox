@@ -148,17 +148,25 @@ export function CarouselView({
     return () => clearTimeout(t);
   }, []);
 
-  // 8s 自动轮播（emby-crx 同款节奏；页面隐藏或切离首页时不切，避免回前台跳帧）
-  // [lc-117] 依赖当前片（pos）而不是常驻 interval：手动点箭头后重新起算 8s，
-  // 否则刚点过去就被自动轮播顶走，看着像「点了没反应」。
+  const [docHidden, setDocHidden] = useState(
+    () => typeof document !== "undefined" && document.hidden,
+  );
   useEffect(() => {
-    if (n < 2 || !active) return;
+    if (typeof document === "undefined") return;
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  // 8s 自动轮播（emby-crx 同款节奏；页面隐藏或切离首页时暂停，回前台后自动恢复）
+  useEffect(() => {
+    if (n < 2 || !active || docHidden) return;
     const t = setTimeout(() => {
       if (!document.hidden && active) go(1);
     }, 8000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [n, pos, active]);
+  }, [n, pos, active, docHidden]);
 
   // [lc-123-rev4] 顶栏自适应反色：把**当前这一张** hero 图的 URL 采样成 chrome 色上报。
   // 换片（pos 变）才重采；同一张图有 URL 级缓存（sampleChromeTone 内部）。采样失败 → "fallback"。

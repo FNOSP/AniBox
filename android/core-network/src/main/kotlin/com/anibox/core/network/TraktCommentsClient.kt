@@ -89,7 +89,9 @@ class TraktCommentsClient(
     }
 
     private fun getPublicArray(pathWithQuery: String): JsonArray? {
-        for (base in ENDPOINTS) {
+        // 无官方镜像密钥（第三方 fork 自建）时跳过自建镜像，直接走官方 api.trakt.tv。
+        val targets = if (secret.isNotBlank()) ENDPOINTS else listOf(DIRECT_API)
+        for (base in targets) {
             val isDirect = base == DIRECT_API
             val arr = runCatching {
                 val rb = Request.Builder()
@@ -102,9 +104,9 @@ class TraktCommentsClient(
                 if (!isDirect && secret.isNotBlank()) {
                     val ts = System.currentTimeMillis() / 1000
                     val sig = MirrorSigner.sign(secret, ts, "GET", pathWithQuery, "")
-                    rb.header("x-fntv-app", MirrorSigner.APP_ID)
-                        .header("x-fntv-ts", ts.toString())
-                        .header("x-fntv-sign", sig)
+                    rb.header(MirrorSigner.HEADER_APP, MirrorSigner.APP_ID)
+                        .header(MirrorSigner.HEADER_TS, ts.toString())
+                        .header(MirrorSigner.HEADER_SIGN, sig)
                 }
                 val req = rb.build()
 

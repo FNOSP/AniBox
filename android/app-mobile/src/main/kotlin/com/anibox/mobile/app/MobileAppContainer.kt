@@ -80,7 +80,7 @@ class MobileAppContainer(
     }
 
     val communityClient: CommunityClient by lazy {
-        CommunityClient()
+        CommunityClient(bgmSecret = BuildConfig.FNTV_BGM_SECRET)
     }
 
     val aniBoxAccountClient: AniBoxAccountClient by lazy {

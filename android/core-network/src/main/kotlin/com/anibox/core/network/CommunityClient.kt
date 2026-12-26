@@ -55,9 +55,15 @@ data class CommunityAuthSession(
 /**
  * AniBox 站内社区评价讨论客户端（对齐 src-tauri/src/community.rs + community_content.rs）：
  * - 服务端：https://inbox.690075.xyz
+ * - 准入签名：复用 FNTV_BGM_SECRET，无密钥（非官方/fork 构建）时自动关闭官方社区服务。
  * - 作品级讨论与短评免登录只读查看；登录社区账号后可直接发布评价。
  */
-class CommunityClient {
+class CommunityClient(
+    private val bgmSecret: String = "",
+) {
+    val isAvailable: Boolean
+        get() = bgmSecret.isNotBlank()
+
     private val json = Json { ignoreUnknownKeys = true }
     private val http = SharedHttpClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -69,14 +75,16 @@ class CommunityClient {
         tmdbId: Int,
         token: String? = null,
     ): CommunityWorkSummary = withContext(Dispatchers.IO) {
-        if (tmdbId <= 0) return@withContext CommunityWorkSummary()
+        if (!isAvailable || tmdbId <= 0) return@withContext CommunityWorkSummary()
         runCatching {
             val mt = if (mediaType.equals("movie", ignoreCase = true)) "movie" else "tv"
+            val pathWithQuery = "/v2/works/$mt/$tmdbId"
             val reqBuilder = Request.Builder()
-                .url("$BASE_URL/v2/works/$mt/$tmdbId")
+                .url("$BASE_URL$pathWithQuery")
                 .get()
                 .header("Accept", "application/json")
                 .header("User-Agent", "AniBox-Android/1.0")
+            MirrorSigner.applyOwnPathAuth(reqBuilder, bgmSecret, "GET", pathWithQuery)
             if (!token.isNullOrBlank()) {
                 reqBuilder.header("Authorization", "Bearer $token")
             }
@@ -129,15 +137,21 @@ class CommunityClient {
 
     suspend fun login(account: String, password: String): Result<CommunityAuthSession> = withContext(Dispatchers.IO) {
         runCatching {
+            if (!isAvailable) error("当前为非官方构建，未启用官方社区服务")
+            val pathWithQuery = "/v2/auth/login"
             val payload = buildJsonObject {
                 put("account", account.trim())
                 put("password", password)
             }.toString()
-            val req = Request.Builder()
-                .url("$BASE_URL/v2/auth/login")
-                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .header("User-Agent", "AniBox-Android/1.0")
-                .build()
+            val req = MirrorSigner.applyOwnPathAuth(
+                Request.Builder()
+                    .url("$BASE_URL$pathWithQuery")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("User-Agent", "AniBox-Android/1.0"),
+                bgmSecret,
+                "POST",
+                pathWithQuery,
+            ).build()
             val text = http.newCall(req).execute().use { resp ->
                 val b = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
@@ -165,6 +179,8 @@ class CommunityClient {
         body: String,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            if (!isAvailable) error("当前为非官方构建，未启用官方社区服务")
+            val pathWithQuery = "/v2/posts"
             val mt = if (mediaType.equals("movie", ignoreCase = true)) "movie" else "tv"
             val payload = buildJsonObject {
                 put("board", "talk")
@@ -177,12 +193,16 @@ class CommunityClient {
                 putJsonArray("imageIds") {}
                 put("clientRequestId", UUID.randomUUID().toString())
             }.toString()
-            val req = Request.Builder()
-                .url("$BASE_URL/v2/posts")
-                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .header("Authorization", "Bearer $token")
-                .header("User-Agent", "AniBox-Android/1.0")
-                .build()
+            val req = MirrorSigner.applyOwnPathAuth(
+                Request.Builder()
+                    .url("$BASE_URL$pathWithQuery")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("Authorization", "Bearer $token")
+                    .header("User-Agent", "AniBox-Android/1.0"),
+                bgmSecret,
+                "POST",
+                pathWithQuery,
+            ).build()
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     val b = resp.body?.string().orEmpty()

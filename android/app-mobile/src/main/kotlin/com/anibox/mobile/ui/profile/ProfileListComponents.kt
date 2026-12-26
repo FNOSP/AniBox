@@ -1,18 +1,26 @@
 package com.anibox.mobile.ui.profile
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +28,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import com.anibox.mobile.device.AniBoxHaptics
+import com.anibox.mobile.device.HapticEvent
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -399,10 +412,17 @@ fun SettingsGroupSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val palette = AniBoxColors.palette
+    val context = LocalContext.current
+    val view = LocalView.current
+    val toggle: (Boolean) -> Unit = { next ->
+        AniBoxHaptics.trigger(context, HapticEvent.TOGGLE, view)
+        onCheckedChange(next)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .glasmioPressScale(pressedScale = 0.985f)
+            .clickable { toggle(!checked) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -431,12 +451,12 @@ fun SettingsGroupSwitchRow(
             }
         }
         Spacer(modifier = Modifier.width(10.dp))
-        SettingsAppleSwitch(checked = checked, onCheckedChange = onCheckedChange)
+        SettingsAppleSwitch(checked = checked, onCheckedChange = toggle)
     }
 }
 
 /**
- * 统一分段选择行（带实心彩底图标 + 内嵌三段/四段胶囊选择器）。
+ * 统一分段选择行（带实心彩底图标 + Apple 风格物理弹簧滑动胶囊选择器）。
  */
 @Composable
 fun <T> SettingsGroupSegmentedRow(
@@ -448,7 +468,10 @@ fun <T> SettingsGroupSegmentedRow(
     onSelect: (T) -> Unit,
 ) {
     val palette = AniBoxColors.palette
-    val trackBg = if (palette.isDark) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.06f)
+    val context = LocalContext.current
+    val view = LocalView.current
+    val trackBg = if (palette.isDark) Color.Black.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.06f)
+    val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -471,38 +494,91 @@ fun <T> SettingsGroupSegmentedRow(
                 modifier = Modifier.weight(1f),
             )
             val currentLabel = options.firstOrNull { it.first == selected }?.second.orEmpty()
-            Text(
-                text = currentLabel,
-                fontSize = 12.5.sp,
-                color = palette.text2,
-            )
+            AnimatedContent(
+                targetState = currentLabel,
+                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                label = "segmented_label_fade",
+            ) { labelText ->
+                Text(
+                    text = labelText,
+                    fontSize = 12.5.sp,
+                    color = palette.text2,
+                )
+            }
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(trackBg)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            options.forEach { (value, label) ->
-                val active = value == selected
+        if (options.isNotEmpty()) {
+            val gap = 3.dp
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(trackBg)
+                    .padding(3.dp),
+            ) {
+                val count = options.size
+                val slotWidth = (maxWidth - gap * (count - 1)) / count
+                val indicatorOffset by animateDpAsState(
+                    targetValue = (slotWidth + gap) * selectedIndex,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                    label = "segmented_indicator_offset",
+                )
+                // 底部物理弹簧滑动选中胶囊（Apple 风格：浅色纯白柔光胶囊、深色通透亮玻璃胶囊，杜绝死黑块）
+                val thumbBg = if (palette.isDark) Color.White.copy(alpha = 0.22f) else Color.White
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .offset(x = indicatorOffset)
+                        .width(slotWidth)
+                        .fillMaxHeight()
+                        .shadow(
+                            elevation = if (palette.isDark) 0.dp else 3.dp,
+                            shape = RoundedCornerShape(9.dp),
+                            ambientColor = Color(0x223E63DD),
+                            spotColor = Color(0x283E63DD),
+                            clip = false,
+                        )
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (active) palette.primary else Color.Transparent)
-                        .clickable { onSelect(value) }
-                        .padding(vertical = 7.dp),
-                    contentAlignment = Alignment.Center,
+                        .background(thumbBg),
+                )
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = label,
-                        fontSize = 12.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (active) palette.primaryOn else palette.text1,
-                        maxLines = 1,
-                    )
+                    options.forEach { (value, label) ->
+                        val active = value == selected
+                        val activeTextColor = if (palette.isDark) Color.White else palette.accent
+                        val textColor by animateColorAsState(
+                            targetValue = if (active) activeTextColor else palette.text1,
+                            animationSpec = tween(durationMillis = 170),
+                            label = "segmented_text_color",
+                        )
+                        val interaction = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .glasmioPressScale(pressedScale = 0.96f)
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = null,
+                                ) {
+                                    if (!active) {
+                                        AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
+                                        onSelect(value)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                color = textColor,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }

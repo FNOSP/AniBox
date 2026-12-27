@@ -35,14 +35,19 @@
   animation-play-state: paused !important;
 }
 
-/* 窗口切到后台 / 播片遮挡 / 隐藏到托盘：暂停常驻无限装饰动画（保留整页切场转场不被误冻） */
-html[data-win-inactive="1"] *:not(.view-pane),
-html[data-win-inactive="1"] *::before,
-html[data-win-inactive="1"] *::after {
+/* 窗口切到后台 / 播片遮挡 / 隐藏到托盘：暂停常驻无限装饰动画（保留整页与首屏一次性进场动画不被误冻）。
+   使用 :where() 压低通配规则特异性为 (0,1,1)，确保下方 (0,2,1) 放行规则 100% 生效。 */
+html[data-win-inactive="1"] :where(*:not(.view-pane):not(.app-shell)),
+html[data-win-inactive="1"] :where(*::before, *::after) {
   animation-play-state: paused !important;
 }
 
-/* 首页前景主信息区（立卡/Logo/元信息/简介/按钮）在任何失焦状态下都必须正常显影，绝不冻死在透明帧 */
+/* 根外壳 appIn、首屏银幕首帧显影、模糊底交叉淡入与前景主信息区（立卡/Logo/元信息/简介/按钮）
+   均为一次性入场动画：在启动/刷新/失焦瞬间必须完整播完，严禁冻死在半透明中间帧
+   （否则整屏蒙一层灰白纱或信息区隐身）。内层 .sphot-bg-media 的无限 Ken Burns 仍正常休眠。 */
+html[data-win-inactive="1"] .app-shell,
+html[data-win-inactive="1"] .sphot-bg,
+html[data-win-inactive="1"] .sphot-blur-backdrop-img,
 html[data-win-inactive="1"] .sphot-stage-card,
 html[data-win-inactive="1"] .sphot-stage-card *,
 html[data-win-inactive="1"] .sphot-stage-card::before,

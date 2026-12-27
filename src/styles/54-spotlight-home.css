@@ -110,13 +110,76 @@
   isolation: isolate;
 }
 
-/* ── 0. 全屏沉浸 ⇄ 下滚右上小图物理联动层（零重排、零 Mask 重绘，120fps 纯 GPU 合成） ──
-   结构：
-     · .sphot-backdrop-shell (z: 2)：原版高清剧照，以右上角为轴按 --sphot-dock-p 缩放至 0.70~0.78，
-       物理左缘（22%~30%）与物理底缘（70%~78%）完全落在上层柔糊开窗不透明保护区内；
-     · .sphot-dock-veil (z: 3)：同源柔和模糊氛围图，挂静态 10 段 Smoothstep S 曲线双轴开窗遮罩
-       （mask-composite: add），左侧 30%→62%、底部 42%→76% 超宽丝绸羽化露出右上清晰剧照，
-       彻底消灭任何竖直/水平硬边界线；过渡全程仅变更 opacity，零主线程 Paint 卡顿！ */
+/* ── 0. 全屏沉浸 ⇄ 下滚右上小图物理联动层（1:1 复刻 izuko-tv TvWallPadHero + FeatherMask） ──
+   图层结构（彻底修正：模糊底板在底层，清晰剧照在顶层自身双轴 Smoothstep 透明羽化）：
+     · .sphot-blur-backdrop (z: 1)：全屏同源柔和模糊底板（双槽 600ms 柔滑交叉淡入），
+       全屏态隐藏零蒙灰，下滚展开时承接清晰图左缘与下缘羽化出的透明像素；
+     · .sphot-backdrop-shell (z: 2)：顶层原版高清剧照（含 WebGL 水波纹），以右上角为轴按
+       --sphot-dock-p 缩放至 --sphot-dock-scale（0.66~0.73），同时对自身施加 15 段精确
+       Smoothstep（3t²-2t³）双轴正交透明羽化遮罩（mask-composite: intersect / source-in）：
+       左缘 0%..4% 全透安全带 + 4%..42% 丝绸羽化，下缘 54%..95% 丝绸羽化 + 95%..100% 全透安全带，
+       物理边缘彻底隐形、零竖线/横线/亚像素缝。 */
+.sphot-blur-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  will-change: opacity;
+}
+
+.home-spotlight .hero-stage[data-docking="1"] .sphot-blur-backdrop {
+  visibility: visible;
+  opacity: clamp(0, var(--sphot-dock-p, 0) * 3, 1);
+}
+
+.sphot-blur-backdrop-img {
+  position: absolute;
+  inset: -48px;
+  background-size: cover;
+  background-position: center 22%;
+  filter: blur(52px) saturate(1.22) brightness(0.74);
+  transform: translate3d(0, 0, 0) scale(1.14);
+  will-change: opacity, transform;
+}
+
+.sphot-blur-backdrop-img.is-back {
+  z-index: 1;
+}
+
+.sphot-blur-backdrop-img.is-entering {
+  z-index: 2;
+  animation: sphotBlurCrossfade 600ms ease-out backwards;
+}
+
+@keyframes sphotBlurCrossfade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 模糊底板上的柔和可读性暗纱：上半部轻托左侧白字保留通透原色，45% 起 Smoothstep 融入深色继续观看台座 */
+.sphot-blur-backdrop-tint {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: linear-gradient(
+    to bottom,
+    rgba(10, 12, 18, 0.28) 0%,
+    rgba(10, 12, 18, 0.30) 45%,
+    rgba(10, 11, 16, 0.42) 58%,
+    rgba(10, 11, 16, 0.60) 72%,
+    rgba(10, 10, 14, 0.80) 86%,
+    rgba(10, 10, 14, 0.92) 96%,
+    rgba(10, 10, 14, 0.96) 100%
+  );
+}
+
 .sphot-backdrop-shell {
   position: absolute;
   inset: 0;
@@ -125,79 +188,199 @@
   pointer-events: none;
   transform-origin: 100% 0%;
   transform: translate3d(0, 0, 0)
-    scale(calc(1 - var(--sphot-dock-p, 0) * (1 - var(--sphot-dock-scale, 0.74))));
+    scale(calc(1 - var(--sphot-dock-p, 0) * (1 - var(--sphot-dock-scale, 0.70))));
   will-change: transform;
 }
 
-.sphot-dock-veil {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  overflow: hidden;
-  pointer-events: none;
-  opacity: var(--sphot-dock-p, 0);
-  will-change: opacity;
-  /* 单层 10 段 Smoothstep 椭圆径向开窗遮罩（中心 76% 26%，半轴 50% 47%）：
-     · 中心 0%..38% 完全透明，右上缩小剧照主体 100% 清晰锐利；
-     · 38%..100% 按 10 段 Smoothstep 丝绸曲线无极过渡为同源柔糊氛围底；
-     · 清晰剧照物理左缘（<=26%）与物理底缘（>=74%）经几何验算全部落在 100% 不透明区外，
-       彻底消除竖直/水平折线与马赫带，且单层 mask 零重绘 120fps！ */
-  -webkit-mask-image: radial-gradient(
-    50% 47% at 76% 26%,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0) 36%,
-    rgba(0, 0, 0, 0.043) 44%,
-    rgba(0, 0, 0, 0.156) 52%,
-    rgba(0, 0, 0, 0.316) 60%,
-    rgba(0, 0, 0, 0.5) 68%,
-    rgba(0, 0, 0, 0.684) 76%,
-    rgba(0, 0, 0, 0.844) 84%,
-    rgba(0, 0, 0, 0.957) 92%,
-    rgba(0, 0, 0, 1) 100%
-  );
-  mask-image: radial-gradient(
-    50% 47% at 76% 26%,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0) 36%,
-    rgba(0, 0, 0, 0.043) 44%,
-    rgba(0, 0, 0, 0.156) 52%,
-    rgba(0, 0, 0, 0.316) 60%,
-    rgba(0, 0, 0, 0.5) 68%,
-    rgba(0, 0, 0, 0.684) 76%,
-    rgba(0, 0, 0, 0.844) 84%,
-    rgba(0, 0, 0, 0.957) 92%,
-    rgba(0, 0, 0, 1) 100%
-  );
+/* 下滚过渡与停泊态：清晰剧照自身双轴正交 15 段 Smoothstep 透明羽化（左 4%→42%，下 54%→95%），
+   对照 izuko-tv FeatherMask.kt（DstIn × DstIn）与 TvCards.kt fadeOutProfile（3t²-2t³）。
+   静态兜底兼容旧版 WebView2 109~118；现代内核（WebView2 119+）由下方 @supports 随弹簧连续插值。 */
+.home-spotlight .hero-stage[data-docking="1"] .sphot-backdrop-shell {
+  -webkit-mask-image:
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0) 4%,
+      rgba(0, 0, 0, 0.015) 6.7%,
+      rgba(0, 0, 0, 0.055) 9.4%,
+      rgba(0, 0, 0, 0.118) 12.1%,
+      rgba(0, 0, 0, 0.198) 14.9%,
+      rgba(0, 0, 0, 0.292) 17.6%,
+      rgba(0, 0, 0, 0.394) 20.3%,
+      rgba(0, 0, 0, 0.5) 23%,
+      rgba(0, 0, 0, 0.606) 25.7%,
+      rgba(0, 0, 0, 0.708) 28.4%,
+      rgba(0, 0, 0, 0.802) 31.1%,
+      rgba(0, 0, 0, 0.882) 33.9%,
+      rgba(0, 0, 0, 0.945) 36.6%,
+      rgba(0, 0, 0, 0.985) 39.3%,
+      rgba(0, 0, 0, 1) 42%,
+      rgba(0, 0, 0, 1) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 1) 54%,
+      rgba(0, 0, 0, 0.985) 56.9%,
+      rgba(0, 0, 0, 0.945) 59.9%,
+      rgba(0, 0, 0, 0.882) 62.8%,
+      rgba(0, 0, 0, 0.802) 65.7%,
+      rgba(0, 0, 0, 0.708) 68.6%,
+      rgba(0, 0, 0, 0.606) 71.6%,
+      rgba(0, 0, 0, 0.5) 74.5%,
+      rgba(0, 0, 0, 0.394) 77.4%,
+      rgba(0, 0, 0, 0.292) 80.4%,
+      rgba(0, 0, 0, 0.198) 83.3%,
+      rgba(0, 0, 0, 0.118) 86.2%,
+      rgba(0, 0, 0, 0.055) 89.1%,
+      rgba(0, 0, 0, 0.015) 92.1%,
+      rgba(0, 0, 0, 0) 95%,
+      rgba(0, 0, 0, 0) 100%
+    );
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0) 4%,
+      rgba(0, 0, 0, 0.015) 6.7%,
+      rgba(0, 0, 0, 0.055) 9.4%,
+      rgba(0, 0, 0, 0.118) 12.1%,
+      rgba(0, 0, 0, 0.198) 14.9%,
+      rgba(0, 0, 0, 0.292) 17.6%,
+      rgba(0, 0, 0, 0.394) 20.3%,
+      rgba(0, 0, 0, 0.5) 23%,
+      rgba(0, 0, 0, 0.606) 25.7%,
+      rgba(0, 0, 0, 0.708) 28.4%,
+      rgba(0, 0, 0, 0.802) 31.1%,
+      rgba(0, 0, 0, 0.882) 33.9%,
+      rgba(0, 0, 0, 0.945) 36.6%,
+      rgba(0, 0, 0, 0.985) 39.3%,
+      rgba(0, 0, 0, 1) 42%,
+      rgba(0, 0, 0, 1) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 1) 54%,
+      rgba(0, 0, 0, 0.985) 56.9%,
+      rgba(0, 0, 0, 0.945) 59.9%,
+      rgba(0, 0, 0, 0.882) 62.8%,
+      rgba(0, 0, 0, 0.802) 65.7%,
+      rgba(0, 0, 0, 0.708) 68.6%,
+      rgba(0, 0, 0, 0.606) 71.6%,
+      rgba(0, 0, 0, 0.5) 74.5%,
+      rgba(0, 0, 0, 0.394) 77.4%,
+      rgba(0, 0, 0, 0.292) 80.4%,
+      rgba(0, 0, 0, 0.198) 83.3%,
+      rgba(0, 0, 0, 0.118) 86.2%,
+      rgba(0, 0, 0, 0.055) 89.1%,
+      rgba(0, 0, 0, 0.015) 92.1%,
+      rgba(0, 0, 0, 0) 95%,
+      rgba(0, 0, 0, 0) 100%
+    );
+  mask-composite: intersect;
 }
 
-/* 同源柔糊氛围图：保留饱满色彩与自然明度，与右上清晰图零明暗断层 */
-.sphot-dock-veil-img {
-  position: absolute;
-  inset: -40px;
-  background-size: cover;
-  background-position: center 22%;
-  filter: blur(46px) saturate(1.18) brightness(0.76);
-  transform: translate3d(0, 0, 0) scale(1.12);
-  will-change: transform;
-}
-
-/* 柔糊图上的微暗渐变薄纱：左侧轻压保文字对比度，底部丝滑沉入原版深底与继续观看台座 */
-.sphot-dock-veil-tint {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    to bottom,
-    rgba(10, 11, 16, 0.28) 0%,
-    rgba(10, 11, 16, 0.34) 46%,
-    rgba(10, 11, 16, 0.64) 72%,
-    rgba(10, 10, 14, 0.94) 94%,
-    rgba(10, 10, 14, 0.98) 100%
-  );
+/* 现代 WebView2（Chromium 119+）：羽化强度随临界阻尼物理弹簧 --sphot-dock-p（0→1）逐帧连续展开，
+   从全屏无羽化丝滑过渡到双轴 Smoothstep 透明羽化，单层清晰图零重影、零跳帧。 */
+@supports (color: rgb(0 0 0 / calc(1 - 0.5))) {
+  .home-spotlight .hero-stage[data-docking="1"] .sphot-backdrop-shell {
+    -webkit-mask-image:
+      linear-gradient(
+        to right,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0))) 0%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0))) 4%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.985)) 6.7%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.945)) 9.4%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.882)) 12.1%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.802)) 14.9%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.708)) 17.6%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.606)) 20.3%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.5)) 23%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.394)) 25.7%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.292)) 28.4%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.198)) 31.1%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.118)) 33.9%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.055)) 36.6%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.015)) 39.3%,
+        rgb(0 0 0 / 1) 42%,
+        rgb(0 0 0 / 1) 100%
+      ),
+      linear-gradient(
+        to bottom,
+        rgb(0 0 0 / 1) 0%,
+        rgb(0 0 0 / 1) 54%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.015)) 56.9%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.055)) 59.9%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.118)) 62.8%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.198)) 65.7%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.292)) 68.6%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.394)) 71.6%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.5)) 74.5%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.606)) 77.4%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.708)) 80.4%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.802)) 83.3%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.882)) 86.2%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.945)) 89.1%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.985)) 92.1%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0))) 95%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0))) 100%
+      );
+    -webkit-mask-composite: source-in;
+    mask-image:
+      linear-gradient(
+        to right,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0))) 0%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0))) 4%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.985)) 6.7%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.945)) 9.4%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.882)) 12.1%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.802)) 14.9%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.708)) 17.6%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.606)) 20.3%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.5)) 23%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.394)) 25.7%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.292)) 28.4%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.198)) 31.1%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.118)) 33.9%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.055)) 36.6%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.015)) 39.3%,
+        rgb(0 0 0 / 1) 42%,
+        rgb(0 0 0 / 1) 100%
+      ),
+      linear-gradient(
+        to bottom,
+        rgb(0 0 0 / 1) 0%,
+        rgb(0 0 0 / 1) 54%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.015)) 56.9%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.055)) 59.9%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.118)) 62.8%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.198)) 65.7%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.292)) 68.6%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.394)) 71.6%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.5)) 74.5%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.606)) 77.4%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.708)) 80.4%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.802)) 83.3%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.882)) 86.2%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.945)) 89.1%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0) * 0.985)) 92.1%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0))) 95%,
+        rgb(0 0 0 / calc(1 - var(--sphot-dock-p, 0))) 100%
+      );
+    mask-composite: intersect;
+  }
 }
 
 @media (max-height: 720px) {
   .sphot-hero.has-continue .sphot-deck {
     bottom: calc(var(--sphot-cont-h, 220px) + 10px);
+    transform: translate3d(
+      0,
+      calc((1 - var(--sphot-dock-p, 0)) * (var(--sphot-cont-h, 220px) - 18px)),
+      0
+    );
   }
   .sphot-poster-card {
     width: clamp(104px, 9.2vw, 136px);
@@ -246,6 +429,12 @@
   z-index: 2;
   opacity: 0.92;
   animation: sphotBgInitFade 460ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* 清晰剧照在展开/羽化状态下保持 100% 纯净不透明，避免底层柔糊图透过主体微朦 */
+.home-spotlight .hero-stage[data-docking="1"] .sphot-backdrop-shell .sphot-bg[data-anim="init"],
+.home-spotlight .hero-stage[data-docking="1"] .sphot-backdrop-shell .sphot-bg[data-anim="enter"] {
+  opacity: 1;
 }
 
 .sphot-bg[data-anim="init"] .sphot-bg-media {
@@ -360,9 +549,10 @@
   );
 }
 
-/* 底部平滑渐隐轻暗雾（克制压暗，保留中右上大片通透画幅） */
+/* 底部平滑渐隐轻暗雾（全屏态原样托底，下滚展开态平滑柔化避免与模糊底板叠加成黑带） */
 .sphot-scrim-cinema {
   z-index: 5;
+  opacity: calc(1 - var(--sphot-dock-p, 0) * 0.65);
   background: linear-gradient(
     to bottom,
     rgba(10, 10, 14, 0) 0%,
@@ -396,7 +586,7 @@ html[data-ambient="on"] .sphot-ambient-glow {
   position: absolute;
   left: var(--sphot-pad-x);
   right: calc(var(--sphot-pad-x) + 42px);
-  bottom: clamp(44px, 6.2vh, 74px);
+  bottom: clamp(28px, 3.4vh, 42px);
   z-index: 12;
   display: flex;
   align-items: flex-end;
@@ -405,12 +595,13 @@ html[data-ambient="on"] .sphot-ambient-glow {
 }
 
 /* 存在「继续观看」时，按其完整贴底实测高度实时让位，并由临界阻尼物理弹簧 --sphot-dock-p
-   连续平滑驱动上下位移（0 = 全屏左下底缘，1 = 继续观看正上方），全程零重排零文字折行抖动 */
+   连续平滑驱动上下位移（纯 CSS 直接与 --sphot-cont-h 精确抵消：p=0 恒定紧贴视口底缘 ~34px，
+   p=1 精准落在继续观看正上方 16px，绝不脱节留死空）。 */
 .sphot-hero.has-continue .sphot-deck {
-  bottom: calc(var(--sphot-cont-h, 236px) + clamp(14px, 1.8vh, 24px));
+  bottom: calc(var(--sphot-cont-h, 236px) + clamp(12px, 1.4vh, 20px));
   transform: translate3d(
     0,
-    calc((1 - var(--sphot-dock-p, 0)) * var(--sphot-deck-drop, 192px)),
+    calc((1 - var(--sphot-dock-p, 0)) * (var(--sphot-cont-h, 236px) - clamp(16px, 2vh, 22px))),
     0
   );
 }
@@ -1055,13 +1246,19 @@ html[data-ambient="on"] .sphot-ambient-glow {
   position: absolute;
   right: var(--sphot-pad-x);
   top: 50%;
-  transform: translateY(-50%);
+  transform: translate3d(0, -50%, 0);
   z-index: 16;
   pointer-events: none;
+  will-change: transform;
 }
 
 .sphot-hero.has-continue .sphot-rail-zone {
-  top: calc((100% - var(--sphot-cont-h, 236px) + 40px) / 2);
+  top: 50%;
+  transform: translate3d(
+    0,
+    calc(-50% - var(--sphot-dock-p, 0) * (var(--sphot-cont-h, 236px) * 0.5 - 20px)),
+    0
+  );
 }
 
 /* 默认态：纤细竖排点点（按钮热区 20px，视觉点芯 7px，右偏 -6px 对齐网格基线） */
@@ -1770,7 +1967,7 @@ html.perf .home-spotlight .home-sec-hero::before {
 }
 
 html.perf .sphot-ambient-glow,
-html.perf .sphot-dock-veil-img {
+html.perf .sphot-blur-backdrop-img {
   display: none;
 }
 
@@ -1877,7 +2074,8 @@ html.perf .sphot-bg[data-anim="exit"] {
   .sphot-popover,
   .sphot-thumb,
   .sphot-thumb-media img,
-  .sphot-dock-veil,
+  .sphot-blur-backdrop,
+  .sphot-blur-backdrop-img,
   .sphot-backdrop-shell,
   .home-spotlight .home-sec-hero,
   .sphot-deck,

@@ -1,5 +1,6 @@
 package com.anibox.core.network
 
+import com.anibox.core.model.FnSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -9,13 +10,11 @@ import org.junit.Test
 class TvPairingProtocolTest {
 
     @Test
-    fun encodeAndParseRoundTrip() {
+    fun encodeAndParseV2RoundTrip() {
         val now = System.currentTimeMillis()
         val payload = TvPairQrPayload(
-            pairId = TvPairingProtocol.generatePairId(),
+            pairId = "0123456789abcdef01234567",
             purpose = TvPairPurpose.LOGIN.wire,
-            hosts = listOf("192.168.1.25", "192.168.50.8"),
-            port = 43210,
             secretKey = TvPairingProtocol.generateSecretKey(),
             expiresAtMs = now + 180_000L,
             tvDevice = "客厅电视",
@@ -23,6 +22,7 @@ class TvPairingProtocolTest {
         val encoded = TvPairingProtocol.encodeQrContent(payload)
         assertTrue(encoded.startsWith(TvPairingProtocol.SCHEME_PREFIX))
         assertFalse(encoded.startsWith("http://"))
+        assertEquals(TvPairingProtocol.DEFAULT_RELAY_BASE_URL, payload.effectiveRelayBase)
 
         val parsed = TvPairingProtocol.parseQrContent(encoded).getOrThrow()
         assertEquals(payload, parsed)
@@ -32,94 +32,47 @@ class TvPairingProtocolTest {
     }
 
     @Test
-    fun rejectNonAniBoxHttpQrCode() {
-        val res1 = TvPairingProtocol.parseQrContent("http://192.168.1.10:18666/?tab=login")
-        assertTrue(res1.isFailure)
-
-        val res2 = TvPairingProtocol.parseQrContent("https://example.com/login")
-        assertTrue(res2.isFailure)
+    fun rejectNonAniBoxOrLegacyV1QrCode() {
+        assertTrue(TvPairingProtocol.parseQrContent("http://192.168.1.10:18666/?tab=login").isFailure)
+        assertTrue(TvPairingProtocol.parseQrContent("https://example.com/login").isFailure)
+        assertTrue(TvPairingProtocol.parseQrContent("anibox-tv://pair/v1?d=abc").isFailure)
     }
 
     @Test
-    fun dynamicTokensNeverRepeat() {
-        val id1 = TvPairingProtocol.generatePairId()
-        val id2 = TvPairingProtocol.generatePairId()
-        val k1 = TvPairingProtocol.generateSecretKey()
-        val k2 = TvPairingProtocol.generateSecretKey()
-        assertNotEquals(id1, id2)
-        assertNotEquals(k1, k2)
-    }
+    fun aes256GcmRoundTripAndTamperRejection() {
+        val key = TvPairingProtocol.generateSecretKey()
+        val wrongKey = TvPairingProtocol.generateSecretKey()
+        assertNotEquals(key, wrongKey)
 
-    @Test
-    fun hmacSignatureVerifiesAndRejectsTampering() {
-        val pairId = TvPairingProtocol.generatePairId()
-        val secret = TvPairingProtocol.generateSecretKey()
-        val ts = 1_760_000_000_000L
-        val body = """{"mode":"search","keyword":"芙莉莲"}""".toByteArray(Charsets.UTF_8)
-        val sig = TvPairingProtocol.signRequest(secret, pairId, ts, "POST", TvPairingProtocol.PATH_COMMIT, body)
-
-        assertTrue(
-            TvPairingProtocol.verifyRequest(
-                secretKey = secret,
-                expectedPairId = pairId,
-                headerClient = TvPairingProtocol.CLIENT_VALUE,
-                headerPairId = pairId,
-                headerTs = ts.toString(),
-                headerSig = sig,
-                method = "POST",
-                path = TvPairingProtocol.PATH_COMMIT,
-                bodyBytes = body,
-                nowMs = ts + 5_000L,
+        val pairId = "aabbccddeeff001122334455"
+        val body = TvPairCommitBody(
+            mode = "session",
+            session = FnSession(
+                server = "http://192.168.31.170:17777",
+                username = "EIKO",
+                token = "demo-token-xyz",
+                lanServer = "http://192.168.31.170:17777",
+                wanServer = "https://nas.example.com:5667",
             ),
+            nasBaseUrl = "http://192.168.31.170:8096",
+            nasAuthCode = "ABK1_demo",
+            mobileDevice = "OnePlus 13",
         )
 
-        // 篡改 body 必须失败
-        val tampered = """{"mode":"search","keyword":"篡改"}""".toByteArray(Charsets.UTF_8)
-        assertFalse(
-            TvPairingProtocol.verifyRequest(
-                secretKey = secret,
-                expectedPairId = pairId,
-                headerClient = TvPairingProtocol.CLIENT_VALUE,
-                headerPairId = pairId,
-                headerTs = ts.toString(),
-                headerSig = sig,
-                method = "POST",
-                path = TvPairingProtocol.PATH_COMMIT,
-                bodyBytes = tampered,
-                nowMs = ts + 5_000L,
-            ),
-        )
+        val blob = TvPairingProtocol.encryptCommitBody(key, pairId, "login", body)
+        assertFalse(blob.cipher.contains("EIKO"))
+        assertFalse(blob.cipher.contains("demo-token-xyz"))
 
-        // 非手机端 Client 头必须失败
-        assertFalse(
-            TvPairingProtocol.verifyRequest(
-                secretKey = secret,
-                expectedPairId = pairId,
-                headerClient = "Mozilla/5.0",
-                headerPairId = pairId,
-                headerTs = ts.toString(),
-                headerSig = sig,
-                method = "POST",
-                path = TvPairingProtocol.PATH_COMMIT,
-                bodyBytes = body,
-                nowMs = ts + 5_000L,
-            ),
-        )
+        val decrypted = TvPairingProtocol.decryptCommitBody(key, pairId, "login", blob.cipher, blob.iv).getOrThrow()
+        assertEquals(body, decrypted)
 
-        // 超过时钟偏移窗口必须失败
-        assertFalse(
-            TvPairingProtocol.verifyRequest(
-                secretKey = secret,
-                expectedPairId = pairId,
-                headerClient = TvPairingProtocol.CLIENT_VALUE,
-                headerPairId = pairId,
-                headerTs = ts.toString(),
-                headerSig = sig,
-                method = "POST",
-                path = TvPairingProtocol.PATH_COMMIT,
-                bodyBytes = body,
-                nowMs = ts + 300_000L,
-            ),
-        )
+        // 错误密钥解密必须失败
+        assertTrue(TvPairingProtocol.decryptCommitBody(wrongKey, pairId, "login", blob.cipher, blob.iv).isFailure)
+        // 跨会话 pairId 或 purpose 不匹配（AAD 校验）必须失败
+        assertTrue(TvPairingProtocol.decryptCommitBody(key, "otherpairid", "login", blob.cipher, blob.iv).isFailure)
+        assertTrue(TvPairingProtocol.decryptCommitBody(key, pairId, "config", blob.cipher, blob.iv).isFailure)
+        // 篡改密文必须失败
+        val tampered = blob.cipher.dropLast(1) + if (blob.cipher.last() == 'A') 'B' else 'A'
+        assertTrue(TvPairingProtocol.decryptCommitBody(key, pairId, "login", tampered, blob.iv).isFailure)
     }
 }

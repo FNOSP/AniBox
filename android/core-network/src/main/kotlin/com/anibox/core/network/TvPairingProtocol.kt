@@ -5,10 +5,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
-import javax.crypto.Mac
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
@@ -27,38 +27,31 @@ enum class TvPairPurpose(val wire: String, val displayName: String) {
 }
 
 /**
- * 嵌入在 TV 端动态二维码中的紧凑配对载荷（仅由 AniBox 手机端识别解析）。
- * 每次刷新重新生成随机 id、一次性密钥 k 与过期时间 exp，绝不固定。
+ * 嵌入在 TV 端动态二维码中的跨网配对载荷（v2 端到端加密协议，仅 AniBox 手机端可识别）：
+ * - 对称密钥 k（AES-256）由 TV 本地随机生成，绝不上传云端中继；
+ * - 不携带任何局域网 IP 或端口，手机使用 5G / 不同 Wi-Fi 扫任意网络电视或模拟器均可直连。
  */
 @Serializable
 data class TvPairQrPayload(
     @SerialName("v") val version: Int = TvPairingProtocol.PROTOCOL_VERSION,
     @SerialName("id") val pairId: String,
     @SerialName("p") val purpose: String,
-    @SerialName("h") val hosts: List<String>,
-    @SerialName("pt") val port: Int,
     @SerialName("k") val secretKey: String,
     @SerialName("exp") val expiresAtMs: Long,
     @SerialName("dev") val tvDevice: String = "AniBox TV",
+    @SerialName("r") val relayBase: String = "",
 ) {
     val parsedPurpose: TvPairPurpose
         get() = TvPairPurpose.fromWire(purpose)
+
+    val effectiveRelayBase: String
+        get() = relayBase.trim().trimEnd('/').ifBlank { TvPairingProtocol.DEFAULT_RELAY_BASE_URL }
 
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtMs
 }
 
 /**
- * 手机扫码后向 TV 端发起的握手通知（触发电视端即时切出「手机已扫码，待确认」浮层）。
- */
-@Serializable
-data class TvPairHandshakeBody(
-    val mobileDevice: String = "AniBox 手机端",
-    val mobileUser: String = "",
-    val mobileLoggedIn: Boolean = false,
-)
-
-/**
- * 手机端确认授权后提交给 TV 端的签名载荷。
+ * 手机端确认授权后的明文载荷（仅在手机与电视端本地存在，传输经 AES-256-GCM 密文封装）。
  */
 @Serializable
 data class TvPairCommitBody(
@@ -75,36 +68,94 @@ data class TvPairCommitBody(
     val mobileDevice: String = "AniBox 手机端",
 )
 
-/**
- * TV 端返回给手机端的统一 JSON 响应。
- */
+data class TvEncryptedBlob(
+    val cipher: String,
+    val iv: String,
+)
+
+@Serializable
+data class TvRelayCreateRequest(
+    val purpose: String,
+    val tvDevice: String,
+)
+
+@Serializable
+data class TvRelayCreateResponse(
+    val ok: Boolean = false,
+    val code: String = "",
+    val msg: String = "",
+    val pairId: String = "",
+    val tvToken: String = "",
+    val purpose: String = "",
+    val tvDevice: String = "",
+    val expiresAtMs: Long = 0L,
+)
+
+@Serializable
+data class TvRelayHandshakeRequest(
+    val pairId: String,
+    val mobileDevice: String = "AniBox 手机端",
+    val mobileUser: String = "",
+)
+
+@Serializable
+data class TvRelayCommitRequest(
+    val pairId: String,
+    val cipher: String,
+    val iv: String,
+    val mobileDevice: String = "AniBox 手机端",
+)
+
+@Serializable
+data class TvRelayPollResponse(
+    val ok: Boolean = false,
+    val code: String = "",
+    val msg: String = "",
+    val status: String = "",
+    val purpose: String = "",
+    val seq: Int = 0,
+    val cipher: String = "",
+    val iv: String = "",
+    val mobileDevice: String = "",
+    val mobileUser: String = "",
+    val expiresAtMs: Long = 0L,
+)
+
 @Serializable
 data class TvPairApiResponse(
-    val ok: Boolean,
+    val ok: Boolean = false,
     val code: String = if (ok) "OK" else "ERROR",
     val msg: String = "",
     val tvDevice: String = "",
     val purpose: String = "",
+    val expiresAtMs: Long = 0L,
+    val seq: Int = 0,
 )
 
 /**
- * AniBox 专属 TV 扫码联动协议编解码与 HMAC-SHA256 签名工具（TV 端与手机端共享单一事实源）：
- * - 使用专属自定义 Scheme：`anibox-tv://pair/v1?d=<Base64URL>`；
- * - 普通浏览器/微信/系统相机扫描无法打开任何网页，仅 AniBox 手机端内置扫一扫可识别并签名授权；
- * - 每次生成均含随机 pairId、一次性 secretKey 与有限有效期（默认 180 秒），绝不固定复用。
+ * AniBox 专属跨网 TV 扫码联动协议 v2（零知识端到端加密）：
+ * - 自定义 Scheme：`anibox-tv://pair/v2?d=<Base64URL>`（非 HTTP 网址，微信/相机扫不出内容）；
+ * - 通过官网云端中继（`https://690075.xyz/api/rc/tv-pair/`）实现跨网络互通，手机 5G/Wi-Fi 随时可扫；
+ * - 传输载荷采用 AES-256-GCM 端到端加密（密钥仅在屏幕二维码与手机间流转，中继服务器仅存密文且阅后即焚）。
  */
 object TvPairingProtocol {
-    const val PROTOCOL_VERSION = 1
-    const val SCHEME_PREFIX = "anibox-tv://pair/v1?d="
+    const val PROTOCOL_VERSION = 2
+    const val SCHEME_PREFIX = "anibox-tv://pair/v2?d="
+    const val DEFAULT_RELAY_BASE_URL = "https://690075.xyz"
     const val CLIENT_HEADER = "X-AniBox-Client"
-    const val CLIENT_VALUE = "anibox-mobile/1"
-    const val PAIR_ID_HEADER = "X-AniBox-Pair-Id"
-    const val TIMESTAMP_HEADER = "X-AniBox-Ts"
-    const val SIGNATURE_HEADER = "X-AniBox-Sig"
-    const val PATH_HANDSHAKE = "/anibox-tv/v1/handshake"
-    const val PATH_COMMIT = "/anibox-tv/v1/commit"
-    const val DEFAULT_TTL_MS = 180_000L
-    const val MAX_CLOCK_SKEW_MS = 120_000L
+    const val TV_CLIENT_VALUE = "anibox-tv/2"
+    const val MOBILE_CLIENT_VALUE = "anibox-mobile/2"
+    const val TV_TOKEN_HEADER = "X-AniBox-Tv-Token"
+    const val PATH_CREATE = "/api/rc/tv-pair/create"
+    const val PATH_HANDSHAKE = "/api/rc/tv-pair/handshake"
+    const val PATH_COMMIT = "/api/rc/tv-pair/commit"
+    const val PATH_POLL = "/api/rc/tv-pair/poll"
+    const val DEFAULT_TTL_MS = 600_000L
+    const val MANUAL_REFRESH_COOLDOWN_MS = 10_000L
+
+    private const val AES_KEY_BYTES = 32
+    private const val GCM_IV_BYTES = 12
+    private const val GCM_TAG_BITS = 128
 
     private val random = SecureRandom()
 
@@ -114,14 +165,9 @@ object TvPairingProtocol {
         explicitNulls = false
     }
 
-    fun generatePairId(): String {
-        val bytes = ByteArray(8)
-        random.nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
-
+    /** 生成 256-bit 端到端对称加密密钥（Base64URL 无填充，仅本地保留与扫码传递）。 */
     fun generateSecretKey(): String {
-        val bytes = ByteArray(16)
+        val bytes = ByteArray(AES_KEY_BYTES)
         random.nextBytes(bytes)
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
@@ -133,10 +179,13 @@ object TvPairingProtocol {
     }
 
     /**
-     * 解析二维码内容。非 AniBox TV 专属码、格式损坏或缺少关键字段时一律返回失败并附明确中文提示。
+     * 解析二维码内容。非 AniBox TV 专属码、旧版局域网码或格式损坏时返回明确中文提示。
      */
     fun parseQrContent(rawText: String): Result<TvPairQrPayload> = runCatching {
         val trimmed = rawText.trim()
+        if (trimmed.startsWith("anibox-tv://pair/v1?")) {
+            error("电视端版本较旧，请将 AniBox TV 更新至最新版后重新扫码")
+        }
         require(trimmed.startsWith(SCHEME_PREFIX)) {
             "请使用 AniBox 手机端扫描 AniBox TV 页面中的专属二维码"
         }
@@ -145,55 +194,63 @@ object TvPairingProtocol {
         val decodedBytes = Base64.getUrlDecoder().decode(b64)
         val payload = json.decodeFromString<TvPairQrPayload>(decodedBytes.toString(Charsets.UTF_8))
         require(payload.version == PROTOCOL_VERSION) {
-            "电视端协议版本（v${payload.version}）暂不支持，请更新客户端"
+            "电视端配对协议版本（v${payload.version}）暂不支持，请更新客户端"
         }
         require(payload.pairId.isNotBlank() && payload.secretKey.isNotBlank()) { "二维码凭证缺失" }
-        require(payload.port in 1..65535 && payload.hosts.isNotEmpty()) { "二维码未包含有效的局域网连接地址" }
+        val keyBytes = Base64.getUrlDecoder().decode(payload.secretKey)
+        require(keyBytes.size == AES_KEY_BYTES) { "二维码加密密钥长度无效" }
         payload
     }
 
-    fun signRequest(
-        secretKey: String,
+    /**
+     * 手机端使用二维码中的 AES-256 密钥加密授权数据（AAD 绑定 pairId 与 purpose 防跨会话替换）。
+     */
+    fun encryptCommitBody(
+        secretKeyB64: String,
         pairId: String,
-        timestampMs: Long,
-        method: String,
-        path: String,
-        bodyBytes: ByteArray,
-    ): String {
-        val bodyHash = sha256Hex(bodyBytes)
-        val canonical = "ANIBOX_TV_PAIR_V1|$pairId|$timestampMs|${method.uppercase()}|$path|$bodyHash"
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(secretKey.toByteArray(Charsets.UTF_8), "HmacSHA256"))
-        return mac.doFinal(canonical.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-    }
+        purpose: String,
+        body: TvPairCommitBody,
+    ): TvEncryptedBlob {
+        val keyBytes = Base64.getUrlDecoder().decode(secretKeyB64)
+        require(keyBytes.size == AES_KEY_BYTES) { "无效的加密密钥" }
+        val iv = ByteArray(GCM_IV_BYTES)
+        random.nextBytes(iv)
+        val plaintext = json.encodeToString(body).toByteArray(Charsets.UTF_8)
+        val aad = "ANIBOX_TV_PAIR_V2|$pairId|$purpose".toByteArray(Charsets.UTF_8)
 
-    fun verifyRequest(
-        secretKey: String,
-        expectedPairId: String,
-        headerClient: String,
-        headerPairId: String,
-        headerTs: String,
-        headerSig: String,
-        method: String,
-        path: String,
-        bodyBytes: ByteArray,
-        nowMs: Long = System.currentTimeMillis(),
-    ): Boolean {
-        if (!headerClient.startsWith("anibox-mobile/")) return false
-        if (headerPairId != expectedPairId) return false
-        val ts = headerTs.toLongOrNull() ?: return false
-        if (kotlin.math.abs(nowMs - ts) > MAX_CLOCK_SKEW_MS) return false
-        if (headerSig.length != 64) return false
-        val expected = signRequest(secretKey, expectedPairId, ts, method, path, bodyBytes)
-        return MessageDigest.isEqual(
-            expected.toByteArray(Charsets.UTF_8),
-            headerSig.lowercase().toByteArray(Charsets.UTF_8),
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
+        cipher.updateAAD(aad)
+        val encrypted = cipher.doFinal(plaintext)
+
+        val enc = Base64.getUrlEncoder().withoutPadding()
+        return TvEncryptedBlob(
+            cipher = enc.encodeToString(encrypted),
+            iv = enc.encodeToString(iv),
         )
     }
 
-    private fun sha256Hex(bytes: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        return digest.joinToString("") { "%02x".format(it) }
+    /**
+     * TV 端使用本地持有的 AES-256 密钥解密云端中继取回的密文。
+     */
+    fun decryptCommitBody(
+        secretKeyB64: String,
+        pairId: String,
+        purpose: String,
+        cipherB64: String,
+        ivB64: String,
+    ): Result<TvPairCommitBody> = runCatching {
+        val dec = Base64.getUrlDecoder()
+        val keyBytes = dec.decode(secretKeyB64)
+        val cipherBytes = dec.decode(cipherB64)
+        val ivBytes = dec.decode(ivB64)
+        require(keyBytes.size == AES_KEY_BYTES && ivBytes.size == GCM_IV_BYTES) { "密文参数无效" }
+
+        val aad = "ANIBOX_TV_PAIR_V2|$pairId|$purpose".toByteArray(Charsets.UTF_8)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(GCM_TAG_BITS, ivBytes))
+        cipher.updateAAD(aad)
+        val plainBytes = cipher.doFinal(cipherBytes)
+        json.decodeFromString<TvPairCommitBody>(plainBytes.toString(Charsets.UTF_8))
     }
 }

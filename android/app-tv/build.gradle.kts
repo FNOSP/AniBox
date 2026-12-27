@@ -4,94 +4,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-import java.time.ZoneId
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Properties
-
-fun loadFnAuthxMaterial(): Pair<String, String> {
-    val envKey = System.getenv("ANIBOX_FN_AUTHX_KEY")?.trim().orEmpty()
-    val envSecret = System.getenv("ANIBOX_FN_AUTHX_SECRET")?.trim().orEmpty()
-    if (envKey.isNotEmpty() && envSecret.isNotEmpty()) {
-        return envKey to envSecret
-    }
-    val localFile = rootProject.file("../secrets/fn-authx.local")
-    if (localFile.isFile) {
-        val props = Properties()
-        localFile.inputStream().use { props.load(it) }
-        val k = props.getProperty("ANIBOX_FN_AUTHX_KEY")?.trim().orEmpty()
-        val s = props.getProperty("ANIBOX_FN_AUTHX_SECRET")?.trim().orEmpty()
-        if (k.isNotEmpty() && s.isNotEmpty()) {
-            return k to s
-        }
-    }
-    logger.warn("未注入飞牛签名材料（secrets/fn-authx.local 缺失），TV 端 BuildConfig.FN_AUTHX_* 将为空")
-    return "" to ""
-}
-
-val (fnAuthxKey, fnAuthxSecret) = loadFnAuthxMaterial()
-val tmdbMirrorSecret: String = run {
-    val env = System.getenv("FNTV_TMDB_SECRET")?.trim().orEmpty()
-    if (env.isNotEmpty()) env else {
-        val candidates = listOf(
-            rootProject.file("../secrets/tmdb-mirror/.secret.local"),
-            rootProject.file("../secrets/tmdb.local"),
-        )
-        val file = candidates.firstOrNull { it.isFile }
-        val raw = file?.readText()?.trim().orEmpty()
-        when {
-            raw.isEmpty() -> ""
-            raw.contains("=") -> {
-                val props = Properties()
-                raw.reader().use { props.load(it) }
-                props.getProperty("FNTV_TMDB_SECRET")?.trim().orEmpty()
-            }
-            else -> raw
-        }
-    }
-}
-val (dandanplayAppId, dandanplayAppSecret) = run {
-    val envId = System.getenv("DANDANPLAY_APP_ID")?.trim().orEmpty()
-    val envSec = System.getenv("DANDANPLAY_APP_SECRET")?.trim().orEmpty()
-    if (envId.isNotEmpty() && envSec.isNotEmpty()) {
-        envId to envSec
-    } else {
-        val localFile = rootProject.file("../secrets/dandanplay.local")
-        if (localFile.isFile) {
-            val props = Properties()
-            localFile.inputStream().use { props.load(it) }
-            props.getProperty("DANDANPLAY_APP_ID")?.trim().orEmpty() to
-                props.getProperty("DANDANPLAY_APP_SECRET")?.trim().orEmpty()
-        } else {
-            "" to ""
-        }
-    }
-}
-val bgmMirrorSecret: String = run {
-    val env = System.getenv("FNTV_BGM_SECRET")?.trim().orEmpty()
-    if (env.isNotEmpty()) env else {
-        val candidates = listOf(
-            rootProject.file("../secrets/bgm-mirror/.secret.local"),
-            rootProject.file("../secrets/bgm.local"),
-        )
-        val file = candidates.firstOrNull { it.isFile }
-        val raw = file?.readText()?.trim().orEmpty()
-        when {
-            raw.isEmpty() -> ""
-            raw.startsWith("FNTV_BGM_SECRET=") || raw.contains("\nFNTV_BGM_SECRET=") -> {
-                val props = Properties()
-                raw.reader().use { props.load(it) }
-                props.getProperty("FNTV_BGM_SECRET")?.trim().orEmpty()
-            }
-            else -> raw
-        }
-    }
-}
-
-fun String.asBuildConfigString(): String = "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-
-val buildTimeStr: String = ZonedDateTime.now(ZoneId.systemDefault())
-    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+val aniboxSecrets = AniBoxSecrets.loadQuoted(rootProject)
 
 android {
     namespace = "com.anibox.tv"
@@ -104,13 +17,9 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        buildConfigField("String", "FN_AUTHX_KEY", fnAuthxKey.asBuildConfigString())
-        buildConfigField("String", "FN_AUTHX_SECRET", fnAuthxSecret.asBuildConfigString())
-        buildConfigField("String", "FNTV_TMDB_SECRET", tmdbMirrorSecret.asBuildConfigString())
-        buildConfigField("String", "FNTV_BGM_SECRET", bgmMirrorSecret.asBuildConfigString())
-        buildConfigField("String", "DANDANPLAY_APP_ID", dandanplayAppId.asBuildConfigString())
-        buildConfigField("String", "DANDANPLAY_APP_SECRET", dandanplayAppSecret.asBuildConfigString())
-        buildConfigField("String", "BUILD_TIME", buildTimeStr.asBuildConfigString())
+        aniboxSecrets.forEach { (k, quotedVal) ->
+            buildConfigField("String", k, quotedVal)
+        }
     }
 
     buildTypes {
@@ -163,6 +72,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons)
+    implementation(libs.androidx.tv.material)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)

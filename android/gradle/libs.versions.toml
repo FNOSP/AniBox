@@ -12,6 +12,7 @@ libmpv = "1.0.0"
 media3 = "1.5.1"
 zxingCore = "3.5.3"
 camerax = "1.4.1"
+tvMaterial = "1.1.0"
 junit = "4.13.2"
 
 [libraries]
@@ -38,6 +39,7 @@ androidx-camera-core = { group = "androidx.camera", name = "camera-core", versio
 androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camerax" }
 androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
+androidx-tv-material = { group = "androidx.tv", name = "tv-material", version.ref = "tvMaterial" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

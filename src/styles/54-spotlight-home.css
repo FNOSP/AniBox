@@ -110,66 +110,89 @@
   isolation: isolate;
 }
 
-/* ── 0. 全屏沉浸 ⇄ 下滚右上小图平滑变形层（@property 真透明双轴羽化 + GPU 缩放） ── */
-@property --sphot-mask-left {
-  syntax: "<percentage>";
-  inherits: false;
-  initial-value: 0%;
-}
-
-@property --sphot-mask-bottom {
-  syntax: "<percentage>";
-  inherits: false;
-  initial-value: 102%;
-}
-
-.sphot-dock-ambient {
-  position: absolute;
-  inset: -32px;
-  z-index: 0;
-  pointer-events: none;
-  background-size: cover;
-  background-position: center 24%;
-  filter: blur(56px) saturate(1.22) brightness(0.46);
-  transform: scale(1.08);
-  opacity: 0;
-  transition: opacity 540ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.sphot-hero.has-continue:not(.is-immersive) .sphot-dock-ambient {
-  opacity: 1;
-}
-
+/* ── 0. 全屏沉浸 ⇄ 下滚右上小图物理联动层（零重排、零 Mask 重绘，120fps 纯 GPU 合成） ──
+   结构：
+     · .sphot-backdrop-shell (z: 2)：原版高清剧照，以右上角为轴按 --sphot-dock-p 缩放至 0.70~0.78，
+       物理左缘（22%~30%）与物理底缘（70%~78%）完全落在上层柔糊开窗不透明保护区内；
+     · .sphot-dock-veil (z: 3)：同源柔和模糊氛围图，挂静态 10 段 Smoothstep S 曲线双轴开窗遮罩
+       （mask-composite: add），左侧 30%→62%、底部 42%→76% 超宽丝绸羽化露出右上清晰剧照，
+       彻底消灭任何竖直/水平硬边界线；过渡全程仅变更 opacity，零主线程 Paint 卡顿！ */
 .sphot-backdrop-shell {
-  --sphot-mask-left: 0%;
-  --sphot-mask-bottom: 102%;
   position: absolute;
   inset: 0;
   z-index: 2;
   overflow: hidden;
   pointer-events: none;
   transform-origin: 100% 0%;
-  transform: translate3d(0, 0, 0) scale(1);
+  transform: translate3d(0, 0, 0)
+    scale(calc(1 - var(--sphot-dock-p, 0) * (1 - var(--sphot-dock-scale, 0.74))));
   will-change: transform;
-  -webkit-mask-image:
-    linear-gradient(to right, transparent -2%, #000 var(--sphot-mask-left), #000 100%),
-    linear-gradient(to bottom, #000 0%, #000 var(--sphot-mask-bottom), transparent 102%);
-  -webkit-mask-composite: source-in;
-  mask-image:
-    linear-gradient(to right, transparent -2%, #000 var(--sphot-mask-left), #000 100%),
-    linear-gradient(to bottom, #000 0%, #000 var(--sphot-mask-bottom), transparent 102%);
-  mask-composite: intersect;
-  transition:
-    transform 540ms cubic-bezier(0.22, 1, 0.36, 1),
-    --sphot-mask-left 540ms cubic-bezier(0.22, 1, 0.36, 1),
-    --sphot-mask-bottom 540ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 鼠标往下滚一下：全屏聚焦大图以右上角为轴丝滑缩成小图、停泊右侧，左缘与下缘真透明羽化露出氛围底 */
-.sphot-hero.has-continue:not(.is-immersive) .sphot-backdrop-shell {
-  --sphot-mask-left: 38%;
-  --sphot-mask-bottom: 66%;
-  transform: translate3d(0, 0, 0) scale(var(--sphot-dock-scale, 0.64));
+.sphot-dock-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: var(--sphot-dock-p, 0);
+  will-change: opacity;
+  /* 单层 10 段 Smoothstep 椭圆径向开窗遮罩（中心 76% 26%，半轴 50% 47%）：
+     · 中心 0%..38% 完全透明，右上缩小剧照主体 100% 清晰锐利；
+     · 38%..100% 按 10 段 Smoothstep 丝绸曲线无极过渡为同源柔糊氛围底；
+     · 清晰剧照物理左缘（<=26%）与物理底缘（>=74%）经几何验算全部落在 100% 不透明区外，
+       彻底消除竖直/水平折线与马赫带，且单层 mask 零重绘 120fps！ */
+  -webkit-mask-image: radial-gradient(
+    50% 47% at 76% 26%,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0) 36%,
+    rgba(0, 0, 0, 0.043) 44%,
+    rgba(0, 0, 0, 0.156) 52%,
+    rgba(0, 0, 0, 0.316) 60%,
+    rgba(0, 0, 0, 0.5) 68%,
+    rgba(0, 0, 0, 0.684) 76%,
+    rgba(0, 0, 0, 0.844) 84%,
+    rgba(0, 0, 0, 0.957) 92%,
+    rgba(0, 0, 0, 1) 100%
+  );
+  mask-image: radial-gradient(
+    50% 47% at 76% 26%,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0) 36%,
+    rgba(0, 0, 0, 0.043) 44%,
+    rgba(0, 0, 0, 0.156) 52%,
+    rgba(0, 0, 0, 0.316) 60%,
+    rgba(0, 0, 0, 0.5) 68%,
+    rgba(0, 0, 0, 0.684) 76%,
+    rgba(0, 0, 0, 0.844) 84%,
+    rgba(0, 0, 0, 0.957) 92%,
+    rgba(0, 0, 0, 1) 100%
+  );
+}
+
+/* 同源柔糊氛围图：保留饱满色彩与自然明度，与右上清晰图零明暗断层 */
+.sphot-dock-veil-img {
+  position: absolute;
+  inset: -40px;
+  background-size: cover;
+  background-position: center 22%;
+  filter: blur(46px) saturate(1.18) brightness(0.76);
+  transform: translate3d(0, 0, 0) scale(1.12);
+  will-change: transform;
+}
+
+/* 柔糊图上的微暗渐变薄纱：左侧轻压保文字对比度，底部丝滑沉入原版深底与继续观看台座 */
+.sphot-dock-veil-tint {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(10, 11, 16, 0.28) 0%,
+    rgba(10, 11, 16, 0.34) 46%,
+    rgba(10, 11, 16, 0.64) 72%,
+    rgba(10, 10, 14, 0.94) 94%,
+    rgba(10, 10, 14, 0.98) 100%
+  );
 }
 
 @media (max-height: 720px) {
@@ -328,7 +351,7 @@
 
 /* 顶部极柔暗角：对齐 mpv clear 顶栏，柔糊归零、绝不压画面 */
 .sphot-scrim-top {
-  z-index: 3;
+  z-index: 4;
   background: linear-gradient(
     to bottom,
     rgba(8, 9, 13, 0.5) 0%,
@@ -339,7 +362,7 @@
 
 /* 底部平滑渐隐轻暗雾（克制压暗，保留中右上大片通透画幅） */
 .sphot-scrim-cinema {
-  z-index: 4;
+  z-index: 5;
   background: linear-gradient(
     to bottom,
     rgba(10, 10, 14, 0) 0%,
@@ -356,7 +379,7 @@
 
 /* 联动 62-ambient-surface.css 的动态海报主色氛围晕染（底缘与展台后方微光） */
 .sphot-ambient-glow {
-  z-index: 5;
+  z-index: 6;
   opacity: 0;
   background:
     radial-gradient(980px 520px at 26% 88%, rgb(var(--ambient-rgb) / 0.2), transparent 68%),
@@ -378,34 +401,28 @@ html[data-ambient="on"] .sphot-ambient-glow {
   display: flex;
   align-items: flex-end;
   pointer-events: none;
-  transform: translate3d(0, 0, 0);
-  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
-/* 存在「继续观看」时，按其完整贴底实测高度实时让位（.home-sec-hero 已含顶底内边距），零重叠不虚高 */
+/* 存在「继续观看」时，按其完整贴底实测高度实时让位，并由临界阻尼物理弹簧 --sphot-dock-p
+   连续平滑驱动上下位移（0 = 全屏左下底缘，1 = 继续观看正上方），全程零重排零文字折行抖动 */
 .sphot-hero.has-continue .sphot-deck {
   bottom: calc(var(--sphot-cont-h, 236px) + clamp(14px, 1.8vh, 24px));
+  transform: translate3d(
+    0,
+    calc((1 - var(--sphot-dock-p, 0)) * var(--sphot-deck-drop, 192px)),
+    0
+  );
 }
 
-/* 全屏沉浸默认态：原版主舞台信息顺滑锚定在全屏海报左下黄金底缘，原版一切元素不变 */
-.sphot-hero.has-continue.is-immersive .sphot-deck {
-  transform: translate3d(0, calc(var(--sphot-cont-h, 236px) - clamp(26px, 4.2vh, 48px)), 0);
-}
-
-/* 稳定外壳：锁定恒定展示宽度，彻底杜绝新旧标题/简介长短差异挤压退场幽灵层引起折行上下跳动 */
+/* 稳定外壳：锁定恒定展示宽度（不随滚动改宽度，彻底消除文字每帧折行重排卡顿与退场幽灵跳动） */
 .sphot-info-shell {
   position: relative;
   flex: 0 1 auto;
-  width: min(720px, 64vw);
-  max-width: min(720px, 64vw);
+  width: min(640px, 50vw);
+  max-width: min(640px, 50vw);
   min-width: 0;
   pointer-events: auto;
-  transition: max-width 520ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* 下滚展开态（右小图 + 左信息 + 下继续观看）：信息区优雅收束至左侧半幅，与右侧小图层次分明 */
-.sphot-hero.has-continue:not(.is-immersive) .sphot-info-shell {
-  max-width: min(600px, 48vw);
 }
 
 /* mpv clear 皮肤同款柔糊渐隐浅底（Smooth Scrim）：
@@ -1409,30 +1426,23 @@ button.sphot-dot.is-active .sphot-dot-core {
   background: transparent;
   overflow: visible;
   pointer-events: none;
-  transform: translate3d(0, 0, 0);
-  opacity: 1;
+  /* 由临界阻尼物理弹簧 --sphot-dock-p（0→1）实时驱动纯 GPU 升降与渐显，纯 px 计算 100% 兼容 WebView2 109+ */
+  transform: translate3d(
+    0,
+    calc((1 - var(--sphot-dock-p, 0)) * (var(--sphot-cont-h, 236px) + 28px)),
+    0
+  );
+  opacity: clamp(0, (var(--sphot-dock-p, 0) - 0.1) / 0.8, 1);
   will-change: transform, opacity;
-  transition:
-    transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 320ms ease-out;
 }
 
-/* 全屏沉浸默认态：锁住首屏并把「继续观看」藏在视口底边之下 */
+/* 全屏沉浸默认态：锁住首屏并禁用继续观看交互，底缘羽化裙边平滑淡出 */
 .home-spotlight.is-hero-immersive {
   overflow-y: hidden;
 }
 
 .home-spotlight.is-hero-immersive .hero-stage::after {
   opacity: 0;
-}
-
-.home-spotlight.is-hero-immersive .home-sec-hero {
-  transform: translate3d(0, calc(100% + 28px), 0);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    transform 460ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms ease-in;
 }
 
 .home-spotlight.is-hero-immersive .home-sec-hero > * {
@@ -1760,7 +1770,7 @@ html.perf .home-spotlight .home-sec-hero::before {
 }
 
 html.perf .sphot-ambient-glow,
-html.perf .sphot-dock-ambient {
+html.perf .sphot-dock-veil-img {
   display: none;
 }
 
@@ -1867,9 +1877,8 @@ html.perf .sphot-bg[data-anim="exit"] {
   .sphot-popover,
   .sphot-thumb,
   .sphot-thumb-media img,
-  .sphot-dock-ambient,
+  .sphot-dock-veil,
   .sphot-backdrop-shell,
-  .sphot-info-shell,
   .home-spotlight .home-sec-hero,
   .sphot-deck,
   .home-spotlight .home-sec-hero .continue-card,

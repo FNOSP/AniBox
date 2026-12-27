@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"os"
@@ -90,7 +91,7 @@ func defaultSmartSkipConfig() SmartSkipConfig {
 		MinSegmentSec:         int(nasSkipMinSegSec),
 		MaxSegmentSec:         int(nasSkipMaxSegSec),
 		CorrThreshold:         0.78,
-		MaxEpisodesPerSeason:  24,
+		MaxEpisodesPerSeason:  0, // 0 表示不限制，分析整季全部集数
 		ScanRecap:             false,
 		ScanPreview:           false,
 		FallbackWeb:           true,
@@ -126,10 +127,10 @@ func normalizeSmartSkipConfig(cfg SmartSkipConfig) SmartSkipConfig {
 	if cfg.CorrThreshold < 0.55 || cfg.CorrThreshold > 0.95 {
 		cfg.CorrThreshold = 0.78
 	}
-	if cfg.MaxEpisodesPerSeason < 4 {
-		cfg.MaxEpisodesPerSeason = 24
-	} else if cfg.MaxEpisodesPerSeason > 200 {
-		cfg.MaxEpisodesPerSeason = 200
+	if cfg.MaxEpisodesPerSeason < 0 {
+		cfg.MaxEpisodesPerSeason = 0
+	} else if cfg.MaxEpisodesPerSeason > 500 {
+		cfg.MaxEpisodesPerSeason = 500
 	}
 	return cfg
 }
@@ -149,10 +150,12 @@ type AnalysisTaskStatus struct {
 
 // AnalyzeEpisodeInput 单集分析输入参数。
 type AnalyzeEpisodeInput struct {
-	GUID          string  `json:"guid"`
-	FilePath      string  `json:"filePath"`
-	EpisodeNumber int     `json:"episodeNumber"`
-	Duration      float64 `json:"duration"`
+	GUID               string  `json:"guid"`
+	MediaGUID          string  `json:"mediaGuid,omitempty"`
+	FilePath           string  `json:"filePath"`
+	EpisodeNumber      int     `json:"episodeNumber"`
+	Duration           float64 `json:"duration"`
+	PermissionFallback bool    `json:"permissionFallback,omitempty"`
 }
 
 // AnalyzeRequest 提交分析请求。
@@ -164,6 +167,7 @@ type AnalyzeRequest struct {
 	SeasonTitle string                `json:"seasonTitle,omitempty"`
 	Force       bool                  `json:"force"`
 	Episodes    []AnalyzeEpisodeInput `json:"episodes"`
+	fnCall      *fnOSCall             `json:"-"`
 }
 
 type smartSkipManager struct {
@@ -574,10 +578,13 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 
 	type epData struct {
 		ep         AnalyzeEpisodeInput
+		inputSrc   string
 		ch         ChapterSkipResult
 		introFP    *AudioFingerprint
 		outroFP    *AudioFingerprint
 		outroStart float64
+		introWin   float64
+		outroWin   float64
 	}
 
 	valid := make([]epData, 0, len(req.Episodes))
@@ -591,55 +598,162 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 	maxSegCfg := float64(cfg.MaxSegmentSec)
 	corrThreshCfg := cfg.CorrThreshold
 
-	skippedNonLocal := 0
-	chapterDirectHits := 0
-	for idx, ep := range req.Episodes {
+	// 预扫描需要走本机回环读取的权限受限本机硬盘文件（严格白名单，绝不放行网盘/远程挂载）
+	loopbackWhitelist := make(map[string]bool)
+	accessCache := make([]localPathProbe, len(req.Episodes))
+	for i, ep := range req.Episodes {
 		fp := strings.TrimSpace(ep.FilePath)
 		if fp == "" {
 			continue
 		}
-		if ok, _, _ := classifyLocalMediaPath(fp, nil); !ok {
+		acc := probeLocalPathAccess(fp, nil)
+		accessCache[i] = acc
+		if acc.IsLocalDisk && acc.PermissionDenied && strings.TrimSpace(ep.MediaGUID) != "" {
+			loopbackWhitelist[strings.TrimSpace(ep.MediaGUID)] = true
+		}
+	}
+
+	var loopProxy *localLoopbackRangeProxy
+	if len(loopbackWhitelist) > 0 {
+		var call fnOSCall
+		hasCall := false
+		if req.fnCall != nil && strings.TrimSpace(req.fnCall.Authorization) != "" {
+			call = *req.fnCall
+			hasCall = true
+		} else if tok := strings.TrimSpace(b.serverFnToken()); tok != "" {
+			call = fnOSCall{Authorization: tok, Cookie: "Trim-MC-token=" + tok}
+			hasCall = true
+		}
+		if hasCall {
+			if p, perr := b.startLocalLoopbackRangeProxy(call, loopbackWhitelist); perr == nil {
+				loopProxy = p
+				defer loopProxy.Close()
+				log.Printf("[smart-skip] 季=%s 检测到 %d 集本机权限受限文件，已启用一次性本机回环直读", req.SeasonGUID, len(loopbackWhitelist))
+			} else {
+				log.Printf("[smart-skip] 季=%s 启动本机回环直读失败: %v", req.SeasonGUID, perr)
+			}
+		}
+	}
+
+	skippedNonLocal := 0
+	firstSkipReason := ""
+	permissionBlocked := 0
+	extractFailed := 0
+	firstExtractErr := ""
+	chapterDirectHits := 0
+	loopbackUsed := 0
+	seasonForceSpectral := false
+	hasChromaprint := false
+	hasSpectral := false
+
+	for idx, ep := range req.Episodes {
+		fp := strings.TrimSpace(ep.FilePath)
+		if fp == "" {
 			skippedNonLocal++
+			if firstSkipReason == "" {
+				firstSkipReason = "缺少本机文件路径"
+			}
+			continue
+		}
+		acc := accessCache[idx]
+		inputSrc := ""
+		if acc.IsLocalDisk && acc.DirectReadable {
+			inputSrc = fp
+		} else if acc.IsLocalDisk && acc.PermissionDenied {
+			if mg := strings.TrimSpace(ep.MediaGUID); mg != "" && loopProxy != nil {
+				inputSrc = loopProxy.URLFor(mg)
+				loopbackUsed++
+			} else {
+				permissionBlocked++
+				continue
+			}
+		} else {
+			skippedNonLocal++
+			if firstSkipReason == "" && acc.Reason != "" {
+				firstSkipReason = acc.Reason
+			}
 			continue
 		}
 
-		// 第 1 层：优先读取 MKV/MP4 内嵌章节标记（OP/ED 100% 精准，50ms/集）
-		ch := probeEpisodeChapters(ctx, ffmpegBin, fp, ep.Duration)
+		// 规范化传入时长，并通过 ffprobe 一次读取章节标记与真实媒体时长
+		ep.Duration = normalizeDurationSec(ep.Duration)
+		ch := probeEpisodeChapters(ctx, ffmpegBin, inputSrc, ep.Duration)
+		if ep.Duration <= 0 && ch.Duration > 0 {
+			ep.Duration = ch.Duration
+		}
 		if ch.HasIntro && ch.HasCredits {
 			chapterDirectHits++
-			valid = append(valid, epData{ep: ep, ch: ch})
+			valid = append(valid, epData{ep: ep, inputSrc: inputSrc, ch: ch})
 		} else {
-			// 第 2 层：Chromaprint 优先，不支持时自动回落纯 Go 32-bit 频谱差分声学指纹
+			// 第 2 层：Chromaprint 优先，不支持或覆盖不足时自动回落纯 Go 32-bit 频谱差分声学指纹
 			var introFP *AudioFingerprint
+			var introWin float64
+			var epIntroErr error
 			if !ch.HasIntro {
-				introWin := introWinCfg
+				introWin = introWinCfg
 				if ep.Duration > 0 && ep.Duration*0.40 < introWin {
 					introWin = ep.Duration * 0.40
 				}
-				if f, err := extractAudioFingerprint(ctx, ffmpegBin, fp, 0, introWin); err == nil {
+				if introWin < minSegCfg {
+					introWin = introWinCfg
+				}
+				if f, err := extractAudioFingerprintWithOptions(ctx, ffmpegBin, inputSrc, 0, introWin, seasonForceSpectral); err == nil {
 					introFP = f
+					if f.Method == "spectral32" {
+						hasSpectral = true
+						seasonForceSpectral = true
+					} else if f.Method == "chromaprint" {
+						hasChromaprint = true
+					}
+				} else {
+					epIntroErr = err
 				}
 			}
 			var outroFP *AudioFingerprint
 			var outroStart float64
+			var outroWin float64
+			var epOutroErr error
 			if !ch.HasCredits && ep.Duration > minSegCfg*2 {
-				outroWin := outroWinCfg
+				outroWin = outroWinCfg
 				if ep.Duration*0.40 < outroWin {
 					outroWin = ep.Duration * 0.40
 				}
 				outroStart = math.Max(0, ep.Duration-outroWin)
-				if f, err := extractAudioFingerprint(ctx, ffmpegBin, fp, outroStart, outroWin); err == nil {
+				if f, err := extractAudioFingerprintWithOptions(ctx, ffmpegBin, inputSrc, outroStart, outroWin, seasonForceSpectral); err == nil {
 					outroFP = f
+					if f.Method == "spectral32" {
+						hasSpectral = true
+						seasonForceSpectral = true
+					} else if f.Method == "chromaprint" {
+						hasChromaprint = true
+					}
+				} else {
+					epOutroErr = err
 				}
 			}
 			if ch.HasIntro || ch.HasCredits || introFP != nil || outroFP != nil {
 				valid = append(valid, epData{
 					ep:         ep,
+					inputSrc:   inputSrc,
 					ch:         ch,
 					introFP:    introFP,
 					outroFP:    outroFP,
 					outroStart: outroStart,
+					introWin:   introWin,
+					outroWin:   outroWin,
 				})
+			} else {
+				extractFailed++
+				errPick := epIntroErr
+				if errPick == nil {
+					errPick = epOutroErr
+				}
+				if errPick != nil {
+					if firstExtractErr == "" {
+						firstExtractErr = errPick.Error()
+					}
+					log.Printf("[smart-skip] 季=%s 第%d集(%s) 指纹提取失败: %v", req.SeasonGUID, ep.EpisodeNumber, filepath.Base(fp), errPick)
+				}
 			}
 		}
 
@@ -650,11 +764,43 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 		})
 	}
 
-	if len(valid) == 0 || (len(valid) < 2 && chapterDirectHits == 0) {
-		msg := "可读的 NAS 本地剧集不足 2 集，无法执行同季指纹比对"
-		if skippedNonLocal > 0 {
-			msg = fmt.Sprintf("已自动排除 %d 集网盘/远程挂载或不可读文件，可用 NAS 本地剧集不足 2 集", skippedNonLocal)
+	// 同季若因单集降级导致同时存在 chromaprint 与 spectral32，将少数 chromaprint 集补算为 spectral32 确保全季可互相匹配
+	if hasChromaprint && hasSpectral {
+		for i := range valid {
+			if valid[i].introFP != nil && valid[i].introFP.Method != "spectral32" && valid[i].introWin > 0 {
+				if f, err := extractAudioFingerprintWithOptions(ctx, ffmpegBin, valid[i].inputSrc, 0, valid[i].introWin, true); err == nil {
+					valid[i].introFP = f
+				}
+			}
+			if valid[i].outroFP != nil && valid[i].outroFP.Method != "spectral32" && valid[i].outroWin > 0 {
+				if f, err := extractAudioFingerprintWithOptions(ctx, ffmpegBin, valid[i].inputSrc, valid[i].outroStart, valid[i].outroWin, true); err == nil {
+					valid[i].outroFP = f
+				}
+			}
 		}
+	}
+
+	if len(valid) == 0 || (len(valid) < 2 && chapterDirectHits == 0) {
+		var msg string
+		switch {
+		case extractFailed > 0:
+			detail := firstExtractErr
+			if detail == "" {
+				detail = "ffmpeg 未能解出有效音频流"
+			}
+			msg = fmt.Sprintf("本季共 %d 集，音频指纹提取失败 %d 集（%s）", len(req.Episodes), extractFailed, detail)
+		case permissionBlocked > 0:
+			msg = fmt.Sprintf("本季共 %d 集，%d 集本地文件无直接读取权限且未能启用飞牛本机回环读取，请在 NAS 端重新登录后重试", len(req.Episodes), permissionBlocked)
+		case skippedNonLocal > 0:
+			rsn := firstSkipReason
+			if rsn == "" {
+				rsn = "网盘/远程挂载或不可读文件"
+			}
+			msg = fmt.Sprintf("已自动排除 %d/%d 集（%s），可用 NAS 本地剧集不足 2 集", skippedNonLocal, len(req.Episodes), rsn)
+		default:
+			msg = fmt.Sprintf("本季共 %d 集，有效可比对集数仅 %d 集（不足 2 集），无法执行同季指纹比对", len(req.Episodes), len(valid))
+		}
+		log.Printf("[smart-skip] 任务失败 key=%s: %s", key, msg)
 		b.updateTask(key, func(st *AnalysisTaskStatus) {
 			st.Status = "FAILED"
 			st.Progress = 100
@@ -668,18 +814,18 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 		st.Message = "正在执行多集共识声学指纹比对…"
 	})
 
-	// 为第 i 集挑选最多 4 个不同参考集（绕开第 1 集无 OP 或特别篇的影响）
+	// 为第 i 集挑选最多 6 个邻近与分布参考集（兼顾第 1 集无 OP、特别篇及半年番中途换 OP1/OP2 场景）
 	pickPeers := func(i, n int) []int {
-		cand := []int{i - 1, i + 1, n / 2, n - 1, 1, 2}
+		cand := []int{i - 1, i + 1, i - 2, i + 2, i - 3, i + 3, n / 3, (2 * n) / 3, n / 2, 1, n - 1}
 		seen := map[int]bool{i: true}
-		out := make([]int, 0, 4)
+		out := make([]int, 0, 6)
 		for _, c := range cand {
 			if c < 0 || c >= n || seen[c] {
 				continue
 			}
 			seen[c] = true
 			out = append(out, c)
-			if len(out) >= 4 {
+			if len(out) >= 6 {
 				break
 			}
 		}
@@ -779,7 +925,11 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 		st.Status = "COMPLETED"
 		st.Progress = 100
 		st.Completed = len(valid)
-		st.Message = fmt.Sprintf("分析完成：共扫描 %d 集，识别出 %d 集片头/片尾", len(valid), foundCount)
+		if loopbackUsed > 0 {
+			st.Message = fmt.Sprintf("分析完成：共扫描 %d 集（含 %d 集本机回环读取），识别出 %d 集片头/片尾", len(valid), loopbackUsed, foundCount)
+		} else {
+			st.Message = fmt.Sprintf("分析完成：共扫描 %d 集，识别出 %d 集片头/片尾", len(valid), foundCount)
+		}
 	})
 }
 
@@ -884,7 +1034,7 @@ func (b *Bridge) handleV1SmartSkipConfig(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		b.saveSmartSkipConfig(cfg)
-		writeClientAPIJSON(w, cfg)
+		writeClientAPIJSON(w, normalizeSmartSkipConfig(cfg))
 	default:
 		writeClientAPIError(w, http.StatusMethodNotAllowed, 4005, "仅支持 GET / POST")
 	}
@@ -916,8 +1066,8 @@ func (b *Bridge) handleWebSmartSkipSummary(w http.ResponseWriter, r *http.Reques
 	}
 	b.smartSkip.mu.Unlock()
 	sort.Slice(tasks, func(i, j int) bool { return tasks[i].UpdatedAt > tasks[j].UpdatedAt })
-	if len(tasks) > 10 {
-		tasks = tasks[:10]
+	if len(tasks) > 50 {
+		tasks = tasks[:50]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":           true,
@@ -944,7 +1094,7 @@ func (b *Bridge) handleWebSmartSkipConfig(w http.ResponseWriter, r *http.Request
 		return
 	}
 	b.saveSmartSkipConfig(cfg)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": cfg})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": normalizeSmartSkipConfig(cfg)})
 }
 
 func (b *Bridge) handleWebSmartSkipAnalyze(w http.ResponseWriter, r *http.Request) {

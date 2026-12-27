@@ -43,19 +43,20 @@ type AudioFingerprint struct {
 	Method  string   // "chromaprint" | "spectral32"
 }
 
-// ChapterSkipResult 从容器章节标签直接解析出的片头/片尾区间。
+// ChapterSkipResult 从容器章节标签直接解析出的片头/片尾区间及媒体真实时长。
 type ChapterSkipResult struct {
 	IntroStart   float64
 	IntroEnd     float64
 	CreditsStart float64
 	CreditsEnd   float64
+	Duration     float64
 	HasIntro     bool
 	HasCredits   bool
 }
 
 var (
-	reIntroChapter = regexp.MustCompile(`(?i)^(\s*)(op|opening|intro|theme\s*song|opening\s*theme|opening\s*credits|片头|片頭|片头曲|片頭曲|オープニング)(\s*\d*|\s*[-:].*)?$`)
-	reOutroChapter = regexp.MustCompile(`(?i)^(\s*)(ed|ending|outro|credits|end\s*credits|ending\s*theme|ending\s*song|片尾|片尾曲|エンディング)(\s*\d*|\s*[-:].*)?$`)
+	reIntroChapter = regexp.MustCompile(`(?i)^(\s*)(op|opening|intro|theme\s*song|opening\s*song|opening\s*theme|opening\s*credits|title\s*sequence|片头|片頭|片头曲|片頭曲|オープニング)(\s*\d*|\s*[-:].*)?$`)
+	reOutroChapter = regexp.MustCompile(`(?i)^(\s*)(ed|ending|outro|closing|credits|end\s*credits|end\s*title|ending\s*theme|ending\s*song|staff\s*roll|片尾|片尾曲|エンディング)(\s*\d*|\s*[-:].*)?$`)
 
 	ffprobeOnce sync.Once
 	ffprobePath string
@@ -108,31 +109,49 @@ func hasFfmpegChromaprint(ffmpegBin string) bool {
 	return chromaprintSupported
 }
 
-// probeEpisodeChapters 第 1 层：通过 ffprobe 读取 MKV/MP4 内嵌章节标记，精准命中动漫 OP/ED 章节。
+// probeEpisodeChapters 第 1 层：通过 ffprobe 一次读取 MKV/MP4 内嵌章节标记与真实总时长，
+// 既可精准命中动漫 OP/ED 章节，又能在飞牛元数据缺失 duration 时补齐真实秒数以解锁片尾识别。
 func probeEpisodeChapters(ctx context.Context, ffmpegBin, filePath string, totalDur float64) ChapterSkipResult {
 	var res ChapterSkipResult
 	probeBin := findFfprobeBinary(ffmpegBin)
 	if probeBin == "" || filePath == "" {
 		return res
 	}
-	cmd := exec.CommandContext(ctx, probeBin,
+	args := []string{
 		"-v", "quiet",
 		"-print_format", "json",
 		"-show_chapters",
-		filePath,
-	)
+		"-show_format",
+	}
+	if strings.HasPrefix(filePath, "http://") || strings.HasPrefix(filePath, "https://") {
+		args = append(args, "-analyzeduration", "1500000", "-probesize", "2000000")
+	}
+	args = append(args, filePath)
+	cmd := exec.CommandContext(ctx, probeBin, args...)
 	out, err := cmd.Output()
 	if err != nil || len(out) == 0 {
 		return res
 	}
 	var parsed struct {
+		Format struct {
+			Duration string `json:"duration"`
+		} `json:"format"`
 		Chapters []struct {
 			StartTime string            `json:"start_time"`
 			EndTime   string            `json:"end_time"`
 			Tags      map[string]string `json:"tags"`
 		} `json:"chapters"`
 	}
-	if json.Unmarshal(out, &parsed) != nil || len(parsed.Chapters) == 0 {
+	if json.Unmarshal(out, &parsed) != nil {
+		return res
+	}
+	if d, perr := strconv.ParseFloat(strings.TrimSpace(parsed.Format.Duration), 64); perr == nil && d > 0 {
+		res.Duration = d
+		if totalDur <= 0 {
+			totalDur = d
+		}
+	}
+	if len(parsed.Chapters) == 0 {
 		return res
 	}
 	for _, ch := range parsed.Chapters {
@@ -170,37 +189,141 @@ func probeEpisodeChapters(ctx context.Context, ffmpegBin, filePath string, total
 	return res
 }
 
-// extractAudioFingerprint 第 2 层：优先使用 ffmpeg chromaprint，不支持时自动无缝回退到纯 Go 32-bit 频谱差分指纹。
+func trimFfmpegStderr(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line != "" {
+			if len(line) > 180 {
+				line = line[:180]
+			}
+			return line
+		}
+	}
+	return ""
+}
+
+func buildChromaprintArgs(input string, startSec, maxDurSec float64, fastSeek bool) []string {
+	args := []string{
+		"-nostdin",
+		"-hide_banner",
+		"-loglevel", "error",
+	}
+	if strings.HasPrefix(input, "http://") || strings.HasPrefix(input, "https://") {
+		args = append(args, "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2")
+	}
+	args = append(args, "-err_detect", "ignore_err")
+	if startSec > 0.5 && fastSeek {
+		args = append(args, "-ss", fmt.Sprintf("%.2f", startSec))
+	}
+	args = append(args, "-i", input)
+	if startSec > 0.5 && !fastSeek {
+		args = append(args, "-ss", fmt.Sprintf("%.2f", startSec))
+	}
+	// -t 必须放在 -i 之后作为输出时长限制，避免非零起始 PTS 容器被输入 -t 提前截断输出 0 字节；
+	// chromaprint 默认 -length 仅 120 秒，必须显式放大覆盖完整片头/片尾扫描窗口。
+	lenSec := int(math.Ceil(maxDurSec)) + 10
+	if lenSec < 120 {
+		lenSec = 120
+	}
+	args = append(args,
+		"-t", fmt.Sprintf("%.2f", maxDurSec),
+		"-vn", "-sn", "-dn",
+		"-ac", "1",
+		"-ar", fmt.Sprintf("%d", fpSampleRate),
+		"-f", "chromaprint",
+		"-fp_format", "raw",
+		"-length", strconv.Itoa(lenSec),
+		"pipe:1",
+	)
+	return args
+}
+
+func buildSpectral32Args(input string, startSec, maxDurSec float64, fastSeek bool) []string {
+	args := []string{
+		"-nostdin",
+		"-hide_banner",
+		"-loglevel", "error",
+	}
+	if strings.HasPrefix(input, "http://") || strings.HasPrefix(input, "https://") {
+		args = append(args, "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2")
+	}
+	args = append(args, "-err_detect", "ignore_err")
+	if startSec > 0.5 && fastSeek {
+		args = append(args, "-ss", fmt.Sprintf("%.2f", startSec))
+	}
+	args = append(args, "-i", input)
+	if startSec > 0.5 && !fastSeek {
+		args = append(args, "-ss", fmt.Sprintf("%.2f", startSec))
+	}
+	// -t 必须放在 -i 之后，兼容起始 PTS 非 0 的 TS/MP4/剪辑 MKV 文件
+	args = append(args,
+		"-t", fmt.Sprintf("%.2f", maxDurSec),
+		"-vn", "-sn", "-dn",
+		"-ac", "1",
+		"-ar", fmt.Sprintf("%d", fpSampleRate),
+		"-f", "s16le",
+		"pipe:1",
+	)
+	return args
+}
+
+// extractAudioFingerprint 第 2 层：优先使用 ffmpeg chromaprint，不支持或覆盖不足时自动无缝回退到纯 Go 32-bit 频谱差分指纹。
 func extractAudioFingerprint(ctx context.Context, ffmpegBin, filePath string, startSec, maxDurSec float64) (*AudioFingerprint, error) {
+	return extractAudioFingerprintWithOptions(ctx, ffmpegBin, filePath, startSec, maxDurSec, false)
+}
+
+// extractAudioFingerprintWithOptions 支持按需强制使用纯 Go spectral32 指纹以保证同季所有集使用一致指纹算法。
+func extractAudioFingerprintWithOptions(ctx context.Context, ffmpegBin, filePath string, startSec, maxDurSec float64, forceSpectral32 bool) (*AudioFingerprint, error) {
 	if startSec < 0 {
 		startSec = 0
 	}
 	if maxDurSec <= 0 {
 		return nil, fmt.Errorf("invalid duration")
 	}
-	if hasFfmpegChromaprint(ffmpegBin) {
-		if fp, err := extractChromaprintFP(ctx, ffmpegBin, filePath, startSec, maxDurSec); err == nil && len(fp.Hashes) >= 80 {
-			return fp, nil
+	if !forceSpectral32 && hasFfmpegChromaprint(ffmpegBin) {
+		if fp, err := extractChromaprintFP(ctx, ffmpegBin, filePath, startSec, maxDurSec); err == nil {
+			// 校验 chromaprint 产出帧长（避免某些旧版 ffmpeg 忽略 -length 被截断在极短长度）
+			minExpected := 80
+			if maxDurSec >= 60 {
+				want := int(math.Min(maxDurSec*0.35, 30.0) * chromaprintFPS)
+				if want > minExpected {
+					minExpected = want
+				}
+			}
+			if len(fp.Hashes) >= minExpected {
+				return fp, nil
+			}
 		}
 	}
 	return extractSpectral32FP(ctx, ffmpegBin, filePath, startSec, maxDurSec)
 }
 
 func extractChromaprintFP(ctx context.Context, ffmpegBin, filePath string, startSec, maxDurSec float64) (*AudioFingerprint, error) {
-	args := []string{
-		"-hide_banner",
-		"-loglevel", "error",
-		"-ss", fmt.Sprintf("%.2f", startSec),
-		"-t", fmt.Sprintf("%.2f", maxDurSec),
-		"-i", filePath,
-		"-vn",
-		"-ac", "1",
-		"-f", "chromaprint",
-		"-fp_format", "raw",
-		"pipe:1",
+	runOnce := func(fastSeek bool) ([]byte, string, error) {
+		args := buildChromaprintArgs(filePath, startSec, maxDurSec, fastSeek)
+		cmd := exec.CommandContext(ctx, ffmpegBin, args...)
+		var errBuf bytes.Buffer
+		cmd.Stderr = &errBuf
+		out, err := cmd.Output()
+		return out, trimFfmpegStderr(errBuf.String()), err
 	}
-	out, err := exec.CommandContext(ctx, ffmpegBin, args...).Output()
+	out, stderrMsg, err := runOnce(true)
+	if (err != nil || len(out) < 64) && startSec > 0.5 && ctx.Err() == nil {
+		if out2, stderr2, err2 := runOnce(false); err2 == nil && len(out2) >= 64 {
+			out, stderrMsg, err = out2, stderr2, nil
+		} else if stderr2 != "" {
+			stderrMsg = stderr2
+		}
+	}
 	if err != nil || len(out) < 16 {
+		if stderrMsg != "" {
+			return nil, fmt.Errorf("chromaprint 失败: %s", stderrMsg)
+		}
 		return nil, fmt.Errorf("chromaprint extract failed")
 	}
 	n := len(out) / 4
@@ -224,32 +347,42 @@ func extractChromaprintFP(ctx context.Context, ffmpegBin, filePath string, start
 
 // extractSpectral32FP 纯 Go 实现的 Haitsma-Kalker 32-bit 频谱差分声学指纹。
 func extractSpectral32FP(ctx context.Context, ffmpegBin, filePath string, startSec, maxDurSec float64) (*AudioFingerprint, error) {
-	args := []string{
-		"-hide_banner",
-		"-loglevel", "error",
-		"-ss", fmt.Sprintf("%.2f", startSec),
-		"-t", fmt.Sprintf("%.2f", maxDurSec),
-		"-i", filePath,
-		"-vn",
-		"-ac", "1",
-		"-ar", fmt.Sprintf("%d", fpSampleRate),
-		"-f", "s16le",
-		"pipe:1",
+	runOnce := func(fastSeek bool) ([]byte, string, error) {
+		args := buildSpectral32Args(filePath, startSec, maxDurSec, fastSeek)
+		cmd := exec.CommandContext(ctx, ffmpegBin, args...)
+		var errBuf bytes.Buffer
+		cmd.Stderr = &errBuf
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, "", err
+		}
+		if err := cmd.Start(); err != nil {
+			return nil, "", err
+		}
+		raw, _ := io.ReadAll(stdout)
+		waitErr := cmd.Wait()
+		return raw, trimFfmpegStderr(errBuf.String()), waitErr
 	}
-	cmd := exec.CommandContext(ctx, ffmpegBin, args...)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
+
+	raw, stderrMsg, waitErr := runOnce(true)
+	if len(raw)/2 < fpFFTSize*4 && startSec > 0.5 && ctx.Err() == nil {
+		// 快速输入 seek 对无索引或异常时间戳容器可能读空，自动回退精确输出 seek 重试
+		if raw2, stderr2, err2 := runOnce(false); len(raw2)/2 >= fpFFTSize*4 {
+			raw, stderrMsg, waitErr = raw2, stderr2, err2
+		} else if stderr2 != "" && stderrMsg == "" {
+			stderrMsg = stderr2
+		}
 	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	raw, _ := io.ReadAll(stdout)
-	_ = cmd.Wait()
 
 	sampleCount := len(raw) / 2
 	if sampleCount < fpFFTSize*4 {
-		return nil, fmt.Errorf("音频数据不足")
+		if stderrMsg != "" {
+			return nil, fmt.Errorf("ffmpeg 提取音频失败: %s", stderrMsg)
+		}
+		if waitErr != nil {
+			return nil, fmt.Errorf("ffmpeg 提取音频失败: %v", waitErr)
+		}
+		return nil, fmt.Errorf("音频数据不足（仅 %d 样本）", sampleCount)
 	}
 	samples := make([]float64, sampleCount)
 	for i := 0; i < sampleCount; i++ {

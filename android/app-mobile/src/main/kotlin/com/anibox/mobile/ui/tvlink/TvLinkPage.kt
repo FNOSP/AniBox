@@ -104,7 +104,6 @@ fun TvLinkPage(
     }
     var scanBanner by remember { mutableStateOf<String?>(null) }
     var activePayload by remember { mutableStateOf<TvPairQrPayload?>(null) }
-    var connectedHost by remember { mutableStateOf("") }
     var connectedTvDevice by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
@@ -165,9 +164,7 @@ fun TvLinkPage(
             TvLinkClient.handshake(
                 payload = payload,
                 mobileUser = session?.username.orEmpty(),
-                mobileLoggedIn = session != null,
             ).onSuccess { res ->
-                connectedHost = res.connectedHost
                 connectedTvDevice = res.tvDevice
                 phase = TvLinkPhase.AUTHORIZING
             }.onFailure { err ->
@@ -256,7 +253,7 @@ fun TvLinkPage(
 
         busy = true
         scope.launch {
-            TvLinkClient.commit(payload, connectedHost, body)
+            TvLinkClient.commit(payload, body)
                 .onSuccess { resp ->
                     busy = false
                     if (payload.parsedPurpose == TvPairPurpose.SEARCH) {
@@ -440,7 +437,7 @@ fun TvLinkPage(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "局域网加密通道已建立（$connectedHost）",
+                                text = "端到端加密通道已建立，支持跨网络授权",
                                 fontSize = 12.sp,
                                 color = palette.success,
                             )

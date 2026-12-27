@@ -4,9 +4,11 @@ import android.os.Build
 import com.anibox.core.network.SharedHttpClient
 import com.anibox.core.network.TvPairApiResponse
 import com.anibox.core.network.TvPairCommitBody
-import com.anibox.core.network.TvPairHandshakeBody
 import com.anibox.core.network.TvPairQrPayload
 import com.anibox.core.network.TvPairingProtocol
+import com.anibox.core.network.TvRelayCommitRequest
+import com.anibox.core.network.TvRelayHandshakeRequest
+import com.anibox.mobile.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -16,22 +18,22 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 data class TvHandshakeResult(
-    val connectedHost: String,
     val tvDevice: String,
     val message: String,
 )
 
 /**
- * 手机端 <-> AniBox TV 专属签名配对网络客户端：
- * - 自动按优先级探测 TV 二维码中携带的局域网候选地址；
- * - 每次请求附带 AniBox 手机端身份头与 HMAC-SHA256 一次性动态密钥签名。
+ * 手机端 <-> AniBox TV 跨网端到端加密（E2EE）扫码配对客户端：
+ * - 不限制同一局域网（5G / 不同 Wi-Fi / 模拟器 NAT 均可直连官网云端中继）；
+ * - 手机端使用二维码内的 AES-256 密钥在本地完成 AES-GCM 加密后才上传密文，中继服务器无法读取任何明文。
  */
 internal object TvLinkClient {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val mobileUserAgent = "AniBox-Mobile/${BuildConfig.VERSION_NAME}"
     private val client = SharedHttpClient.newBuilder()
-        .connectTimeout(1800, TimeUnit.MILLISECONDS)
-        .readTimeout(5000, TimeUnit.MILLISECONDS)
-        .writeTimeout(5000, TimeUnit.MILLISECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
         .build()
 
     fun currentMobileDeviceName(): String {
@@ -47,75 +49,71 @@ internal object TvLinkClient {
     suspend fun handshake(
         payload: TvPairQrPayload,
         mobileUser: String,
-        mobileLoggedIn: Boolean,
     ): Result<TvHandshakeResult> = withContext(Dispatchers.IO) {
         if (payload.isExpired()) {
             return@withContext Result.failure(IllegalStateException("电视二维码已过期，请在电视端点击刷新"))
         }
-        val bodyBytes = TvPairingProtocol.json
-            .encodeToString(
-                TvPairHandshakeBody(
-                    mobileDevice = currentMobileDeviceName(),
-                    mobileUser = mobileUser,
-                    mobileLoggedIn = mobileLoggedIn,
-                ),
-            )
-            .toByteArray(Charsets.UTF_8)
-
-        var lastNetworkError: String? = null
-        for (host in payload.hosts) {
-            val outcome = executeSignedPost(
-                payload = payload,
-                host = host,
-                path = TvPairingProtocol.PATH_HANDSHAKE,
-                bodyBytes = bodyBytes,
-            )
-            if (outcome.isSuccess) {
-                val resp = outcome.getOrThrow()
+        val bodyStr = TvPairingProtocol.json.encodeToString(
+            TvRelayHandshakeRequest(
+                pairId = payload.pairId,
+                mobileDevice = currentMobileDeviceName(),
+                mobileUser = mobileUser,
+            ),
+        )
+        executeRelayPost(
+            baseUrl = payload.effectiveRelayBase,
+            path = TvPairingProtocol.PATH_HANDSHAKE,
+            bodyJson = bodyStr,
+        ).fold(
+            onSuccess = { resp ->
                 if (resp.ok) {
-                    return@withContext Result.success(
+                    Result.success(
                         TvHandshakeResult(
-                            connectedHost = host,
                             tvDevice = resp.tvDevice.ifBlank { payload.tvDevice },
-                            message = resp.msg.ifBlank { "已连接电视" },
+                            message = resp.msg.ifBlank { "已连接电视，请确认授权" },
                         ),
                     )
+                } else {
+                    Result.failure(IllegalStateException(resp.msg.ifBlank { "电视端拒绝本次配对（${resp.code}）" }))
                 }
-                // 已触达电视且返回明确业务拒绝（如过期/已消费/验签失败），不再继续试其他网卡
-                return@withContext Result.failure(
-                    IllegalStateException(resp.msg.ifBlank { "电视端拒绝本次配对（${resp.code}）" }),
-                )
-            } else {
-                lastNetworkError = outcome.exceptionOrNull()?.message
-            }
-        }
-
-        val hint = if (payload.hosts.all { it.startsWith("10.0.2.") || it == "127.0.0.1" }) {
-            "电视端当前位于隔离 NAT 网络，请将电视与手机接入同一局域网 Wi-Fi，或直接使用遥控器手动登录"
-        } else {
-            "无法连接到电视，请确认手机与电视在同一局域网 Wi-Fi 下"
-        }
-        val detail = lastNetworkError?.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
-        Result.failure(IllegalStateException("$hint$detail"))
+            },
+            onFailure = { err ->
+                Result.failure(IllegalStateException("连接云端授权服务失败，请检查网络连接（${err.message ?: "网络异常"}）"))
+            },
+        )
     }
 
     suspend fun commit(
         payload: TvPairQrPayload,
-        connectedHost: String,
         commitBody: TvPairCommitBody,
     ): Result<TvPairApiResponse> = withContext(Dispatchers.IO) {
         if (payload.isExpired()) {
             return@withContext Result.failure(IllegalStateException("电视二维码已过期，请在电视端刷新后重扫"))
         }
-        val bodyBytes = TvPairingProtocol.json
-            .encodeToString(commitBody.copy(mobileDevice = currentMobileDeviceName()))
-            .toByteArray(Charsets.UTF_8)
+        val deviceName = currentMobileDeviceName()
+        val encrypted = runCatching {
+            TvPairingProtocol.encryptCommitBody(
+                secretKeyB64 = payload.secretKey,
+                pairId = payload.pairId,
+                purpose = payload.purpose,
+                body = commitBody.copy(mobileDevice = deviceName),
+            )
+        }.getOrElse { err ->
+            return@withContext Result.failure(IllegalStateException("本地加密失败：${err.message ?: "密钥无效"}"))
+        }
 
-        executeSignedPost(
-            payload = payload,
-            host = connectedHost,
+        val bodyStr = TvPairingProtocol.json.encodeToString(
+            TvRelayCommitRequest(
+                pairId = payload.pairId,
+                cipher = encrypted.cipher,
+                iv = encrypted.iv,
+                mobileDevice = deviceName,
+            ),
+        )
+        executeRelayPost(
+            baseUrl = payload.effectiveRelayBase,
             path = TvPairingProtocol.PATH_COMMIT,
-            bodyBytes = bodyBytes,
+            bodyJson = bodyStr,
         ).fold(
             onSuccess = { resp ->
                 if (resp.ok) {
@@ -125,34 +123,21 @@ internal object TvLinkClient {
                 }
             },
             onFailure = { err ->
-                Result.failure(IllegalStateException("发送授权失败：${err.message ?: "网络连接中断"}"))
+                Result.failure(IllegalStateException("发送加密授权失败：${err.message ?: "网络中断"}"))
             },
         )
     }
 
-    private fun executeSignedPost(
-        payload: TvPairQrPayload,
-        host: String,
+    private fun executeRelayPost(
+        baseUrl: String,
         path: String,
-        bodyBytes: ByteArray,
+        bodyJson: String,
     ): Result<TvPairApiResponse> = runCatching {
-        val ts = System.currentTimeMillis()
-        val sig = TvPairingProtocol.signRequest(
-            secretKey = payload.secretKey,
-            pairId = payload.pairId,
-            timestampMs = ts,
-            method = "POST",
-            path = path,
-            bodyBytes = bodyBytes,
-        )
-        val url = "http://$host:${payload.port}$path"
         val req = Request.Builder()
-            .url(url)
-            .post(bodyBytes.toRequestBody(jsonMediaType))
-            .header(TvPairingProtocol.CLIENT_HEADER, TvPairingProtocol.CLIENT_VALUE)
-            .header(TvPairingProtocol.PAIR_ID_HEADER, payload.pairId)
-            .header(TvPairingProtocol.TIMESTAMP_HEADER, ts.toString())
-            .header(TvPairingProtocol.SIGNATURE_HEADER, sig)
+            .url("$baseUrl$path")
+            .post(bodyJson.toRequestBody(jsonMediaType))
+            .header("User-Agent", mobileUserAgent)
+            .header(TvPairingProtocol.CLIENT_HEADER, TvPairingProtocol.MOBILE_CLIENT_VALUE)
             .build()
 
         client.newCall(req).execute().use { resp ->
@@ -163,7 +148,7 @@ internal object TvLinkClient {
                 TvPairApiResponse(
                     ok = resp.isSuccessful,
                     code = "HTTP_${resp.code}",
-                    msg = if (resp.isSuccessful) "操作成功" else "电视端返回异常（HTTP ${resp.code}）",
+                    msg = if (resp.isSuccessful) "操作成功" else "服务端返回异常（HTTP ${resp.code}）",
                 )
             }
         }

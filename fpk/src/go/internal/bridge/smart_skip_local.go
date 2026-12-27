@@ -30,6 +30,7 @@ type localScanCacheEntry struct {
 	updatedAt time.Time
 	local     []LocalSeriesEntry
 	excluded  []ExcludedSeriesEntry
+	libraries []LocalMediaLibraryEntry
 	summary   LocalScanSummary
 }
 
@@ -323,19 +324,34 @@ type LocalSeasonEntry struct {
 
 // LocalSeriesEntry 本地可分析的剧集摘要。
 type LocalSeriesEntry struct {
-	SeriesGUID string             `json:"seriesGuid"`
-	Title      string             `json:"title"`
-	Poster     string             `json:"poster,omitempty"`
-	Year       string             `json:"year,omitempty"`
-	FsType     string             `json:"fsType"`
-	Seasons    []LocalSeasonEntry `json:"seasons"`
+	SeriesGUID  string             `json:"seriesGuid"`
+	Title       string             `json:"title"`
+	Poster      string             `json:"poster,omitempty"`
+	Year        string             `json:"year,omitempty"`
+	FsType      string             `json:"fsType"`
+	LibraryGUID string             `json:"libraryGuid,omitempty"`
+	LibraryName string             `json:"libraryName,omitempty"`
+	Seasons     []LocalSeasonEntry `json:"seasons"`
 }
 
 // ExcludedSeriesEntry 被排除的网盘/远程剧集条目。
 type ExcludedSeriesEntry struct {
-	SeriesGUID string `json:"seriesGuid"`
-	Title      string `json:"title"`
-	Reason     string `json:"reason"`
+	SeriesGUID  string `json:"seriesGuid"`
+	Title       string `json:"title"`
+	Reason      string `json:"reason"`
+	LibraryGUID string `json:"libraryGuid,omitempty"`
+	LibraryName string `json:"libraryName,omitempty"`
+}
+
+// LocalMediaLibraryEntry 媒体库维度聚合统计（用于前端按媒体库名称筛选）。
+type LocalMediaLibraryEntry struct {
+	GUID          string `json:"guid"`
+	Name          string `json:"name"`
+	LocalCount    int    `json:"localCount"`
+	ExcludedCount int    `json:"excludedCount"`
+	TotalCount    int    `json:"totalCount"`
+	SeasonCount   int    `json:"seasonCount"`
+	EpisodeCount  int    `json:"episodeCount"`
 }
 
 // LocalScanSummary 全库扫描检出数据汇总，方便用户核对是否覆盖媒体库全部剧集与文件。
@@ -421,23 +437,39 @@ func sortEpisodesForSkip(eps []map[string]any) []map[string]any {
 	return out
 }
 
-// collectAllLibraryTVSeries 全分页收集全局与全部飞牛媒体库下的剧集列表并按 guid 去重，
-// 彻底解决只拉第 1 页前 100 部剧集以及个别独立媒体库未纳入的问题。
+// collectAllLibraryTVSeries 全分页收集全部飞牛媒体库与全局剧集列表并按 guid 去重，
+// 优先按 mediadb/list 逐库拉取以精准标记每部剧所属媒体库名称，再以全局列表兜底补漏。
 func (b *Bridge) collectAllLibraryTVSeries(
 	fnGet func(string) (map[string]any, error),
 	fnPost func(string, any) (map[string]any, error),
-) (items []map[string]any, libCount int, err error) {
-	seen := make(map[string]bool)
-	addItem := func(m map[string]any) {
+) (items []map[string]any, libs []LocalMediaLibraryEntry, err error) {
+	seenIdx := make(map[string]int)
+	addItem := func(m map[string]any, libGUID, libName string) {
 		g := mvStr(m, "guid")
-		if g == "" || seen[g] {
+		if g == "" {
 			return
 		}
-		seen[g] = true
-		items = append(items, m)
+		if idx, exists := seenIdx[g]; exists {
+			// 若首次无库信息、后续按库拉取命中，则补充所属媒体库元数据
+			if libGUID != "" && mvStr(items[idx], "_library_guid") == "" {
+				items[idx]["_library_guid"] = libGUID
+				items[idx]["_library_name"] = libName
+			}
+			return
+		}
+		cp := make(map[string]any, len(m)+2)
+		for k, v := range m {
+			cp[k] = v
+		}
+		if libGUID != "" {
+			cp["_library_guid"] = libGUID
+			cp["_library_name"] = libName
+		}
+		seenIdx[g] = len(items)
+		items = append(items, cp)
 	}
 
-	fetchPages := func(ancestorGUID string) (fetched int, ferr error) {
+	fetchPages := func(ancestorGUID, libName string) (fetched int, ferr error) {
 		loadedForQuery := 0
 		for page := 1; page <= scanTVMaxPages; page++ {
 			payload := map[string]any{
@@ -466,7 +498,7 @@ func (b *Bridge) collectAllLibraryTVSeries(
 				break
 			}
 			for _, m := range pageItems {
-				addItem(m)
+				addItem(m, ancestorGUID, libName)
 			}
 			loadedForQuery += len(pageItems)
 			if total > 0 && loadedForQuery >= total {
@@ -479,26 +511,35 @@ func (b *Bridge) collectAllLibraryTVSeries(
 		return loadedForQuery, nil
 	}
 
-	// 1. 全局全分页拉取
-	_, globalErr := fetchPages("")
-
-	// 2. 按 mediadb/list 遍历各媒体库补充拉取，确保所有独立媒体库里的剧集 100% 覆盖
+	// 1. 先按 mediadb/list 遍历全部真实飞牛媒体库，保证精准绑定所属媒体库名称且不遗漏独立库
 	if libsRaw, lerr := fnGet("/v/api/v1/mediadb/list"); lerr == nil && fnRespOK(libsRaw) {
-		libs := extractSliceOfMaps(libsRaw)
-		for _, lib := range libs {
+		rawLibs := extractSliceOfMaps(libsRaw)
+		seenLib := make(map[string]bool)
+		for _, lib := range rawLibs {
 			lg := mvStr(lib, "guid")
-			if lg == "" || strings.HasPrefix(lg, "fncloud:") || strings.HasPrefix(lg, "fnemby:") {
+			if lg == "" || seenLib[lg] || strings.HasPrefix(lg, "fncloud:") || strings.HasPrefix(lg, "fnemby:") {
 				continue
 			}
-			libCount++
-			_, _ = fetchPages(lg)
+			seenLib[lg] = true
+			lname := mvStr(lib, "title", "name")
+			if lname == "" {
+				lname = "媒体库"
+			}
+			libs = append(libs, LocalMediaLibraryEntry{
+				GUID: lg,
+				Name: lname,
+			})
+			_, _ = fetchPages(lg, lname)
 		}
 	}
 
+	// 2. 再拉取全局全分页列表做兜底补漏（保留已标记的所属媒体库）
+	_, globalErr := fetchPages("", "")
+
 	if len(items) == 0 && globalErr != nil {
-		return nil, libCount, globalErr
+		return nil, libs, globalErr
 	}
-	return items, libCount, nil
+	return items, libs, nil
 }
 
 // buildSeasonProbeOrder 为一季多集构造多点抽检顺序（首集、中集、末集优先，其余补齐），
@@ -678,10 +719,12 @@ func (b *Bridge) serveSmartSkipScanLocal(w http.ResponseWriter, r *http.Request,
 		cachedFresh := ent != nil && !ent.updatedAt.IsZero() && time.Since(ent.updatedAt) < 10*time.Minute
 		var cachedLocal []LocalSeriesEntry
 		var cachedExcl []ExcludedSeriesEntry
+		var cachedLibs []LocalMediaLibraryEntry
 		var cachedSummary LocalScanSummary
 		if cachedFresh {
 			cachedLocal = ent.local
 			cachedExcl = ent.excluded
+			cachedLibs = ent.libraries
 			cachedSummary = ent.summary
 		}
 		globalLocalScanCache.mu.Unlock()
@@ -692,6 +735,7 @@ func (b *Bridge) serveSmartSkipScanLocal(w http.ResponseWriter, r *http.Request,
 				"cached":         true,
 				"localSeries":    refreshed,
 				"excludedSeries": cachedExcl,
+				"libraries":      cachedLibs,
 				"localCount":     len(refreshed),
 				"excludedCount":  len(cachedExcl),
 				"summary":        cachedSummary,
@@ -708,7 +752,7 @@ func (b *Bridge) serveSmartSkipScanLocal(w http.ResponseWriter, r *http.Request,
 		return b.callFnOSJSON(http.MethodPost, path, json.RawMessage(raw), call)
 	}
 
-	rawItems, libCount, err := b.collectAllLibraryTVSeries(fnGet, fnPost)
+	rawItems, discoveredLibs, err := b.collectAllLibraryTVSeries(fnGet, fnPost)
 	if err != nil {
 		writeFail(http.StatusBadGateway, 5002, "拉取飞牛剧集列表失败")
 		return
@@ -757,6 +801,8 @@ func (b *Bridge) serveSmartSkipScanLocal(w http.ResponseWriter, r *http.Request,
 				if seriesGUID == "" {
 					continue
 				}
+				libGUID := mvStr(item, "_library_guid")
+				libName := mvStr(item, "_library_name")
 				poster := mvStr(item, "poster")
 				year := mvStr(item, "release_date", "air_date")
 				if len(year) >= 4 {
@@ -870,18 +916,22 @@ func (b *Bridge) serveSmartSkipScanLocal(w http.ResponseWriter, r *http.Request,
 				}
 				if len(localSeasons) > 0 {
 					out.local = &LocalSeriesEntry{
-						SeriesGUID: seriesGUID,
-						Title:      title,
-						Poster:     poster,
-						Year:       year,
-						FsType:     seriesFsType,
-						Seasons:    localSeasons,
+						SeriesGUID:  seriesGUID,
+						Title:       title,
+						Poster:      poster,
+						Year:        year,
+						FsType:      seriesFsType,
+						LibraryGUID: libGUID,
+						LibraryName: libName,
+						Seasons:     localSeasons,
 					}
 				} else if excludedReason != "" {
 					out.excluded = &ExcludedSeriesEntry{
-						SeriesGUID: seriesGUID,
-						Title:      title,
-						Reason:     excludedReason,
+						SeriesGUID:  seriesGUID,
+						Title:       title,
+						Reason:      excludedReason,
+						LibraryGUID: libGUID,
+						LibraryName: libName,
 					}
 				} else if !hasMultiEpSeason {
 					out.skippedSingle = true
@@ -906,8 +956,32 @@ func (b *Bridge) serveSmartSkipScanLocal(w http.ResponseWriter, r *http.Request,
 
 	localList := make([]LocalSeriesEntry, 0)
 	excludedList := make([]ExcludedSeriesEntry, 0)
+	libMap := make(map[string]*LocalMediaLibraryEntry, len(discoveredLibs)+1)
+	libOrder := make([]string, 0, len(discoveredLibs)+1)
+	for i := range discoveredLibs {
+		cp := discoveredLibs[i]
+		libMap[cp.GUID] = &cp
+		libOrder = append(libOrder, cp.GUID)
+	}
+	ensureLibBucket := func(guid, name string) *LocalMediaLibraryEntry {
+		key := guid
+		if key == "" {
+			key = "_unassigned"
+		}
+		if bkt, ok := libMap[key]; ok {
+			return bkt
+		}
+		if name == "" {
+			name = "未分类"
+		}
+		bkt := &LocalMediaLibraryEntry{GUID: key, Name: name}
+		libMap[key] = bkt
+		libOrder = append(libOrder, key)
+		return bkt
+	}
+
 	summary := LocalScanSummary{
-		MediaLibCount: libCount,
+		MediaLibCount: len(discoveredLibs),
 		TotalSeries:   len(rawItems),
 	}
 	for _, o := range outs {
@@ -918,14 +992,31 @@ func (b *Bridge) serveSmartSkipScanLocal(w http.ResponseWriter, r *http.Request,
 		if o.local != nil {
 			localList = append(localList, *o.local)
 			summary.LocalSeasonCount += len(o.local.Seasons)
+			bkt := ensureLibBucket(o.local.LibraryGUID, o.local.LibraryName)
+			bkt.LocalCount++
+			bkt.TotalCount++
+			bkt.SeasonCount += len(o.local.Seasons)
+			bkt.EpisodeCount += o.localEpisodes
 		} else if o.excluded != nil {
 			excludedList = append(excludedList, *o.excluded)
+			bkt := ensureLibBucket(o.excluded.LibraryGUID, o.excluded.LibraryName)
+			bkt.ExcludedCount++
+			bkt.TotalCount++
 		} else if o.skippedSingle {
 			summary.SkippedSingleCount++
 		}
 	}
 	summary.LocalSeriesCount = len(localList)
 	summary.ExcludedSeriesCount = len(excludedList)
+
+	librariesOut := make([]LocalMediaLibraryEntry, 0, len(libOrder))
+	for _, k := range libOrder {
+		if bkt := libMap[k]; bkt != nil && (bkt.TotalCount > 0 || k != "_unassigned") {
+			if bkt.TotalCount > 0 {
+				librariesOut = append(librariesOut, *bkt)
+			}
+		}
+	}
 
 	globalLocalScanCache.mu.Lock()
 	if len(globalLocalScanCache.entries) >= 16 {
@@ -946,6 +1037,7 @@ func (b *Bridge) serveSmartSkipScanLocal(w http.ResponseWriter, r *http.Request,
 		updatedAt: time.Now(),
 		local:     localList,
 		excluded:  excludedList,
+		libraries: librariesOut,
 		summary:   summary,
 	}
 	globalLocalScanCache.mu.Unlock()
@@ -955,6 +1047,7 @@ func (b *Bridge) serveSmartSkipScanLocal(w http.ResponseWriter, r *http.Request,
 		"cached":         false,
 		"localSeries":    localList,
 		"excludedSeries": excludedList,
+		"libraries":      librariesOut,
 		"localCount":     len(localList),
 		"excludedCount":  len(excludedList),
 		"summary":        summary,

@@ -3,8 +3,11 @@ package com.anibox.tv.ui.login
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,19 +19,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,26 +45,37 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
+import com.anibox.core.network.TvPairPurpose
 import com.anibox.tv.app.LocalTvContainer
+import com.anibox.tv.data.TvConfigSyncBundle
 import com.anibox.tv.data.TvLanPushEvent
+import com.anibox.tv.data.TvPairStage
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvQrCodeImage
 import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
- * TV 端双栏零打字登录页：
- * - 左栏：局域网手机扫码推送（打开手机浏览器填写飞牛地址与账号即可秒连）；
- * - 右栏：遥控器直连输入 + 登录历史一键回填。
+ * TV 端双栏登录页（自适应 480dp 平板模式与 540dp+ 影院屏，无内容截断）：
+ * - 左栏：AniBox 手机端专属动态一次性二维码（仅 AniBox 手机端扫一扫可识别，有效期 180 秒可刷新，实时展示握手授权态）；
+ * - 右栏：Apple TV 风格紧凑手动直连表单 + 最近服务器一键回填。
  */
 @Composable
 fun TvLoginScreen(
@@ -76,12 +94,32 @@ fun TvLoginScreen(
     var busy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    val qrUrl = remember {
-        container.lanPushServer.start()
-        container.lanPushServer.buildUrl(tab = "login")
+    val pairState by container.lanPushServer.sessionState.collectAsState()
+    var remainingSec by remember { mutableIntStateOf(180) }
+
+    fun refreshQrCode() {
+        val created = container.lanPushServer.createSession(TvPairPurpose.LOGIN)
+        remainingSec = created.remainingSec()
     }
 
-    fun submitLogin(srv: String, usr: String, pwd: String) {
+    fun applyOptionalConfigSync(bundle: TvConfigSyncBundle?) {
+        if (bundle == null || !bundle.hasAny) return
+        container.prefStore.updateNasIptvPrefs { cur ->
+            cur.copy(
+                nasBaseUrl = bundle.nasBaseUrl.ifBlank { cur.nasBaseUrl },
+                nasAuthCode = bundle.nasAuthCode.ifBlank { cur.nasAuthCode },
+                customM3uUrl = bundle.customM3uUrl.ifBlank { cur.customM3uUrl },
+            )
+        }
+        if (bundle.customDanmuUrl.isNotBlank()) {
+            container.prefStore.updateDanmakuPrefs { it.copy(customApiUrl = bundle.customDanmuUrl) }
+        }
+        scope.launch {
+            container.iptvRepository.sync(container.prefStore.nasIptvPrefs.value, force = true)
+        }
+    }
+
+    fun submitLogin(srv: String, usr: String, pwd: String, syncBundle: TvConfigSyncBundle? = null) {
         if (busy) return
         val cleanSrv = srv.trim()
         val cleanUsr = usr.trim()
@@ -102,6 +140,7 @@ fun TvLoginScreen(
                             loginMode = "direct",
                         ),
                     )
+                    applyOptionalConfigSync(syncBundle)
                     busy = false
                     TvToastBus.show("已连接飞牛服务器")
                     onLoginSuccess(saved)
@@ -113,21 +152,55 @@ fun TvLoginScreen(
         }
     }
 
+    // 进入登录页时生成全新动态一次性二维码，离开时立刻销毁旧会话
+    DisposableEffect(Unit) {
+        val created = container.lanPushServer.createSession(TvPairPurpose.LOGIN)
+        remainingSec = created.remainingSec()
+        onDispose {
+            container.lanPushServer.clearSession()
+        }
+    }
+
+    // 每秒刷新动态码剩余有效期，超时自动标记失效
+    LaunchedEffect(pairState?.pairId, pairState?.stage) {
+        val cur = pairState ?: return@LaunchedEffect
+        while (cur.stage == TvPairStage.WAITING || cur.stage == TvPairStage.SCANNED) {
+            val sec = cur.remainingSec()
+            remainingSec = sec
+            if (sec <= 0) {
+                container.lanPushServer.markExpiredIfNeeded(cur.pairId)
+                break
+            }
+            delay(1000L)
+        }
+    }
+
+    // 监听手机端专属签名授权事件（一键传输会话或推账号密码）
     LaunchedEffect(Unit) {
         container.lanPushServer.events.collect { ev ->
-            if (ev is TvLanPushEvent.FnLogin) {
-                server = ev.server
-                username = ev.username
-                password = ev.password
-                TvToastBus.show("已收到手机推送的登录信息")
-                submitLogin(ev.server, ev.username, ev.password)
+            when (ev) {
+                is TvLanPushEvent.FnSessionTransfer -> {
+                    val saved = container.sessionStore.save(ev.session)
+                    applyOptionalConfigSync(ev.configSync)
+                    val tip = if (ev.fromDevice.isNotBlank()) "已接收 ${ev.fromDevice} 扫码授权" else "手机扫码授权成功"
+                    TvToastBus.show(tip)
+                    onLoginSuccess(saved)
+                }
+                is TvLanPushEvent.FnLogin -> {
+                    server = ev.server
+                    username = ev.username
+                    password = ev.password
+                    TvToastBus.show("已收到手机端推送的登录信息")
+                    submitLogin(ev.server, ev.username, ev.password, ev.configSync)
+                }
+                else -> Unit
             }
         }
     }
 
     BackHandler(onBack = onBack)
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -135,22 +208,39 @@ fun TvLoginScreen(
                     colors = listOf(Color(0xFF18223C), palette.canvas),
                     radius = 1200f,
                 ),
-            )
-            .padding(horizontal = TvMetrics.OverscanHorizontal, vertical = 32.dp),
+            ),
     ) {
-        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        val compact = maxHeight <= 510.dp
+        val outerVerticalPad = if (compact) 16.dp else 26.dp
+        val outerHorizontalPad = if (compact) 32.dp else TvMetrics.OverscanHorizontal
+        val cardPad = if (compact) 20.dp else 28.dp
+        val cardGap = if (compact) 20.dp else 28.dp
+        val qrSize = if (compact) 156.dp else 190.dp
+        val fieldHeight = if (compact) 40.dp else 46.dp
+        val formSpacing = if (compact) 10.dp else 14.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = outerHorizontalPad, vertical = outerVerticalPad),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 20.dp),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                TvActionPill(onClick = onBack, horizontalPadding = 14.dp, verticalPadding = 9.dp) { _, fg ->
-                    TvAnimatedIcon(Icons.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(18.dp))
+                TvActionPill(
+                    onClick = onBack,
+                    horizontalPadding = 14.dp,
+                    verticalPadding = if (compact) 7.dp else 9.dp,
+                ) { _, fg ->
+                    TvAnimatedIcon(Icons.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(17.dp))
                     Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
                 Text(
                     text = "连接飞牛影视",
                     color = palette.textPrimary,
-                    fontSize = 26.sp,
+                    fontSize = if (compact) 22.sp else 26.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -159,17 +249,17 @@ fun TvLoginScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(32.dp),
+                horizontalArrangement = Arrangement.spacedBy(cardGap),
             ) {
-                // 左栏：手机扫码零打字登录
+                // 左栏：AniBox 手机端专属动态扫码授权
                 Column(
                     modifier = Modifier
-                        .weight(0.95f)
+                        .weight(0.92f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(TvMetrics.RadiusXl))
                         .background(palette.glassBg)
                         .border(1.dp, palette.glassBorder, RoundedCornerShape(TvMetrics.RadiusXl))
-                        .padding(32.dp),
+                        .padding(horizontal = cardPad, vertical = if (compact) 16.dp else 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -177,144 +267,295 @@ fun TvLoginScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        TvAnimatedIcon(Icons.Rounded.QrCodeScanner, null, tint = palette.accent, modifier = Modifier.size(22.dp))
+                        TvAnimatedIcon(
+                            Icons.Rounded.QrCodeScanner,
+                            null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(20.dp),
+                        )
                         Text(
-                            text = "手机扫码免输入登录",
+                            text = "AniBox 手机端扫码登录",
                             color = palette.textPrimary,
-                            fontSize = 20.sp,
+                            fontSize = if (compact) 17.sp else 20.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                         )
                     }
-                    Spacer(modifier = Modifier.height(20.dp))
-                    TvQrCodeImage(
-                        content = qrUrl,
-                        modifier = Modifier.size(220.dp),
-                    )
-                    Spacer(modifier = Modifier.height(18.dp))
+
+                    Spacer(modifier = Modifier.height(if (compact) 12.dp else 18.dp))
+
+                    val curPair = pairState
+                    Box(
+                        modifier = Modifier.size(qrSize),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TvQrCodeImage(
+                            content = curPair?.qrContent.orEmpty(),
+                            modifier = Modifier.fillMaxSize(),
+                            padding = if (compact) 8.dp else 10.dp,
+                        )
+
+                        // 已扫码 / 已确认 / 已过期 动态蒙层
+                        when (curPair?.stage) {
+                            TvPairStage.SCANNED -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xE60D121C))
+                                        .padding(14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        TvAnimatedIcon(
+                                            Icons.Rounded.CheckCircle,
+                                            null,
+                                            tint = palette.success,
+                                            modifier = Modifier.size(34.dp),
+                                        )
+                                        Text(
+                                            text = "已在手机扫码",
+                                            color = palette.textPrimary,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = curPair.scannedDevice.ifBlank { "请在手机端确认授权" },
+                                            color = palette.textSecondary,
+                                            fontSize = 12.sp,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+
+                            TvPairStage.CONFIRMED -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xE60D121C)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = palette.accent,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                        Text(
+                                            text = "正在登录",
+                                            color = palette.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+
+                            TvPairStage.EXPIRED -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xEB0D121C))
+                                        .padding(12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            text = "二维码已过期",
+                                            color = palette.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        TvActionPill(
+                                            onClick = { refreshQrCode() },
+                                            primary = true,
+                                            horizontalPadding = 16.dp,
+                                            verticalPadding = 7.dp,
+                                        ) { _, fg ->
+                                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(15.dp))
+                                            Text("刷新", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+
+                            else -> Unit
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(if (compact) 12.dp else 16.dp))
+
                     Text(
-                        text = qrUrl,
-                        color = palette.accent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "同一 Wi-Fi 下使用手机扫码打开网页，填写服务器即可秒连",
-                        color = palette.textSecondary,
+                        text = "打开 AniBox 手机端「我的」扫一扫授权",
+                        color = palette.textPrimary,
                         fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+
+                    Spacer(modifier = Modifier.height(if (compact) 8.dp else 10.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val timeText = String.format(Locale.US, "%02d:%02d", remainingSec / 60, remainingSec % 60)
+                        val statusText = when (curPair?.stage) {
+                            TvPairStage.SCANNED -> "等待手机确认"
+                            TvPairStage.EXPIRED -> "已过期"
+                            else -> "有效 $timeText"
+                        }
+                        Text(
+                            text = statusText,
+                            color = if (curPair?.stage == TvPairStage.SCANNED) palette.success else palette.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        TvActionPill(
+                            onClick = { refreshQrCode() },
+                            horizontalPadding = 12.dp,
+                            verticalPadding = 5.dp,
+                        ) { _, fg ->
+                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(14.dp))
+                            Text("换一码", color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
                 }
 
-                // 右栏：遥控器直连输入
+                // 右栏：遥控器手动直连输入（紧凑高级深槽，480dp 下整屏完整不截断）
                 Column(
                     modifier = Modifier
-                        .weight(1.15f)
+                        .weight(1.12f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(TvMetrics.RadiusXl))
                         .background(palette.surface1)
                         .border(1.dp, palette.glassBorder, RoundedCornerShape(TvMetrics.RadiusXl))
                         .verticalScroll(rememberScrollState())
-                        .padding(32.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                        .padding(horizontal = cardPad, vertical = if (compact) 16.dp else 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(formSpacing),
                 ) {
                     Text(
                         text = "手动直连登录",
                         color = palette.textPrimary,
-                        fontSize = 20.sp,
+                        fontSize = if (compact) 17.sp else 20.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
 
-                    val fieldColors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = palette.focusRing,
-                        unfocusedBorderColor = palette.glassBorder,
-                        focusedTextColor = palette.textPrimary,
-                        unfocusedTextColor = palette.textPrimary,
-                        focusedContainerColor = palette.canvas,
-                        unfocusedContainerColor = palette.canvas,
-                        focusedLabelColor = palette.accent,
-                        unfocusedLabelColor = palette.textSecondary,
-                    )
-
-                    OutlinedTextField(
+                    TvCompactTextField(
+                        label = "服务器地址",
                         value = server,
                         onValueChange = { server = it },
-                        label = { Text("服务器地址（如 http://192.168.1.10:5666）") },
-                        singleLine = true,
-                        colors = fieldColors,
-                        shape = RoundedCornerShape(TvMetrics.RadiusMd),
-                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = "http://192.168.1.10:5666",
+                        fieldHeight = fieldHeight,
                     )
-                    OutlinedTextField(
+
+                    TvCompactTextField(
+                        label = "飞牛用户名",
                         value = username,
                         onValueChange = { username = it },
-                        label = { Text("飞牛用户名") },
-                        singleLine = true,
-                        colors = fieldColors,
-                        shape = RoundedCornerShape(TvMetrics.RadiusMd),
-                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = "输入飞牛账号",
+                        fieldHeight = fieldHeight,
                     )
-                    OutlinedTextField(
+
+                    TvCompactTextField(
+                        label = "密码",
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("密码") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        colors = fieldColors,
-                        shape = RoundedCornerShape(TvMetrics.RadiusMd),
-                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = "输入密码",
+                        isPassword = true,
+                        fieldHeight = fieldHeight,
                     )
 
                     if (!errorMsg.isNullOrBlank()) {
                         Text(
                             text = errorMsg.orEmpty(),
                             color = palette.danger,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.padding(top = if (compact) 2.dp else 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TvActionPill(
                             onClick = { submitLogin(server, username, password) },
                             primary = true,
                             enabled = !busy,
-                            horizontalPadding = 28.dp,
-                            verticalPadding = 12.dp,
+                            horizontalPadding = 26.dp,
+                            verticalPadding = if (compact) 10.dp else 12.dp,
                         ) { _, fg ->
                             if (busy) {
-                                CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                             } else {
-                                TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(18.dp))
+                                TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(17.dp))
                             }
                             Text(
                                 text = if (busy) "正在连接" else "立即登录",
                                 color = fg,
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
+
+                        if (history.isNotEmpty()) {
+                            val latest = history.first()
+                            TvActionPill(
+                                onClick = {
+                                    server = latest.server
+                                    username = latest.username
+                                },
+                                horizontalPadding = 14.dp,
+                                verticalPadding = if (compact) 9.dp else 11.dp,
+                            ) { _, fg ->
+                                Text(
+                                    text = "填入 ${latest.username.ifBlank { latest.server.substringAfter("://").take(16) }}",
+                                    color = fg,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
 
-                    if (history.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text("最近服务器", color = palette.textSecondary, fontSize = 13.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            history.take(3).forEach { rec ->
+                    if (history.size > 1) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            history.drop(1).take(2).forEach { rec ->
                                 TvActionPill(
                                     onClick = {
                                         server = rec.server
                                         username = rec.username
                                     },
-                                    horizontalPadding = 14.dp,
-                                    verticalPadding = 8.dp,
+                                    horizontalPadding = 12.dp,
+                                    verticalPadding = 6.dp,
                                 ) { _, fg ->
                                     Text(
-                                        text = "${rec.username} ${rec.server.substringAfter("://").take(22)}",
+                                        text = "${rec.username} ${rec.server.substringAfter("://").take(18)}",
                                         color = fg,
                                         fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -322,6 +563,77 @@ fun TvLoginScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Apple TV 风格紧凑深槽输入框：
+ * 去除 Material 浮动标签破坏边框线条的问题，支持焦点白环高光，保证小屏 TV 与平板模式一屏完整排布。
+ */
+@Composable
+private fun TvCompactTextField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    fieldHeight: Dp,
+    isPassword: Boolean = false,
+) {
+    val palette = TvThemeTokens.palette
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(12.dp)
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            color = if (focused) palette.textPrimary else palette.textSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(fieldHeight)
+                .clip(shape)
+                .background(if (focused) palette.surface2 else palette.canvas)
+                .border(
+                    width = if (focused) 1.5.dp else 1.dp,
+                    color = if (focused) palette.focusRing else palette.glassBorder,
+                    shape = shape,
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    color = palette.textMuted,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                interactionSource = interaction,
+                textStyle = TextStyle(
+                    color = palette.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Normal,
+                ),
+                cursorBrush = SolidColor(palette.accent),
+                visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = if (isPassword) {
+                    KeyboardOptions(keyboardType = KeyboardType.Password)
+                } else {
+                    KeyboardOptions.Default
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

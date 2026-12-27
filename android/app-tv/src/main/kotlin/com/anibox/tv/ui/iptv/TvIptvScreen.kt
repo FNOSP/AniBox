@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.core.network.TvPairPurpose
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.data.TvIptvChannel
 import com.anibox.tv.ui.components.TvActionPill
@@ -91,9 +93,12 @@ fun TvIptvScreen(
     }
 
     if (!hasSource) {
-        val qrUrl = remember {
-            container.lanPushServer.start()
-            container.lanPushServer.buildUrl(tab = "config")
+        val pairState by container.lanPushServer.sessionState.collectAsState()
+        DisposableEffect(Unit) {
+            container.lanPushServer.createSession(TvPairPurpose.CONFIG)
+            onDispose {
+                container.lanPushServer.clearSession()
+            }
         }
         Box(
             modifier = modifier
@@ -106,27 +111,40 @@ fun TvIptvScreen(
                     .clip(RoundedCornerShape(TvMetrics.RadiusXl))
                     .background(palette.glassBg)
                     .border(1.dp, palette.glassBorder, RoundedCornerShape(TvMetrics.RadiusXl))
-                    .padding(40.dp),
-                horizontalArrangement = Arrangement.spacedBy(36.dp),
+                    .padding(32.dp),
+                horizontalArrangement = Arrangement.spacedBy(32.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TvQrCodeImage(content = qrUrl, modifier = Modifier.size(196.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.width(420.dp)) {
-                    Text("配置电视直播源", color = palette.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                TvQrCodeImage(
+                    content = pairState?.qrContent.orEmpty(),
+                    modifier = Modifier.size(180.dp),
+                    padding = 8.dp,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.width(400.dp)) {
+                    Text("配置电视直播源", color = palette.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "手机扫码打开本地配置页，粘贴 M3U 订阅链接或填写 AniBox NAS 增强服务即可同步频道墙",
+                        text = "请打开 AniBox 手机端「我的」扫一扫，一键同步 M3U 订阅链接或 AniBox NAS 直播源",
                         color = palette.textSecondary,
                         fontSize = 14.sp,
                         lineHeight = 22.sp,
                     )
-                    Text(qrUrl, color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    TvActionPill(
-                        onClick = onJumpSettings,
-                        primary = true,
-                        modifier = Modifier.focusRequester(contentFocusRequester),
-                    ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Settings, null, tint = fg, modifier = Modifier.size(18.dp))
-                        Text("前往设置配置", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TvActionPill(
+                            onClick = onJumpSettings,
+                            primary = true,
+                            modifier = Modifier.focusRequester(contentFocusRequester),
+                        ) { _, fg ->
+                            TvAnimatedIcon(Icons.Rounded.Settings, null, tint = fg, modifier = Modifier.size(18.dp))
+                            Text("前往设置配置", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        TvActionPill(
+                            onClick = { container.lanPushServer.createSession(TvPairPurpose.CONFIG) },
+                            horizontalPadding = 16.dp,
+                            verticalPadding = 10.dp,
+                        ) { _, fg ->
+                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(16.dp))
+                            Text("刷新二维码", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }

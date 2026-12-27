@@ -8,9 +8,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnLibrary
+import com.anibox.core.network.TvPairPurpose
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
@@ -35,36 +36,59 @@ fun TvProfileNasIptvPane(
     val scope = rememberCoroutineScope()
     val nasPrefs by container.prefStore.nasIptvPrefs.collectAsState()
     val iptvState by container.iptvRepository.state.collectAsState()
+    val pairState by container.lanPushServer.sessionState.collectAsState()
 
-    val qrUrl = remember {
-        container.lanPushServer.start()
-        container.lanPushServer.buildUrl(tab = "config")
+    DisposableEffect(Unit) {
+        container.lanPushServer.createSession(TvPairPurpose.CONFIG)
+        onDispose {
+            container.lanPushServer.clearSession()
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        ProfileSectionCard(title = "手机扫码配置直播源 / NAS / 弹幕") {
+        ProfileSectionCard(title = "AniBox 手机扫码同步直播源 / NAS / 弹幕") {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                horizontalArrangement = Arrangement.spacedBy(22.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TvQrCodeImage(content = qrUrl, modifier = Modifier.size(156.dp), padding = 8.dp)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                TvQrCodeImage(
+                    content = pairState?.qrContent.orEmpty(),
+                    modifier = Modifier.size(148.dp),
+                    padding = 8.dp,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.weight(1f)) {
                     InfoLine("自定义 M3U", nasPrefs.customM3uUrl.ifBlank { "未配置" })
                     InfoLine("AniBox NAS", nasPrefs.nasBaseUrl.ifBlank { "未配对" })
                     InfoLine("已同步频道", "${iptvState.channels.size} 个")
-                    Text(qrUrl, color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    TvActionPill(
-                        onClick = {
-                            scope.launch {
-                                container.iptvRepository.sync(nasPrefs, force = true)
-                                TvToastBus.show("正在重新同步直播频道")
-                            }
-                        },
-                        horizontalPadding = 16.dp,
-                        verticalPadding = 8.dp,
-                    ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(16.dp))
-                        Text("立即同步直播源", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = "请打开 AniBox 手机端「我的」扫一扫同步配置",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TvActionPill(
+                            onClick = {
+                                scope.launch {
+                                    container.iptvRepository.sync(nasPrefs, force = true)
+                                    TvToastBus.show("正在重新同步直播频道")
+                                }
+                            },
+                            horizontalPadding = 14.dp,
+                            verticalPadding = 8.dp,
+                        ) { _, fg ->
+                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(15.dp))
+                            Text("立即同步直播源", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                        TvActionPill(
+                            onClick = {
+                                container.lanPushServer.createSession(TvPairPurpose.CONFIG)
+                                TvToastBus.show("已刷新动态配对码")
+                            },
+                            horizontalPadding = 14.dp,
+                            verticalPadding = 8.dp,
+                        ) { _, fg ->
+                            Text("刷新二维码", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }

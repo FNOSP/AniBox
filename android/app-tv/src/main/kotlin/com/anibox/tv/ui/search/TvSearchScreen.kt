@@ -22,11 +22,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.anibox.core.model.DiscoverMediaItem
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
+import com.anibox.core.network.TvPairPurpose
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.data.TvLanPushEvent
 import com.anibox.tv.ui.components.TvActionPill
@@ -78,9 +82,13 @@ fun TvSearchScreen(
     var tmdbHits by remember { mutableStateOf<List<DiscoverMediaItem>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
 
-    val qrUrl = remember {
-        container.lanPushServer.start()
-        container.lanPushServer.buildUrl(tab = "search")
+    val pairState by container.lanPushServer.sessionState.collectAsState()
+
+    DisposableEffect(Unit) {
+        container.lanPushServer.createSession(TvPairPurpose.SEARCH)
+        onDispose {
+            container.lanPushServer.clearSession()
+        }
     }
 
     LaunchedEffect(session?.accountCacheKey) {
@@ -205,7 +213,7 @@ fun TvSearchScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(250.dp),
+                    .weight(1f),
             ) {
                 items(keys, key = { "key_$it" }) { ch ->
                     TvFocusCard(
@@ -228,21 +236,46 @@ fun TvSearchScreen(
                 }
             }
 
-            // 手机扫码推中文搜索词卡片
+            // AniBox 手机端专属动态扫码推词卡片
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(TvMetrics.RadiusMd))
                     .background(palette.glassBg)
                     .border(1.dp, palette.glassBorder, RoundedCornerShape(TvMetrics.RadiusMd))
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TvQrCodeImage(content = qrUrl, modifier = Modifier.size(92.dp), padding = 6.dp)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("手机扫码输中文", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("无需遥控器拼字，手机发送片名实时搜索", color = palette.textSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+                TvQrCodeImage(
+                    content = pairState?.qrContent.orEmpty(),
+                    modifier = Modifier.size(84.dp),
+                    padding = 5.dp,
+                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = "AniBox 手机扫码搜片",
+                        color = palette.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "使用手机端「扫一扫」推送中文片名",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                    )
+                    TvActionPill(
+                        onClick = { container.lanPushServer.createSession(TvPairPurpose.SEARCH) },
+                        horizontalPadding = 10.dp,
+                        verticalPadding = 4.dp,
+                    ) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(13.dp))
+                        Text("刷新码", color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }

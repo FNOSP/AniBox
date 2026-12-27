@@ -2,16 +2,20 @@ package com.anibox.tv.data
 
 import android.os.Build
 import com.anibox.core.model.FnSession
-import com.anibox.core.network.TvPairApiResponse
+import com.anibox.core.network.SharedHttpClient
 import com.anibox.core.network.TvPairCommitBody
-import com.anibox.core.network.TvPairHandshakeBody
 import com.anibox.core.network.TvPairPurpose
 import com.anibox.core.network.TvPairQrPayload
 import com.anibox.core.network.TvPairingProtocol
+import com.anibox.core.network.TvRelayCreateRequest
+import com.anibox.core.network.TvRelayCreateResponse
+import com.anibox.core.network.TvRelayPollResponse
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -21,33 +25,32 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
-import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
-import java.net.Inet4Address
-import java.net.NetworkInterface
-import java.net.ServerSocket
-import java.net.Socket
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 
 enum class TvPairStage {
+    LOADING,
     WAITING,
     SCANNED,
     CONFIRMED,
     EXPIRED,
+    ERROR,
 }
 
 data class TvPairSessionState(
-    val pairId: String,
-    val purpose: TvPairPurpose,
-    val qrContent: String,
-    val hosts: List<String>,
-    val port: Int,
-    val expiresAtMs: Long,
-    val stage: TvPairStage = TvPairStage.WAITING,
+    val pairId: String = "",
+    val purpose: TvPairPurpose = TvPairPurpose.LOGIN,
+    val qrContent: String = "",
+    val expiresAtMs: Long = 0L,
+    val stage: TvPairStage = TvPairStage.LOADING,
     val scannedDevice: String = "",
     val scannedUser: String = "",
+    val errorMsg: String = "",
 ) {
     fun remainingSec(nowMs: Long = System.currentTimeMillis()): Int =
-        ((expiresAtMs - nowMs).coerceAtLeast(0L) / 1000L).toInt()
+        if (expiresAtMs <= 0L) 0 else ((expiresAtMs - nowMs).coerceAtLeast(0L) / 1000L).toInt()
 }
 
 data class TvConfigSyncBundle(
@@ -90,28 +93,25 @@ sealed interface TvLanPushEvent {
     ) : TvLanPushEvent
 }
 
-private data class ActivePairSecret(
-    val pairId: String,
-    val secretKey: String,
-    val purpose: TvPairPurpose,
-    val expiresAtMs: Long,
-    var consumed: Boolean = false,
-)
-
 /**
- * AniBox 专属 TV 局域网安全配对服务：
- * - 不再提供任何面向外部浏览器的 HTML 网页；未携带 AniBox 手机端签名头部的请求一律拒绝（403）；
- * - 每次创建/刷新会话均动态生成随机 pairId、一次性 secretKey 与有限有效期（默认 180 秒），绝不固定；
- * - 支持手机扫码握手状态通知（电视实时切出「已扫码，请在手机端确认授权」）与 HMAC-SHA256 验签提交。
+ * AniBox TV 跨网端到端加密（E2EE）扫码配对服务：
+ * - 通过官网中继（https://690075.xyz/api/rc/tv-pair/）实现跨网互通，手机使用 5G / 不同 Wi-Fi 均可扫码授权；
+ * - AES-256 对称密钥仅由 TV 本地随机生成并编码于屏幕动态二维码中，中继服务器全程仅存密文且阅后即焚；
+ * - 离开扫码页自动停止轮询，不占用任何后台网络资源。
  */
 class TvLanPushServer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val lock = Any()
-    private var serverSocket: ServerSocket? = null
-    private var acceptJob: Job? = null
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val http = SharedHttpClient.newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
+        .build()
+
+    private var sessionJob: Job? = null
 
     @Volatile
-    private var activeSecret: ActivePairSecret? = null
+    private var lastCreateRequestMs: Long = 0L
 
     private val _events = MutableSharedFlow<TvLanPushEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<TvLanPushEvent> = _events.asSharedFlow()
@@ -119,434 +119,308 @@ class TvLanPushServer {
     private val _sessionState = MutableStateFlow<TvPairSessionState?>(null)
     val sessionState: StateFlow<TvPairSessionState?> = _sessionState.asStateFlow()
 
-    @Volatile
-    var port: Int = 0
-        private set
-
-    fun ensureStarted(): Int {
-        synchronized(lock) {
-            val existing = serverSocket
-            if (existing != null && !existing.isClosed && port > 0) {
-                return port
+    /**
+     * 向云端中继申请全新的 10 分钟动态一次性配对会话，并在后台温和轮询手机端扫码与授权密文。
+     * @param manual 是否由用户手动点击刷新触发；手动刷新受 10 秒冷却限制，防止频繁刷码。
+     * @return 若处于冷却中则返回剩余冷却秒数（> 0），否则返回 0 表示已发起创建。
+     */
+    fun createSession(purpose: TvPairPurpose, manual: Boolean = false): Int {
+        val now = System.currentTimeMillis()
+        if (manual && lastCreateRequestMs > 0L) {
+            val elapsed = now - lastCreateRequestMs
+            if (elapsed < TvPairingProtocol.MANUAL_REFRESH_COOLDOWN_MS) {
+                return ((TvPairingProtocol.MANUAL_REFRESH_COOLDOWN_MS - elapsed + 999L) / 1000L).toInt().coerceAtLeast(1)
             }
-            // 使用系统动态分配的随机可用端口，避免固定端口暴露
-            val socket = ServerSocket(0)
-            serverSocket = socket
-            port = socket.localPort
-            acceptJob?.cancel()
-            acceptJob = scope.launch {
-                while (isActive && !socket.isClosed) {
-                    val client = runCatching { socket.accept() }.getOrNull() ?: break
-                    launch { handleClient(client) }
-                }
-            }
-            return port
         }
+        // 页面刚切入时若当前已有同用途且尚未过期的有效码，直接复用，不重复刷云端
+        val existing = _sessionState.value
+        if (!manual && existing != null &&
+            existing.purpose == purpose &&
+            (existing.stage == TvPairStage.WAITING || existing.stage == TvPairStage.SCANNED) &&
+            existing.remainingSec(now) > 30
+        ) {
+            return 0
+        }
+
+        lastCreateRequestMs = now
+        sessionJob?.cancel()
+        _sessionState.value = TvPairSessionState(
+            purpose = purpose,
+            stage = TvPairStage.LOADING,
+        )
+        sessionJob = scope.launch {
+            runSessionWithAutoRenew(purpose, maxAutoRenewRounds = MAX_AUTO_RENEW_ROUNDS)
+        }
+        return 0
     }
 
-    /**
-     * 创建全新的动态一次性配对会话并立即作废旧二维码。
-     */
-    fun createSession(
-        purpose: TvPairPurpose,
-        ttlMs: Long = TvPairingProtocol.DEFAULT_TTL_MS,
-    ): TvPairSessionState {
-        val listenPort = ensureStarted()
-        val hosts = detectLanIps()
-        val pairId = TvPairingProtocol.generatePairId()
-        val secret = TvPairingProtocol.generateSecretKey()
-        val exp = System.currentTimeMillis() + ttlMs
+    private suspend fun runSessionWithAutoRenew(purpose: TvPairPurpose, maxAutoRenewRounds: Int) {
+        var round = 0
         val deviceName = buildTvDeviceName()
-
-        val payload = TvPairQrPayload(
-            pairId = pairId,
-            purpose = purpose.wire,
-            hosts = hosts.ifEmpty { listOf("127.0.0.1") },
-            port = listenPort,
-            secretKey = secret,
-            expiresAtMs = exp,
-            tvDevice = deviceName,
-        )
-        val qrContent = TvPairingProtocol.encodeQrContent(payload)
-
-        synchronized(lock) {
-            activeSecret = ActivePairSecret(
-                pairId = pairId,
-                secretKey = secret,
-                purpose = purpose,
-                expiresAtMs = exp,
-                consumed = false,
+        while (scope.isActive) {
+            val created = requestCreate(purpose, deviceName)
+            if (created.isFailure) {
+                val msg = created.exceptionOrNull()?.message.orEmpty().ifBlank { "联网生成配对码失败" }
+                _sessionState.value = TvPairSessionState(
+                    purpose = purpose,
+                    stage = TvPairStage.ERROR,
+                    errorMsg = msg,
+                )
+                return
+            }
+            val meta = created.getOrThrow()
+            // 仅本地生成 AES-256 端到端加密密钥，绝不上传至云端中继
+            val localAesKey = TvPairingProtocol.generateSecretKey()
+            val qrPayload = TvPairQrPayload(
+                pairId = meta.pairId,
+                purpose = purpose.wire,
+                secretKey = localAesKey,
+                expiresAtMs = meta.expiresAtMs,
+                tvDevice = meta.tvDevice.ifBlank { deviceName },
             )
-        }
+            val qrContent = TvPairingProtocol.encodeQrContent(qrPayload)
+            _sessionState.value = TvPairSessionState(
+                pairId = meta.pairId,
+                purpose = purpose,
+                qrContent = qrContent,
+                expiresAtMs = meta.expiresAtMs,
+                stage = TvPairStage.WAITING,
+            )
 
-        val snapshot = TvPairSessionState(
-            pairId = pairId,
-            purpose = purpose,
-            qrContent = qrContent,
-            hosts = payload.hosts,
-            port = listenPort,
-            expiresAtMs = exp,
-            stage = TvPairStage.WAITING,
-        )
-        _sessionState.value = snapshot
-        return snapshot
+            val expiredNaturally = pollLoop(
+                pairId = meta.pairId,
+                tvToken = meta.tvToken,
+                purpose = purpose,
+                localAesKey = localAesKey,
+                expiresAtMs = meta.expiresAtMs,
+            )
+            if (!expiredNaturally) return
+            round++
+            if (round > maxAutoRenewRounds) {
+                updateIfSamePair(meta.pairId) { it.copy(stage = TvPairStage.EXPIRED) }
+                return
+            }
+            // 每 10 分钟自然到期后温和续刷一轮新码（最多自动续 2 轮，共 30 分钟后暂停省电）
+            lastCreateRequestMs = System.currentTimeMillis()
+        }
     }
 
     fun markExpiredIfNeeded(pairId: String) {
         val cur = _sessionState.value ?: return
-        if (cur.pairId == pairId && cur.stage == TvPairStage.WAITING && System.currentTimeMillis() >= cur.expiresAtMs) {
+        if (cur.pairId == pairId &&
+            (cur.stage == TvPairStage.WAITING || cur.stage == TvPairStage.SCANNED) &&
+            System.currentTimeMillis() >= cur.expiresAtMs
+        ) {
+            sessionJob?.cancel()
             _sessionState.value = cur.copy(stage = TvPairStage.EXPIRED)
         }
     }
 
-    fun clearSession(pairId: String? = null) {
-        synchronized(lock) {
-            if (pairId == null || activeSecret?.pairId == pairId) {
-                activeSecret = null
-            }
-        }
-        val cur = _sessionState.value
-        if (pairId == null || cur?.pairId == pairId) {
-            _sessionState.value = null
-        }
-    }
-
-    fun stop() {
-        acceptJob?.cancel()
-        acceptJob = null
-        synchronized(lock) {
-            activeSecret = null
-            runCatching { serverSocket?.close() }
-            serverSocket = null
-            port = 0
-        }
+    fun clearSession() {
+        sessionJob?.cancel()
+        sessionJob = null
         _sessionState.value = null
     }
 
-    private fun handleClient(socket: Socket) {
-        socket.use { s ->
-            s.soTimeout = 6_000
-            val input = BufferedInputStream(s.getInputStream())
-            val headerBytes = readUntilHeadersEnd(input) ?: return
-            val headerText = headerBytes.toString(Charsets.UTF_8)
-            val lines = headerText.split("\r\n")
-            val reqLine = lines.firstOrNull().orEmpty().split(' ')
-            val method = reqLine.getOrNull(0).orEmpty().uppercase()
-            val rawPath = reqLine.getOrNull(1).orEmpty()
-            val path = rawPath.substringBefore('?')
+    fun stop() {
+        clearSession()
+    }
 
-            val headers = HashMap<String, String>()
-            lines.drop(1).forEach { line ->
-                val idx = line.indexOf(':')
-                if (idx > 0) {
-                    headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+    /** 返回 true 表示该 10 分钟会话自然到期（可触发下一轮自动续刷），false 表示已消费或异常终止。 */
+    private suspend fun pollLoop(
+        pairId: String,
+        tvToken: String,
+        purpose: TvPairPurpose,
+        localAesKey: String,
+        expiresAtMs: Long,
+    ): Boolean {
+        var lastSeq = 0
+        var consecutiveErrors = 0
+
+        while (scope.isActive) {
+            delay(POLL_INTERVAL_MS)
+            if (System.currentTimeMillis() >= expiresAtMs) {
+                return true
+            }
+
+            val pollRes = requestPoll(pairId, tvToken, lastSeq)
+            if (pollRes.isFailure) {
+                val err = pollRes.exceptionOrNull()
+                if (err is CancellationException) throw err
+                consecutiveErrors++
+                if (consecutiveErrors >= 8) {
+                    updateIfSamePair(pairId) {
+                        it.copy(stage = TvPairStage.ERROR, errorMsg = "网络连接不稳定，请刷新二维码")
+                    }
+                    return false
                 }
+                continue
+            }
+            consecutiveErrors = 0
+
+            val resp = pollRes.getOrThrow()
+            if (!resp.ok || resp.status == "expired" || resp.code == "EXPIRED") {
+                return true
             }
 
-            val contentLength = headers["content-length"]
-                ?.toIntOrNull()
-                ?.coerceIn(0, 128 * 1024) ?: 0
-
-            val bodyBytes = if (contentLength > 0) {
-                val buf = ByteArray(contentLength)
-                var read = 0
-                while (read < contentLength) {
-                    val n = input.read(buf, read, contentLength - read)
-                    if (n <= 0) break
-                    read += n
-                }
-                buf.copyOf(read)
-            } else {
-                ByteArray(0)
-            }
-
-            if (method != "POST" || (path != TvPairingProtocol.PATH_HANDSHAKE && path != TvPairingProtocol.PATH_COMMIT)) {
-                writeJson(
-                    s,
-                    403,
-                    TvPairApiResponse(
-                        ok = false,
-                        code = "FORBIDDEN",
-                        msg = "仅支持使用 AniBox 手机端扫码联动",
-                    ),
-                )
-                return
-            }
-
-            val currentSecret = synchronized(lock) { activeSecret }
-            if (currentSecret == null) {
-                writeJson(
-                    s,
-                    410,
-                    TvPairApiResponse(ok = false, code = "EXPIRED", msg = "电视端当前未处于扫码授权页面"),
-                )
-                return
-            }
-
-            val now = System.currentTimeMillis()
-            if (now >= currentSecret.expiresAtMs) {
-                markExpiredIfNeeded(currentSecret.pairId)
-                writeJson(
-                    s,
-                    410,
-                    TvPairApiResponse(ok = false, code = "EXPIRED", msg = "二维码已过期，请在电视端点击刷新"),
-                )
-                return
-            }
-
-            if (currentSecret.consumed) {
-                writeJson(
-                    s,
-                    410,
-                    TvPairApiResponse(ok = false, code = "CONSUMED", msg = "该二维码已被使用，请刷新后重试"),
-                )
-                return
-            }
-
-            val validSig = TvPairingProtocol.verifyRequest(
-                secretKey = currentSecret.secretKey,
-                expectedPairId = currentSecret.pairId,
-                headerClient = headers[TvPairingProtocol.CLIENT_HEADER.lowercase()].orEmpty(),
-                headerPairId = headers[TvPairingProtocol.PAIR_ID_HEADER.lowercase()].orEmpty(),
-                headerTs = headers[TvPairingProtocol.TIMESTAMP_HEADER.lowercase()].orEmpty(),
-                headerSig = headers[TvPairingProtocol.SIGNATURE_HEADER.lowercase()].orEmpty(),
-                method = method,
-                path = path,
-                bodyBytes = bodyBytes,
-                nowMs = now,
-            )
-            if (!validSig) {
-                writeJson(
-                    s,
-                    403,
-                    TvPairApiResponse(ok = false, code = "INVALID_SIG", msg = "安全校验失败，请重新扫描电视端最新二维码"),
-                )
-                return
-            }
-
-            val bodyStr = bodyBytes.toString(Charsets.UTF_8)
-            val deviceName = buildTvDeviceName()
-
-            when (path) {
-                TvPairingProtocol.PATH_HANDSHAKE -> {
-                    val req = runCatching {
-                        TvPairingProtocol.json.decodeFromString<TvPairHandshakeBody>(bodyStr)
-                    }.getOrDefault(TvPairHandshakeBody())
-
-                    val curUi = _sessionState.value
-                    if (curUi != null && curUi.pairId == currentSecret.pairId) {
-                        _sessionState.value = curUi.copy(
+            when (resp.status) {
+                "scanned" -> {
+                    updateIfSamePair(pairId) {
+                        it.copy(
                             stage = TvPairStage.SCANNED,
-                            scannedDevice = req.mobileDevice.ifBlank { "AniBox 手机端" },
-                            scannedUser = req.mobileUser,
+                            scannedDevice = resp.mobileDevice.ifBlank { "AniBox 手机端" },
+                            scannedUser = resp.mobileUser,
                         )
                     }
-                    writeJson(
-                        s,
-                        200,
-                        TvPairApiResponse(
-                            ok = true,
-                            code = "OK",
-                            msg = "已连接电视端，请确认授权",
-                            tvDevice = deviceName,
-                            purpose = currentSecret.purpose.wire,
+                }
+
+                "committed" -> {
+                    if (resp.seq > lastSeq && resp.cipher.isNotBlank() && resp.iv.isNotBlank()) {
+                        lastSeq = resp.seq
+                        val decrypted = TvPairingProtocol.decryptCommitBody(
+                            secretKeyB64 = localAesKey,
+                            pairId = pairId,
+                            purpose = purpose.wire,
+                            cipherB64 = resp.cipher,
+                            ivB64 = resp.iv,
+                        )
+                        decrypted.onSuccess { body ->
+                            dispatchCommit(body, resp.mobileDevice)
+                            if (purpose != TvPairPurpose.SEARCH) {
+                                updateIfSamePair(pairId) {
+                                    it.copy(
+                                        stage = TvPairStage.CONFIRMED,
+                                        scannedDevice = resp.mobileDevice.ifBlank { it.scannedDevice },
+                                    )
+                                }
+                                return false
+                            }
+                        }.onFailure {
+                            updateIfSamePair(pairId) {
+                                it.copy(stage = TvPairStage.ERROR, errorMsg = "加密载荷校验失败，请刷新二维码重试")
+                            }
+                            if (purpose != TvPairPurpose.SEARCH) return false
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private fun dispatchCommit(req: TvPairCommitBody, fallbackDevice: String) {
+        val device = req.mobileDevice.ifBlank { fallbackDevice }
+        val cfgBundle = TvConfigSyncBundle(
+            nasBaseUrl = req.nasBaseUrl.trim(),
+            nasAuthCode = req.nasAuthCode.trim(),
+            customM3uUrl = req.customM3uUrl.trim(),
+            customDanmuUrl = req.customDanmuUrl.trim(),
+        ).takeIf { it.hasAny }
+
+        when (req.mode.lowercase()) {
+            "session" -> {
+                val session = req.session ?: return
+                if (session.server.isNotBlank() && session.token.isNotBlank()) {
+                    _events.tryEmit(
+                        TvLanPushEvent.FnSessionTransfer(
+                            session = session,
+                            configSync = cfgBundle,
+                            fromDevice = device,
                         ),
                     )
                 }
+            }
 
-                TvPairingProtocol.PATH_COMMIT -> {
-                    val req = runCatching {
-                        TvPairingProtocol.json.decodeFromString<TvPairCommitBody>(bodyStr)
-                    }.getOrNull()
-                    if (req == null) {
-                        writeJson(s, 400, TvPairApiResponse(ok = false, code = "BAD_REQUEST", msg = "授权载荷解析失败"))
-                        return
-                    }
+            "credentials" -> {
+                if (req.server.isNotBlank() && req.username.isNotBlank()) {
+                    _events.tryEmit(
+                        TvLanPushEvent.FnLogin(
+                            server = req.server.trim(),
+                            username = req.username.trim(),
+                            password = req.password,
+                            configSync = cfgBundle,
+                            fromDevice = device,
+                        ),
+                    )
+                }
+            }
 
-                    val cfgBundle = TvConfigSyncBundle(
-                        nasBaseUrl = req.nasBaseUrl.trim(),
-                        nasAuthCode = req.nasAuthCode.trim(),
-                        customM3uUrl = req.customM3uUrl.trim(),
-                        customDanmuUrl = req.customDanmuUrl.trim(),
-                    ).takeIf { it.hasAny }
+            "config" -> {
+                if (cfgBundle != null) {
+                    _events.tryEmit(
+                        TvLanPushEvent.ConfigPush(
+                            nasBaseUrl = cfgBundle.nasBaseUrl,
+                            nasAuthCode = cfgBundle.nasAuthCode,
+                            customM3uUrl = cfgBundle.customM3uUrl,
+                            customDanmuUrl = cfgBundle.customDanmuUrl,
+                            fromDevice = device,
+                        ),
+                    )
+                }
+            }
 
-                    when (req.mode.lowercase()) {
-                        "session" -> {
-                            val transferred = req.session
-                            if (transferred == null || transferred.server.isBlank() || transferred.token.isBlank()) {
-                                writeJson(s, 400, TvPairApiResponse(ok = false, code = "BAD_REQUEST", msg = "缺少有效的飞牛登录会话"))
-                                return
-                            }
-                            consumeCurrent(currentSecret.pairId, req.mobileDevice)
-                            _events.tryEmit(
-                                TvLanPushEvent.FnSessionTransfer(
-                                    session = transferred,
-                                    configSync = cfgBundle,
-                                    fromDevice = req.mobileDevice,
-                                ),
-                            )
-                            writeJson(
-                                s,
-                                200,
-                                TvPairApiResponse(ok = true, code = "OK", msg = "授权成功，电视端正在进入首页", tvDevice = deviceName),
-                            )
-                        }
-
-                        "credentials" -> {
-                            val srv = req.server.trim()
-                            val usr = req.username.trim()
-                            if (srv.isBlank() || usr.isBlank()) {
-                                writeJson(s, 400, TvPairApiResponse(ok = false, code = "BAD_REQUEST", msg = "请填写服务器地址与用户名"))
-                                return
-                            }
-                            consumeCurrent(currentSecret.pairId, req.mobileDevice)
-                            _events.tryEmit(
-                                TvLanPushEvent.FnLogin(
-                                    server = srv,
-                                    username = usr,
-                                    password = req.password,
-                                    configSync = cfgBundle,
-                                    fromDevice = req.mobileDevice,
-                                ),
-                            )
-                            writeJson(
-                                s,
-                                200,
-                                TvPairApiResponse(ok = true, code = "OK", msg = "已发送至电视端，正在验证登录", tvDevice = deviceName),
-                            )
-                        }
-
-                        "config" -> {
-                            if (cfgBundle == null) {
-                                writeJson(s, 400, TvPairApiResponse(ok = false, code = "BAD_REQUEST", msg = "未勾选任何可同步的配置项"))
-                                return
-                            }
-                            consumeCurrent(currentSecret.pairId, req.mobileDevice)
-                            _events.tryEmit(
-                                TvLanPushEvent.ConfigPush(
-                                    nasBaseUrl = cfgBundle.nasBaseUrl,
-                                    nasAuthCode = cfgBundle.nasAuthCode,
-                                    customM3uUrl = cfgBundle.customM3uUrl,
-                                    customDanmuUrl = cfgBundle.customDanmuUrl,
-                                    fromDevice = req.mobileDevice,
-                                ),
-                            )
-                            writeJson(
-                                s,
-                                200,
-                                TvPairApiResponse(ok = true, code = "OK", msg = "配置已同步至电视端并生效", tvDevice = deviceName),
-                            )
-                        }
-
-                        "search" -> {
-                            val kw = req.keyword.trim()
-                            if (kw.isBlank()) {
-                                writeJson(s, 400, TvPairApiResponse(ok = false, code = "BAD_REQUEST", msg = "请输入搜索关键词"))
-                                return
-                            }
-                            // 搜索推词支持在有效期内连续发送多条，不立即作废会话
-                            _events.tryEmit(TvLanPushEvent.SearchPush(keyword = kw, fromDevice = req.mobileDevice))
-                            writeJson(
-                                s,
-                                200,
-                                TvPairApiResponse(ok = true, code = "OK", msg = "已推送至电视搜索：$kw", tvDevice = deviceName),
-                            )
-                        }
-
-                        else -> {
-                            writeJson(s, 400, TvPairApiResponse(ok = false, code = "BAD_REQUEST", msg = "不支持的授权类型"))
-                        }
-                    }
+            "search" -> {
+                val kw = req.keyword.trim()
+                if (kw.isNotBlank()) {
+                    _events.tryEmit(TvLanPushEvent.SearchPush(keyword = kw, fromDevice = device))
                 }
             }
         }
     }
 
-    private fun consumeCurrent(pairId: String, mobileDevice: String) {
-        synchronized(lock) {
-            if (activeSecret?.pairId == pairId) {
-                activeSecret?.consumed = true
+    private fun requestCreate(purpose: TvPairPurpose, tvDevice: String): Result<TvRelayCreateResponse> = runCatching {
+        val bodyStr = TvPairingProtocol.json.encodeToString(
+            TvRelayCreateRequest(purpose = purpose.wire, tvDevice = tvDevice),
+        )
+        val req = Request.Builder()
+            .url("${TvPairingProtocol.DEFAULT_RELAY_BASE_URL}${TvPairingProtocol.PATH_CREATE}")
+            .post(bodyStr.toRequestBody(jsonMediaType))
+            .header("User-Agent", TV_USER_AGENT)
+            .header(TvPairingProtocol.CLIENT_HEADER, TvPairingProtocol.TV_CLIENT_VALUE)
+            .build()
+
+        http.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            val parsed = runCatching {
+                TvPairingProtocol.json.decodeFromString<TvRelayCreateResponse>(raw)
+            }.getOrNull()
+            if (!resp.isSuccessful || parsed == null || !parsed.ok || parsed.pairId.isBlank() || parsed.tvToken.isBlank()) {
+                error(parsed?.msg?.ifBlank { null } ?: "联网申请二维码失败（HTTP ${resp.code}）")
             }
-        }
-        val cur = _sessionState.value
-        if (cur != null && cur.pairId == pairId) {
-            _sessionState.value = cur.copy(
-                stage = TvPairStage.CONFIRMED,
-                scannedDevice = mobileDevice.ifBlank { cur.scannedDevice },
-            )
+            parsed
         }
     }
 
-    private fun readUntilHeadersEnd(input: BufferedInputStream): ByteArray? {
-        val out = ByteArrayOutputStream()
-        var state = 0
-        while (out.size() < 16 * 1024) {
-            val b = input.read()
-            if (b < 0) return if (out.size() > 0) out.toByteArray() else null
-            out.write(b)
-            state = when {
-                state == 0 && b == '\r'.code -> 1
-                state == 1 && b == '\n'.code -> 2
-                state == 2 && b == '\r'.code -> 3
-                state == 3 && b == '\n'.code -> return out.toByteArray()
-                b == '\r'.code -> 1
-                else -> 0
-            }
-        }
-        return out.toByteArray()
-    }
+    private fun requestPoll(pairId: String, tvToken: String, since: Int): Result<TvRelayPollResponse> = runCatching {
+        val url = "${TvPairingProtocol.DEFAULT_RELAY_BASE_URL}${TvPairingProtocol.PATH_POLL}?id=$pairId&since=$since"
+        val req = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", TV_USER_AGENT)
+            .header(TvPairingProtocol.CLIENT_HEADER, TvPairingProtocol.TV_CLIENT_VALUE)
+            .header(TvPairingProtocol.TV_TOKEN_HEADER, tvToken)
+            .build()
 
-    private fun writeJson(socket: Socket, code: Int, payload: TvPairApiResponse) {
-        val body = TvPairingProtocol.json.encodeToString(payload)
-        val bytes = body.toByteArray(Charsets.UTF_8)
-        val statusText = when (code) {
-            200 -> "OK"
-            400 -> "Bad Request"
-            403 -> "Forbidden"
-            410 -> "Gone"
-            else -> "Error"
-        }
-        val header = "HTTP/1.1 $code $statusText\r\n" +
-            "Content-Type: application/json; charset=utf-8\r\n" +
-            "Content-Length: ${bytes.size}\r\n" +
-            "Connection: close\r\n\r\n"
-        runCatching {
-            val out = socket.getOutputStream()
-            out.write(header.toByteArray(Charsets.UTF_8))
-            out.write(bytes)
-            out.flush()
+        http.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (resp.code == 410) {
+                return@use TvRelayPollResponse(ok = false, code = "EXPIRED", status = "expired")
+            }
+            val parsed = runCatching {
+                TvPairingProtocol.json.decodeFromString<TvRelayPollResponse>(raw)
+            }.getOrNull()
+            if (!resp.isSuccessful || parsed == null) {
+                error("轮询失败（HTTP ${resp.code}）")
+            }
+            parsed
         }
     }
 
-    private fun detectLanIps(): List<String> {
-        return runCatching {
-            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching emptyList()
-            val found = mutableListOf<Pair<Int, String>>()
-            while (interfaces.hasMoreElements()) {
-                val iface = interfaces.nextElement()
-                if (!iface.isUp || iface.isLoopback) continue
-                val ifaceName = iface.name.orEmpty().lowercase()
-                val addrs = iface.inetAddresses
-                while (addrs.hasMoreElements()) {
-                    val addr = addrs.nextElement()
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                        val ip = addr.hostAddress.orEmpty()
-                        val priority = when {
-                            ip.startsWith("192.168.") -> if (ifaceName.startsWith("wlan") || ifaceName.startsWith("eth")) 1 else 2
-                            ip.startsWith("172.") -> 3
-                            ip.startsWith("10.0.2.") -> 9 // 模拟器默认 NAT 网卡放最后兜底
-                            ip.startsWith("10.") -> 4
-                            else -> continue
-                        }
-                        found += priority to ip
-                    }
-                }
-            }
-            found.sortedBy { it.first }
-                .map { it.second }
-                .distinct()
-                .take(4)
-        }.getOrDefault(emptyList())
+    private fun updateIfSamePair(pairId: String, transform: (TvPairSessionState) -> TvPairSessionState) {
+        val cur = _sessionState.value ?: return
+        if (cur.pairId == pairId) {
+            _sessionState.value = transform(cur)
+        }
     }
 
     private fun buildTvDeviceName(): String {
@@ -558,5 +432,11 @@ class TvLanPushServer {
             model.isNotBlank() -> model
             else -> "AniBox TV"
         }.take(28)
+    }
+
+    companion object {
+        private const val POLL_INTERVAL_MS = 2500L
+        private const val MAX_AUTO_RENEW_ROUNDS = 2
+        private const val TV_USER_AGENT = "AniBox-TV/1.0.0"
     }
 }

@@ -269,7 +269,10 @@ fun TvSearchScreen(
                         lineHeight = 16.sp,
                     )
                     TvActionPill(
-                        onClick = { container.lanPushServer.createSession(TvPairPurpose.SEARCH) },
+                        onClick = {
+                            val wait = container.lanPushServer.createSession(TvPairPurpose.SEARCH, manual = true)
+                            if (wait > 0) TvToastBus.show("请 $wait 秒后再刷新")
+                        },
                         horizontalPadding = 10.dp,
                         verticalPadding = 4.dp,
                     ) { _, fg ->

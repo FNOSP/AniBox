@@ -81,8 +81,12 @@ fun TvProfileNasIptvPane(
                         }
                         TvActionPill(
                             onClick = {
-                                container.lanPushServer.createSession(TvPairPurpose.CONFIG)
-                                TvToastBus.show("已刷新动态配对码")
+                                val wait = container.lanPushServer.createSession(TvPairPurpose.CONFIG, manual = true)
+                                if (wait > 0) {
+                                    TvToastBus.show("刷新太频繁，请 $wait 秒后再试")
+                                } else {
+                                    TvToastBus.show("已刷新动态配对码")
+                                }
                             },
                             horizontalPadding = 14.dp,
                             verticalPadding = 8.dp,

@@ -138,7 +138,7 @@ fun TvIptvScreen(
                             Text("前往设置配置", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                         TvActionPill(
-                            onClick = { container.lanPushServer.createSession(TvPairPurpose.CONFIG) },
+                            onClick = { container.lanPushServer.createSession(TvPairPurpose.CONFIG, manual = true) },
                             horizontalPadding = 16.dp,
                             verticalPadding = 10.dp,
                         ) { _, fg ->

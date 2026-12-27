@@ -95,11 +95,13 @@ fun TvLoginScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val pairState by container.lanPushServer.sessionState.collectAsState()
-    var remainingSec by remember { mutableIntStateOf(180) }
+    var remainingSec by remember { mutableIntStateOf(600) }
 
-    fun refreshQrCode() {
-        val created = container.lanPushServer.createSession(TvPairPurpose.LOGIN)
-        remainingSec = created.remainingSec()
+    fun refreshQrCode(manual: Boolean = true) {
+        val cooldown = container.lanPushServer.createSession(TvPairPurpose.LOGIN, manual = manual)
+        if (cooldown > 0) {
+            TvToastBus.show("刷新太频繁，请 $cooldown 秒后再试")
+        }
     }
 
     fun applyOptionalConfigSync(bundle: TvConfigSyncBundle?) {
@@ -152,25 +154,21 @@ fun TvLoginScreen(
         }
     }
 
-    // 进入登录页时生成全新动态一次性二维码，离开时立刻销毁旧会话
+    // 进入登录页时联网生成 10 分钟动态一次性二维码，离开时立刻销毁并停止轮询
     DisposableEffect(Unit) {
-        val created = container.lanPushServer.createSession(TvPairPurpose.LOGIN)
-        remainingSec = created.remainingSec()
+        container.lanPushServer.createSession(TvPairPurpose.LOGIN, manual = false)
         onDispose {
             container.lanPushServer.clearSession()
         }
     }
 
-    // 每秒刷新动态码剩余有效期，超时自动标记失效
+    // 每秒更新动态码剩余有效期（10 分钟周期）
     LaunchedEffect(pairState?.pairId, pairState?.stage) {
         val cur = pairState ?: return@LaunchedEffect
         while (cur.stage == TvPairStage.WAITING || cur.stage == TvPairStage.SCANNED) {
             val sec = cur.remainingSec()
             remainingSec = sec
-            if (sec <= 0) {
-                container.lanPushServer.markExpiredIfNeeded(cur.pairId)
-                break
-            }
+            if (sec <= 0) break
             delay(1000L)
         }
     }
@@ -295,8 +293,68 @@ fun TvLoginScreen(
                             padding = if (compact) 8.dp else 10.dp,
                         )
 
-                        // 已扫码 / 已确认 / 已过期 动态蒙层
+                        // 加载中 / 已扫码 / 已确认 / 已过期 / 联网异常 动态蒙层
                         when (curPair?.stage) {
+                            null, TvPairStage.LOADING -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xEB0D121C)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = palette.accent,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(26.dp),
+                                        )
+                                        Text(
+                                            text = "正在生成",
+                                            color = palette.textSecondary,
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                }
+                            }
+
+                            TvPairStage.ERROR -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xF00D121C))
+                                        .padding(12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = curPair.errorMsg.ifBlank { "联网失败" },
+                                            color = palette.danger,
+                                            fontSize = 12.sp,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        TvActionPill(
+                                            onClick = { refreshQrCode(manual = true) },
+                                            primary = true,
+                                            horizontalPadding = 14.dp,
+                                            verticalPadding = 6.dp,
+                                        ) { _, fg ->
+                                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(14.dp))
+                                            Text("重试", color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+
                             TvPairStage.SCANNED -> {
                                 Box(
                                     modifier = Modifier
@@ -417,8 +475,10 @@ fun TvLoginScreen(
                     ) {
                         val timeText = String.format(Locale.US, "%02d:%02d", remainingSec / 60, remainingSec % 60)
                         val statusText = when (curPair?.stage) {
+                            null, TvPairStage.LOADING -> "正在联网"
                             TvPairStage.SCANNED -> "等待手机确认"
-                            TvPairStage.EXPIRED -> "已过期"
+                            TvPairStage.EXPIRED -> "已暂停"
+                            TvPairStage.ERROR -> "请重试或手动登录"
                             else -> "有效 $timeText"
                         }
                         Text(
@@ -428,7 +488,7 @@ fun TvLoginScreen(
                             fontWeight = FontWeight.Medium,
                         )
                         TvActionPill(
-                            onClick = { refreshQrCode() },
+                            onClick = { refreshQrCode(manual = true) },
                             horizontalPadding = 12.dp,
                             verticalPadding = 5.dp,
                         ) { _, fg ->

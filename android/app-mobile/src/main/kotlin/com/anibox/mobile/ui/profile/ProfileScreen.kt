@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Smartphone
@@ -103,6 +104,7 @@ import com.anibox.mobile.ui.player.DanmakuConfigStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.ThemeMode
+import com.anibox.mobile.ui.tvlink.TvLinkPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -192,6 +194,7 @@ fun ProfileScreen(
     var posterCacheClearedHint by remember { mutableStateOf<String?>(null) }
 
     var showFnAccountPage by remember { mutableStateOf(false) }
+    var showTvLinkPage by remember { mutableStateOf(false) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showRatingDisplayDialog by remember { mutableStateOf(false) }
@@ -275,7 +278,7 @@ fun ProfileScreen(
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
 
-    val hasAnySubPageOpen = showFnAccountPage || showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
+    val hasAnySubPageOpen = showFnAccountPage || showTvLinkPage || showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
         showPlatformDialog || showTvboxDialog || showDanmakuDialog || showOfflineDialog || showSettingsDialog ||
         showPlaybackSettingsPage || showSubtitleApiPage || showNasServicePage || showNasSmartSkipPage ||
         showDeviceShellPage || showBackupDialog ||
@@ -341,6 +344,14 @@ fun ProfileScreen(
     val updateStatus = if (hasMobileUpdate) "有新版本" else "v${BuildConfig.VERSION_NAME}"
 
     val accountGroupRows = listOf(
+        SettingsRowSpec(
+            title = "扫一扫连接电视",
+            keywords = "tv scan qr qrcode 扫码 扫一扫 电视 联动 投屏 授权",
+            trailingText = "TV 联动",
+            icon = Icons.Rounded.QrCodeScanner,
+            iconBgColor = Color(0xFF0A84FF),
+            onClick = { showTvLinkPage = true },
+        ),
         SettingsRowSpec(
             title = "社区账号",
             keywords = "account login 社区 登录",
@@ -630,6 +641,10 @@ fun ProfileScreen(
                                 onDismiss = {},
                             )
                         }
+                        TabletProfilePane.TV_LINK -> TvLinkPage(
+                            session = session,
+                            onDismiss = {},
+                        )
                         TabletProfilePane.HISTORY -> WatchHistoryDialog(
                             items = watchHistory,
                             loading = historyLoading,
@@ -1012,6 +1027,17 @@ fun ProfileScreen(
                 onDismiss = { showFnAccountPage = false },
             )
         }
+    }
+
+    AnimatedVisibility(
+        visible = showTvLinkPage,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
+        TvLinkPage(
+            session = session,
+            onDismiss = { showTvLinkPage = false },
+        )
     }
 
     AnimatedVisibility(

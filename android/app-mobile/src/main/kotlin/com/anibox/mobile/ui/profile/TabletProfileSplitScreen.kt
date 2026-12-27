@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Star
@@ -81,6 +82,7 @@ import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 
 internal enum class TabletProfilePane {
     FN_ACCOUNT,
+    TV_LINK,
     HISTORY,
     COMMUNITY_ACCOUNT,
     NAS_SERVICE,
@@ -153,6 +155,13 @@ internal fun TabletProfileSplitScreen(
     }
 
     val mediaItems = listOf(
+        SplitNavItem(
+            pane = TabletProfilePane.TV_LINK,
+            title = "扫码连接电视",
+            badge = "TV",
+            icon = Icons.Rounded.QrCodeScanner,
+            iconBg = Color(0xFF0A84FF),
+        ),
         SplitNavItem(
             pane = TabletProfilePane.HISTORY,
             title = "观影记录",

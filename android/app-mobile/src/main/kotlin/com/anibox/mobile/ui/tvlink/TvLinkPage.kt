@@ -1,0 +1,864 @@
+package com.anibox.mobile.ui.tvlink
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.anibox.core.model.FnSession
+import com.anibox.core.network.TvPairCommitBody
+import com.anibox.core.network.TvPairPurpose
+import com.anibox.core.network.TvPairQrPayload
+import com.anibox.core.network.TvPairingProtocol
+import com.anibox.mobile.ui.profile.DanmakuSourceStore
+import com.anibox.mobile.ui.profile.LocalEmbeddedInSplitPane
+import com.anibox.mobile.ui.profile.NasServiceStore
+import com.anibox.mobile.ui.profile.ProfileSubPageScaffold
+import com.anibox.mobile.ui.profile.SettingsCardDivider
+import com.anibox.mobile.ui.profile.SettingsGroupCard
+import com.anibox.mobile.ui.theme.AniBoxColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private enum class TvLinkPhase {
+    HUB,         // 平板分栏嵌入态入口卡片，不自动抢占摄像头
+    SCANNING,    // 全屏相机扫码
+    CONNECTING,  // 与电视端安全握手
+    AUTHORIZING, // 按用途展示电视授权确认表单
+    DONE,        // 授权完成结果反馈
+}
+
+/**
+ * 手机端 <-> AniBox TV 专属联动页面：
+ * - 仅解析 `anibox-tv://pair/v1?d=...` 动态一次性二维码；
+ * - 握手成功后电视端实时展示「已在手机扫码」状态，手机端确认后通过 HMAC-SHA256 签名直传授权：
+ *   1. LOGIN：手机已登录飞牛时一键免输密码同步双线路会话，亦支持手动输入其他飞牛账号；
+ *   2. CONFIG：自动带出本机已配的 AniBox NAS / M3U / 自定义弹幕源，一键同步至电视；
+ *   3. SEARCH：手机直接输入中文片名连续推送至电视搜索。
+ */
+@Composable
+fun TvLinkPage(
+    session: FnSession?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val palette = AniBoxColors.palette
+    val embedded = LocalEmbeddedInSplitPane.current
+    val scope = rememberCoroutineScope()
+
+    val nasConfig = remember(context) { NasServiceStore(context).load() }
+    val danmakuSources = remember(context) { DanmakuSourceStore(context).load() }
+
+    var phase by remember(embedded) {
+        mutableStateOf(if (embedded) TvLinkPhase.HUB else TvLinkPhase.SCANNING)
+    }
+    var scanBanner by remember { mutableStateOf<String?>(null) }
+    var activePayload by remember { mutableStateOf<TvPairQrPayload?>(null) }
+    var connectedHost by remember { mutableStateOf("") }
+    var connectedTvDevice by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    var doneMessage by remember { mutableStateOf("") }
+
+    // LOGIN 模式状态
+    var useCurrentSession by remember(session) { mutableStateOf(session != null) }
+    var alsoSyncNasConfig by remember(nasConfig, danmakuSources) {
+        mutableStateOf(
+            nasConfig.normalizedBaseUrl().isNotEmpty() ||
+                danmakuSources.customSources.any { it.enabled && it.baseUrl.isNotBlank() },
+        )
+    }
+    var manualServer by remember(session) { mutableStateOf(session?.server ?: "http://192.168.") }
+    var manualUsername by remember(session) { mutableStateOf(session?.username.orEmpty()) }
+    var manualPassword by remember { mutableStateOf("") }
+
+    // CONFIG 模式状态
+    var cfgNasUrl by remember(nasConfig) { mutableStateOf(nasConfig.normalizedBaseUrl()) }
+    var cfgNasCode by remember(nasConfig) { mutableStateOf(nasConfig.authCode) }
+    var cfgM3uUrl by remember(nasConfig) { mutableStateOf("") }
+    var cfgDanmuUrl by remember(danmakuSources) {
+        mutableStateOf(
+            danmakuSources.customSources.firstOrNull { it.enabled && it.baseUrl.isNotBlank() }?.baseUrl.orEmpty(),
+        )
+    }
+
+    // SEARCH 模式状态
+    var searchKeyword by remember { mutableStateOf("") }
+    var sentKeywords by remember { mutableStateOf<List<String>>(emptyList()) }
+    var searchToast by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(scanBanner) {
+        if (!scanBanner.isNullOrBlank()) {
+            delay(3200L)
+            scanBanner = null
+        }
+    }
+
+    fun handleQrRawText(raw: String) {
+        if (phase == TvLinkPhase.CONNECTING) return
+        val parsed = TvPairingProtocol.parseQrContent(raw)
+        if (parsed.isFailure) {
+            scanBanner = parsed.exceptionOrNull()?.message ?: "仅支持扫描 AniBox TV 端二维码"
+            return
+        }
+        val payload = parsed.getOrThrow()
+        if (payload.isExpired()) {
+            scanBanner = "电视二维码已过期，请在电视端点击刷新"
+            return
+        }
+
+        activePayload = payload
+        actionError = null
+        scanBanner = null
+        phase = TvLinkPhase.CONNECTING
+        scope.launch {
+            TvLinkClient.handshake(
+                payload = payload,
+                mobileUser = session?.username.orEmpty(),
+                mobileLoggedIn = session != null,
+            ).onSuccess { res ->
+                connectedHost = res.connectedHost
+                connectedTvDevice = res.tvDevice
+                phase = TvLinkPhase.AUTHORIZING
+            }.onFailure { err ->
+                val msg = err.message ?: "无法连接到电视端"
+                scanBanner = msg
+                phase = if (embedded) TvLinkPhase.HUB else TvLinkPhase.SCANNING
+            }
+        }
+    }
+
+    val hubGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            QrCodeImageDecoder.decodeFromUri(context, uri)
+                .onSuccess { text -> handleQrRawText(text) }
+                .onFailure { err -> scanBanner = err.message ?: "图片中未识别到二维码" }
+        }
+    }
+
+    fun submitAuthorization() {
+        val payload = activePayload ?: return
+        if (busy) return
+        actionError = null
+
+        val body = when (payload.parsedPurpose) {
+            TvPairPurpose.LOGIN -> {
+                val syncNasUrl = if (alsoSyncNasConfig) nasConfig.normalizedBaseUrl() else ""
+                val syncNasCode = if (alsoSyncNasConfig) nasConfig.authCode else ""
+                val syncDanmu = if (alsoSyncNasConfig) {
+                    danmakuSources.customSources.firstOrNull { it.enabled && it.baseUrl.isNotBlank() }?.baseUrl.orEmpty()
+                } else {
+                    ""
+                }
+                if (useCurrentSession && session != null) {
+                    TvPairCommitBody(
+                        mode = "session",
+                        session = session,
+                        nasBaseUrl = syncNasUrl,
+                        nasAuthCode = syncNasCode,
+                        customDanmuUrl = syncDanmu,
+                    )
+                } else {
+                    val srv = manualServer.trim()
+                    val usr = manualUsername.trim()
+                    if (srv.isBlank() || usr.isBlank()) {
+                        actionError = "请填写服务器地址与用户名"
+                        return
+                    }
+                    TvPairCommitBody(
+                        mode = "credentials",
+                        server = srv,
+                        username = usr,
+                        password = manualPassword,
+                        nasBaseUrl = syncNasUrl,
+                        nasAuthCode = syncNasCode,
+                        customDanmuUrl = syncDanmu,
+                    )
+                }
+            }
+
+            TvPairPurpose.CONFIG -> {
+                if (cfgNasUrl.isBlank() && cfgNasCode.isBlank() && cfgM3uUrl.isBlank() && cfgDanmuUrl.isBlank()) {
+                    actionError = "请至少填写一项需要同步到电视的配置"
+                    return
+                }
+                TvPairCommitBody(
+                    mode = "config",
+                    nasBaseUrl = cfgNasUrl.trim(),
+                    nasAuthCode = cfgNasCode.trim(),
+                    customM3uUrl = cfgM3uUrl.trim(),
+                    customDanmuUrl = cfgDanmuUrl.trim(),
+                )
+            }
+
+            TvPairPurpose.SEARCH -> {
+                val kw = searchKeyword.trim()
+                if (kw.isBlank()) {
+                    actionError = "请输入要推送到电视的片名或关键词"
+                    return
+                }
+                TvPairCommitBody(mode = "search", keyword = kw)
+            }
+        }
+
+        busy = true
+        scope.launch {
+            TvLinkClient.commit(payload, connectedHost, body)
+                .onSuccess { resp ->
+                    busy = false
+                    if (payload.parsedPurpose == TvPairPurpose.SEARCH) {
+                        val kw = searchKeyword.trim()
+                        sentKeywords = (listOf(kw) + sentKeywords.filterNot { it == kw }).take(6)
+                        searchKeyword = ""
+                        searchToast = resp.msg.ifBlank { "已推送搜索词：$kw" }
+                    } else {
+                        doneMessage = resp.msg.ifBlank { "已完成电视端授权" }
+                        phase = TvLinkPhase.DONE
+                    }
+                }
+                .onFailure { err ->
+                    busy = false
+                    actionError = err.message ?: "发送到电视端失败"
+                }
+        }
+    }
+
+    when (phase) {
+        TvLinkPhase.SCANNING -> {
+            BackHandler {
+                if (embedded) phase = TvLinkPhase.HUB else onDismiss()
+            }
+            TvQrScannerView(
+                bannerMessage = scanBanner,
+                onQrDetected = ::handleQrRawText,
+                onBannerMessage = { scanBanner = it },
+                onBack = { if (embedded) phase = TvLinkPhase.HUB else onDismiss() },
+                modifier = modifier,
+            )
+        }
+
+        TvLinkPhase.HUB -> {
+            ProfileSubPageScaffold(
+                title = "连接 AniBox TV",
+                onBack = onDismiss,
+            ) {
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF0A84FF).copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tv,
+                                contentDescription = null,
+                                tint = Color(0xFF0A84FF),
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                        Text(
+                            text = "扫码授权电视端登录与同步",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.text0,
+                        )
+                        Text(
+                            text = "请先在电视打开 AniBox TV 的登录、搜索或直播配置页面，再使用本机扫描屏幕上的动态二维码",
+                            fontSize = 13.sp,
+                            color = palette.text2,
+                        )
+                        if (!scanBanner.isNullOrBlank()) {
+                            Text(
+                                text = scanBanner.orEmpty(),
+                                fontSize = 13.sp,
+                                color = palette.danger,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Button(
+                                onClick = { phase = TvLinkPhase.SCANNING },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF0A84FF),
+                                    contentColor = Color.White,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.QrCodeScanner, null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("开启扫一扫", fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = { hubGalleryLauncher.launch("image/*") },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.PhotoLibrary, null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("相册识别", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        TvLinkPhase.CONNECTING -> {
+            ProfileSubPageScaffold(
+                title = "连接电视",
+                onBack = { phase = if (embedded) TvLinkPhase.HUB else TvLinkPhase.SCANNING },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 80.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        CircularProgressIndicator(color = Color(0xFF0A84FF))
+                        Text(
+                            text = "正在与 ${activePayload?.tvDevice.orEmpty().ifBlank { "AniBox TV" }} 建立安全连接",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.text0,
+                        )
+                    }
+                }
+            }
+        }
+
+        TvLinkPhase.AUTHORIZING -> {
+            val payload = activePayload
+            val purpose = payload?.parsedPurpose ?: TvPairPurpose.LOGIN
+            val pageTitle = when (purpose) {
+                TvPairPurpose.LOGIN -> "授权登录电视"
+                TvPairPurpose.CONFIG -> "同步配置到电视"
+                TvPairPurpose.SEARCH -> "向电视推送搜索"
+            }
+            ProfileSubPageScaffold(
+                title = pageTitle,
+                onBack = { phase = if (embedded) TvLinkPhase.HUB else TvLinkPhase.SCANNING },
+            ) {
+                // 目标电视设备摘要卡
+                SettingsGroupCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0A84FF).copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tv,
+                                contentDescription = null,
+                                tint = Color(0xFF0A84FF),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = connectedTvDevice.ifBlank { "AniBox TV" },
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.text0,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "局域网加密通道已建立（$connectedHost）",
+                                fontSize = 12.sp,
+                                color = palette.success,
+                            )
+                        }
+                    }
+                }
+
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color(0xFF0A84FF),
+                    unfocusedBorderColor = palette.text3.copy(alpha = 0.35f),
+                    focusedTextColor = palette.text0,
+                    unfocusedTextColor = palette.text0,
+                    focusedLabelColor = Color(0xFF0A84FF),
+                    unfocusedLabelColor = palette.text2,
+                )
+
+                when (purpose) {
+                    TvPairPurpose.LOGIN -> {
+                        if (session != null) {
+                            SettingsGroupCard {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        ModeChoiceChip(
+                                            text = "当前账号一键授权",
+                                            selected = useCurrentSession,
+                                            onClick = { useCurrentSession = true },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        ModeChoiceChip(
+                                            text = "输入其他账号",
+                                            selected = !useCurrentSession,
+                                            onClick = { useCurrentSession = false },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+
+                                    if (useCurrentSession) {
+                                        SettingsCardDivider()
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "即将授权给电视的飞牛账号",
+                                                fontSize = 12.sp,
+                                                color = palette.text2,
+                                            )
+                                            Text(
+                                                text = session.username.ifBlank { "飞牛影视账号" },
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = palette.text0,
+                                            )
+                                            Text(
+                                                text = session.server,
+                                                fontSize = 13.sp,
+                                                color = palette.text2,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (session.hasDualRoutes) {
+                                                Text(
+                                                    text = "将同时同步内网与外网双线路配置",
+                                                    fontSize = 12.sp,
+                                                    color = Color(0xFF0A84FF),
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        OutlinedTextField(
+                                            value = manualServer,
+                                            onValueChange = { manualServer = it },
+                                            label = { Text("飞牛服务器地址") },
+                                            singleLine = true,
+                                            colors = fieldColors,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        OutlinedTextField(
+                                            value = manualUsername,
+                                            onValueChange = { manualUsername = it },
+                                            label = { Text("用户名") },
+                                            singleLine = true,
+                                            colors = fieldColors,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        OutlinedTextField(
+                                            value = manualPassword,
+                                            onValueChange = { manualPassword = it },
+                                            label = { Text("密码") },
+                                            singleLine = true,
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                            colors = fieldColors,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            SettingsGroupCard {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = "手机端当前未登录飞牛，可直接填写服务器信息推送给电视登录",
+                                        fontSize = 13.sp,
+                                        color = palette.text2,
+                                    )
+                                    OutlinedTextField(
+                                        value = manualServer,
+                                        onValueChange = { manualServer = it },
+                                        label = { Text("飞牛服务器地址") },
+                                        singleLine = true,
+                                        colors = fieldColors,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = manualUsername,
+                                        onValueChange = { manualUsername = it },
+                                        label = { Text("用户名") },
+                                        singleLine = true,
+                                        colors = fieldColors,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = manualPassword,
+                                        onValueChange = { manualPassword = it },
+                                        label = { Text("密码") },
+                                        singleLine = true,
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                        colors = fieldColors,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (nasConfig.normalizedBaseUrl().isNotEmpty() ||
+                            danmakuSources.customSources.any { it.enabled && it.baseUrl.isNotBlank() }
+                        ) {
+                            SettingsGroupCard {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "一并同步 NAS 服务与弹幕源",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.text0,
+                                        )
+                                        Text(
+                                            text = "同步本机已配置的 NAS 增强服务授权与自建弹幕地址",
+                                            fontSize = 12.sp,
+                                            color = palette.text2,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = alsoSyncNasConfig,
+                                        onCheckedChange = { alsoSyncNasConfig = it },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    TvPairPurpose.CONFIG -> {
+                        SettingsGroupCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = cfgM3uUrl,
+                                    onValueChange = { cfgM3uUrl = it },
+                                    label = { Text("自定义 IPTV 订阅地址（M3U / M3U8）") },
+                                    singleLine = true,
+                                    colors = fieldColors,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = cfgNasUrl,
+                                    onValueChange = { cfgNasUrl = it },
+                                    label = { Text("AniBox NAS 增强服务地址") },
+                                    singleLine = true,
+                                    colors = fieldColors,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = cfgNasCode,
+                                    onValueChange = { cfgNasCode = it },
+                                    label = { Text("NAS 授权码（ABK1_）") },
+                                    singleLine = true,
+                                    colors = fieldColors,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = cfgDanmuUrl,
+                                    onValueChange = { cfgDanmuUrl = it },
+                                    label = { Text("自建弹幕服务地址") },
+                                    singleLine = true,
+                                    colors = fieldColors,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+
+                    TvPairPurpose.SEARCH -> {
+                        SettingsGroupCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = searchKeyword,
+                                    onValueChange = { searchKeyword = it },
+                                    label = { Text("输入片名或番剧名称") },
+                                    singleLine = true,
+                                    colors = fieldColors,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (!searchToast.isNullOrBlank()) {
+                                    Text(
+                                        text = searchToast.orEmpty(),
+                                        fontSize = 13.sp,
+                                        color = palette.success,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                                if (sentKeywords.isNotEmpty()) {
+                                    Text("已发送记录", fontSize = 12.sp, color = palette.text2)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        sentKeywords.take(3).forEach { hist ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(Color(0xFF0A84FF).copy(alpha = 0.14f))
+                                                    .clickable { searchKeyword = hist }
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            ) {
+                                                Text(hist, fontSize = 12.sp, color = Color(0xFF0A84FF))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!actionError.isNullOrBlank()) {
+                    Text(
+                        text = actionError.orEmpty(),
+                        fontSize = 13.sp,
+                        color = palette.danger,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+
+                val submitLabel = when (purpose) {
+                    TvPairPurpose.LOGIN -> if (useCurrentSession && session != null) "确认授权登录电视" else "推送账号至电视登录"
+                    TvPairPurpose.CONFIG -> "同步配置到电视"
+                    TvPairPurpose.SEARCH -> "发送到电视搜索"
+                }
+
+                Button(
+                    onClick = ::submitAuthorization,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF0A84FF),
+                        contentColor = Color.White,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (purpose == TvPairPurpose.SEARCH) Icons.Rounded.Search else Icons.Rounded.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(submitLabel, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        TvLinkPhase.DONE -> {
+            ProfileSubPageScaffold(
+                title = "电视授权完成",
+                onBack = onDismiss,
+            ) {
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = palette.success,
+                            modifier = Modifier.size(54.dp),
+                        )
+                        Text(
+                            text = doneMessage.ifBlank { "已完成电视端授权" },
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.text0,
+                        )
+                        Text(
+                            text = connectedTvDevice.ifBlank { "AniBox TV" },
+                            fontSize = 13.sp,
+                            color = palette.text2,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { phase = TvLinkPhase.SCANNING },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("继续扫码", fontWeight = FontWeight.SemiBold)
+                            }
+                            Button(
+                                onClick = {
+                                    if (embedded) phase = TvLinkPhase.HUB else onDismiss()
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF0A84FF),
+                                    contentColor = Color.White,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("完成", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeChoiceChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = AniBoxColors.palette
+    val shape = RoundedCornerShape(11.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                if (selected) Color(0xFF0A84FF) else palette.text3.copy(alpha = 0.12f),
+            )
+            .border(
+                width = 1.dp,
+                color = if (selected) Color(0xFF0A84FF) else Color.Transparent,
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = if (selected) Color.White else palette.text1,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

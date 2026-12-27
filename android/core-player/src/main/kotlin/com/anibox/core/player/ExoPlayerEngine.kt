@@ -59,6 +59,7 @@ class ExoPlayerEngine(
         val currentSid: Int = -1,
         val videoWidth: Int = 0,
         val videoHeight: Int = 0,
+        val videoFps: Float = 0f,
         val isDolbyVision: Boolean = false,
         val hwdecCurrent: String = "ExoPlayer 直通",
         val error: String? = null,
@@ -81,6 +82,12 @@ class ExoPlayerEngine(
     private val trackRefs = mutableListOf<TrackRef>()
     private var active: Boolean = false
     private var allowFallbackToMpv: Boolean = true
+    @Volatile
+    private var audioPassthroughEnabled: Boolean = false
+
+    fun setAudioPassthrough(enabled: Boolean) {
+        audioPassthroughEnabled = enabled
+    }
 
     private val progressPoller = object : Runnable {
         override fun run() {
@@ -263,6 +270,12 @@ class ExoPlayerEngine(
         val selector = DefaultTrackSelector(appContext).apply {
             parameters = buildUponParameters()
                 .setPreferredTextLanguage("zh")
+                .apply {
+                    if (audioPassthroughEnabled) {
+                        setAllowAudioMixedMimeTypeAdaptiveness(true)
+                        setExceedAudioConstraintsIfNecessary(true)
+                    }
+                }
                 .build()
         }
         trackSelector = selector
@@ -591,6 +604,7 @@ class ExoPlayerEngine(
         var selectedAid = -1
         var selectedSid = -1
         var detectedDv = currentSnapshot.isDolbyVision
+        var detectedFps = currentSnapshot.videoFps
 
         for (group in tracks.groups) {
             val type = group.type
@@ -601,6 +615,9 @@ class ExoPlayerEngine(
                     val codecs = fmt.codecs.orEmpty().lowercase()
                     if (mime.contains("dolby-vision") || codecs.contains("dvhe") || codecs.contains("dvh1")) {
                         detectedDv = true
+                    }
+                    if (fmt.frameRate > 1f && (group.isTrackSelected(i) || detectedFps <= 0f)) {
+                        detectedFps = fmt.frameRate
                     }
                 }
                 continue
@@ -636,6 +653,7 @@ class ExoPlayerEngine(
                 subtitleTracks = subs,
                 currentAid = selectedAid,
                 currentSid = selectedSid,
+                videoFps = detectedFps,
                 isDolbyVision = detectedDv,
             )
         )

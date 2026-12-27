@@ -50,7 +50,9 @@ data class PlayerUiState(
     val gamma: Int = 0,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
+    val videoFps: Float = 0f,
     val isDolbyVision: Boolean = false,
+    val audioPassthroughEnabled: Boolean = false,
     val activeEngine: PlaybackEngineMode = PlaybackEngineMode.MPV,
     val preferredEngineMode: PlaybackEngineMode = PlaybackEngineMode.AUTO,
     val fallbackNotice: String? = null,
@@ -124,6 +126,8 @@ class MpvPlayerController(
     private var skipExoForCurrentLoad: Boolean = false
     @Volatile
     private var preferredSubtitleScale: Float = 1.18f
+    @Volatile
+    private var audioPassthroughEnabled: Boolean = false
 
     private val exoEngine = ExoPlayerEngine(
         context = appContext,
@@ -144,7 +148,9 @@ class MpvPlayerController(
                 currentSid = snap.currentSid,
                 videoWidth = snap.videoWidth,
                 videoHeight = snap.videoHeight,
+                videoFps = snap.videoFps,
                 isDolbyVision = snap.isDolbyVision,
+                audioPassthroughEnabled = audioPassthroughEnabled,
                 hwdecCurrent = snap.hwdecCurrent,
                 activeEngine = PlaybackEngineMode.EXOPLAYER,
                 preferredEngineMode = preferredEngineMode,
@@ -426,6 +432,9 @@ class MpvPlayerController(
                 "speed" -> if (_state.value.speed != value) {
                     _state.value = _state.value.copy(speed = value)
                 }
+                "container-fps" -> if (value > 1.0 && kotlin.math.abs(_state.value.videoFps - value.toFloat()) > 0.05f) {
+                    _state.value = _state.value.copy(videoFps = value.toFloat())
+                }
             }
         }
 
@@ -573,6 +582,10 @@ class MpvPlayerController(
         instance.observeProperty("video-params/pixelformat", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         instance.observeProperty("video-params/hw-pixelformat", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         instance.observeProperty("video-format", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+        instance.observeProperty("container-fps", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        if (audioPassthroughEnabled) {
+            runCatching { instance.setPropertyString("audio-spdif", SPDIF_CODECS) }
+        }
 
         mpv = instance
         _state.value = _state.value.copy(isReady = true, backend = effectiveBackend, error = null)
@@ -677,6 +690,20 @@ class MpvPlayerController(
         _state.value = _state.value.copy(preferredEngineMode = mode)
     }
 
+    /**
+     * HDMI 音频源码透传开关（功放/回音壁 AC3/EAC3/DTS/TrueHD 直通）：
+     * - libmpv：动态设置 `audio-spdif`；
+     * - ExoPlayer：同步启用直通偏好。
+     */
+    fun setAudioPassthrough(enabled: Boolean) {
+        audioPassthroughEnabled = enabled
+        exoEngine.setAudioPassthrough(enabled)
+        runCatching {
+            mpv?.setPropertyString("audio-spdif", if (enabled) SPDIF_CODECS else "")
+        }
+        _state.value = _state.value.copy(audioPassthroughEnabled = enabled)
+    }
+
     /** 在播放过程中手动切换播放内核（libmpv / ExoPlayer 直通），保留当前播放进度 */
     fun switchEngine(mode: PlaybackEngineMode) {
         setPreferredEngineMode(mode)
@@ -707,16 +734,24 @@ class MpvPlayerController(
             skipExoForCurrentLoad = false
         }
         val preHint = inspectRequestColorHints(request)
+        val hasAssExternal = request.subtitlePaths.any {
+            it.endsWith(".ass", ignoreCase = true) || it.endsWith(".ssa", ignoreCase = true)
+        }
+        val tvHdrDirect = isTv && preHint.isHdrOr10Bit && request.initialShader == ShaderPreset.OFF && !hasAssExternal
+        val tvPassthroughDirect = isTv && audioPassthroughEnabled && request.initialShader == ShaderPreset.OFF && !hasAssExternal
         val shouldUseExo = !skipExoForCurrentLoad && (
             preferredEngineMode == PlaybackEngineMode.EXOPLAYER ||
                 (preferredEngineMode == PlaybackEngineMode.AUTO && (
                     preHint.isDolbyVision ||
+                        tvHdrDirect ||
+                        tvPassthroughDirect ||
                         request.isLive ||
                         (request.preferDirectEngine && request.initialShader == ShaderPreset.OFF)
                     ))
             )
         val startPos = if (request.isLive) 0.0 else request.startPositionSec.coerceAtLeast(0.0)
         updatePlaybackPosition(startPos, forceEmit = true)
+        _state.value = _state.value.copy(videoFps = 0f)
         if (shouldUseExo) {
             activeEngine = PlaybackEngineMode.EXOPLAYER
             mpv?.let {
@@ -733,11 +768,16 @@ class MpvPlayerController(
                 activeEngine = PlaybackEngineMode.EXOPLAYER,
                 preferredEngineMode = preferredEngineMode,
                 isDolbyVision = preHint.isDolbyVision,
+                audioPassthroughEnabled = audioPassthroughEnabled,
                 isLoading = true,
                 error = null,
             )
-            if (preferredEngineMode == PlaybackEngineMode.AUTO && preHint.isDolbyVision) {
-                emitFallbackNotice("杜比视界已启用 ExoPlayer 直通硬解")
+            if (preferredEngineMode == PlaybackEngineMode.AUTO) {
+                when {
+                    preHint.isDolbyVision -> emitFallbackNotice("杜比视界已启用 ExoPlayer 直通硬解")
+                    tvHdrDirect -> emitFallbackNotice("HDR 视频已自动启用 ExoPlayer 硬件直通")
+                    tvPassthroughDirect && !request.isLive -> emitFallbackNotice("音频源码透传已启用 ExoPlayer 直通")
+                }
             }
             exoEngine.load(
                 request = request,
@@ -1770,6 +1810,7 @@ class MpvPlayerController(
 
     private companion object {
         const val TAG = "AniBoxPlayer"
+        const val SPDIF_CODECS = "ac3,eac3,dts,dts-hd,truehd"
         val DV_TOKEN_REGEX = Regex("""(?:^|[^a-z0-9])dv(?:[^a-z0-9]|$)""")
         val HDR_TOKEN_REGEX = Regex("""(?:^|[^a-z0-9])(hdr|hlg|10bit|10-bit)(?:[^a-z0-9]|$)""")
     }

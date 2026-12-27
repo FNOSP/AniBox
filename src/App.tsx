@@ -119,6 +119,17 @@ const RESIZE_HANDLES = [
   ["SouthEast", "rsz rsz-se"],
 ] as const;
 
+/** 冷启动 `check_session` 在途去重句柄：避免 React.StrictMode 双重挂载并发发出两轮登录校验与首页拉取 */
+let inFlightBootSessionCheck: Promise<unknown> | null = null;
+function checkSessionBootDeduped(): Promise<unknown> {
+  if (!inFlightBootSessionCheck) {
+    inFlightBootSessionCheck = invoke("check_session").finally(() => {
+      inFlightBootSessionCheck = null;
+    });
+  }
+  return inFlightBootSessionCheck;
+}
+
 function App() {
   const [err, setErr] = useState("");
   const [loginNotice, setLoginNotice] = useState("");
@@ -451,8 +462,9 @@ function App() {
     }
   }, [home, nav]);
 
-  // 启动会话检查与首页落点
+  // 启动会话检查与首页落点（带 StrictMode 卸载清理与 check_session 在途去重，避免双发并发轰炸 NAS）
   useEffect(() => {
+    let disposed = false;
     if (localStorage.getItem("anibox-guest") === "1") {
       setGuest(true);
       nav.viewRef.current = "home";
@@ -460,11 +472,16 @@ function App() {
       nav.setView("home");
       setBooting(false);
       const s0 = nav.navSeqRef.current;
-      void home.loadGuestHome().then(() => nav.applyLaunchPage(s0));
-      return;
+      void home.loadGuestHome().then(() => {
+        if (!disposed) nav.applyLaunchPage(s0);
+      });
+      return () => {
+        disposed = true;
+      };
     }
-    invoke("check_session")
+    checkSessionBootDeduped()
       .then(() => {
+        if (disposed) return;
         const restored = home.restoreHomeSnapshot();
         if (!restored) {
           // 会话已通过校验，立即切离 "login" 展示首页骨架屏：
@@ -474,16 +491,20 @@ function App() {
           nav.setPage("home");
           nav.setView("home");
           const s0 = nav.navSeqRef.current;
-          void home.loadHome().then(() => nav.applyLaunchPage(s0));
+          void home.loadHome().then(() => {
+            if (!disposed) nav.applyLaunchPage(s0);
+          });
         } else {
           nav.applyLaunchPage();
         }
         setBooting(false);
       })
       .catch(() => {
+        if (disposed) return;
         invoke<Config>("get_config")
           .catch(() => null)
           .then((c) => {
+            if (disposed) return;
             const autoArmed = !!(c?.auto_login && c?.password && c?.username && c?.server);
             const needsAccessCode = !!c?.access_code;
             const staleToken = !c?.auto_login && !!c?.token;
@@ -500,12 +521,21 @@ function App() {
               nav.setPage("home");
               nav.setView("home");
               const s0 = nav.navSeqRef.current;
-              void home.loadGuestHome().then(() => nav.applyLaunchPage(s0));
+              void home.loadGuestHome().then(() => {
+                if (!disposed) nav.applyLaunchPage(s0);
+              });
             }
           })
-          .catch(() => nav.setView("login"))
-          .finally(() => setBooting(false));
+          .catch(() => {
+            if (!disposed) nav.setView("login");
+          })
+          .finally(() => {
+            if (!disposed) setBooting(false);
+          });
       });
+    return () => {
+      disposed = true;
+    };
     // 启动初始化仅执行一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

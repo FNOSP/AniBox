@@ -6,6 +6,11 @@ import { rememberTmdbId, setCachedTmdb } from "../components/detail/detailVisual
 import { fetchLibPage } from "../lib/api";
 import { CLOUD_LIB_CHANGED } from "../lib/cloudLibrary";
 import {
+  fetchContinueWatchingWithRetry,
+  readCachedContinueFallback,
+  unwrapContinueList,
+} from "../lib/continueWatching";
+import {
   extractTmdbId,
   isSeriesMediaType,
   readDetailArtworkBatch,
@@ -97,6 +102,8 @@ export function useHomeData({
   const carouselRef = useRef(carousel);
   carouselRef.current = carousel;
   const homeLoadSeqRef = useRef(0);
+  const continueRetryTimerRef = useRef<number | null>(null);
+  const continueDegradedRef = useRef(false);
   const [carouselBds, setCarouselBds] = useState<Record<string, string>>({});
   const [carouselPosters, setCarouselPosters] = useState<Record<string, string>>({});
   const [carouselLogos, setCarouselLogos] = useState<Record<string, string>>({});
@@ -162,11 +169,15 @@ export function useHomeData({
       if (disposed) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        invoke<PlayItem[]>("get_continue_watching")
-          .then((c) => {
-            if (!disposed) setContinueList(Array.isArray(c) ? c : []);
-          })
-          .catch(() => {});
+        void fetchContinueWatchingWithRetry(
+          () => invoke<PlayItem[]>("get_continue_watching"),
+          { retryDelaysMs: [500], isCancelled: () => disposed },
+        ).then((res) => {
+          if (!disposed && res.ok) {
+            continueDegradedRef.current = false;
+            setContinueList(res.items);
+          }
+        });
       }, 1200);
     };
     listen("watch-progress", schedule)
@@ -190,6 +201,39 @@ export function useHomeData({
       un2?.();
     };
   }, [guest]);
+
+  // 卸载时清理后台补拉定时器
+  useEffect(
+    () => () => {
+      if (continueRetryTimerRef.current !== null) {
+        window.clearTimeout(continueRetryTimerRef.current);
+        continueRetryTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  /** 单独静默刷新「继续观看」（用于快照恢复后校验新鲜度，或冷启动失败后的延迟补拉；失败绝不清空已有列表） */
+  const refreshContinueWatching = useCallback((expectedSeq?: number) => {
+    const targetSeq = expectedSeq ?? homeLoadSeqRef.current;
+    void fetchContinueWatchingWithRetry(
+      () => invoke<PlayItem[]>("get_continue_watching"),
+      {
+        retryDelaysMs: [500, 1200],
+        isCancelled: () => homeLoadSeqRef.current !== targetSeq,
+      },
+    ).then((res) => {
+      if (homeLoadSeqRef.current !== targetSeq) return;
+      if (res.ok) {
+        continueDegradedRef.current = false;
+        setContinueList(res.items);
+      } else if (res.error !== "cancelled") {
+        void invoke("lat_trace", {
+          msg: `[continue] 后台补拉继续观看失败（保留现有数据）: ${res.error}`,
+        }).catch(() => {});
+      }
+    });
+  }, []);
 
   const handleRemoveContinue = useCallback((guid: string, playGuid: string) => {
     setContinueList((prev) =>
@@ -248,10 +292,20 @@ export function useHomeData({
     setHomeLoading(true);
     const seq0 = navSeqRef.current;
     const loadSeq = ++homeLoadSeqRef.current;
+    if (continueRetryTimerRef.current !== null) {
+      window.clearTimeout(continueRetryTimerRef.current);
+      continueRetryTimerRef.current = null;
+    }
     try {
-      const [libData, cont, car, sumData, favData] = await Promise.all([
+      const [libData, contRes, car, sumData, favData] = await Promise.all([
         invoke<Lib[]>("get_media_libs"),
-        invoke<PlayItem[]>("get_continue_watching").catch(() => [] as PlayItem[]),
+        fetchContinueWatchingWithRetry(
+          () => invoke<PlayItem[]>("get_continue_watching"),
+          {
+            retryDelaysMs: [450, 1200],
+            isCancelled: () => homeLoadSeqRef.current !== loadSeq,
+          },
+        ),
         invoke<{ list: MediaItem[]; total: number }>("get_carousel_items").catch(() => ({
           list: [],
           total: 0,
@@ -274,14 +328,32 @@ export function useHomeData({
         return [] as Lib[];
       })();
       const carList = (car?.list ?? []).filter((it) => it && it.guid && it.title).slice(0, 8);
-      const contArr = Array.isArray(cont) ? cont : [];
 
       const hydrated = hydrateCarouselFromCache(carList);
       const allHydrated =
         hydrated.items.length === 0 ||
         hydrated.items.every((it) => hydrated.hydratedGuids.has(it.guid));
       setLibs(libsArr);
-      setContinueList(contArr);
+      if (contRes.ok) {
+        continueDegradedRef.current = false;
+        setContinueList(contRes.items);
+      } else {
+        // 拉取失败绝不把已有/缓存的「继续观看」覆写为空数组：优先保旧值，并安排 3 秒后静默补拉
+        continueDegradedRef.current = true;
+        const fallback = readCachedContinueFallback(HOME_CACHE_KEY);
+        setContinueList((prev) => (prev.length > 0 ? prev : fallback));
+        if (contRes.error !== "cancelled") {
+          void invoke("lat_trace", {
+            msg: `[continue] 首页拉取继续观看失败（保留兜底并 3s 后补拉）: ${contRes.error}`,
+          }).catch(() => {});
+        }
+        continueRetryTimerRef.current = window.setTimeout(() => {
+          continueRetryTimerRef.current = null;
+          if (homeLoadSeqRef.current === loadSeq) {
+            refreshContinueWatching(loadSeq);
+          }
+        }, 3000);
+      }
       setCarousel(hydrated.items);
       setCarouselBds(hydrated.bds);
       setCarouselPosters(hydrated.posters);
@@ -508,7 +580,17 @@ export function useHomeData({
     } finally {
       if (homeLoadSeqRef.current === loadSeq) setHomeLoading(false);
     }
-  }, [fetchLibRowsBatched, navSeqRef, reportErr, setErr, setGuest, setPage, setView, viewRef]);
+  }, [
+    fetchLibRowsBatched,
+    navSeqRef,
+    refreshContinueWatching,
+    reportErr,
+    setErr,
+    setGuest,
+    setPage,
+    setView,
+    viewRef,
+  ]);
 
   const loadGuestHome = useCallback(async () => {
     setErr("");
@@ -626,8 +708,9 @@ export function useHomeData({
         return false;
       }
       const loadSeq = ++homeLoadSeqRef.current;
+      continueDegradedRef.current = false;
       setLibs(c.libs);
-      setContinueList(Array.isArray(c.continueList) ? c.continueList : []);
+      setContinueList(unwrapContinueList(c.continueList));
       const hydrated = hydrateCarouselFromCache(c.carousel, {
         bds: c.carouselBds ?? {},
         posters: c.carouselPosters ?? {},
@@ -645,6 +728,8 @@ export function useHomeData({
       setSum(c.sum ?? {});
       setFavTotal(typeof c.favTotal === "number" ? c.favTotal : 0);
       void refreshFavTotal();
+      // 快照恢复后静默校对一次「继续观看」，防止跨端新进度或历史空快照滞留长达 30 分钟
+      refreshContinueWatching(loadSeq);
       const rows0: LibRow[] =
         Array.isArray(c.libRows) && c.libRows.length
           ? c.libRows
@@ -676,7 +761,7 @@ export function useHomeData({
     } catch {
       return false;
     }
-  }, [refreshFavTotal, reportErr, setPage, setView]);
+  }, [refreshContinueWatching, refreshFavTotal, reportErr, setPage, setView]);
 
   // 磁盘艺术图偏好静默校对
   useEffect(() => {
@@ -767,13 +852,18 @@ export function useHomeData({
           total: row.total,
           items: row.items.slice(0, SNAPSHOT_MAX_ITEMS_PER_LIB).map(slimMediaForSnapshot),
         }));
+        // 若本次「继续观看」拉取降级失败且内存中为空，保留磁盘里原有非空继续观看，避免坏空值覆写快照
+        const persistedContinue =
+          continueList.length > 0 || !continueDegradedRef.current
+            ? continueList
+            : readCachedContinueFallback(HOME_CACHE_KEY);
         localStorage.setItem(
           HOME_CACHE_KEY,
           JSON.stringify({
             v: 2,
             t: Date.now(),
             libs,
-            continueList,
+            continueList: persistedContinue,
             carousel: carousel.map(slimMediaForSnapshot),
             carouselBds,
             carouselPosters,
@@ -830,6 +920,11 @@ export function useHomeData({
 
   const clearHomeState = useCallback(() => {
     homeLoadSeqRef.current += 1;
+    continueDegradedRef.current = false;
+    if (continueRetryTimerRef.current !== null) {
+      window.clearTimeout(continueRetryTimerRef.current);
+      continueRetryTimerRef.current = null;
+    }
     clearCarouselVisualCache();
     setCarousel([]);
     setCarouselBds({});
@@ -863,6 +958,7 @@ export function useHomeData({
     loadHome,
     loadGuestHome,
     restoreHomeSnapshot,
+    refreshContinueWatching,
     handleRemoveContinue,
     clearHomeState,
   };

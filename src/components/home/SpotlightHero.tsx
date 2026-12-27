@@ -197,7 +197,7 @@ export function SpotlightHero({
   // 单源轮播时钟状态（按 copyKey 隔离周期，彻底杜绝旧 cleanup 误扣新页时长）
   const clockRef = useRef(createCycleClock(0, AUTO_MS));
 
-  const activeItem = items[idx];
+  const activeItem = items[idx] ?? items[0];
 
   const backdropOf = useCallback(
     (it?: MediaItem) => {
@@ -257,14 +257,27 @@ export function SpotlightHero({
   const advanceRef = useRef<() => void>(() => {});
   advanceRef.current = () => goTo(idx + 1, 1);
 
-  // 条目列表身份签名变化（首次加载、列表刷新或换账号后同长度替换）时重置回第一张
+  const activeGuidRef = useRef<string>("");
+  activeGuidRef.current = activeItem?.guid ?? "";
+
+  // 条目列表身份签名变化时：若当前展示的影片仍在新列表中，仅更新下标原位保持稳定（不销毁重建前景导致闪隐）；
+  // 仅当当前影片消失或列表彻底切换（如换账号）时才安全复位到第一张。
   const itemsSig = items.map((it) => it.guid).join(",");
   useEffect(() => {
+    const curGuid = activeGuidRef.current;
+    if (curGuid) {
+      const keepIdx = items.findIndex((it) => it.guid === curGuid);
+      if (keepIdx >= 0) {
+        if (keepIdx !== idx) setIdx(keepIdx);
+        return;
+      }
+    }
     setExiting(null);
     setHasSwapped(false);
     setSlideDir(1);
     setIdx(0);
     setCopyKey((k) => k + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemsSig]);
 
   const activeSrc = activeItem ? backdropOf(activeItem) : "";
@@ -462,16 +475,19 @@ export function SpotlightHero({
       data-dir={slideDir}
       style={heroVars}
     >
-      {/* 0. 下滚画廊态的同源柔糊氛围背板（全屏态完全透明零消耗，缩成右上小图时柔和托起左侧信息） */}
-      {activeSrc && (
-        <div
-          className="sphot-dock-ambient"
-          style={{ backgroundImage: `url("${activeSrc}")` }}
-          aria-hidden="true"
-        />
-      )}
+      {/* 0. 下滚画廊态同源柔糊开窗羽化层（置于清晰缩放剧照之上，静态 10 段 S 曲线右上透明开窗，
+          彻底藏住清晰剧照左/下物理边缘，过渡全程仅改 GPU opacity 零重绘 120fps） */}
+      <div className="sphot-dock-veil" aria-hidden="true">
+        {activeSrc && (
+          <div
+            className="sphot-dock-veil-img"
+            style={{ backgroundImage: `url("${activeSrc}")` }}
+          />
+        )}
+        <div className="sphot-dock-veil-tint" />
+      </div>
 
-      {/* 1. WebGL 水波纹幕布背景转场容器：全屏态 100% 铺满；下滚一下以右上角为轴丝滑缩成小图停泊右侧并羽化边缘 */}
+      {/* 1. WebGL 水波纹幕布背景转场容器：全屏态 100% 铺满；下滚时以右上角为轴纯 GPU 缩成小图停泊右侧 */}
       <div className="sphot-backdrop-shell" aria-hidden="true">
         <HeroRippleBackdrop
           activeSrc={activeSrc}

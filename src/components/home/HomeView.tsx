@@ -149,9 +149,11 @@ export const HomeView = memo(function HomeView({
   );
   const hasContinue = validContinue.length > 0;
   const heroImmersive = useHeroImmersiveWheel({
-    enabled: carouselStyle === "spotlight" && carousel.length > 0 && hasContinue,
+    isSpotlight: carouselStyle === "spotlight",
+    canDock: carouselStyle === "spotlight" && carousel.length > 0 && hasContinue,
     active: homeActive,
     scrollRef: homeRef,
+    stageRef: heroStageRef,
   });
 
   // 轮播续播映射：
@@ -246,23 +248,30 @@ export const HomeView = memo(function HomeView({
     [heroResumeMap, heroPlayingGuid, fetchHeroSeriesResume, onPlay],
   );
 
-  // 放映厅模式：实测首屏底部「继续观看」高度写入 --sphot-cont-h，并动态计算
-  // 下滚展开态时右上角小图的精准缩放比 --sphot-dock-scale，确保全尺寸窗口衔接流畅
+  // 放映厅模式：实测首屏底部「继续观看」高度写入 --sphot-cont-h，并精确计算：
+  // 1) --sphot-dock-scale：下滚展开态右上角小图缩放比（确保清晰图物理左缘与底缘 100% 藏在柔糊开窗层不透明区之下，绝不露硬边）；
+  // 2) --sphot-deck-drop：全屏沉浸态时主信息区下沉至原版底部黄金位的精确像素差（零重排纯 GPU 位移）。
   useEffect(() => {
     const stage = heroStageRef.current;
     const cont = heroContRef.current;
     if (carouselStyle !== "spotlight" || !stage || !cont || !hasContinue) {
       stage?.style.removeProperty("--sphot-cont-h");
       stage?.style.removeProperty("--sphot-dock-scale");
+      stage?.style.removeProperty("--sphot-deck-drop");
       return;
     }
     const syncHeight = () => {
       const h = Math.round(cont.offsetHeight);
       if (h > 0) stage.style.setProperty("--sphot-cont-h", `${h}px`);
       const vh = homeRef.current?.clientHeight || window.innerHeight || 900;
-      const availRatio = Math.max(0.45, (vh - h + 32) / vh);
-      const dockScale = Math.max(0.56, Math.min(0.68, availRatio * 0.9));
+      // 物理底缘落在 >= 74% 屏高（继续观看上缘下方），物理左缘落在 <= 26% 屏宽，
+      // 严丝合缝藏入上层椭圆柔糊开窗层的 100% 不透明保护区，绝不露任何硬边界
+      const dockScale = Math.max(0.74, Math.min(0.78, (vh - h + 84) / vh));
       stage.style.setProperty("--sphot-dock-scale", dockScale.toFixed(4));
+      const normalDeckBottom = h + Math.min(24, Math.max(14, vh * 0.018));
+      const fullDeckBottom = Math.min(74, Math.max(44, vh * 0.062));
+      const dropPx = Math.max(0, Math.round(normalDeckBottom - fullDeckBottom));
+      stage.style.setProperty("--sphot-deck-drop", `${dropPx}px`);
     };
     syncHeight();
     let ro: ResizeObserver | null = null;

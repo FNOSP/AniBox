@@ -8,6 +8,7 @@ import { ScrollRow } from "../common/ScrollRow";
 import { CarouselView } from "./CarouselView";
 import { ContinueCard } from "./ContinueCard";
 import { SpotlightHero } from "./SpotlightHero";
+import { useHeroImmersiveWheel } from "./useHeroImmersiveWheel";
 import { pick } from "../../lib/format";
 import type { HeroMeta } from "../../lib/heroMeta";
 import {
@@ -147,6 +148,11 @@ export const HomeView = memo(function HomeView({
     [continueList],
   );
   const hasContinue = validContinue.length > 0;
+  const heroImmersive = useHeroImmersiveWheel({
+    enabled: carouselStyle === "spotlight" && carousel.length > 0 && hasContinue,
+    active: homeActive,
+    scrollRef: homeRef,
+  });
 
   // 轮播续播映射：
   // 1) 优先零请求匹配首页 continueList（飞牛 play/list 已含上次播放的剧级 guid + 具体集 playGuid）；
@@ -240,23 +246,30 @@ export const HomeView = memo(function HomeView({
     [heroResumeMap, heroPlayingGuid, fetchHeroSeriesResume, onPlay],
   );
 
-  // 放映厅模式：实测首屏底部「继续观看」高度写入 --sphot-cont-h，让主舞台精准避让不重叠
+  // 放映厅模式：实测首屏底部「继续观看」高度写入 --sphot-cont-h，并动态计算
+  // 下滚展开态时右上角小图的精准缩放比 --sphot-dock-scale，确保全尺寸窗口衔接流畅
   useEffect(() => {
     const stage = heroStageRef.current;
     const cont = heroContRef.current;
     if (carouselStyle !== "spotlight" || !stage || !cont || !hasContinue) {
       stage?.style.removeProperty("--sphot-cont-h");
+      stage?.style.removeProperty("--sphot-dock-scale");
       return;
     }
     const syncHeight = () => {
       const h = Math.round(cont.offsetHeight);
       if (h > 0) stage.style.setProperty("--sphot-cont-h", `${h}px`);
+      const vh = homeRef.current?.clientHeight || window.innerHeight || 900;
+      const availRatio = Math.max(0.45, (vh - h + 32) / vh);
+      const dockScale = Math.max(0.56, Math.min(0.68, availRatio * 0.9));
+      stage.style.setProperty("--sphot-dock-scale", dockScale.toFixed(4));
     };
     syncHeight();
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
       ro = new ResizeObserver(syncHeight);
       ro.observe(cont);
+      if (homeRef.current) ro.observe(homeRef.current);
     }
     window.addEventListener("resize", syncHeight);
     return () => {
@@ -544,7 +557,7 @@ export const HomeView = memo(function HomeView({
     <main
       className={`content home-full${bareHome ? " home-bare" : ""}${
         carouselStyle === "spotlight" ? " home-spotlight" : ""
-      }`}
+      }${heroImmersive ? " is-hero-immersive" : ""}`}
       ref={homeRef}
     >
       {/* 全屏 hero 轮播 + 底部媒体库条（Emby 布局） */}
@@ -564,6 +577,7 @@ export const HomeView = memo(function HomeView({
               visualReady={carouselVisualReady}
               active={homeActive}
               hasContinue={hasContinue}
+              immersive={heroImmersive}
               onPlay={onPlay}
               onPlayHero={handleHeroPlay}
               onActiveItem={setActiveHeroItem}

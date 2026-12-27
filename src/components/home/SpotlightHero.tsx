@@ -120,6 +120,7 @@ export function SpotlightHero({
   visualReady = true,
   active = true,
   hasContinue = false,
+  immersive = false,
   onPlay,
   onPlayHero,
   onActiveItem,
@@ -144,6 +145,8 @@ export function SpotlightHero({
   active?: boolean;
   /** 首屏底部是否存在「继续观看」区块：无时主舞台自然下沉至黄金底缘 */
   hasContinue?: boolean;
+  /** 顶部滚轮上滚触发的全屏沉浸模式：隐藏底部继续观看，主舞台自然下沉至全屏底缘 */
+  immersive?: boolean;
   onPlay: (t: PlayTarget) => void;
   /** 统一续播起播入口（优先使用上次播放记录，未看过剧集自动落到第 1 集而非最新集） */
   onPlayHero?: (item: MediaItem) => void;
@@ -453,21 +456,32 @@ export function SpotlightHero({
 
   return (
     <div
-      className={`sphot-hero${hasContinue ? " has-continue" : ""}${reduced ? " no-motion" : ""}${
-        !active || docHidden ? " is-inactive" : ""
-      }`}
+      className={`sphot-hero${hasContinue ? " has-continue" : ""}${
+        immersive ? " is-immersive" : ""
+      }${reduced ? " no-motion" : ""}${!active || docHidden ? " is-inactive" : ""}`}
       data-dir={slideDir}
       style={heroVars}
     >
-      {/* 1. WebGL 水波纹幕布背景转场（静止时零 GPU 开销并保留 Ken Burns 呼吸，切页时 960ms 硬件水波揭开） */}
-      <HeroRippleBackdrop
-        activeSrc={activeSrc}
-        direction={slideDir}
-        hasSwapped={hasSwapped}
-        transitionKey={copyKey}
-        reduced={reduced}
-        durationMs={BG_SPRING_MS}
-      />
+      {/* 0. 下滚画廊态的同源柔糊氛围背板（全屏态完全透明零消耗，缩成右上小图时柔和托起左侧信息） */}
+      {activeSrc && (
+        <div
+          className="sphot-dock-ambient"
+          style={{ backgroundImage: `url("${activeSrc}")` }}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* 1. WebGL 水波纹幕布背景转场容器：全屏态 100% 铺满；下滚一下以右上角为轴丝滑缩成小图停泊右侧并羽化边缘 */}
+      <div className="sphot-backdrop-shell" aria-hidden="true">
+        <HeroRippleBackdrop
+          activeSrc={activeSrc}
+          direction={slideDir}
+          hasSwapped={hasSwapped}
+          transitionKey={copyKey}
+          reduced={reduced}
+          durationMs={BG_SPRING_MS}
+        />
+      </div>
 
       {/* 2. mpv clear 同款柔糊渐隐暗角 + 动态环境光晕染 */}
       <div className="sphot-scrim-top" aria-hidden="true" />

@@ -31,6 +31,7 @@ import {
   updateSmartSkipConfig,
   updateSmartSkipSegment,
   type ExcludedSeriesItem,
+  type LocalScanSummary,
   type LocalSeriesItem,
   type SmartSkipConfig,
   type SmartSkipListSnapshot,
@@ -70,6 +71,7 @@ export function SmartSkipPage({
   const [scannedOnce, setScannedOnce] = useState(false);
   const [localSeries, setLocalSeries] = useState<LocalSeriesItem[]>([]);
   const [excludedSeries, setExcludedSeries] = useState<ExcludedSeriesItem[]>([]);
+  const [scanSummary, setScanSummary] = useState<LocalScanSummary | null>(null);
   const [submittingSeason, setSubmittingSeason] = useState<Record<string, boolean>>({});
   const [batchBusy, setBatchBusy] = useState(false);
   const [cfgBusy, setCfgBusy] = useState(false);
@@ -109,11 +111,14 @@ export function SmartSkipPage({
       const res = await scanLocalSeriesForSkip(force);
       setLocalSeries(res.localSeries || []);
       setExcludedSeries(res.excludedSeries || []);
+      setScanSummary(res.summary ?? null);
       setScannedOnce(true);
       if (!silent) {
-        showAppToast(
-          `筛选完成：NAS 本地 ${res.localCount} 部，自动排除网盘/远程 ${res.excludedCount} 部`,
-        );
+        const s = res.summary;
+        const detail = s
+          ? `共扫描 ${s.totalSeries} 部剧集（${s.totalEpisodes} 集），检出 NAS 本地 ${res.localCount} 部（${s.localSeasonCount} 季 / ${s.localEpisodeCount} 集），排除网盘 ${res.excludedCount} 部${s.skippedSingleCount > 0 ? `，单集跳过 ${s.skippedSingleCount} 部` : ""}`
+          : `筛选完成：NAS 本地 ${res.localCount} 部，自动排除网盘/远程 ${res.excludedCount} 部`;
+        showAppToast(detail);
       }
     } catch (e) {
       if (!silent) showAppToast(String(e));
@@ -165,6 +170,28 @@ export function SmartSkipPage({
     }
     return map;
   }, [snap?.tasks]);
+
+  // 实时用最新分段结果同步每季 analyzedCount，避免分析完成后本地列表计数滞后
+  const liveAnalyzedBySeason = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const seg of snap?.segments || []) {
+      if (seg.seasonGuid) {
+        map.set(seg.seasonGuid, (map.get(seg.seasonGuid) || 0) + 1);
+      }
+    }
+    return map;
+  }, [snap?.segments]);
+
+  const effectiveLocalSeries = useMemo(() => {
+    if (!snap) return localSeries;
+    return localSeries.map((s) => ({
+      ...s,
+      seasons: s.seasons.map((sea) => ({
+        ...sea,
+        analyzedCount: liveAnalyzedBySeason.get(sea.seasonGuid) ?? 0,
+      })),
+    }));
+  }, [localSeries, snap, liveAnalyzedBySeason]);
 
   const posterBySeasonOrTitle = useMemo(() => {
     const bySeason = new Map<string, string>();
@@ -246,7 +273,7 @@ export function SmartSkipPage({
   const handleAnalyzeAllUnanalyzed = async () => {
     if (batchBusy) return;
     const targets: { seasonGuid: string; seriesTitle: string; seasonTitle: string }[] = [];
-    for (const s of localSeries) {
+    for (const s of effectiveLocalSeries) {
       for (const sea of s.seasons) {
         const t = taskBySeason.get(sea.seasonGuid);
         if (sea.analyzedCount === 0 && t?.status !== "PENDING" && t?.status !== "RUNNING") {
@@ -264,16 +291,29 @@ export function SmartSkipPage({
     }
     setBatchBusy(true);
     let okCount = 0;
+    let failCount = 0;
+    let firstErr = "";
     try {
       for (const item of targets) {
         try {
           await triggerAnalyzeSeason(item);
           okCount++;
-        } catch {
-          /* skip failed season */
+        } catch (e) {
+          failCount++;
+          if (!firstErr) {
+            firstErr = e instanceof Error ? e.message : String(e);
+          }
         }
       }
-      showAppToast(`已提交 ${okCount} 个本地剧集季进入分析队列`);
+      if (failCount > 0) {
+        showAppToast(
+          okCount > 0
+            ? `已提交 ${okCount} 季进入分析队列，${failCount} 季提交失败（${firstErr}）`
+            : `批量提交失败（${failCount} 季）：${firstErr}`,
+        );
+      } else {
+        showAppToast(`已提交 ${okCount} 个本地剧集季进入分析队列`);
+      }
       await loadList(true);
     } finally {
       setBatchBusy(false);
@@ -373,13 +413,39 @@ export function SmartSkipPage({
 
   const unanalyzedSeasonCount = useMemo(() => {
     let cnt = 0;
-    for (const s of localSeries) {
+    for (const s of effectiveLocalSeries) {
       for (const sea of s.seasons) {
         if (sea.analyzedCount === 0) cnt++;
       }
     }
     return cnt;
-  }, [localSeries]);
+  }, [effectiveLocalSeries]);
+
+  const headSummaryText = useMemo(() => {
+    if (!scannedOnce) return "扫描中…";
+    if (!scanSummary) return `${effectiveLocalSeries.length} 部本地剧集`;
+    const base =
+      scanSummary.totalSeries > effectiveLocalSeries.length
+        ? `${effectiveLocalSeries.length}/${scanSummary.totalSeries} 部本地剧集`
+        : `${effectiveLocalSeries.length} 部本地剧集`;
+    return `${base}（${scanSummary.localSeasonCount} 季 / ${scanSummary.localEpisodeCount} 集）`;
+  }, [scannedOnce, scanSummary, effectiveLocalSeries.length]);
+
+  const headSummaryTitle = useMemo(() => {
+    if (!scanSummary) return undefined;
+    const parts = [
+      `媒体库共 ${scanSummary.totalSeries} 部剧集（${scanSummary.totalSeasons} 季 / ${scanSummary.totalEpisodes} 集）`,
+      `可分析 NAS 本地 ${scanSummary.localSeriesCount} 部（${scanSummary.localSeasonCount} 季 / ${scanSummary.localEpisodeCount} 集）`,
+      `已排除网盘或不可用 ${scanSummary.excludedSeriesCount} 部`,
+    ];
+    if (scanSummary.skippedSingleCount > 0) {
+      parts.push(`单集或空季跳过 ${scanSummary.skippedSingleCount} 部`);
+    }
+    if (scanSummary.permissionFallbackSeasons > 0) {
+      parts.push(`其中 ${scanSummary.permissionFallbackSeasons} 季启用本机回环读取`);
+    }
+    return parts.join("；");
+  }, [scanSummary]);
 
   return (
     <main className="content sskip-full-page">
@@ -389,8 +455,8 @@ export function SmartSkipPage({
           <IcoBack size={16} strokeWidth={2} />
         </button>
         <h3>片头片尾</h3>
-        <span className="muted">
-          {scannedOnce ? `${localSeries.length} 部本地剧集` : "扫描中…"}
+        <span className="muted" title={headSummaryTitle}>
+          {headSummaryText}
         </span>
         <div className="sskip-head-right">
           {unanalyzedSeasonCount > 0 && (
@@ -475,11 +541,11 @@ export function SmartSkipPage({
         <>
           {scanning && !scannedOnce ? (
             <div className="empty">正在筛选 NAS 本地硬盘剧集…</div>
-          ) : localSeries.length === 0 ? (
+          ) : effectiveLocalSeries.length === 0 ? (
             <div className="empty">未发现可分析的 NAS 本地多集剧集（网盘 / STRM 已自动排除）</div>
           ) : (
             <div className="sskip-card-grid">
-              {localSeries.map((series) => {
+              {effectiveLocalSeries.map((series) => {
                 const posterSrc = series.poster ? imgUrl(series.poster) : "";
                 return (
                   <article key={series.seriesGuid} className="sskip-media-card">
@@ -1072,16 +1138,17 @@ export function SmartSkipPage({
                 control={
                   <select
                     className="sskip-select"
-                    value={snap?.config.maxEpisodesPerSeason ?? 24}
+                    value={snap?.config.maxEpisodesPerSeason ?? 0}
                     disabled={cfgBusy}
                     onChange={(e) =>
                       void handlePatchConfig({ maxEpisodesPerSeason: Number(e.target.value) })
                     }
                   >
-                    <option value={12}>12 集</option>
-                    <option value={24}>24 集（默认）</option>
+                    <option value={0}>全部（默认不限）</option>
+                    <option value={24}>24 集</option>
                     <option value={50}>50 集</option>
                     <option value={100}>100 集</option>
+                    <option value={200}>200 集</option>
                   </select>
                 }
               />

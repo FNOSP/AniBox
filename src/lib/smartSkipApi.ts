@@ -64,6 +64,7 @@ export interface LocalSeasonItem {
   episodeCount: number;
   analyzedCount: number;
   fsType: string;
+  accessMode?: "direct" | "loopback" | string;
 }
 
 export interface LocalSeriesItem {
@@ -81,12 +82,26 @@ export interface ExcludedSeriesItem {
   reason: string;
 }
 
+export interface LocalScanSummary {
+  mediaLibCount: number;
+  totalSeries: number;
+  totalSeasons: number;
+  totalEpisodes: number;
+  localSeriesCount: number;
+  localSeasonCount: number;
+  localEpisodeCount: number;
+  excludedSeriesCount: number;
+  skippedSingleCount: number;
+  permissionFallbackSeasons: number;
+}
+
 export interface LocalScanResult {
   ok: boolean;
   localSeries: LocalSeriesItem[];
   excludedSeries: ExcludedSeriesItem[];
   localCount: number;
   excludedCount: number;
+  summary?: LocalScanSummary;
 }
 
 function nasCall<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
@@ -110,7 +125,13 @@ export function triggerAnalyzeSeason(params: {
   seriesTitle?: string;
   seasonTitle?: string;
   force?: boolean;
-}): Promise<{ ok: boolean; task: SmartSkipTaskItem; localEpisodes: number; excludedCount: number }> {
+}): Promise<{
+  ok: boolean;
+  task: SmartSkipTaskItem;
+  localEpisodes: number;
+  excludedCount: number;
+  totalEpisodes?: number;
+}> {
   return nasCall("POST", "/api/v1/analysis/analyze-season", params);
 }
 

@@ -193,16 +193,17 @@ export function SmartSkipSettingsTab({
             <div className="set-label">单季最大分析集数</div>
             <select
               className="sskip-select"
-              value={snap?.config.maxEpisodesPerSeason ?? 24}
+              value={snap?.config.maxEpisodesPerSeason ?? 0}
               disabled={cfgBusy}
               onChange={(e) =>
                 void onPatchConfig({ maxEpisodesPerSeason: Number(e.target.value) })
               }
             >
-              <option value={12}>12 集</option>
-              <option value={24}>24 集（默认）</option>
+              <option value={0}>全部（默认不限）</option>
+              <option value={24}>24 集</option>
               <option value={50}>50 集</option>
               <option value={100}>100 集</option>
+              <option value={200}>200 集</option>
             </select>
           </div>
         </div>

@@ -179,6 +179,7 @@ src-tauri/resources/danmu-api/.cache/
 
 # Android 客户端本地状态与构建产物（不入库）
 /android/.gradle/
+/android/**/.gradle/
 /android/**/build/
 /android/local.properties
 /android/*.iml

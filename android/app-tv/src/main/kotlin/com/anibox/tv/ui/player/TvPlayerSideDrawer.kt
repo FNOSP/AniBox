@@ -289,8 +289,10 @@ fun TvPlayerSideDrawer(
                                     StatRow("解码方式", mediaStats.hwdec.ifBlank { playerState.hwdecCurrent.ifBlank { "未知" } })
                                     StatRow("分辨率", if (mediaStats.width > 0) "${mediaStats.width}×${mediaStats.height}" else "探测中")
                                     StatRow("视频编码", mediaStats.videoCodec.uppercase().ifBlank { "-" })
-                                    StatRow("帧率", if (mediaStats.fps > 0.1) String.format(Locale.US, "%.2f fps", mediaStats.fps) else "-")
+                                    val effFps = mediaStats.fps.takeIf { it > 0.1 } ?: playerState.videoFps.toDouble()
+                                    StatRow("帧率", if (effFps > 0.1) String.format(Locale.US, "%.2f fps", effFps) else "-")
                                     StatRow("音频编码", listOf(mediaStats.audioCodec.uppercase(), if (mediaStats.audioChannels > 0) "${mediaStats.audioChannels}ch" else "").filter { it.isNotBlank() }.joinToString("  ").ifBlank { "-" })
+                                    StatRow("音频透传", if (playerState.audioPassthroughEnabled) "开启" else "关闭")
                                     StatRow("动态范围", if (mediaStats.isDolbyVision) "Dolby Vision" else mediaStats.colorGamma.ifBlank { "SDR" })
                                     StatRow("丢帧数", "${mediaStats.droppedFrames}")
                                 }

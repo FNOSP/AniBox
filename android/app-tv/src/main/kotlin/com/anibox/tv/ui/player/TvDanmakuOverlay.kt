@@ -23,8 +23,10 @@ import kotlin.math.ceil
 
 private const val TV_BASE_CROSS_SEC = 13.0
 private const val TV_FIXED_DUR_SEC = 4.2
-private const val TV_MAX_TRACKS = 14
-private const val TV_MAX_BITMAP_CACHE = 84
+private const val TV_MAX_TRACKS_CINEMA = 14
+private const val TV_MAX_TRACKS_LITE = 8
+private const val TV_MAX_BITMAP_CACHE_CINEMA = 84
+private const val TV_MAX_BITMAP_CACHE_LITE = 48
 
 private data class TvPlacedDanmaku(
     val id: Int,
@@ -49,8 +51,9 @@ class TvDanmakuView(context: Context) : View(context) {
     private var fontSizeSp: Float = 20f
     private var areaRatio: Float = 0.65f
     private var crossSec: Double = TV_BASE_CROSS_SEC
+    private var liteMode: Boolean = false
 
-    private val bitmapCache = LruCache<Int, Bitmap>(TV_MAX_BITMAP_CACHE)
+    private val bitmapCache = LruCache<Int, Bitmap>(TV_MAX_BITMAP_CACHE_CINEMA)
     private val tf = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = tf
@@ -85,8 +88,8 @@ class TvDanmakuView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun applyConfig(prefs: TvDanmakuPrefs, isPlaying: Boolean, speed: Double) {
-        val styleChanged = fontSizeSp != prefs.fontSizeSp || areaRatio != prefs.areaRatio
+    fun applyConfig(prefs: TvDanmakuPrefs, isPlaying: Boolean, speed: Double, lite: Boolean = false) {
+        val styleChanged = fontSizeSp != prefs.fontSizeSp || areaRatio != prefs.areaRatio || liteMode != lite
         enabledFlag = prefs.enabled
         opacity = prefs.opacity.coerceIn(0.2f, 1f)
         fontSizeSp = prefs.fontSizeSp.coerceIn(14f, 34f)
@@ -94,6 +97,10 @@ class TvDanmakuView(context: Context) : View(context) {
         crossSec = (TV_BASE_CROSS_SEC / prefs.speedFactor.coerceIn(0.6f, 1.8f)).coerceIn(6.0, 20.0)
         playingFlag = isPlaying
         playbackSpeed = speed.coerceIn(0.25, 4.0)
+        liteMode = lite
+        if (lite) {
+            bitmapCache.trimToSize(TV_MAX_BITMAP_CACHE_LITE)
+        }
         if (styleChanged) {
             bitmapCache.evictAll()
             relayout()
@@ -111,10 +118,11 @@ class TvDanmakuView(context: Context) : View(context) {
     }
 
     private fun relayout() {
+        val maxTracks = if (liteMode) TV_MAX_TRACKS_LITE else TV_MAX_TRACKS_CINEMA
         val sorted = rawItems.sortedBy { it.timeSec }
-        val scrollTrackEnd = DoubleArray(TV_MAX_TRACKS) { -999.0 }
-        val topTrackEnd = DoubleArray(TV_MAX_TRACKS) { -999.0 }
-        val bottomTrackEnd = DoubleArray(TV_MAX_TRACKS) { -999.0 }
+        val scrollTrackEnd = DoubleArray(maxTracks) { -999.0 }
+        val topTrackEnd = DoubleArray(maxTracks) { -999.0 }
+        val bottomTrackEnd = DoubleArray(maxTracks) { -999.0 }
         val out = ArrayList<TvPlacedDanmaku>(sorted.size)
         var nextId = 1
 
@@ -170,8 +178,9 @@ class TvDanmakuView(context: Context) : View(context) {
         val density = resources.displayMetrics.density
         val textPx = fontSizeSp * density
         val lineHeight = textPx * 1.38f
+        val maxTracks = if (liteMode) TV_MAX_TRACKS_LITE else TV_MAX_TRACKS_CINEMA
         val maxUsableHeight = height * areaRatio
-        val usableTracks = (maxUsableHeight / lineHeight).toInt().coerceIn(2, TV_MAX_TRACKS)
+        val usableTracks = (maxUsableHeight / lineHeight).toInt().coerceIn(2, maxTracks)
         val topPad = 14f * density
 
         fillPaint.textSize = textPx
@@ -182,11 +191,14 @@ class TvDanmakuView(context: Context) : View(context) {
         val now = smoothPosSec
         val windowStart = now - crossSec - 1.0
         val startIdx = lowerBound(windowStart)
+        val drawStartNanos = System.nanoTime()
+        val maxDrawBudgetNanos = if (liteMode) 8_000_000L else 14_000_000L
 
         for (i in startIdx until placed.size) {
             val d = placed[i]
             if (d.item.timeSec > now + 0.1) break
             if (d.track >= usableTracks) continue
+            if (System.nanoTime() - drawStartNanos > maxDrawBudgetNanos) break
             val elapsed = now - d.item.timeSec
             val dur = if (d.item.mode == DanmakuMode.SCROLL) crossSec else TV_FIXED_DUR_SEC
             if (elapsed < 0.0 || elapsed > dur) continue
@@ -248,6 +260,7 @@ fun TvDanmakuOverlay(
     isPlaying: Boolean,
     speed: Double,
     positionFlow: StateFlow<Double>,
+    liteMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val holder = remember { arrayOfNulls<TvDanmakuView>(1) }
@@ -264,13 +277,13 @@ fun TvDanmakuOverlay(
             TvDanmakuView(ctx).also { view ->
                 holder[0] = view
                 view.applyItems(items)
-                view.applyConfig(prefs, isPlaying, speed)
+                view.applyConfig(prefs, isPlaying, speed, liteMode)
             }
         },
         update = { view ->
             holder[0] = view
             view.applyItems(items)
-            view.applyConfig(prefs, isPlaying, speed)
+            view.applyConfig(prefs, isPlaying, speed, liteMode)
         },
     )
 }

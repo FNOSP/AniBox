@@ -13,6 +13,8 @@ import androidx.compose.ui.unit.sp
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.player.PlaybackEngineMode
 import com.anibox.tv.app.LocalTvContainer
+import com.anibox.tv.data.TvPerformanceMode
+import com.anibox.tv.player.TvAfrMode
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -24,8 +26,8 @@ fun TvProfilePlaybackPane() {
     val prefs by container.prefStore.playerPrefs.collectAsState()
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        ProfileSectionCard(title = "双引擎播放策略") {
-            Text("默认内核", color = palette.textSecondary, fontSize = 13.sp)
+        ProfileSectionCard(title = "双引擎播放与音频直通") {
+            Text("默认内核（自动：杜比视界/HDR/直播走 ExoPlayer，番剧/ASS 走 libmpv）", color = palette.textSecondary, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PlaybackEngineMode.entries.forEach { mode ->
                     TvActionPill(
@@ -63,6 +65,63 @@ fun TvProfilePlaybackPane() {
                         verticalPadding = 9.dp,
                     ) { _, fg ->
                         Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TvActionPill(
+                    onClick = {
+                        val next = !prefs.audioPassthrough
+                        container.prefStore.updatePlayerPrefs { it.copy(audioPassthrough = next) }
+                        container.playerController.setAudioPassthrough(next)
+                        TvToastBus.show(if (next) "已开启 HDMI 音频源码透传" else "已关闭音频源码透传")
+                    },
+                    selected = prefs.audioPassthrough,
+                    horizontalPadding = 16.dp,
+                    verticalPadding = 9.dp,
+                ) { _, fg ->
+                    Text(
+                        text = if (prefs.audioPassthrough) "HDMI 音频源码透传：开" else "HDMI 音频源码透传：关",
+                        color = fg,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        ProfileSectionCard(title = "自动帧率匹配（AFR）与低配盒子性能") {
+            Text("自动刷新率切换（23.976 / 24 / 25 / 50 / 60Hz 防电影卡顿）", color = palette.textSecondary, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TvAfrMode.entries.forEach { mode ->
+                    TvActionPill(
+                        onClick = {
+                            container.prefStore.updatePlayerPrefs { it.copy(afrMode = mode) }
+                            TvToastBus.show("自动帧率匹配：${mode.label}")
+                        },
+                        selected = prefs.afrMode == mode,
+                        horizontalPadding = 16.dp,
+                        verticalPadding = 9.dp,
+                    ) { _, fg ->
+                        Text(mode.label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Text("视觉性能档位（2GB 内存老电视盒推荐「流畅省内存」）", color = palette.textSecondary, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TvPerformanceMode.entries.forEach { mode ->
+                    TvActionPill(
+                        onClick = {
+                            container.prefStore.updatePlayerPrefs { it.copy(performanceMode = mode) }
+                            TvToastBus.show("性能档位：${mode.label}")
+                        },
+                        selected = prefs.performanceMode == mode,
+                        horizontalPadding = 16.dp,
+                        verticalPadding = 9.dp,
+                    ) { _, fg ->
+                        Text(mode.label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -121,8 +180,43 @@ fun TvProfilePlaybackPane() {
             }
         }
 
-        ProfileSectionCard(title = "快进步进与自动跳过片头片尾") {
-            Text("方向键左右快进退步进", color = palette.textSecondary, fontSize = 13.sp)
+        ProfileSectionCard(title = "快进步进与智能跳过片头片尾") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TvActionPill(
+                    onClick = {
+                        val next = !prefs.useNasSmartSkip
+                        container.prefStore.updatePlayerPrefs { it.copy(useNasSmartSkip = next) }
+                    },
+                    selected = prefs.useNasSmartSkip,
+                    horizontalPadding = 16.dp,
+                    verticalPadding = 9.dp,
+                ) { _, fg ->
+                    Text(
+                        text = if (prefs.useNasSmartSkip) "NAS 智能片头片尾：开" else "NAS 智能片头片尾：关",
+                        color = fg,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                TvActionPill(
+                    onClick = {
+                        val next = !prefs.autoSkipIntro
+                        container.prefStore.updatePlayerPrefs { it.copy(autoSkipIntro = next) }
+                    },
+                    selected = prefs.autoSkipIntro,
+                    horizontalPadding = 16.dp,
+                    verticalPadding = 9.dp,
+                ) { _, fg ->
+                    Text(
+                        text = if (prefs.autoSkipIntro) "片头自动跳：开" else "片头按确认键跳",
+                        color = fg,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            Text("方向键左右快进退步进（长按右键 2.0x 临时倍速）", color = palette.textSecondary, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(5, 10, 15, 30).forEach { sec ->
                     TvActionPill(
@@ -136,7 +230,7 @@ fun TvProfilePlaybackPane() {
                 }
             }
 
-            Text("剧集自动跳过片头", color = palette.textSecondary, fontSize = 13.sp)
+            Text("手动兜底跳过片头（无 NAS 智能分析时生效）", color = palette.textSecondary, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(0 to "关闭", 60 to "60秒", 85 to "85秒", 90 to "90秒", 120 to "120秒").forEach { (sec, label) ->
                     TvActionPill(
@@ -150,7 +244,7 @@ fun TvProfilePlaybackPane() {
                 }
             }
 
-            Text("剧集片尾提前连播", color = palette.textSecondary, fontSize = 13.sp)
+            Text("手动兜底片尾提前连播", color = palette.textSecondary, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(0 to "关闭", 60 to "60秒", 90 to "90秒", 120 to "120秒").forEach { (sec, label) ->
                     TvActionPill(

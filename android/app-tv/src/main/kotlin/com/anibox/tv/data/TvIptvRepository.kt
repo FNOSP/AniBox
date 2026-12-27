@@ -1,8 +1,6 @@
 package com.anibox.tv.data
 
 import android.content.Context
-import android.os.Build
-import android.util.Base64
 import com.anibox.core.network.SharedHttpClient
 import com.anibox.tv.BuildConfig
 import kotlinx.coroutines.Dispatchers
@@ -11,18 +9,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.TreeMap
 import java.util.concurrent.TimeUnit
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 
 data class TvIptvSourceLine(
     val url: String,
@@ -49,14 +38,15 @@ data class TvIptvState(
 
 /**
  * TV 端 IPTV 直播仓库：
- * 1. 支持直连已配对的 AniBox NAS 增强服务（逐字节对齐手机端 ABK1_ 签名协议、自动激活设备实例并解析 groups[].channels[].urls[]）；
+ * 1. 复用 TvNasServiceClient 对接 AniBox NAS 增强服务（/api/v1/iptv/channels，解析 groups[].channels[].urls[]）；
  * 2. 支持直接解析标准 M3U / M3U8 订阅链接；
  * 3. 本地持久化收藏频道与最近观看顺序，支持遥控器一键切换线路。
  */
-class TvIptvRepository(context: Context) {
-    private val appContext = context.applicationContext
-    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+class TvIptvRepository(
+    context: Context,
+    private val nasClient: TvNasServiceClient = TvNasServiceClient(context),
+) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val http = SharedHttpClient.newInsecureBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -195,38 +185,11 @@ class TvIptvRepository(context: Context) {
     }
 
     private fun fetchFromNas(rawBase: String, authCode: String): List<TvIptvChannel> {
-        val base = rawBase.trim().trimEnd('/').let {
-            if (it.startsWith("http://") || it.startsWith("https://")) it else "http://$it"
-        }
-        val code = authCode.trim()
-        val inst = ensureInstanceId()
-
-        // 首次对接该 NAS 服务或更换授权码时，自动激活 TV 实例 ID
-        val actFinger = "$base|${sha256Hex(code.toByteArray()).take(16)}|$inst"
-        if (prefs.getString(KEY_ACTIVATED_FINGER, "") != actFinger) {
-            val actBody = JSONObject().apply {
-                put("instanceId", inst)
-                put("instanceLabel", "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "AniBox TV" })
-                put("clientVersion", BuildConfig.VERSION_NAME)
-                put("platform", "android-tv")
-            }
-            val (actStatus, actRoot) = nasSignedRequest(
-                base = base,
-                authCode = code,
-                instanceId = inst,
-                method = "POST",
-                path = "/api/v1/client/activate",
-                bodyJson = actBody,
-            )
-            if (actStatus in 200..299 && actRoot.optInt("code", -1) == 0) {
-                prefs.edit().putString(KEY_ACTIVATED_FINGER, actFinger).apply()
-            }
-        }
-
-        val (status, root) = nasSignedRequest(
-            base = base,
-            authCode = code,
-            instanceId = inst,
+        val base = nasClient.normalizeBase(rawBase)
+        nasClient.ensureActivated(base, authCode)
+        val (status, root) = nasClient.signedRequest(
+            rawBase = base,
+            authCode = authCode,
             method = "GET",
             path = "/api/v1/iptv/channels",
             query = mapOf("relay" to "2"),
@@ -235,15 +198,12 @@ class TvIptvRepository(context: Context) {
             val msg = root.optString("msg").ifBlank { root.optString("message") }
             error(msg.ifBlank { "拉取 NAS 直播源失败（HTTP $status）" })
         }
-
         val data = root.optJSONObject("data") ?: root
         return parseNasChannels(data, base)
     }
 
     private fun parseNasChannels(data: JSONObject, base: String): List<TvIptvChannel> {
         val result = mutableListOf<TvIptvChannel>()
-
-        // 1. 主格式：data.groups[] -> { name, channels[] -> { name, logo, url, urls[] } }（与手机端 IptvRepository 完全一致）
         val groupsArr = data.optJSONArray("groups")
         if (groupsArr != null && groupsArr.length() > 0) {
             for (i in 0 until groupsArr.length()) {
@@ -258,7 +218,6 @@ class TvIptvRepository(context: Context) {
             return result
         }
 
-        // 2. 兼容扁平兜底格式：data.channels[]
         val flatArr = data.optJSONArray("channels")
         if (flatArr != null) {
             for (i in 0 until flatArr.length()) {
@@ -291,14 +250,12 @@ class TvIptvRepository(context: Context) {
             }
         }
 
-        // 手机端主格式 urls: ["http://...", ...]
         val urlsArr = obj.optJSONArray("urls")
         if (urlsArr != null) {
             for (k in 0 until urlsArr.length()) {
                 addLine(urlsArr.optString(k, ""))
             }
         }
-        // 兼容 sources: [{url, label}] 或 ["http://..."]
         val srcArr = obj.optJSONArray("sources")
         if (srcArr != null) {
             for (k in 0 until srcArr.length()) {
@@ -310,7 +267,6 @@ class TvIptvRepository(context: Context) {
                 }
             }
         }
-        // 兜底单条 url
         if (srcs.isEmpty()) {
             addLine(obj.optString("url", ""), "默认线路")
         }
@@ -326,165 +282,9 @@ class TvIptvRepository(context: Context) {
         )
     }
 
-    // ───────────────────────── ABK1_ 签名协议（与手机端 NasServiceStore / Go / Rust 逐字节一致） ─────────────────────────
-
-    private fun nasSignedRequest(
-        base: String,
-        authCode: String,
-        instanceId: String,
-        method: String,
-        path: String,
-        query: Map<String, String>? = null,
-        bodyJson: JSONObject? = null,
-    ): Pair<Int, JSONObject> {
-        val bodyBytes = bodyJson?.toString()?.toByteArray(Charsets.UTF_8)
-        val ts = System.currentTimeMillis().toString()
-        val nonce = randomHex(8)
-        val authHeader = signAbk1(
-            code = authCode,
-            method = method,
-            path = path,
-            instanceId = instanceId,
-            ts = ts,
-            nonce = nonce,
-            query = query,
-            body = bodyBytes,
-        )
-
-        val fullUrl = buildString {
-            append(base)
-            append(path)
-            if (!query.isNullOrEmpty()) {
-                append('?')
-                append(
-                    TreeMap(query).entries.joinToString("&") { (k, v) ->
-                        "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
-                    },
-                )
-            }
-        }
-
-        val reqBuilder = Request.Builder()
-            .url(fullUrl)
-            .header("X-Anibox-Auth", authHeader)
-            .header("X-Anibox-Instance-Id", instanceId)
-            .header("Accept", "application/json")
-            .header("User-Agent", "AniBox-TV/${BuildConfig.VERSION_NAME}")
-
-        if (method.equals("POST", ignoreCase = true)) {
-            reqBuilder.post((bodyBytes ?: ByteArray(0)).toRequestBody(jsonMediaType))
-        } else {
-            reqBuilder.get()
-        }
-
-        return http.newCall(reqBuilder.build()).execute().use { resp ->
-            val str = resp.body?.string().orEmpty()
-            val root = runCatching { JSONObject(str) }.getOrElse {
-                JSONObject().apply {
-                    put("code", resp.code)
-                    put("msg", "非 JSON 响应（HTTP ${resp.code}）")
-                }
-            }
-            resp.code to root
-        }
-    }
-
-    private fun signAbk1(
-        code: String,
-        method: String,
-        path: String,
-        instanceId: String,
-        ts: String,
-        nonce: String,
-        query: Map<String, String>?,
-        body: ByteArray?,
-    ): String {
-        val trimmed = code.trim()
-        require(trimmed.startsWith(ABK1_PREFIX)) { "授权码格式无效（应以 ABK1_ 开头）" }
-        val secret = Base64.decode(
-            trimmed.removePrefix(ABK1_PREFIX),
-            Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
-        )
-        require(secret.size == 32) { "授权码载荷长度无效" }
-        val keyIdHex = sha256Hex(trimmed.toByteArray(Charsets.UTF_8))
-        val signKey = hkdfSha256(secret, ABK1_HKDF_SALT, ABK1_SIGN_KEY_INFO, 32)
-        val dataMd5 = when {
-            body != null && body.isNotEmpty() -> md5Hex(body)
-            !query.isNullOrEmpty() -> {
-                val joined = TreeMap(query).entries.joinToString("&") { "${it.key}=${it.value}" }
-                md5Hex(joined.toByteArray(Charsets.UTF_8))
-            }
-            else -> md5Hex(ByteArray(0))
-        }
-        val msg = listOf(
-            "ABK1",
-            method.uppercase(),
-            path,
-            ts,
-            nonce,
-            dataMd5,
-            instanceId,
-        ).joinToString("_")
-        val sig = hmacSha256(signKey, msg.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-        return "keyid=$keyIdHex&ts=$ts&nonce=$nonce&sig=$sig"
-    }
-
-    private fun ensureInstanceId(): String {
-        val saved = prefs.getString(KEY_INSTANCE_ID, "").orEmpty().trim()
-        if (saved.isNotEmpty()) return saved
-        val model = Build.MODEL.lowercase().filter { it.isLetterOrDigit() || it == '-' }.take(14).ifBlank { "tv" }
-        val created = "android-$model-anibox-${randomHex(3)}"
-        prefs.edit().putString(KEY_INSTANCE_ID, created).apply()
-        return created
-    }
-
-    private fun randomHex(bytes: Int): String {
-        val buf = ByteArray(bytes)
-        SecureRandom().nextBytes(buf)
-        return buf.joinToString("") { "%02x".format(it) }
-    }
-
-    private fun sha256Hex(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-
-    private fun md5Hex(bytes: ByteArray): String =
-        MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
-
-    private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(key, "HmacSHA256"))
-        return mac.doFinal(data)
-    }
-
-    private fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, outLen: Int): ByteArray {
-        val prk = hmacSha256(salt, ikm)
-        val result = ByteArray(outLen)
-        var t = ByteArray(0)
-        var offset = 0
-        var counter = 1
-        while (offset < outLen) {
-            val input = ByteArray(t.size + info.size + 1)
-            System.arraycopy(t, 0, input, 0, t.size)
-            System.arraycopy(info, 0, input, t.size, info.size)
-            input[input.lastIndex] = counter.toByte()
-            t = hmacSha256(prk, input)
-            val copyLen = minOf(t.size, outLen - offset)
-            System.arraycopy(t, 0, result, offset, copyLen)
-            offset += copyLen
-            counter++
-        }
-        return result
-    }
-
     private companion object {
         const val PREFS_NAME = "anibox_tv_iptv_v1"
         const val KEY_FAVS = "favorite_ids"
         const val KEY_RECENT = "recent_ids"
-        const val KEY_INSTANCE_ID = "nas_inst_id"
-        const val KEY_ACTIVATED_FINGER = "nas_activated_finger"
-        const val ABK1_PREFIX = "ABK1_"
-        val ABK1_HKDF_SALT = "anibox".toByteArray(Charsets.UTF_8)
-        val ABK1_SIGN_KEY_INFO = "anibox_sign_v1".toByteArray(Charsets.UTF_8)
     }
 }

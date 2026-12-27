@@ -21,6 +21,9 @@ object TvImageCache {
     private var maxBytes: Int = 24 * 1024 * 1024
 
     @Volatile
+    private var liteMode: Boolean = false
+
+    @Volatile
     private var bitmapCache: LruCache<String, Bitmap> = createCache(maxBytes)
 
     private val logoMem = ConcurrentHashMap<String, String>()
@@ -54,12 +57,20 @@ object TvImageCache {
         }
     }
 
+    fun setLiteMode(enabled: Boolean) {
+        if (liteMode == enabled) return
+        liteMode = enabled
+        val limit = if (enabled) minOf(maxBytes, 14 * 1024 * 1024) else maxBytes
+        bitmapCache.trimToSize(limit)
+    }
+
     fun cacheKey(session: FnSession?, path: String?, width: Int): String? {
         if (path.isNullOrBlank()) return null
+        val effW = if (liteMode) (width * 3 / 4).coerceAtLeast(160) else width
         val isExternal = path.startsWith("http://") || path.startsWith("https://")
         return when {
-            isExternal -> "$path|$width"
-            session != null -> "${session.accountCacheKey}|$path|$width"
+            isExternal -> "$path|$effW"
+            session != null -> "${session.accountCacheKey}|$path|$effW"
             else -> null
         }
     }
@@ -73,11 +84,12 @@ object TvImageCache {
         width: Int = 520,
     ): Bitmap? {
         if (repository == null || path.isNullOrBlank()) return null
+        val effW = if (liteMode) (width * 3 / 4).coerceAtLeast(160) else width
         val key = cacheKey(session, path, width) ?: return null
         bitmapCache.get(key)?.let { return it }
-        val bytes = repository.fetchImageBytes(session, path, width) ?: return null
+        val bytes = repository.fetchImageBytes(session, path, effW) ?: return null
         val decoded = withContext(Dispatchers.Default) {
-            decodeSampled(bytes, targetWidth = width.coerceAtLeast(96))
+            decodeSampled(bytes, targetWidth = effW.coerceAtLeast(96))
         }
         if (decoded != null) {
             bitmapCache.put(key, decoded)

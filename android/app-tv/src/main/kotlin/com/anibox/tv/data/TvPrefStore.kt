@@ -1,13 +1,31 @@
 package com.anibox.tv.data
 
+import android.app.ActivityManager
 import android.content.Context
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.player.PlaybackEngineMode
+import com.anibox.tv.player.TvAfrMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+
+/**
+ * TV 端视觉与内存性能档位（低配电视盒子生存法则）：
+ * - CINEMA：影院质感（完整焦点外光晕、高分辨率海报与 14 轨弹幕）；
+ * - LITE：流畅省内存（自动禁用外光晕与阴影叠层、收紧海报解码尺寸与弹幕轨数至 8 轨，2GB 盒子默认启用）。
+ */
+enum class TvPerformanceMode(val key: String, val label: String) {
+    CINEMA("cinema", "影院质感"),
+    LITE("lite", "流畅省内存"),
+    ;
+
+    companion object {
+        fun fromKey(key: String?): TvPerformanceMode? =
+            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) }
+    }
+}
 
 data class TvPlayerPrefs(
     val engineMode: PlaybackEngineMode = PlaybackEngineMode.AUTO,
@@ -19,6 +37,11 @@ data class TvPlayerPrefs(
     val subtitleScale: Float = 1.15f,
     val skipIntroSec: Int = 0,
     val skipOutroSec: Int = 0,
+    val useNasSmartSkip: Boolean = true,
+    val autoSkipIntro: Boolean = false,
+    val afrMode: TvAfrMode = TvAfrMode.OFF,
+    val audioPassthrough: Boolean = false,
+    val performanceMode: TvPerformanceMode = TvPerformanceMode.CINEMA,
 )
 
 data class TvDanmakuPrefs(
@@ -49,10 +72,11 @@ data class TvWatchRecord(
 )
 
 /**
- * TV 端统一偏好存储（播放引擎/弹幕/跳过片头片尾/NAS 与 M3U 直播源/隐藏媒体库/本地观看历史）。
+ * TV 端统一偏好存储（双引擎/AFR 自动帧率/音频透传/NAS 智能跳过/性能档位/弹幕/直播源/隐藏库/观看历史）。
  */
 class TvPrefStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _playerPrefs = MutableStateFlow(loadPlayerPrefs())
     val playerPrefs: StateFlow<TvPlayerPrefs> = _playerPrefs.asStateFlow()
@@ -79,6 +103,11 @@ class TvPrefStore(context: Context) {
             .putFloat("subtitle_scale", next.subtitleScale.coerceIn(0.6f, 2.2f))
             .putInt("skip_intro_sec", next.skipIntroSec.coerceIn(0, 600))
             .putInt("skip_outro_sec", next.skipOutroSec.coerceIn(0, 600))
+            .putBoolean("use_nas_smart_skip", next.useNasSmartSkip)
+            .putBoolean("auto_skip_intro", next.autoSkipIntro)
+            .putString("afr_mode", next.afrMode.key)
+            .putBoolean("audio_passthrough", next.audioPassthrough)
+            .putString("perf_mode", next.performanceMode.key)
             .apply()
     }
 
@@ -144,17 +173,36 @@ class TvPrefStore(context: Context) {
         prefs.edit().remove("watch_history_json").apply()
     }
 
-    private fun loadPlayerPrefs(): TvPlayerPrefs = TvPlayerPrefs(
-        engineMode = PlaybackEngineMode.fromKey(prefs.getString("engine_mode", PlaybackEngineMode.AUTO.key)),
-        hwdecMode = prefs.getString("hwdec_mode", "mediacodec-copy").orEmpty().ifBlank { "mediacodec-copy" },
-        defaultShader = ShaderPreset.fromKey(prefs.getString("default_shader", ShaderPreset.OFF.key)),
-        autoAnimeShader = prefs.getBoolean("auto_anime_shader", false),
-        seekStepSec = prefs.getInt("seek_step_sec", 10).coerceIn(5, 60),
-        autoPlayNext = prefs.getBoolean("auto_play_next", true),
-        subtitleScale = prefs.getFloat("subtitle_scale", 1.15f).coerceIn(0.6f, 2.2f),
-        skipIntroSec = prefs.getInt("skip_intro_sec", 0).coerceIn(0, 600),
-        skipOutroSec = prefs.getInt("skip_outro_sec", 0).coerceIn(0, 600),
-    )
+    private fun detectDefaultPerformanceMode(): TvPerformanceMode {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        val isLowRam = am?.isLowRamDevice == true
+        val totalGb = runCatching {
+            am?.getMemoryInfo(info)
+            info.totalMem / (1024f * 1024f * 1024f)
+        }.getOrDefault(4f)
+        return if (isLowRam || totalGb <= 2.5f) TvPerformanceMode.LITE else TvPerformanceMode.CINEMA
+    }
+
+    private fun loadPlayerPrefs(): TvPlayerPrefs {
+        val savedPerf = TvPerformanceMode.fromKey(prefs.getString("perf_mode", null))
+        return TvPlayerPrefs(
+            engineMode = PlaybackEngineMode.fromKey(prefs.getString("engine_mode", PlaybackEngineMode.AUTO.key)),
+            hwdecMode = prefs.getString("hwdec_mode", "mediacodec-copy").orEmpty().ifBlank { "mediacodec-copy" },
+            defaultShader = ShaderPreset.fromKey(prefs.getString("default_shader", ShaderPreset.OFF.key)),
+            autoAnimeShader = prefs.getBoolean("auto_anime_shader", false),
+            seekStepSec = prefs.getInt("seek_step_sec", 10).coerceIn(5, 60),
+            autoPlayNext = prefs.getBoolean("auto_play_next", true),
+            subtitleScale = prefs.getFloat("subtitle_scale", 1.15f).coerceIn(0.6f, 2.2f),
+            skipIntroSec = prefs.getInt("skip_intro_sec", 0).coerceIn(0, 600),
+            skipOutroSec = prefs.getInt("skip_outro_sec", 0).coerceIn(0, 600),
+            useNasSmartSkip = prefs.getBoolean("use_nas_smart_skip", true),
+            autoSkipIntro = prefs.getBoolean("auto_skip_intro", false),
+            afrMode = TvAfrMode.fromKey(prefs.getString("afr_mode", TvAfrMode.OFF.key)),
+            audioPassthrough = prefs.getBoolean("audio_passthrough", false),
+            performanceMode = savedPerf ?: detectDefaultPerformanceMode(),
+        )
+    }
 
     private fun loadDanmakuPrefs(): TvDanmakuPrefs = TvDanmakuPrefs(
         enabled = prefs.getBoolean("dm_enabled", true),

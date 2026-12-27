@@ -1,9 +1,12 @@
 package com.anibox.tv.ui.player
 
+import android.app.Activity
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,7 +16,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,8 +65,12 @@ import com.anibox.core.model.VideoAspectMode
 import com.anibox.core.network.DandanplayClient
 import com.anibox.core.player.PlaybackEngineMode
 import com.anibox.tv.app.LocalTvContainer
+import com.anibox.tv.data.TvPerformanceMode
+import com.anibox.tv.data.TvSmartSkipSegment
 import com.anibox.tv.data.TvWatchRecord
+import com.anibox.tv.player.TvDisplayRefreshController
 import com.anibox.tv.ui.components.TvActionPill
+import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.delay
@@ -65,15 +78,14 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * 大屏全功能点播播放器（双引擎 ExoPlayer + libmpv、遥控盲操、自动弹幕匹配、飞牛外挂字幕与进度同步、自动连播）。
- *
- * 遥控器快捷键：
- * - OK / 播放键：暂停/继续（或唤起 OSD）；
- * - 左 / 右键：无 OSD 时快退/快进；
- * - 上键：直接呼出选集抽屉；
- * - 下键：呼出底部播控栏；
- * - 菜单键：呼出右侧设置抽屉；
- * - 返回键：依次收起抽屉 -> 收起 OSD -> 再按一次退出播放。
+ * 大屏全功能点播播放器（对标 Wholphin / BV / SmartTube / Findroid）：
+ * - 场景化双核（ExoPlayer 硬件杜比视界/HDR/音频透传 + libmpv ASS 字幕/Anime4K）与失败自动无缝回退；
+ * - AFR 自动刷新率匹配（23.976/24/25/50/60Hz）与 HDMI 音频源码透传；
+ * - NAS 音频指纹智能跳过片头片尾角标（按 OK 一键秒跳）与自动连播倒计时；
+ * - SmartTube/BV 级遥控器盲操：
+ *   - 短按 OK：有跳过角标时直接跳过，否则暂停/继续；长按 OK 或菜单键呼出右侧抽屉；
+ *   - 短按 左/右：±步进快退/快进；长按右键：临时 2.0x 倍速快播（松手自动恢复）；长按左键：加速连续回退；
+ *   - 上键：选集抽屉；下键：完整进度条 OSD；返回键：抽屉 -> OSD -> 二次确认退出。
  */
 @Composable
 fun TvPlayerScreen(
@@ -96,6 +108,9 @@ fun TvPlayerScreen(
     val positionSec by controller.playbackPositionSec.collectAsState()
     val playerPrefs by container.prefStore.playerPrefs.collectAsState()
     val danmakuPrefs by container.prefStore.danmakuPrefs.collectAsState()
+    val nasPrefs by container.prefStore.nasIptvPrefs.collectAsState()
+
+    val afrController = remember(context) { TvDisplayRefreshController(context as? Activity) }
 
     var currentGuid by remember(initialTargetGuid) { mutableStateOf(initialTargetGuid) }
     var currentTitle by remember(initialTargetGuid) { mutableStateOf(initialTitle) }
@@ -103,6 +118,7 @@ fun TvPlayerScreen(
     var nasSubtitles by remember { mutableStateOf<List<FnTrackItem>>(emptyList()) }
     var danmakuItems by remember { mutableStateOf<List<DanmakuItem>>(emptyList()) }
     var danmakuStatus by remember { mutableStateOf("") }
+    var smartSkipSegment by remember { mutableStateOf<TvSmartSkipSegment?>(null) }
     var mediaStats by remember { mutableStateOf(MpvMediaStats()) }
 
     var osdVisible by remember { mutableStateOf(true) }
@@ -111,8 +127,16 @@ fun TvPlayerScreen(
     var osdTouchTick by remember { mutableIntStateOf(0) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var loadError by remember { mutableStateOf<String?>(null) }
-    var skipAppliedForGuid by remember { mutableStateOf("") }
+    var introSkippedForGuid by remember { mutableStateOf("") }
+    var introPromptDismissedForGuid by remember { mutableStateOf("") }
     var nextCountdownSec by remember { mutableIntStateOf(0) }
+
+    // SmartTube / BV 级长按倍速与轻量化快进浮标状态
+    var tempFastForwardActive by remember { mutableStateOf(false) }
+    var savedSpeedBeforeHold by remember { mutableDoubleStateOf(1.0) }
+    var leftLongSeeking by remember { mutableStateOf(false) }
+    var seekBadgeText by remember { mutableStateOf("") }
+    var seekBadgeTick by remember { mutableIntStateOf(0) }
 
     val rootFocus = remember { FocusRequester() }
     val playBtnFocus = remember { FocusRequester() }
@@ -124,9 +148,35 @@ fun TvPlayerScreen(
         if (currentEpIdx in 0 until episodes.lastIndex) episodes[currentEpIdx + 1] else null
     }
 
+    // 计算当前是否落入可跳过片头区间（优先 NAS 智能分段，其次本地手动设置）
+    val effectiveIntroStart = remember(smartSkipSegment, playerPrefs.skipIntroSec) {
+        smartSkipSegment?.takeIf { it.hasIntro }?.introStart ?: 0.0
+    }
+    val effectiveIntroEnd = remember(smartSkipSegment, playerPrefs.skipIntroSec) {
+        smartSkipSegment?.takeIf { it.hasIntro }?.introEnd ?: playerPrefs.skipIntroSec.toDouble()
+    }
+    val inIntroWindow = effectiveIntroEnd > effectiveIntroStart + 5.0 &&
+        introSkippedForGuid != currentGuid &&
+        introPromptDismissedForGuid != currentGuid &&
+        positionSec >= effectiveIntroStart &&
+        positionSec < effectiveIntroEnd - 1.5
+
     fun bumpOsd() {
         osdVisible = true
         osdTouchTick++
+    }
+
+    fun showSeekBadge(text: String) {
+        seekBadgeText = text
+        seekBadgeTick++
+    }
+
+    fun triggerSkipIntro() {
+        if (effectiveIntroEnd <= 1.0) return
+        introSkippedForGuid = currentGuid
+        controller.seekTo(effectiveIntroEnd)
+        val label = if (smartSkipSegment?.hasIntro == true) "已智能跳过片头" else "已跳过片头"
+        TvToastBus.show(label)
     }
 
     fun switchToEpisode(ep: FnEpisode) {
@@ -141,18 +191,20 @@ fun TvPlayerScreen(
         bumpOsd()
     }
 
-    // 1. 拉取播放直链、外挂字幕并起播
+    // 1. 拉取播放直链、外挂字幕、NAS 智能片头片尾与弹幕并起播
     LaunchedEffect(currentGuid, preferredMediaGuid) {
         loadError = null
         nasSubtitles = emptyList()
         danmakuItems = emptyList()
         danmakuStatus = ""
+        smartSkipSegment = null
         nextCountdownSec = 0
         controller.prepareForSwitch()
 
         controller.setPreferredEngineMode(playerPrefs.engineMode)
         controller.setHwdec(playerPrefs.hwdecMode)
         controller.setSubtitleScale(playerPrefs.subtitleScale)
+        controller.setAudioPassthrough(playerPrefs.audioPassthrough)
 
         val playRes = container.mediaRepository.fetchPlayInfo(
             session = session,
@@ -182,6 +234,7 @@ fun TvPlayerScreen(
                     isLive = info.isLive,
                 ),
             )
+
             // 并发拉取飞牛外挂字幕列表
             launch {
                 val streamInfo = runCatching {
@@ -189,6 +242,14 @@ fun TvPlayerScreen(
                 }.getOrNull()
                 nasSubtitles = streamInfo?.subtitleTracks?.filter { it.isExternal }.orEmpty()
             }
+
+            // 并发查询 NAS 增强服务音频指纹智能片头片尾分段
+            if (playerPrefs.useNasSmartSkip && nasPrefs.nasBaseUrl.isNotBlank() && nasPrefs.nasAuthCode.isNotBlank()) {
+                launch {
+                    smartSkipSegment = container.nasServiceClient.fetchSmartSkipSegment(nasPrefs, info.itemGuid)
+                }
+            }
+
             // 并发自动匹配弹幕（优先自建源，其次官方弹弹Play）
             launch {
                 val epObj = episodes.getOrNull(currentEpIdx)
@@ -225,7 +286,17 @@ fun TvPlayerScreen(
         }
     }
 
-    // 2. 定时上报播放进度至飞牛与本地历史
+    // 2. AFR 自动帧率匹配（监听实际视频帧率自动调整电视显示刷新率）
+    LaunchedEffect(playerState.videoFps, playerPrefs.afrMode) {
+        if (playerState.videoFps > 10f) {
+            val res = afrController.applyForVideo(playerState.videoFps, playerPrefs.afrMode)
+            if (res.switched && res.summary.isNotBlank()) {
+                TvToastBus.show(res.summary)
+            }
+        }
+    }
+
+    // 3. 定时上报播放进度至飞牛与本地历史
     LaunchedEffect(activePlayInfo?.itemGuid) {
         val info = activePlayInfo ?: return@LaunchedEffect
         while (true) {
@@ -247,18 +318,27 @@ fun TvPlayerScreen(
         }
     }
 
-    // 3. 自动跳过片头与片尾连播倒计时
-    LaunchedEffect(positionSec, playerState.eofReached, playerPrefs.skipIntroSec, playerPrefs.skipOutroSec) {
-        val intro = playerPrefs.skipIntroSec
-        if (intro > 5 && skipAppliedForGuid != currentGuid && positionSec in 1.0..(intro - 2).toDouble()) {
-            skipAppliedForGuid = currentGuid
-            controller.seekTo(intro.toDouble())
-            TvToastBus.show("已自动跳过片头")
+    // 4. 智能跳过片头（自动模式或角标触发）与片尾连播倒计时
+    LaunchedEffect(
+        positionSec,
+        playerState.eofReached,
+        smartSkipSegment,
+        playerPrefs.skipIntroSec,
+        playerPrefs.skipOutroSec,
+        playerPrefs.autoSkipIntro,
+    ) {
+        if (inIntroWindow && playerPrefs.autoSkipIntro && positionSec >= effectiveIntroStart + 0.8) {
+            triggerSkipIntro()
         }
         val dur = playerState.durationSec
-        val outro = playerPrefs.skipOutroSec
-        val hitOutro = outro > 5 && dur > outro + 30 && positionSec >= dur - outro
-        if ((playerState.eofReached || hitOutro) && playerPrefs.autoPlayNext && nextEpisode != null && nextCountdownSec == 0) {
+        val creditsStart = smartSkipSegment?.takeIf { it.hasCredits }?.creditsStart ?: 0.0
+        val manualOutro = playerPrefs.skipOutroSec
+        val hitCredits = when {
+            creditsStart > 30.0 -> positionSec >= creditsStart
+            manualOutro > 5 && dur > manualOutro + 30 -> positionSec >= dur - manualOutro
+            else -> false
+        }
+        if ((playerState.eofReached || hitCredits) && playerPrefs.autoPlayNext && nextEpisode != null && nextCountdownSec == 0) {
             nextCountdownSec = 5
         }
     }
@@ -273,7 +353,16 @@ fun TvPlayerScreen(
         }
     }
 
-    // 4. OSD 自动隐退与媒体参数刷新
+    // 5. 轻量化快进浮标自动消失
+    LaunchedEffect(seekBadgeTick) {
+        if (seekBadgeText.isBlank()) return@LaunchedEffect
+        delay(1100L)
+        if (!tempFastForwardActive && !leftLongSeeking) {
+            seekBadgeText = ""
+        }
+    }
+
+    // 6. OSD 自动隐退与媒体参数刷新
     LaunchedEffect(osdVisible, drawerVisible, osdTouchTick, playerState.isPlaying) {
         if (!osdVisible || drawerVisible || !playerState.isPlaying) return@LaunchedEffect
         delay(4500L)
@@ -297,7 +386,7 @@ fun TvPlayerScreen(
         }
     }
 
-    // 5. 监听引擎自动回退通知
+    // 7. 监听引擎自动回退通知
     LaunchedEffect(playerState.fallbackNoticeTick) {
         val msg = playerState.fallbackNotice
         if (!msg.isNullOrBlank()) {
@@ -308,6 +397,10 @@ fun TvPlayerScreen(
     DisposableEffect(Unit) {
         val gen = controller.currentGeneration()
         onDispose {
+            if (tempFastForwardActive) {
+                controller.setSpeed(savedSpeedBeforeHold)
+            }
+            afrController.restore()
             val info = activePlayInfo
             val pos = controller.currentPositionSec
             val dur = controller.state.value.durationSec
@@ -325,6 +418,7 @@ fun TvPlayerScreen(
         when {
             drawerVisible -> drawerVisible = false
             osdVisible -> osdVisible = false
+            inIntroWindow -> introPromptDismissedForGuid = currentGuid
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressMs < 2000L) {
@@ -344,30 +438,100 @@ fun TvPlayerScreen(
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { ev ->
-                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val repeat = ev.nativeKeyEvent.repeatCount
                 if (drawerVisible) {
-                    if (ev.key == Key.Menu) {
+                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.Menu) {
                         drawerVisible = false
                         return@onPreviewKeyEvent true
                     }
                     return@onPreviewKeyEvent false
                 }
+
+                // 松键收尾：结束长按 2x 临时倍速、结束长按加速回退，或触发短按左右快进退
+                if (ev.type == KeyEventType.KeyUp) {
+                    when (ev.key) {
+                        Key.DirectionRight -> {
+                            if (tempFastForwardActive) {
+                                tempFastForwardActive = false
+                                controller.setSpeed(savedSpeedBeforeHold)
+                                seekBadgeText = ""
+                                return@onPreviewKeyEvent true
+                            }
+                            if (!osdVisible) {
+                                val step = playerPrefs.seekStepSec
+                                controller.seekRelative(step.toDouble())
+                                showSeekBadge("快进 +${step}s")
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                        Key.DirectionLeft -> {
+                            if (leftLongSeeking) {
+                                leftLongSeeking = false
+                                seekBadgeText = ""
+                                return@onPreviewKeyEvent true
+                            }
+                            if (!osdVisible) {
+                                val step = playerPrefs.seekStepSec
+                                controller.seekRelative(-step.toDouble())
+                                showSeekBadge("快退 -${step}s")
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                        else -> Unit
+                    }
+                    return@onPreviewKeyEvent false
+                }
+
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+
                 when (ev.key) {
                     Key.MediaPlayPause, Key.Spacebar -> {
-                        controller.togglePause()
-                        bumpOsd()
+                        if (repeat == 0) {
+                            controller.togglePause()
+                            bumpOsd()
+                        }
                         true
                     }
                     Key.Menu -> {
-                        drawerTab = TvPlayerDrawerTab.TRACKS
-                        drawerVisible = true
-                        osdVisible = false
+                        if (repeat == 0) {
+                            drawerTab = TvPlayerDrawerTab.TRACKS
+                            drawerVisible = true
+                            osdVisible = false
+                        }
                         true
                     }
                     Key.DirectionCenter, Key.Enter -> {
                         if (!osdVisible) {
-                            controller.togglePause()
-                            bumpOsd()
+                            if (repeat >= 3) {
+                                // 长按确定键直呼右侧设置抽屉
+                                drawerTab = TvPlayerDrawerTab.PLAYBACK
+                                drawerVisible = true
+                                true
+                            } else if (repeat == 0) {
+                                if (inIntroWindow) {
+                                    triggerSkipIntro()
+                                } else {
+                                    controller.togglePause()
+                                    bumpOsd()
+                                }
+                                true
+                            } else {
+                                true
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionRight -> {
+                        if (!osdVisible) {
+                            if (repeat >= 2) {
+                                if (!tempFastForwardActive) {
+                                    savedSpeedBeforeHold = playerState.speed.takeIf { it > 0.2 } ?: 1.0
+                                    tempFastForwardActive = true
+                                    controller.setSpeed(2.0)
+                                    seekBadgeText = "2.0x 倍速快进  松开恢复"
+                                }
+                            }
                             true
                         } else {
                             false
@@ -375,24 +539,19 @@ fun TvPlayerScreen(
                     }
                     Key.DirectionLeft -> {
                         if (!osdVisible) {
-                            controller.seekRelative(-playerPrefs.seekStepSec.toDouble())
-                            bumpOsd()
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    Key.DirectionRight -> {
-                        if (!osdVisible) {
-                            controller.seekRelative(playerPrefs.seekStepSec.toDouble())
-                            bumpOsd()
+                            if (repeat >= 2) {
+                                leftLongSeeking = true
+                                val accelStep = (playerPrefs.seekStepSec * if (repeat >= 6) 3 else 2).coerceAtMost(45)
+                                controller.seekRelative(-accelStep.toDouble())
+                                showSeekBadge("连续快退 -${accelStep}s")
+                            }
                             true
                         } else {
                             false
                         }
                     }
                     Key.DirectionUp -> {
-                        if (!osdVisible) {
+                        if (!osdVisible && repeat == 0) {
                             drawerTab = if (episodes.isNotEmpty()) TvPlayerDrawerTab.EPISODES else TvPlayerDrawerTab.TRACKS
                             drawerVisible = true
                             true
@@ -401,7 +560,7 @@ fun TvPlayerScreen(
                         }
                     }
                     Key.DirectionDown -> {
-                        if (!osdVisible) {
+                        if (!osdVisible && repeat == 0) {
                             bumpOsd()
                             true
                         } else {
@@ -412,16 +571,17 @@ fun TvPlayerScreen(
                 }
             },
     ) {
-        // 视频渲染 Surface（自动适配 ExoPlayer 与 libmpv 画面比例）
+        // 视频渲染 Surface（同步绑定 AFR Surface 句柄）
         TvVideoSurface(
             controller = controller,
             activeEngine = playerState.activeEngine,
             aspectMode = playerState.aspectMode,
             videoWidth = playerState.videoWidth,
             videoHeight = playerState.videoHeight,
+            onSurfaceChange = { surface -> afrController.attachSurface(surface) },
         )
 
-        // 原生高性能弹幕层
+        // 原生高性能弹幕层（低配盒子自动限轨降载保帧率）
         if (danmakuPrefs.enabled && danmakuItems.isNotEmpty()) {
             TvDanmakuOverlay(
                 items = danmakuItems,
@@ -429,17 +589,43 @@ fun TvPlayerScreen(
                 isPlaying = playerState.isPlaying,
                 speed = playerState.speed,
                 positionFlow = controller.playbackPositionSec,
+                liteMode = playerPrefs.performanceMode == TvPerformanceMode.LITE,
                 modifier = Modifier.fillMaxSize(),
             )
         }
 
-        // 加载/缓冲指示或错误提示
+        // 顶部轻量化盲操快进 / 2x 临时倍速胶囊（不遮挡视频主体）
+        if (seekBadgeText.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 34.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xD90E131E))
+                    .border(1.dp, palette.glassBorder, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val icon = if (seekBadgeText.contains("退")) Icons.Rounded.FastRewind else Icons.Rounded.FastForward
+                TvAnimatedIcon(icon, null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                Text(
+                    text = seekBadgeText,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        // 加载/缓冲指示或带一键切核重试的错误浮层
         if (loadError != null || !playerState.error.isNullOrBlank()) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xE010141F))
+                    .background(Color(0xE610141F))
+                    .border(1.dp, palette.glassBorder, RoundedCornerShape(18.dp))
                     .padding(horizontal = 32.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -449,8 +635,25 @@ fun TvPlayerScreen(
                     color = palette.danger,
                     fontSize = 15.sp,
                 )
-                TvActionPill(onClick = onBack, primary = true) { _, fg ->
-                    Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvActionPill(
+                        onClick = {
+                            val alt = if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER) {
+                                PlaybackEngineMode.MPV
+                            } else {
+                                PlaybackEngineMode.EXOPLAYER
+                            }
+                            loadError = null
+                            controller.switchEngine(alt)
+                            TvToastBus.show("已切换至 ${alt.displayName} 重试")
+                        },
+                        primary = true,
+                    ) { _, fg ->
+                        Text("切换内核重试", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    TvActionPill(onClick = onBack) { _, fg ->
+                        Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         } else if (playerState.isLoading || playerState.isBuffering) {
@@ -461,6 +664,30 @@ fun TvPlayerScreen(
             )
         }
 
+        // 右下角「跳过片头（按确定键）」悬浮角标（不干扰全屏观影，按一下 OK 直接秒跳）
+        if (inIntroWindow && !drawerVisible && nextCountdownSec == 0) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 48.dp, bottom = if (osdVisible) 138.dp else 44.dp),
+            ) {
+                TvActionPill(
+                    onClick = ::triggerSkipIntro,
+                    primary = true,
+                    horizontalPadding = 20.dp,
+                    verticalPadding = 11.dp,
+                ) { _, fg ->
+                    TvAnimatedIcon(Icons.Rounded.SkipNext, null, tint = fg, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (smartSkipSegment?.hasIntro == true) "跳过片头  按确定键" else "跳过片头",
+                        color = fg,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+
         // 下一集倒计时悬浮卡
         if (nextCountdownSec > 0 && nextEpisode != null) {
             Row(
@@ -469,6 +696,7 @@ fun TvPlayerScreen(
                     .padding(end = 48.dp, bottom = 110.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xE810141F))
+                    .border(1.dp, palette.glassBorder, RoundedCornerShape(16.dp))
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -479,10 +707,19 @@ fun TvPlayerScreen(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                TvActionPill(onClick = { switchToEpisode(nextEpisode) }, primary = true, horizontalPadding = 14.dp, verticalPadding = 7.dp) { _, fg ->
+                TvActionPill(
+                    onClick = { switchToEpisode(nextEpisode) },
+                    primary = true,
+                    horizontalPadding = 14.dp,
+                    verticalPadding = 7.dp,
+                ) { _, fg ->
                     Text("立即播放", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
-                TvActionPill(onClick = { nextCountdownSec = 0 }, horizontalPadding = 12.dp, verticalPadding = 7.dp) { _, fg ->
+                TvActionPill(
+                    onClick = { nextCountdownSec = 0 },
+                    horizontalPadding = 12.dp,
+                    verticalPadding = 7.dp,
+                ) { _, fg ->
                     Text("取消", color = fg, fontSize = 13.sp)
                 }
             }
@@ -590,6 +827,7 @@ private fun TvVideoSurface(
     aspectMode: VideoAspectMode,
     videoWidth: Int,
     videoHeight: Int,
+    onSurfaceChange: (Surface?) -> Unit,
 ) {
     BoxWithConstraints(
         modifier = Modifier
@@ -633,6 +871,7 @@ private fun TvVideoSurface(
                     isFocusable = false
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) {
+                            onSurfaceChange(holder.surface)
                             controller.attachSurface(holder.surface, width, height)
                         }
 
@@ -641,6 +880,7 @@ private fun TvVideoSurface(
                         }
 
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            onSurfaceChange(null)
                             controller.detachSurface()
                         }
                     })

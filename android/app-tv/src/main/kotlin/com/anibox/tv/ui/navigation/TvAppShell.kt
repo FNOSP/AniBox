@@ -7,7 +7,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -24,7 +26,10 @@ import com.anibox.core.model.DiscoverMediaItem
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.tv.app.LocalTvContainer
+import com.anibox.tv.app.TvImageCache
 import com.anibox.tv.data.TvLanPushEvent
+import com.anibox.tv.data.TvPerformanceMode
+import com.anibox.tv.ui.components.LocalTvLitePerformance
 import com.anibox.tv.ui.components.TvMainTab
 import com.anibox.tv.ui.components.TvOverlayToastHost
 import com.anibox.tv.ui.components.TvToastBus
@@ -71,6 +76,12 @@ fun TvAppShell(
     val topNavFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    val playerPrefs by container.prefStore.playerPrefs.collectAsState()
+    val isLitePerf = playerPrefs.performanceMode == TvPerformanceMode.LITE
+
+    LaunchedEffect(isLitePerf) {
+        TvImageCache.setLiteMode(isLitePerf)
+    }
 
     // 全局监听手机扫码推送配置（M3U / NAS / 弹幕源），立刻落盘并异步同步直播频道
     LaunchedEffect(Unit) {
@@ -166,6 +177,7 @@ fun TvAppShell(
         }
     }
 
+    CompositionLocalProvider(LocalTvLitePerformance provides isLitePerf) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -392,5 +404,6 @@ fun TvAppShell(
         }
 
         TvOverlayToastHost()
+    }
     }
 }

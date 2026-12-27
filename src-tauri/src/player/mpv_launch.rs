@@ -150,6 +150,9 @@ pub(super) async fn launch_mpv(
     integrated: bool,
     integrated_snap: Option<crate::mpv_integrated::WindowSnapshot>,
 ) -> Result<bool, String> {
+    let delete_ctx = super::current_delete_context();
+    #[cfg(not(target_os = "windows"))]
+    let _ = &delete_ctx;
     // [lc-2123] 非短剧车道起播：清掉短剧会话（队列 + 活跃标记）。
     // 判据：旧本地短剧走 headers.vertical=true，新 NAS 红果短剧的 URL 恒含 `/api/v1/duanju/stream`。
     let is_nas_duanju_url = url.contains("/api/v1/duanju/stream");
@@ -255,9 +258,26 @@ pub(super) async fn launch_mpv(
     } else if should_seek(resume_secs, duration_secs) {
         extra.push(format!("--start={}", format_seek(resume_secs)));
     }
+    #[cfg(target_os = "windows")]
+    let delete_script_ready = match crate::nas_delete::prepare_mpv_delete_script(delete_ctx.as_ref()) {
+        Ok((script, context)) => {
+            extra.push(format!("--script={}", script.display()));
+            extra.push(format!(
+                "--script-opts-append=anibox_delete-context={}",
+                context.display()
+            ));
+            true
+        }
+        Err(e) => {
+            crate::libmpv::trace(&format!("[nas-delete] 准备 mpv 删除脚本失败: {e}"));
+            false
+        }
+    };
+    #[cfg(not(target_os = "windows"))]
+    let delete_script_ready = false;
     let mut slot = state.mpv.lock().await;
     let existing = match slot.as_ref() {
-        Some(m) if !m.is_dead().await => {
+        Some(m) if !m.is_dead().await && (!delete_script_ready || m.has_delete_script()) => {
             // 模式切换（一体 ↔ 独立/短剧）：两者启动参数与窗口策略不同，先收掉旧会话再按新模式重建
             if m.is_integrated() != integrated {
                 crate::libmpv::trace(&format!(

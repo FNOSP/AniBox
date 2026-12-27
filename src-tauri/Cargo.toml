@@ -55,6 +55,13 @@ urlencoding = "2"
 sha1 = "0.10"
 sha2 = "0.10"
 base64 = "0.22"
+# [nas-delete] fnOS 系统 WebSocket（file.rm）删除同目录同前缀字幕：
+# 登录阶段需要 RSA PKCS#1 v1.5 + AES-256-CBC，后续请求用 HMAC-SHA256 签名。
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+native-tls = "0.2"
+rsa = "0.9"
+rand_core = { version = "0.6", features = ["getrandom"] }
+hmac = "0.12"
 # [lc-2081] 短剧封面 HEIC→JPEG 转码的编码端（解码走随包 libde265 DLL，见 heic.rs）
 # [lc-2442] 社区图片上传：+gif/bmp/tiff（解码用户上传的动图/位图；AVIF 明确不支持，
 #   引它要加 C 依赖 ravif）。webp/png/jpeg 此前已有。

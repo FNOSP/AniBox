@@ -1,0 +1,303 @@
+name: Build Windows Portable (Green Zip)
+
+# 触发方式：
+#   · workflow_dispatch：手动构建 Windows x64 绿色免安装 zip（上传 Artifacts）
+#   · push main：代码推送后自动构建（上传 Artifacts）
+#   · push tag v*：构建并同时发布到 GitHub Releases
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-windows-portable-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: windows-x64-portable
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 安装 Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust 缓存
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: proxy/go.sum
+
+      - name: 安装前端依赖
+        shell: pwsh
+        run: |
+          if (Test-Path package-lock.json) { npm ci } else { npm install }
+
+      - name: 注入构建期密钥（可选，绝不打印值）
+        shell: pwsh
+        env:
+          ANIBOX_FN_AUTHX_KEY: ${{ secrets.ANIBOX_FN_AUTHX_KEY }}
+          ANIBOX_FN_AUTHX_SECRET: ${{ secrets.ANIBOX_FN_AUTHX_SECRET }}
+          ANIBOX_OPENSUB_KEY: ${{ secrets.ANIBOX_OPENSUB_KEY }}
+          DRIVE115_CLIENT_ID: ${{ secrets.DRIVE115_CLIENT_ID }}
+          DRIVE115_CLIENT_SECRET: ${{ secrets.DRIVE115_CLIENT_SECRET }}
+          BAIDU_APP_ID: ${{ secrets.BAIDU_APP_ID }}
+          BAIDU_APP_SECRET: ${{ secrets.BAIDU_APP_SECRET }}
+          CLOUD123_CLIENT_ID: ${{ secrets.CLOUD123_CLIENT_ID }}
+          CLOUD123_CLIENT_SECRET: ${{ secrets.CLOUD123_CLIENT_SECRET }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force secrets | Out-Null
+          $authx = @()
+          if ($env:ANIBOX_FN_AUTHX_KEY) { $authx += "ANIBOX_FN_AUTHX_KEY=$($env:ANIBOX_FN_AUTHX_KEY)" }
+          if ($env:ANIBOX_FN_AUTHX_SECRET) { $authx += "ANIBOX_FN_AUTHX_SECRET=$($env:ANIBOX_FN_AUTHX_SECRET)" }
+          if ($authx.Count -gt 0) {
+            Set-Content -Path secrets/fn-authx.local -Value $authx -Encoding utf8
+            Write-Host "已写入 secrets/fn-authx.local（值已隐藏）"
+          } else {
+            Write-Warning "未配置 ANIBOX_FN_AUTHX_KEY / ANIBOX_FN_AUTHX_SECRET，本次构建的飞牛签名功能将降级"
+          }
+          if ($env:ANIBOX_OPENSUB_KEY) {
+            Set-Content -Path secrets/opensubtitles.local -Value $env:ANIBOX_OPENSUB_KEY -Encoding utf8
+            Write-Host "已写入 secrets/opensubtitles.local（值已隐藏）"
+          }
+          $cloud = @()
+          if ($env:DRIVE115_CLIENT_ID) { $cloud += "DRIVE115_CLIENT_ID=$($env:DRIVE115_CLIENT_ID)" }
+          if ($env:DRIVE115_CLIENT_SECRET) { $cloud += "DRIVE115_CLIENT_SECRET=$($env:DRIVE115_CLIENT_SECRET)" }
+          if ($env:BAIDU_APP_ID) { $cloud += "BAIDU_APP_ID=$($env:BAIDU_APP_ID)" }
+          if ($env:BAIDU_APP_SECRET) { $cloud += "BAIDU_APP_SECRET=$($env:BAIDU_APP_SECRET)" }
+          if ($env:CLOUD123_CLIENT_ID) { $cloud += "CLOUD123_CLIENT_ID=$($env:CLOUD123_CLIENT_ID)" }
+          if ($env:CLOUD123_CLIENT_SECRET) { $cloud += "CLOUD123_CLIENT_SECRET=$($env:CLOUD123_CLIENT_SECRET)" }
+          if ($cloud.Count -gt 0) {
+            Set-Content -Path secrets/cloud-apps.local -Value $cloud -Encoding utf8
+            Write-Host "已写入 secrets/cloud-apps.local（值已隐藏）"
+          }
+
+      - name: 准备 mpv 运行时与 portable_config
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force third_party/fntv-mpv | Out-Null
+          $url = "https://pub-58a5ff28f0f848d2ad2f2fa8b7a4d20a.r2.dev/fntv-mpv-config.zip"
+          $tmp = Join-Path $env:RUNNER_TEMP "fntv-mpv-config.zip"
+          Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing
+          $extract = Join-Path $env:RUNNER_TEMP "fntv-mpv-config"
+          if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
+          Expand-Archive -Path $tmp -DestinationPath $extract -Force
+          $items = @(Get-ChildItem -LiteralPath $extract)
+          if ($items.Count -eq 1 -and $items[0].PSIsContainer) {
+            $inner = $items[0].FullName
+            if (Test-Path (Join-Path $inner "portable_config")) {
+              Copy-Item -Path (Join-Path $inner "*") -Destination third_party/fntv-mpv -Recurse -Force
+            } else {
+              Copy-Item -Path $inner -Destination third_party/fntv-mpv/portable_config -Recurse -Force
+            }
+          } else {
+            Copy-Item -Path (Join-Path $extract "*") -Destination third_party/fntv-mpv -Recurse -Force
+          }
+          if (-not (Test-Path third_party/fntv-mpv/portable_config)) { throw "portable_config 缺失，无法打包播放器配置" }
+          if (-not (Test-Path third_party/fntv-mpv/mpv.exe)) { throw "mpv.exe 缺失，无法打包 Windows 绿色版" }
+          Get-ChildItem third_party/fntv-mpv | Select-Object Name, Length | Format-Table
+
+      - name: 拉取短剧核心与站源模块（可选）
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ok = $false
+          for ($i = 1; $i -le 3; $i++) {
+            python tools/fetch-duanju-core.py
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Start-Sleep -Seconds (5 * $i)
+          }
+          if (-not $ok) {
+            Write-Warning "短剧核心拉取失败，继续构建（绿色包中短剧功能将不可用）"
+          }
+
+      - name: 构建 Go 代理与 potctl
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force third_party/proxy | Out-Null
+          $env:CGO_ENABLED = "0"
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          Push-Location proxy
+          go build -trimpath -o ../third_party/proxy/proxy.exe .
+          if ($LASTEXITCODE -ne 0) { throw "proxy.exe 构建失败" }
+          Pop-Location
+          Push-Location proxy/potctl
+          go build -trimpath -o ../../src-tauri/resources/potctl.exe .
+          if ($LASTEXITCODE -ne 0) { throw "potctl.exe 构建失败" }
+          Pop-Location
+          Get-Item third_party/proxy/proxy.exe, src-tauri/resources/potctl.exe | Select-Object FullName, Length
+
+      - name: 暂存随包资源
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node tools/stage-bundle-resources.mjs
+          if ($LASTEXITCODE -ne 0) { throw "stage-bundle-resources 失败" }
+
+      - name: 构建 Tauri 主程序（不打包安装器）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npx tauri build --no-bundle
+          if ($LASTEXITCODE -ne 0) { throw "tauri build 失败" }
+
+      - name: 校验主程序与内嵌前端
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "src-tauri/target/release/anibox.exe"
+          if (-not (Test-Path $exe)) { throw "未找到构建产物：$exe" }
+          $distJs = Get-ChildItem dist/assets -Filter 'index-*.js' | Select-Object -First 1
+          if (-not $distJs) { throw "未找到 dist/assets/index-*.js" }
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $ascii = [System.Text.Encoding]::Latin1.GetString($bytes)
+          if (-not $ascii.Contains($distJs.Name) -or -not $ascii.Contains('index.html')) {
+            throw "anibox.exe 未包含本次构建的前端生产资产（期望命中 $($distJs.Name) 与 index.html）"
+          }
+          Write-Host "主程序校验通过：$exe（$([math]::Round((Get-Item $exe).Length / 1MB, 2)) MB）"
+
+      - name: 组装 Windows 绿色免安装目录并压缩
+        id: package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $name = "AniBox-${version}-windows-x64-portable"
+          $stage = Join-Path $env:RUNNER_TEMP $name
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item src-tauri/target/release/anibox.exe (Join-Path $stage "anibox.exe")
+          $resMap = @(
+            @{ Src = "src-tauri/bundle-resources/LICENSE"; Dst = "LICENSE" },
+            @{ Src = "src-tauri/bundle-resources/THIRD_PARTY_NOTICES.md"; Dst = "THIRD_PARTY_NOTICES.md" },
+            @{ Src = "src-tauri/bundle-resources/licenses"; Dst = "licenses" },
+            @{ Src = "src-tauri/resources/ca-bundle.crt"; Dst = "ca-bundle.crt" },
+            @{ Src = "src-tauri/bundle-resources/third_party/fntv-mpv"; Dst = "third_party/fntv-mpv" },
+            @{ Src = "src-tauri/bundle-resources/third_party/duanju"; Dst = "third_party/duanju" },
+            @{ Src = "src-tauri/bundle-resources/third_party/proxy"; Dst = "third_party/proxy" },
+            @{ Src = "src-tauri/resources/potctl.exe"; Dst = "potctl.exe" }
+          )
+          foreach ($item in $resMap) {
+            if (-not (Test-Path $item.Src)) { throw "缺少随包资源：$($item.Src)" }
+            $dst = Join-Path $stage $item.Dst
+            $parent = Split-Path -Parent $dst
+            if ($parent) { New-Item -ItemType Directory -Force $parent | Out-Null }
+            Copy-Item -Path $item.Src -Destination $dst -Recurse -Force
+          }
+          $readme = @"
+          AniBox ${version} Windows x64 绿色免安装版
+          ==========================================
+          1. 解压本压缩包到任意目录（建议路径不含中文/空格）。
+          2. 双击 anibox.exe 启动。
+          3. 系统需要 WebView2 Runtime（Windows 11 通常已自带；缺失时请安装 Microsoft Edge WebView2 Runtime）。
+          4. 本版本不写入注册表、不创建卸载项；删除整个目录即可卸载。
+          5. 用户数据（配置、缓存、续播记录）保存在 %APPDATA%\com.anibox.app 与 %LOCALAPPDATA%\com.anibox.app。
+          6. 随包已包含 mpv.exe、portable_config、proxy.exe、potctl.exe、ca-bundle.crt 与许可证文件。
+          "@
+          Set-Content -Path (Join-Path $stage "README.txt") -Value $readme -Encoding utf8
+          $must = @(
+            "anibox.exe",
+            "third_party/fntv-mpv/mpv.exe",
+            "third_party/fntv-mpv/portable_config/mpv.conf",
+            "third_party/proxy/proxy.exe",
+            "ca-bundle.crt",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md",
+            "potctl.exe"
+          )
+          foreach ($m in $must) {
+            if (-not (Test-Path (Join-Path $stage $m))) { throw "绿色包缺少关键文件：$m" }
+          }
+          $forbidden = @(Get-ChildItem -Path $stage -Recurse -Force -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -match '^(secrets|bili_cookie\.txt|bili_cookie_status\.json|recent\.json|persistent_config\.json|danmaku_source_cache\.json)$' -or $_.FullName -match '\\secrets\\'
+          })
+          if ($forbidden.Count -gt 0) {
+            throw "绿色包中发现禁止分发的文件：$($forbidden.FullName -join ', ')"
+          }
+          $outDir = Join-Path $env:GITHUB_WORKSPACE "out"
+          New-Item -ItemType Directory -Force $outDir | Out-Null
+          $zip = Join-Path $outDir "${name}.zip"
+          if (Test-Path $zip) { Remove-Item -Force $zip }
+          Compress-Archive -Path $stage -DestinationPath $zip -Force
+          Write-Host "绿色包已生成：$zip（$([math]::Round((Get-Item $zip).Length / 1MB, 2)) MB）"
+          "ZIP_PATH=$zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: 校验绿色包内容
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "${{ steps.package.outputs.ZIP_PATH }}"
+          $check = Join-Path $env:RUNNER_TEMP "zip-check"
+          if (Test-Path $check) { Remove-Item -Recurse -Force $check }
+          Expand-Archive -Path $zip -DestinationPath $check -Force
+          $root = Get-ChildItem -LiteralPath $check -Directory | Select-Object -First 1
+          if (-not $root) { throw "zip 内缺少顶层目录" }
+          $must = @(
+            "anibox.exe",
+            "third_party/fntv-mpv/mpv.exe",
+            "third_party/fntv-mpv/portable_config/mpv.conf",
+            "third_party/proxy/proxy.exe",
+            "ca-bundle.crt",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md",
+            "potctl.exe"
+          )
+          foreach ($m in $must) {
+            if (-not (Test-Path (Join-Path $root.FullName $m))) { throw "zip 缺少关键文件：$m" }
+          }
+          $size = (Get-Item $zip).Length
+          $sha = (Get-FileHash -Path $zip -Algorithm SHA256).Hash
+          Write-Host "zip 校验通过：$zip"
+          Write-Host "大小：$([math]::Round($size / 1MB, 2)) MB"
+          Write-Host "SHA256：$sha"
+
+      - name: 上传 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AniBox-windows-x64-portable
+          path: out/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 发布到 GitHub Release（Tag 触发）
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          ZIP="$(ls out/*.zip | head -1)"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$ZIP" --title "AniBox $TAG" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

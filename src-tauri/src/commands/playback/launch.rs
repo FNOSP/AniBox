@@ -441,18 +441,33 @@ pub async fn play_item(
     } else {
         display_title.clone()
     };
-    let launch_res = player::launch(
-        &app,
-        &state,
-        &cfg,
-        &url,
-        &player_title,
-        resume_secs,
-        duration_secs,
-        None,
-        &[],
-        playlist_start,
-        is_live,
+    let delete_ctx = if cfg!(target_os = "windows")
+        && cfg.player_kind.trim().eq_ignore_ascii_case("mpv-local")
+        && !is_live
+    {
+        Some(player::DeleteContext {
+            guid: res.play_guid.clone(),
+            media_guid: res.media_guid.clone(),
+            title: display_title.clone(),
+        })
+    } else {
+        None
+    };
+    let launch_res = player::with_delete_context(
+        delete_ctx,
+        player::launch(
+            &app,
+            &state,
+            &cfg,
+            &url,
+            &player_title,
+            resume_secs,
+            duration_secs,
+            None,
+            &[],
+            playlist_start,
+            is_live,
+        ),
     )
     .await;
     stage("player-launched");

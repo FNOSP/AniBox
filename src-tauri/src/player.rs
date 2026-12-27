@@ -22,6 +22,32 @@ pub use potplayer::{
 };
 pub use quality::{spawn_push_qualities, spawn_push_versions, switch_quality};
 
+/// 当前播放的 NAS 条目删除上下文（仅 Windows 本地 mpv 的 KP_DEL 功能使用）。
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct DeleteContext {
+    pub guid: String,
+    #[serde(default)]
+    pub media_guid: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+tokio::task_local! {
+    static DELETE_CTX: Option<DeleteContext>;
+}
+
+/// 在指定删除上下文内执行播放启动；其它调用方不设置上下文时保持 None。
+pub async fn with_delete_context<F>(ctx: Option<DeleteContext>, fut: F) -> Result<(), String>
+where
+    F: std::future::Future<Output = Result<(), String>>,
+{
+    DELETE_CTX.scope(ctx, fut).await
+}
+
+pub(crate) fn current_delete_context() -> Option<DeleteContext> {
+    DELETE_CTX.try_with(|c| c.clone()).ok().flatten()
+}
+
 #[cfg(test)]
 use detect::{
     build_potplayer_args, format_seek, looks_like_hls, should_seek, RELAY_PORT,

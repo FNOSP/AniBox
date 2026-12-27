@@ -257,6 +257,8 @@ pub struct MpvSession {
     pub(super) title_hint: Arc<Mutex<Option<String>>>,
     /// 本会话是否以「软件内一体模式」启动（与独立窗口/短剧会话隔离，切换时自动重建）。
     pub(super) integrated: bool,
+    /// 是否已通过 `--script=` 挂载 AniBox 的 NAS 删除 Lua 脚本（Windows 本地 mpv KP_DEL）。
+    pub(super) delete_script_loaded: bool,
 }
 
 unsafe impl Send for MpvSession {}

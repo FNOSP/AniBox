@@ -11,6 +11,7 @@
 //!   GET /nas-subtitle-file       → 下载并缓存单条 NAS 外挂字幕
 //!   GET /nas-subtitle-search     → fnOS 在线字幕搜索
 //!   GET /nas-subtitle-download   → fnOS 在线字幕下载并缓存
+//!   POST /nas-delete             → 彻底删除当前 NAS 源视频及同目录同前缀字幕（mpv KP_DEL）
 
 use crate::danmaku::bilibili;
 use crate::danmaku::nas_sub_http;
@@ -260,6 +261,7 @@ async fn route(method: &str, target: &str, body: &[u8]) -> (u16, String, Vec<u8>
         return match path {
             "/skip-manual" => handle_skip_manual_post(body).await,
             "/skip-manual-config" => json_body(200, &json!({ "ok": true })),
+            "/nas-delete" => handle_nas_delete_post(body).await,
             _ => json_body(404, &json!({ "ok": false, "error": "未知 POST 端点" })),
         };
     }
@@ -374,6 +376,37 @@ async fn handle_skip_manual_post(body: &[u8]) -> (u16, String, Vec<u8>) {
         false
     };
     json_body(200, &json!({ "ok": true, "syncedNas": synced }))
+}
+
+/// 接收 mpv `anibox_delete.lua` 的 KP_DEL 二次确认请求，彻底删除当前 NAS 源视频及同名字幕。
+async fn handle_nas_delete_post(body: &[u8]) -> (u16, String, Vec<u8>) {
+    let v: Value = serde_json::from_slice(body).unwrap_or_default();
+    let guid = v.get("guid").and_then(|x| x.as_str()).unwrap_or("").trim();
+    if guid.is_empty() {
+        return json_body(400, &json!({ "ok": false, "error": "缺少 guid" }));
+    }
+    let media_guid = v
+        .get("media_guid")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim();
+    let Some(cfg) = crate::nas_service::get_cached_runtime_config() else {
+        return json_body(500, &json!({ "ok": false, "error": "未找到 NAS 配置" }));
+    };
+    match crate::nas_delete::delete_item(
+        &cfg,
+        guid,
+        if media_guid.is_empty() {
+            None
+        } else {
+            Some(media_guid)
+        },
+    )
+    .await
+    {
+        Ok(v) => json_body(200, &v),
+        Err(e) => json_body(200, &json!({ "ok": false, "error": e })),
+    }
 }
 
 async fn handle_danmaku(q: &HashMap<String, String>) -> (u16, String, Vec<u8>) {

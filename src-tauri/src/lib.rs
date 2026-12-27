@@ -131,6 +131,7 @@ mod migrate;
 mod metadata_override;
 mod mirror_sign;
 mod mpv;
+mod nas_delete;
 mod nas_subtitle;
 // [lc-1900] 子进程探活/终止：纯 Win32 API，退出路径不再 spawn tasklist/taskkill
 // （关机阶段 CreateProcess 会 0xc0000142 弹错误框 → 反噬成「ANIBOX 阻止关机」）

@@ -32,6 +32,11 @@ impl MpvSession {
         self.integrated
     }
 
+    /// 当前会话是否已挂载 AniBox NAS 删除 Lua 脚本。
+    pub fn has_delete_script(&self) -> bool {
+        self.delete_script_loaded
+    }
+
     /// 拉起独立 mpv 进程并连上 IPC（幂等：实例常驻，播放/停止只切播放状态）
     ///
     /// `initial_url`：启动即加载的播放列表/直链（None = idle 启动，等 loadfile）。
@@ -174,6 +179,7 @@ impl MpvSession {
         }
         // [lc-1621] 在线源的头参数（--referrer/--user-agent/--http-header-fields）随命令行下发：
         // 与 initial_url 同属「打开那一刻才读」，必须启动前给到，不能靠启动期 IPC（会卡）。
+        let delete_script_loaded = extra_args.iter().any(|a| a.starts_with("--script="));
         args.extend(extra_args);
         if let Some(u) = initial_url {
             args.push(u);
@@ -314,6 +320,7 @@ impl MpvSession {
             vertical: vertical_flag.clone(),
             title_hint: title_hint.clone(),
             integrated,
+            delete_script_loaded,
         });
 
         // ── 3) 读线程：事件 → tauri emit；回包 → 唤醒等待者

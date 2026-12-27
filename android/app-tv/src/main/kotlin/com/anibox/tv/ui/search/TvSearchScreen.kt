@@ -2,12 +2,14 @@ package com.anibox.tv.ui.search
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,17 +21,15 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,20 +40,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.DiscoverMediaItem
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
-import com.anibox.core.network.TvPairPurpose
 import com.anibox.tv.app.LocalTvContainer
-import com.anibox.tv.data.TvLanPushEvent
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
-import com.anibox.tv.ui.components.TvQrCodeImage
-import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.discover.TvDiscoverPosterCard
 import com.anibox.tv.ui.discover.normalizeTitleKey
 import com.anibox.tv.ui.home.TvMediaPosterTile
@@ -63,7 +61,7 @@ import kotlinx.coroutines.delay
 
 /**
  * Apple TV 风格双栏全局搜索页：
- * - 左栏：遥控器大屏字母/数字键盘 + 手机扫码推中文搜索词二维码（零打字体验）；
+ * - 左栏：紧凑搜索输入框 + 退格/清空 + A-Z 与 0-9 共 36 键一屏全显固定网格（无滚动、无扫码遮挡）；
  * - 右栏：飞牛本地媒体库实时过滤 + TMDB 全球片库检索结果。
  */
 @Composable
@@ -82,29 +80,11 @@ fun TvSearchScreen(
     var tmdbHits by remember { mutableStateOf<List<DiscoverMediaItem>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
 
-    val pairState by container.lanPushServer.sessionState.collectAsState()
-
-    DisposableEffect(Unit) {
-        container.lanPushServer.createSession(TvPairPurpose.SEARCH)
-        onDispose {
-            container.lanPushServer.clearSession()
-        }
-    }
-
     LaunchedEffect(session?.accountCacheKey) {
         if (session != null) {
             allLibItems = runCatching {
                 container.mediaRepository.fetchAllLibraryItems(session)
             }.getOrDefault(emptyList())
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        container.lanPushServer.events.collect { ev ->
-            if (ev is TvLanPushEvent.SearchPush) {
-                query = ev.keyword
-                TvToastBus.show("已收到手机推送搜索词：${ev.keyword}")
-            }
         }
     }
 
@@ -144,199 +124,199 @@ fun TvSearchScreen(
         }
     }
 
-    Row(
+    val keyRows = remember {
+        ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").map { it.toString() }.chunked(6)
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .padding(
-                top = TvMetrics.TopBarClearance + 8.dp,
+                top = TvMetrics.TopBarClearance + 4.dp,
                 start = TvMetrics.OverscanHorizontal,
                 end = TvMetrics.OverscanHorizontal,
-                bottom = 24.dp,
+                bottom = 20.dp,
             ),
-        horizontalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        // 左侧：搜索输入展示 + 遥控键盘 + 扫码推词
-        Column(
-            modifier = Modifier
-                .width(340.dp)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+        val compact = maxHeight <= 390.dp
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
         ) {
-            Row(
+            // 左侧：搜索输入 + 退格/清空 + 完整 6×6 字母数字键盘（A-Z + 0-9 一屏全显）
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(TvMetrics.RadiusMd))
-                    .background(palette.surface1)
-                    .border(1.dp, palette.glassBorder, RoundedCornerShape(TvMetrics.RadiusMd))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .width(340.dp)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
             ) {
-                TvAnimatedIcon(Icons.Rounded.Search, null, tint = palette.accent, modifier = Modifier.size(20.dp))
-                Text(
-                    text = query.ifBlank { "遥控按键或手机扫码搜片" },
-                    color = if (query.isBlank()) palette.textMuted else palette.textPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
-            }
+                val inputInteraction = remember { MutableInteractionSource() }
+                val inputFocused by inputInteraction.collectIsFocusedAsState()
+                val inputShape = RoundedCornerShape(TvMetrics.RadiusMd)
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvActionPill(
-                    onClick = { if (query.isNotEmpty()) query = query.dropLast(1) },
-                    horizontalPadding = 14.dp,
-                    verticalPadding = 8.dp,
-                    modifier = Modifier.weight(1f).focusRequester(contentFocusRequester),
-                ) { _, fg ->
-                    TvAnimatedIcon(Icons.Rounded.Backspace, "退格", tint = fg, modifier = Modifier.size(16.dp))
-                    Text("退格", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-                TvActionPill(
-                    onClick = { query = "" },
-                    horizontalPadding = 14.dp,
-                    verticalPadding = 8.dp,
-                    modifier = Modifier.weight(1f),
-                ) { _, fg ->
-                    TvAnimatedIcon(Icons.Rounded.Clear, "清空", tint = fg, modifier = Modifier.size(16.dp))
-                    Text("清空", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-
-            // 6x6 字母数字输入键盘
-            val keys = remember {
-                ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").map { it.toString() }
-            }
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(6),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) {
-                items(keys, key = { "key_$it" }) { ch ->
-                    TvFocusCard(
-                        onClick = { query += ch },
-                        shape = RoundedCornerShape(10.dp),
-                        focusedScale = 1.08f,
-                        unfocusedBg = palette.surface1,
-                        focusedBg = palette.primaryActionBg,
-                        modifier = Modifier.height(36.dp),
-                    ) { focused ->
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (compact) 44.dp else 48.dp)
+                        .clip(inputShape)
+                        .background(if (inputFocused) palette.surface2 else palette.surface1)
+                        .border(
+                            width = if (inputFocused) 1.5.dp else 1.dp,
+                            color = if (inputFocused) palette.focusRing else palette.glassBorder,
+                            shape = inputShape,
+                        )
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TvAnimatedIcon(Icons.Rounded.Search, null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
                             Text(
-                                text = ch,
-                                color = if (focused) palette.primaryActionOn else palette.textPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "输入片名或关键词",
+                                color = palette.textMuted,
+                                fontSize = 15.sp,
+                                maxLines = 1,
                             )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            interactionSource = inputInteraction,
+                            textStyle = TextStyle(
+                                color = palette.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            cursorBrush = SolidColor(palette.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvActionPill(
+                        onClick = { if (query.isNotEmpty()) query = query.dropLast(1) },
+                        horizontalPadding = 14.dp,
+                        verticalPadding = if (compact) 7.dp else 9.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(contentFocusRequester),
+                    ) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.Backspace, "退格", tint = fg, modifier = Modifier.size(16.dp))
+                        Text("退格", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                    TvActionPill(
+                        onClick = { query = "" },
+                        horizontalPadding = 14.dp,
+                        verticalPadding = if (compact) 7.dp else 9.dp,
+                        modifier = Modifier.weight(1f),
+                    ) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.Clear, "清空", tint = fg, modifier = Modifier.size(16.dp))
+                        Text("清空", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+
+                // 固定 6 行 × 6 列（A-Z + 0-9），按可用高度均匀自适应，一屏完整展示无任何裁切
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+                ) {
+                    keyRows.forEach { rowKeys ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+                        ) {
+                            rowKeys.forEach { ch ->
+                                TvFocusCard(
+                                    onClick = { query += ch },
+                                    shape = RoundedCornerShape(10.dp),
+                                    focusedScale = 1.07f,
+                                    unfocusedBg = palette.surface1,
+                                    focusedBg = palette.primaryActionBg,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                ) { focused ->
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = ch,
+                                            color = if (focused) palette.primaryActionOn else palette.textPrimary,
+                                            fontSize = if (compact) 14.sp else 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // AniBox 手机端专属动态扫码推词卡片
-            Row(
+            // 右侧：搜索结果海报网格
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(TvMetrics.RadiusMd))
-                    .background(palette.glassBg)
-                    .border(1.dp, palette.glassBorder, RoundedCornerShape(TvMetrics.RadiusMd))
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                TvQrCodeImage(
-                    content = pairState?.qrContent.orEmpty(),
-                    modifier = Modifier.size(84.dp),
-                    padding = 5.dp,
-                )
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        text = "AniBox 手机扫码搜片",
-                        color = palette.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "使用手机端「扫一扫」推送中文片名",
-                        color = palette.textSecondary,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                    )
-                    TvActionPill(
-                        onClick = {
-                            val wait = container.lanPushServer.createSession(TvPairPurpose.SEARCH, manual = true)
-                            if (wait > 0) TvToastBus.show("请 $wait 秒后再刷新")
-                        },
-                        horizontalPadding = 10.dp,
-                        verticalPadding = 4.dp,
-                    ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(13.dp))
-                        Text("刷新码", color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-        }
-
-        // 右侧：搜索结果海报网格
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (query.isBlank()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "输入片名、番剧名或手机扫码推送关键词",
-                        color = palette.textSecondary,
-                        fontSize = 16.sp,
-                    )
-                }
-            } else if (searching && localHits.isEmpty() && tmdbHits.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
-                }
-            } else if (localHits.isEmpty() && tmdbHits.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("未找到与 \"$query\" 相关的影片", color = palette.textSecondary, fontSize = 16.sp)
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 158.dp),
-                    contentPadding = PaddingValues(bottom = 28.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(localHits, key = { "loc_${it.guid}" }) { item ->
-                        TvMediaPosterTile(
-                            item = item,
-                            repository = container.mediaRepository,
-                            session = session,
-                            onClick = { onOpenFnItem(item) },
+                if (query.isBlank()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "输入片名、番剧名或首字母开始搜索",
+                            color = palette.textSecondary,
+                            fontSize = 16.sp,
                         )
                     }
-                    items(tmdbHits, key = { "tmdb_${it.mediaType}_${it.tmdbId}" }) { item ->
-                        val localHit = libIndex["tmdb:${item.tmdbId}"]
-                            ?: libIndex["t:${normalizeTitleKey(item.title)}"]
-                        TvDiscoverPosterCard(
-                            title = item.title,
-                            imageUrl = item.posterUrl ?: item.backdropUrl,
-                            score = item.voteAverage,
-                            subLabel = item.year.ifBlank { if (item.mediaType == "movie") "电影" else "剧集" },
-                            inLibrary = localHit != null,
-                            rankNumber = null,
-                            session = session,
-                            onClick = {
-                                if (localHit != null) onOpenFnItem(localHit) else onOpenDiscoverTmdb(item)
-                            },
-                        )
+                } else if (searching && localHits.isEmpty() && tmdbHits.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
+                    }
+                } else if (localHits.isEmpty() && tmdbHits.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("未找到与 \"$query\" 相关的影片", color = palette.textSecondary, fontSize = 16.sp)
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 158.dp),
+                        contentPadding = PaddingValues(bottom = 28.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(localHits, key = { "loc_${it.guid}" }) { item ->
+                            TvMediaPosterTile(
+                                item = item,
+                                repository = container.mediaRepository,
+                                session = session,
+                                onClick = { onOpenFnItem(item) },
+                            )
+                        }
+                        items(tmdbHits, key = { "tmdb_${it.mediaType}_${it.tmdbId}" }) { item ->
+                            val localHit = libIndex["tmdb:${item.tmdbId}"]
+                                ?: libIndex["t:${normalizeTitleKey(item.title)}"]
+                            TvDiscoverPosterCard(
+                                title = item.title,
+                                imageUrl = item.posterUrl ?: item.backdropUrl,
+                                score = item.voteAverage,
+                                subLabel = item.year.ifBlank { if (item.mediaType == "movie") "电影" else "剧集" },
+                                inLibrary = localHit != null,
+                                rankNumber = null,
+                                session = session,
+                                onClick = {
+                                    if (localHit != null) onOpenFnItem(localHit) else onOpenDiscoverTmdb(item)
+                                },
+                            )
+                        }
                     }
                 }
             }

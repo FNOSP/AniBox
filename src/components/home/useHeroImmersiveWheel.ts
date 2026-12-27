@@ -76,9 +76,13 @@ export function useHeroImmersiveWheel({
   const applyProgress = useCallback(
     (rawP: number) => {
       const p = Math.max(0, Math.min(1, rawP));
+      // 羽化宽度采用快速展开曲线（p^0.45）：清晰图刚离开屏幕边界 1px，左缘与下缘物理边即恒定 alpha=0
+      // 且迅速长出远超缩进距离的 Smoothstep 丝绸羽化带，正反切换任意一帧都绝不暴露方正矩形边缘。
+      const fp = p <= 0.0005 ? 0 : Math.min(1, Math.pow(p, 0.45));
       const stage = stageRef.current;
       if (stage) {
         stage.style.setProperty("--sphot-dock-p", p.toFixed(4));
+        stage.style.setProperty("--sphot-feather-p", fp.toFixed(4));
         const nextDocking = p > 0.0005 ? "1" : "0";
         if (stage.dataset.docking !== nextDocking) {
           stage.dataset.docking = nextDocking;

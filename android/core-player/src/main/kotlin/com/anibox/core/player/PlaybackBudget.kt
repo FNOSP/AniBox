@@ -32,7 +32,8 @@ object PlaybackBudget {
         val totalGb = totalBytes / (1024f * 1024f * 1024f)
 
         val (baseMaxMb, baseBackMb, baseSecs) = when {
-            isLowRam || totalGb <= 4.5f -> Triple(48, 16, 25)
+            isLowRam || totalGb <= 2.5f -> Triple(28, 10, 18)
+            totalGb <= 4.5f -> Triple(48, 16, 25)
             totalGb <= 6.5f -> Triple(80, 24, 40)
             totalGb <= 10.5f -> Triple(128, 40, 60)
             else -> Triple(192, 64, 90)

@@ -707,7 +707,7 @@ class MpvPlayerController(
             skipExoForCurrentLoad = false
         }
         val preHint = inspectRequestColorHints(request)
-        val shouldUseExo = !isTv && !skipExoForCurrentLoad && (
+        val shouldUseExo = !skipExoForCurrentLoad && (
             preferredEngineMode == PlaybackEngineMode.EXOPLAYER ||
                 (preferredEngineMode == PlaybackEngineMode.AUTO && (
                     preHint.isDolbyVision ||

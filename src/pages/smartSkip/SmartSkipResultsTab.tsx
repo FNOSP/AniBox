@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ChevronDown as IcoChevronDown,
   ChevronRight as IcoChevronRight,
   FilePenLine as IcoEdit,
   Film as IcoFilm,
+  Folder as IcoFolder,
   RefreshCw as IcoRefresh,
+  RotateCcw as IcoRetry,
   Trash2 as IcoTrash,
 } from "@/components/icons";
 import { imgUrl } from "../../lib/images";
@@ -16,14 +18,23 @@ import {
   type SmartSkipSegmentItem,
   type SmartSkipTaskItem,
 } from "../../lib/smartSkipApi";
-import { taskStatusLabel, type EditSegForm, type SegmentGroup } from "./smartSkipShared";
+import {
+  taskStatusLabel,
+  type EditSegForm,
+  type SegmentGroup,
+  type TaskStatusFilter,
+} from "./smartSkipShared";
 
 export function SmartSkipResultsTab({
   tasks,
   totalSegments,
   groupedSegments,
   loading,
+  ffmpegReady,
+  retryingFailed,
   onRefresh,
+  onRetryTask,
+  onRetryAllFailed,
   onDeleteSegment,
   onToast,
 }: {
@@ -31,10 +42,15 @@ export function SmartSkipResultsTab({
   totalSegments: number;
   groupedSegments: SegmentGroup[];
   loading: boolean;
+  ffmpegReady: boolean;
+  retryingFailed: boolean;
   onRefresh: (silent?: boolean) => void | Promise<void>;
+  onRetryTask: (task: SmartSkipTaskItem) => void | Promise<void>;
+  onRetryAllFailed: (failedTasks: SmartSkipTaskItem[]) => void | Promise<void>;
   onDeleteSegment: (params: { episodeGuid?: string; seasonGuid?: string }) => void | Promise<void>;
   onToast: (msg: string) => void;
 }) {
+  const [taskFilter, setTaskFilter] = useState<TaskStatusFilter>("all");
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [editingEp, setEditingEp] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<EditSegForm>({
@@ -46,6 +62,33 @@ export function SmartSkipResultsTab({
     applyToSeason: false,
   });
   const [editSaving, setEditSaving] = useState(false);
+
+  const taskCounts = useMemo(() => {
+    let active = 0;
+    let completed = 0;
+    let failed = 0;
+    for (const t of tasks) {
+      if (t.status === "PENDING" || t.status === "RUNNING") active++;
+      else if (t.status === "COMPLETED") completed++;
+      else if (t.status === "FAILED") failed++;
+    }
+    return { all: tasks.length, active, completed, failed };
+  }, [tasks]);
+
+  const failedTasks = useMemo(
+    () => tasks.filter((t) => t.status === "FAILED" && t.type === "SEASON" && t.guid),
+    [tasks],
+  );
+
+  const visibleTasks = useMemo(() => {
+    if (taskFilter === "all") return tasks;
+    return tasks.filter((t) => {
+      if (taskFilter === "active") return t.status === "PENDING" || t.status === "RUNNING";
+      if (taskFilter === "completed") return t.status === "COMPLETED";
+      if (taskFilter === "failed") return t.status === "FAILED";
+      return true;
+    });
+  }, [tasks, taskFilter]);
 
   const openManualEdit = (seg: SmartSkipSegmentItem) => {
     if (editingEp === seg.episodeGuid) {
@@ -90,7 +133,9 @@ export function SmartSkipResultsTab({
       });
       setEditingEp(null);
       onToast(
-        res.updated > 1 ? `已保存并同步应用到本季 ${res.updated} 集` : "已保存该集手动微调结果",
+        res.updated > 1
+          ? `已保存并同步应用到本季 ${res.updated} 集`
+          : "已保存该集手动微调结果",
       );
       await onRefresh(true);
     } catch (e) {
@@ -103,38 +148,122 @@ export function SmartSkipResultsTab({
   return (
     <div className="sskip-results-wrap">
       <div className="sskip-subhead">
-        <span>最近分析任务</span>
-        <button
-          type="button"
-          className="sskip-mini-btn"
-          disabled={loading}
-          onClick={() => void onRefresh(false)}
-        >
-          <IcoRefresh size={12} />
-          <span>刷新</span>
-        </button>
+        <div className="sskip-subhead-left">
+          <span>最近分析任务</span>
+          {tasks.length > 0 && (
+            <div className="sskip-task-filters" role="group" aria-label="筛选任务状态">
+              <button
+                type="button"
+                className={`sskip-chip-filter${taskFilter === "all" ? " active" : ""}`}
+                onClick={() => setTaskFilter("all")}
+              >
+                <span>全部</span>
+                <span className="sskip-pill-num">{taskCounts.all}</span>
+              </button>
+              {taskCounts.active > 0 && (
+                <button
+                  type="button"
+                  className={`sskip-chip-filter${taskFilter === "active" ? " active" : ""}`}
+                  onClick={() => setTaskFilter("active")}
+                >
+                  <span>进行中</span>
+                  <span className="sskip-pill-num">{taskCounts.active}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className={`sskip-chip-filter${taskFilter === "completed" ? " active" : ""}`}
+                onClick={() => setTaskFilter("completed")}
+              >
+                <span>已完成</span>
+                <span className="sskip-pill-num">{taskCounts.completed}</span>
+              </button>
+              {taskCounts.failed > 0 && (
+                <button
+                  type="button"
+                  className={`sskip-chip-filter is-danger${taskFilter === "failed" ? " active" : ""}`}
+                  onClick={() => setTaskFilter("failed")}
+                >
+                  <span>失败</span>
+                  <span className="sskip-pill-num">{taskCounts.failed}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="sskip-subhead-actions">
+          {failedTasks.length > 0 && (
+            <button
+              type="button"
+              className="sskip-mini-btn is-danger"
+              disabled={retryingFailed || !ffmpegReady}
+              onClick={() => void onRetryAllFailed(failedTasks)}
+            >
+              <IcoRetry size={12} />
+              <span>{retryingFailed ? "重试中…" : `重试全部失败 (${failedTasks.length})`}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="sskip-mini-btn"
+            disabled={loading}
+            onClick={() => void onRefresh(false)}
+          >
+            <IcoRefresh size={12} />
+            <span>刷新</span>
+          </button>
+        </div>
       </div>
-      {tasks.length === 0 ? (
-        <div className="sskip-empty-panel">暂无分析任务</div>
+
+      {visibleTasks.length === 0 ? (
+        <div className="sskip-empty-panel">
+          {tasks.length === 0 ? "暂无分析任务" : "当前筛选条件下暂无任务"}
+        </div>
       ) : (
         <div className="sskip-task-grid">
-          {tasks.map((t) => (
-            <div key={`${t.type}:${t.guid}`} className="sskip-task-card">
-              <div className="sskip-task-head">
-                <span className="sskip-card-title">{t.title || t.guid}</span>
-                <span className={`sskip-status-chip is-${t.status.toLowerCase()}`}>
-                  {taskStatusLabel(t.status)}
-                </span>
-              </div>
-              {t.message && <div className="sskip-task-msg">{t.message}</div>}
-              <div className="sskip-prog-row">
-                <div className="sskip-prog-track">
-                  <div className="sskip-prog-bar" style={{ width: `${t.progress}%` }} />
+          {visibleTasks.map((t) => {
+            const stLow = t.status.toLowerCase();
+            const isFailed = t.status === "FAILED";
+            const isDone = t.status === "COMPLETED";
+            return (
+              <div key={`${t.type}:${t.guid}`} className={`sskip-task-card is-${stLow}`}>
+                <div className="sskip-task-head">
+                  <span className="sskip-card-title" title={t.title || t.guid}>
+                    {t.title || t.guid}
+                  </span>
+                  <span className={`sskip-status-chip is-${stLow}`}>
+                    {taskStatusLabel(t.status)}
+                  </span>
                 </div>
-                <span className="sskip-mono">{t.progress}%</span>
+                {t.message && (
+                  <div className="sskip-task-msg" title={t.message}>
+                    {t.message}
+                  </div>
+                )}
+                <div className="sskip-prog-row">
+                  <div className="sskip-prog-track">
+                    <div
+                      className={`sskip-prog-bar${isFailed ? " is-failed" : isDone ? " is-completed" : ""}`}
+                      style={{ width: `${t.progress}%` }}
+                    />
+                  </div>
+                  <span className="sskip-mono">{t.progress}%</span>
+                  {isFailed && t.type === "SEASON" && t.guid && (
+                    <button
+                      type="button"
+                      className="sskip-mini-btn is-danger sskip-task-retry"
+                      disabled={!ffmpegReady}
+                      onClick={() => void onRetryTask(t)}
+                    >
+                      <IcoRetry size={11} />
+                      <span>重试</span>
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -142,7 +271,7 @@ export function SmartSkipResultsTab({
         <span>已分析分段明细（{totalSegments} 集）</span>
       </div>
       {groupedSegments.length === 0 ? (
-        <div className="sskip-empty-panel">暂无已缓存的片头片尾分段</div>
+        <div className="sskip-empty-panel">暂无匹配的片头片尾分段缓存</div>
       ) : (
         <div className="sskip-seg-cards">
           {groupedSegments.map((grp) => {
@@ -181,6 +310,12 @@ export function SmartSkipResultsTab({
                       )}
                     </div>
                     <div className="sskip-seg-metrics">
+                      {grp.libraryName && (
+                        <span className="sskip-lib-tag">
+                          <IcoFolder size={11} />
+                          <span>{grp.libraryName}</span>
+                        </span>
+                      )}
                       <span>已分析 {grp.items.length} 集</span>
                       <span>
                         片头 {introHit.length}/{grp.items.length}

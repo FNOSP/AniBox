@@ -72,6 +72,8 @@ export interface LocalSeriesItem {
   poster?: string;
   year?: string;
   fsType: string;
+  libraryGuid?: string;
+  libraryName?: string;
   seasons: LocalSeasonItem[];
 }
 
@@ -79,6 +81,18 @@ export interface ExcludedSeriesItem {
   seriesGuid: string;
   title: string;
   reason: string;
+  libraryGuid?: string;
+  libraryName?: string;
+}
+
+export interface LocalMediaLibraryItem {
+  guid: string;
+  name: string;
+  localCount: number;
+  excludedCount: number;
+  totalCount: number;
+  seasonCount: number;
+  episodeCount: number;
 }
 
 export interface LocalScanSummary {
@@ -98,6 +112,7 @@ export interface LocalScanResult {
   ok: boolean;
   localSeries: LocalSeriesItem[];
   excludedSeries: ExcludedSeriesItem[];
+  libraries?: LocalMediaLibraryItem[];
   localCount: number;
   excludedCount: number;
   summary?: LocalScanSummary;

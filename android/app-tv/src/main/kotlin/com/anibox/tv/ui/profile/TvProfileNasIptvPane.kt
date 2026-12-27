@@ -35,6 +35,7 @@ fun TvProfileNasIptvPane(
     val palette = TvThemeTokens.palette
     val scope = rememberCoroutineScope()
     val nasPrefs by container.prefStore.nasIptvPrefs.collectAsState()
+    val danmakuPrefs by container.prefStore.danmakuPrefs.collectAsState()
     val iptvState by container.iptvRepository.state.collectAsState()
     val pairState by container.lanPushServer.sessionState.collectAsState()
 
@@ -56,21 +57,42 @@ fun TvProfileNasIptvPane(
                     modifier = Modifier.size(148.dp),
                     padding = 8.dp,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.weight(1f)) {
-                    InfoLine("自定义 M3U", nasPrefs.customM3uUrl.ifBlank { "未配置" })
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                     InfoLine("AniBox NAS", nasPrefs.nasBaseUrl.ifBlank { "未配对" })
-                    InfoLine("已同步频道", "${iptvState.channels.size} 个")
-                    Text(
-                        text = "请打开 AniBox 手机端「我的」扫一扫同步配置",
-                        color = palette.textSecondary,
-                        fontSize = 12.sp,
+                    InfoLine("自定义 M3U", nasPrefs.customM3uUrl.ifBlank { "未配置" })
+                    InfoLine("自建弹幕", danmakuPrefs.customApiUrl.ifBlank { "未配置" })
+                    InfoLine(
+                        "已同步频道",
+                        when {
+                            iptvState.loading -> "同步中"
+                            else -> "${iptvState.channels.size} 个"
+                        },
                     )
+                    if (!iptvState.error.isNullOrBlank()) {
+                        Text(
+                            text = iptvState.error.orEmpty(),
+                            color = palette.danger,
+                            fontSize = 12.sp,
+                        )
+                    } else {
+                        Text(
+                            text = "打开 AniBox 手机端「我的」扫一扫同步配置",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TvActionPill(
                             onClick = {
                                 scope.launch {
+                                    TvToastBus.show("正在同步直播频道")
                                     container.iptvRepository.sync(nasPrefs, force = true)
-                                    TvToastBus.show("正在重新同步直播频道")
+                                        .onSuccess { count ->
+                                            TvToastBus.show(if (count > 0) "已同步 $count 个直播频道" else "未拉取到可用频道")
+                                        }
+                                        .onFailure { err ->
+                                            TvToastBus.show(err.message.orEmpty().ifBlank { "同步失败" })
+                                        }
                                 }
                             },
                             horizontalPadding = 14.dp,

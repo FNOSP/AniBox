@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,7 @@ import com.anibox.tv.ui.search.TvSearchScreen
 import com.anibox.tv.ui.theme.TvMotion
 import com.anibox.tv.ui.theme.TvThemeTokens
 import com.anibox.tv.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.launch
 
 /**
  * AniBox TV 全站主外壳：
@@ -68,8 +70,9 @@ fun TvAppShell(
 
     val topNavFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
 
-    // 全局监听手机扫码推送配置（M3U / NAS / 弹幕源），随时生效
+    // 全局监听手机扫码推送配置（M3U / NAS / 弹幕源），立刻落盘并异步同步直播频道
     LaunchedEffect(Unit) {
         container.lanPushServer.events.collect { ev ->
             if (ev is TvLanPushEvent.ConfigPush) {
@@ -83,9 +86,19 @@ fun TvAppShell(
                 if (ev.customDanmuUrl.isNotBlank()) {
                     container.prefStore.updateDanmakuPrefs { it.copy(customApiUrl = ev.customDanmuUrl) }
                 }
+                TvToastBus.show("已收到手机同步配置，正在拉取直播频道")
                 val latest = container.prefStore.nasIptvPrefs.value
-                container.iptvRepository.sync(latest, force = true)
-                TvToastBus.show("已同步手机推送的直播与弹幕配置")
+                scope.launch {
+                    container.iptvRepository.sync(latest, force = true)
+                        .onSuccess { count ->
+                            if (count > 0) {
+                                TvToastBus.show("已同步 $count 个直播频道")
+                            }
+                        }
+                        .onFailure { err ->
+                            TvToastBus.show(err.message.orEmpty().ifBlank { "拉取直播频道失败" })
+                        }
+                }
             }
         }
     }

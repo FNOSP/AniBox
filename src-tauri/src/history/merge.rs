@@ -279,7 +279,13 @@ pub(super) fn merge_same_guid(existing: &mut Value, incoming: &Value) {
     *existing = keep;
 }
 
-/// 剧集条目富化：用「季 guid」（parentGuid）换出「剧 guid」（seriesGuid）+ 竖版海报。
+/// 首页「继续观看」富化的单次网络请求预算（缓存命中不计）：
+/// 覆盖首屏与多页横向翻页，避免 80+ 条冷启动时瞬间刷爆 NAS 网关，剩余条目随后续刷新渐进落盘。
+const CONTINUE_ENRICH_MAX_FETCHES: usize = 24;
+/// 继续观看富化并发上限（保守设为 4，避免与首页其他并发请求叠加触发飞牛 502）。
+const CONTINUE_ENRICH_CONCURRENCY: usize = 4;
+
+/// 剧集条目富化（观影记录页用）：用「季 guid」（parentGuid）换出「剧 guid」（seriesGuid）+ 竖版海报。
 ///
 /// 为什么必须富化：play/info 与 play/list 给的都是**集**条目 —— 集海报是横版剧照
 /// （实测 1000×563，当 2:3 卡片封面会被裁得很难看）、guid 是集 guid（点开详情需剧 guid
@@ -288,11 +294,40 @@ pub(super) fn merge_same_guid(existing: &mut Value, incoming: &Value) {
 /// 缓存优先（复用详情页同款 `detail:item:{guid}` 落盘缓存 120 天）：首次打开约 0.7s 拉完，
 /// 之后零网络；网络失败/超限的条目保持原样（前端点击退化为集详情，不影响页面本身）。
 pub async fn enrich_series(items: &mut [Value], server: &str, token: &str) {
+    enrich_series_inner(items, server, token, ENRICH_MAX_FETCHES, ENRICH_CONCURRENCY, true).await;
+}
+
+/// 首页「继续观看」专用富化：
+///   - 同样按 `parentGuid` 解析出 `seriesGuid`、`tmdbId`、`bgmId` 与 `seriesPoster`；
+///   - **绝不覆盖非空的单集 16:9 横版 `poster`**（对齐 Web 端 `continue_watching.go`，仅原 `poster` 为空时兜底）；
+///   - 按季 `parentGuid` 去重并限制并发（4 路）与单次网络预算（24 个未缓存季），避免压出飞牛 502。
+pub async fn enrich_series_continue(items: &mut [Value], server: &str, token: &str) {
+    enrich_series_inner(
+        items,
+        server,
+        token,
+        CONTINUE_ENRICH_MAX_FETCHES,
+        CONTINUE_ENRICH_CONCURRENCY,
+        false,
+    )
+    .await;
+}
+
+async fn enrich_series_inner(
+    items: &mut [Value],
+    server: &str,
+    token: &str,
+    max_fetches: usize,
+    concurrency: usize,
+    overwrite_poster: bool,
+) {
     if token.is_empty() {
         return;
     }
-    // 收集待富化项：剧集类 + 有季 guid + 尚未拿到剧 guid
-    let mut targets: Vec<(usize, String)> = Vec::new();
+    // 收集待富化项并按季 guid（parentGuid）去重分组：同季多集只拉一次网络并批量应用
+    let mut order: Vec<String> = Vec::new();
+    let mut by_season: std::collections::HashMap<String, Vec<usize>> =
+        std::collections::HashMap::new();
     for (i, it) in items.iter().enumerate() {
         let series = it.get("seriesGuid").and_then(|x| x.as_str()).unwrap_or("");
         let parent = it.get("parentGuid").and_then(|x| x.as_str()).unwrap_or("");
@@ -303,53 +338,68 @@ pub async fn enrich_series(items: &mut [Value], server: &str, token: &str) {
         if !(t.contains("Episode") || t == "TV" || t == "Season") {
             continue;
         }
-        targets.push((i, parent.to_string()));
+        if !by_season.contains_key(parent) {
+            order.push(parent.to_string());
+        }
+        by_season.entry(parent.to_string()).or_default().push(i);
     }
 
-    let mut budget = ENRICH_MAX_FETCHES;
-    for chunk in targets.chunks(ENRICH_CONCURRENCY) {
-        // 缓存命中先直接应用（零网络、零并发占用）
-        let mut pending: Vec<(usize, String)> = Vec::new();
-        for (i, sg) in chunk {
-            let key = format!("detail:item:{}", sg);
-            if let Some(v) = crate::disk_cache::json_get(&key, crate::DETAIL_TTL_SECS) {
-                // [lc-1774] 缓存存的是完整响应外壳（{code,data}），字段在 data 里 ——
-                // 此前直接把外壳喂给 apply_enrich，parent_guid 永远读不到 → 富化从没生效
-                let inner = v.get("data").unwrap_or(&v);
-                apply_enrich(&mut items[*i], inner);
-            } else if budget > 0 {
-                budget -= 1;
-                pending.push((*i, sg.clone()));
+    // 1. 磁盘缓存命中的季全部零网络直接应用（不受网络预算限制）
+    let mut uncached: Vec<String> = Vec::new();
+    for sg in order {
+        let key = format!("detail:item:{}", sg);
+        if let Some(v) = crate::disk_cache::json_get(&key, crate::DETAIL_TTL_SECS) {
+            // [lc-1774] 兼容完整响应外壳（{code,data}）与已解包对象
+            let inner = v.get("data").unwrap_or(&v);
+            if let Some(indices) = by_season.get(&sg) {
+                for &i in indices {
+                    apply_enrich_with_options(&mut items[i], inner, overwrite_poster);
+                }
             }
+        } else {
+            uncached.push(sg);
         }
-        if pending.is_empty() {
-            continue;
-        }
-        // 未命中的并发拉取（每块最多 ENRICH_CONCURRENCY 个）
+    }
+
+    if uncached.is_empty() || max_fetches == 0 {
+        return;
+    }
+    uncached.truncate(max_fetches);
+    let chunk_size = concurrency.max(1);
+    for chunk in uncached.chunks(chunk_size) {
         let mut set = tokio::task::JoinSet::new();
-        for (i, sg) in pending {
+        for sg in chunk {
             let server = server.to_string();
             let token = token.to_string();
+            let sg_owned = sg.clone();
             set.spawn(async move {
                 let client = crate::fnapi::new_client();
                 let r = client
-                    .call(&server, &format!("/v/api/v1/item/{}", sg), "GET", &token, None)
+                    .call(&server, &format!("/v/api/v1/item/{}", sg_owned), "GET", &token, None)
                     .await;
-                (i, sg, r)
+                (sg_owned, r)
             });
         }
         while let Some(joined) = set.join_next().await {
-            if let Ok((i, sg, Ok(v))) = joined {
+            if let Ok((sg, Ok(v))) = joined {
                 crate::disk_cache::json_put(&format!("detail:item:{}", sg), &v);
-                let inner = v.get("data").unwrap_or(&v); // [lc-1774] 同上：剥响应外壳
-                apply_enrich(&mut items[i], inner);
+                let inner = v.get("data").unwrap_or(&v);
+                if let Some(indices) = by_season.get(&sg) {
+                    for &i in indices {
+                        apply_enrich_with_options(&mut items[i], inner, overwrite_poster);
+                    }
+                }
             }
         }
     }
 }
 
-/// 季条目 → 补到集条目上：剧 guid + 竖版海报（有才覆盖）+ 锚点 id 兜底。
-pub(super) fn apply_enrich(item: &mut Value, season: &Value) {
+/// 季条目 → 补到集条目上：剧 guid + 海报（按调用方场景决定是否覆盖已有横图）+ 锚点 id 兜底。
+pub(super) fn apply_enrich_with_options(
+    item: &mut Value,
+    season: &Value,
+    overwrite_poster: bool,
+) {
     let series = str_of(season, &["parent_guid", "parentGuid"]);
     if !series.is_empty() {
         item["seriesGuid"] = json!(series);
@@ -359,7 +409,11 @@ pub(super) fn apply_enrich(item: &mut Value, season: &Value) {
         poster = pick_img(season.get("poster"));
     }
     if !poster.is_empty() {
-        item["poster"] = json!(poster);
+        item["seriesPoster"] = json!(poster);
+        let cur_poster = item.get("poster").and_then(|x| x.as_str()).unwrap_or("").trim();
+        if overwrite_poster || cur_poster.is_empty() {
+            item["poster"] = json!(poster);
+        }
     }
     let (tm, bg) = parse_trim_ids(&str_of(season, &["trim_id", "trimId"]));
     if !tm.is_empty() && item.get("tmdbId").and_then(|x| x.as_str()).unwrap_or("").is_empty() {
@@ -368,6 +422,12 @@ pub(super) fn apply_enrich(item: &mut Value, season: &Value) {
     if !bg.is_empty() && item.get("bgmId").and_then(|x| x.as_str()).unwrap_or("").is_empty() {
         item["bgmId"] = json!(bg);
     }
+}
+
+/// 季条目 → 补到集条目上（观影记录页默认覆盖竖版海报）。
+#[cfg(test)]
+pub(super) fn apply_enrich(item: &mut Value, season: &Value) {
+    apply_enrich_with_options(item, season, true);
 }
 
 /// 季集号 → 展示标签（"S2E1"；只有集号时"第5集"；都没有为空）。

@@ -557,3 +557,47 @@ fn normalize_is_idempotent() {
     assert_eq!(once[0].series_key, twice[0].series_key);
     assert_eq!(once[0].played_at, twice[0].played_at);
 }
+
+#[test]
+fn apply_enrich_respects_overwrite_poster_option() {
+    let season = json!({
+        "parent_guid": "series-99",
+        "posters": ["/vertical-season.webp"],
+        "trim_id": "tm54321"
+    });
+
+    // 继续观看模式（overwrite_poster = false）：保留原 16:9 横图，竖版海报单独写入 seriesPoster
+    let mut cw = json!({
+        "guid": "ep-1",
+        "parentGuid": "season-1",
+        "type": "Episode",
+        "poster": "/wide-still.webp"
+    });
+    apply_enrich_with_options(&mut cw, &season, false);
+    assert_eq!(cw["seriesGuid"], json!("series-99"));
+    assert_eq!(cw["poster"], json!("/wide-still.webp"));
+    assert_eq!(cw["seriesPoster"], json!("/vertical-season.webp"));
+    assert_eq!(cw["tmdbId"], json!("54321"));
+
+    // 继续观看原 poster 为空时才用季海报兜底
+    let mut cw_empty = json!({
+        "guid": "ep-2",
+        "parentGuid": "season-1",
+        "type": "Episode",
+        "poster": ""
+    });
+    apply_enrich_with_options(&mut cw_empty, &season, false);
+    assert_eq!(cw_empty["poster"], json!("/vertical-season.webp"));
+    assert_eq!(cw_empty["seriesPoster"], json!("/vertical-season.webp"));
+
+    // 观影记录模式（overwrite_poster = true）：沿用竖版海报覆盖行为
+    let mut hist = json!({
+        "guid": "ep-3",
+        "parentGuid": "season-1",
+        "type": "Episode",
+        "poster": "/wide-still.webp"
+    });
+    apply_enrich(&mut hist, &season);
+    assert_eq!(hist["poster"], json!("/vertical-season.webp"));
+    assert_eq!(hist["seriesGuid"], json!("series-99"));
+}

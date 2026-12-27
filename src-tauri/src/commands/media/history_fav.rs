@@ -4,6 +4,66 @@ use crate::{favorites, fnapi, fnos_progress, history, libmpv, metadata_override,
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
 
+/// 从 `play/list` 响应中提取可变条目数组：
+/// `fnapi::FnClient::call` 已解包外层 `{code, data}`，因此正常返回直接就是 `Value::Array([...])`；
+/// 同步兼容 `{data: [...]}` / `{list: [...]}` 包装形态，彻底修复原先只查 `v.get_mut("data")` 恒为 None 的死分支。
+fn continue_list_mut(v: &mut Value) -> Option<&mut Vec<Value>> {
+    if v.is_array() {
+        return v.as_array_mut();
+    }
+    if v.get("data").map(|d| d.is_array()).unwrap_or(false) {
+        return v.get_mut("data").and_then(|d| d.as_array_mut());
+    }
+    if v.get("list").map(|d| d.is_array()).unwrap_or(false) {
+        return v.get_mut("list").and_then(|d| d.as_array_mut());
+    }
+    None
+}
+
+/// 补齐 `parentGuid`（camelCase 别名），供 `enrich_series_continue` 按季反查剧 guid。
+fn normalize_continue_parent_guids(list: &mut [Value]) {
+    for it in list.iter_mut() {
+        let snake = it.get("parent_guid").and_then(|x| x.as_str()).unwrap_or("");
+        let camel = it.get("parentGuid").and_then(|x| x.as_str()).unwrap_or("");
+        if !snake.is_empty() && camel.is_empty() {
+            it["parentGuid"] = json!(snake);
+        }
+    }
+}
+
+/// 将已富化出 `seriesGuid` 的集/季条目改写为剧级形态（`guid = 剧`、`type = "TV"`），
+/// 同时在改写前把原始单集 guid 存入 `playGuid` 供卡片播放按钮直接续播。
+/// 电影条目或未能解析出 `seriesGuid` 的条目保持原样不动。
+fn rewrite_continue_to_series(list: &mut [Value]) {
+    for it in list.iter_mut() {
+        let t = it.get("type").and_then(|x| x.as_str()).unwrap_or("");
+        if t == "Episode" || t == "Season" {
+            let series = it
+                .get("seriesGuid")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !series.is_empty() {
+                let original = it
+                    .get("guid")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let has_play_guid = it
+                    .get("playGuid")
+                    .and_then(|x| x.as_str())
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false);
+                if !original.is_empty() && !has_play_guid {
+                    it["playGuid"] = json!(original);
+                }
+                it["guid"] = json!(series);
+                it["type"] = json!("TV");
+            }
+        }
+    }
+}
+
 /// 继续观看：GET /v/api/v1/play/list（实测为 snake_case 字段，前端读取时双格式兼容）
 #[tauri::command]
 pub async fn get_continue_watching(state: State<'_, AppState>) -> Result<Value, String> {
@@ -12,50 +72,25 @@ pub async fn get_continue_watching(state: State<'_, AppState>) -> Result<Value, 
         return Ok(json!([]));
     }
     let client = fnapi::new_client();
-    let mut v = client
+    let mut v = match client
         .call(&cfg.server, "/v/api/v1/play/list", "GET", &cfg.token, None)
-        .await?;
-    // [lc-1774] 集条目的 parent_guid 是**季** guid，直接给详情页会整页渲染成
-    // 「Season 1」。复用观影记录的 enrich_series（季 guid → item/detail →
-    // 剧 guid），为每个集条目补 seriesGuid（剧级）；字段先归一到 camelCase。
-    // play/list 的 data 直接就是条目数组（实测 {code,data:[...]}，无 list 包层）
-    if let Some(list) = v.get_mut("data").and_then(|d| d.as_array_mut()) {
-        for it in list.iter_mut() {
-            let snake = it.get("parent_guid").and_then(|x| x.as_str()).unwrap_or("");
-            let camel = it.get("parentGuid").and_then(|x| x.as_str()).unwrap_or("");
-            if !snake.is_empty() && camel.is_empty() {
-                it["parentGuid"] = json!(snake);
-            }
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            libmpv::trace(&format!("[continue] 拉取 play/list 失败: {e}"));
+            return Err(e);
         }
-        crate::history::enrich_series(list, &cfg.server, &cfg.token).await;
-        // [lc-1774] 富化出剧 guid 后**直接改写条目**为剧级形态（guid=剧、type=TV）：
-        // 前端卡片原样透传即可，不再依赖它自己挑 guid 字段（挑错就是 Season 1 / 错剧）。
-        // 保留 season/episode 号供详情页定位；电影条目（type=Movie/Video）不动。
-        //
-        // [lc-2368] **改写前先把原始条目 guid 存进 `playGuid`**：卡片中间的播放按钮
-        // 必须用它续播，不能用剧级 guid —— `play/info` 对 TV/Season 会直接回
-        // 「没有可播放的具体媒体」（lib.rs 的 resolve_play_guid），于是「点播放」要么
-        // 报错、要么前端退回详情页，看起来就像"点播放进了详情"。
-        // guid 仍改写成剧级（卡片点击进详情要用它），两个用途分开。
-        for it in list.iter_mut() {
-            let t = it.get("type").and_then(|x| x.as_str()).unwrap_or("");
-            if t == "Episode" || t == "Season" {
-                // 先把要用的字段全部读成 owned 值，再改 it（否则借用冲突）。
-                let series = it
-                    .get("seriesGuid")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                if !series.is_empty() {
-                    let original = it.get("guid").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    if !original.is_empty() {
-                        it["playGuid"] = json!(original);
-                    }
-                    it["guid"] = json!(series);
-                    it["type"] = json!("TV");
-                }
-            }
-        }
+    };
+    if let Some(list) = continue_list_mut(&mut v) {
+        normalize_continue_parent_guids(list);
+        // 仅补 seriesGuid / seriesPoster / tmdbId / bgmId，绝不覆盖单集 16:9 横版 poster
+        crate::history::enrich_series_continue(list, &cfg.server, &cfg.token).await;
+        rewrite_continue_to_series(list);
+        return Ok(Value::Array(std::mem::take(list)));
+    }
+    if v.is_null() {
+        return Ok(json!([]));
     }
     Ok(v)
 }
@@ -321,4 +356,66 @@ pub async fn get_favorites(
     // [lc-1720] 收藏卡片同样吃本地元数据覆盖
     metadata_override::apply_response_list(&app, &mut out);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn continue_list_mut_handles_array_data_and_list_shapes() {
+        // 真实 fnapi::call 解包后的数组形态（此前 v.get_mut("data") 对此形态恒返回 None）
+        let mut arr = json!([{ "guid": "ep1", "parent_guid": "s1" }]);
+        let got = continue_list_mut(&mut arr).expect("数组形态必须命中");
+        assert_eq!(got.len(), 1);
+
+        let mut wrapped_data = json!({ "data": [{ "guid": "ep2" }] });
+        assert_eq!(continue_list_mut(&mut wrapped_data).unwrap().len(), 1);
+
+        let mut wrapped_list = json!({ "list": [{ "guid": "ep3" }] });
+        assert_eq!(continue_list_mut(&mut wrapped_list).unwrap().len(), 1);
+
+        let mut null_val = Value::Null;
+        assert!(continue_list_mut(&mut null_val).is_none());
+    }
+
+    #[test]
+    fn normalize_and_rewrite_continue_preserves_play_guid_and_movie() {
+        let mut items = vec![
+            json!({
+                "guid": "ep-001",
+                "parent_guid": "season-001",
+                "seriesGuid": "tv-001",
+                "type": "Episode",
+                "poster": "/wide-still.webp"
+            }),
+            json!({
+                "guid": "ep-no-series",
+                "parent_guid": "season-002",
+                "type": "Episode",
+                "poster": "/wide-still-2.webp"
+            }),
+            json!({
+                "guid": "movie-001",
+                "type": "Movie",
+                "poster": "/movie.webp"
+            }),
+        ];
+        normalize_continue_parent_guids(&mut items);
+        assert_eq!(items[0]["parentGuid"], json!("season-001"));
+        assert_eq!(items[1]["parentGuid"], json!("season-002"));
+
+        rewrite_continue_to_series(&mut items);
+        // 有 seriesGuid 的剧集：guid 变剧级、原集 guid 进 playGuid、type=TV、横图不动
+        assert_eq!(items[0]["guid"], json!("tv-001"));
+        assert_eq!(items[0]["playGuid"], json!("ep-001"));
+        assert_eq!(items[0]["type"], json!("TV"));
+        assert_eq!(items[0]["poster"], json!("/wide-still.webp"));
+        // 未解析出 seriesGuid 的剧集：保持原样不破坏
+        assert_eq!(items[1]["guid"], json!("ep-no-series"));
+        assert_eq!(items[1]["type"], json!("Episode"));
+        // 电影条目：保持原样
+        assert_eq!(items[2]["guid"], json!("movie-001"));
+        assert_eq!(items[2]["type"], json!("Movie"));
+    }
 }

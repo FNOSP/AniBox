@@ -339,6 +339,50 @@ fn is_auth_expired(code: i64, msg: &str) -> bool {
         || msg.contains("登录已过期")
 }
 
+/// 判定请求是否允许在瞬时网关故障（HTTP 502/503/504）下自动退避重试：
+///   - `GET` 天然幂等，全部放行；
+///   - 只读查询类 `POST`（列表 / 收藏 / 播放信息）同样幂等，放行；
+///   - 登录（`/login`）与写操作（`DELETE` / `PUT` / `PATCH` / 其它 `POST`）不走 502 重试，
+///     避免重复触发登录节流或重复副作用。
+fn is_idempotent_for_gateway_retry(method: &str, path: &str) -> bool {
+    if method.eq_ignore_ascii_case("GET") {
+        return true;
+    }
+    if method.eq_ignore_ascii_case("POST") {
+        let p = path.trim();
+        return matches!(
+            p,
+            "/v/api/v1/item/list"
+                | "/v/api/v1/favorite/list"
+                | "/v/api/v1/play/info"
+                | "/v/api/v1/season/list"
+                | "/v/api/v1/episode/list"
+        );
+    }
+    false
+}
+
+/// 判定 `FnClient::call` 错误是否属于可自动短退避重试的瞬时网关/限流故障。
+///   - 200+HTML / 非 JSON（NAS 偶发限流页）：保持原有可重试策略；
+///   - 502/503/504 网关瞬时拒连（实测飞牛 NAS 冷启动并发轰炸时高频出现）：对幂等请求重试；
+///   - 401/会话过期、-15 密码错、业务校验失败等绝不重试。
+fn is_retryable_call_error(method: &str, path: &str, err: &str) -> bool {
+    if err.contains("返回非 JSON") || err.contains("接口返回了网页") {
+        return true;
+    }
+    let is_gateway_5xx = err.contains("HTTP 502")
+        || err.contains("HTTP 503")
+        || err.contains("HTTP 504")
+        || err.contains("网关/代理不可达");
+    is_gateway_5xx && is_idempotent_for_gateway_retry(method, path)
+}
+
+/// 重试退避加随机抖动（0..150ms），避免多路同时撞 502 后在同一毫秒再次惊群碰撞。
+fn retry_backoff_with_jitter(base_ms: u64) -> u64 {
+    use rand::Rng;
+    base_ms + rand::rng().random_range(0..150u64)
+}
+
 impl FnClient {
     pub async fn call(
         &self,
@@ -352,13 +396,15 @@ impl FnClient {
             return Err("未配置飞牛服务器地址".into());
         }
         let base = normalize_server(base);
-        // [lc-114] 可重试判定：NAS 偶发返回 **200 + HTML**（被限流/网关错误页/弹回登录页），
-        // 此时 JSON 解析失败。这属于临时故障而非参数错误 —— 短退避重试两次即可恢复；
-        // 之前直接抛「HTTP 200 返回非 JSON 数据」，首页会连带把媒体库/条目全判失败。
+        // [lc-114] 可重试判定：
+        //   1) NAS 偶发返回 200 + HTML（被限流/网关错误页），JSON 解析失败；
+        //   2) 冷启动多接口并发时飞牛网关偶发返回 HTTP 502/503/504（实测并发 10 路可复现）。
+        // 对幂等请求做两次带抖动的短退避重试，避免首页「继续观看」等接口被瞬时 502 直接打空。
         let mut last_err = String::new();
-        for (i, backoff_ms) in [0u64, 400, 1200].iter().enumerate() {
+        for (i, backoff_ms) in [0u64, 350, 1000].iter().enumerate() {
             if i > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(*backoff_ms)).await;
+                let wait = retry_backoff_with_jitter(*backoff_ms);
+                tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
             }
             match self
                 .call_inner(&base, path, method, token, body.clone(), None, 0, false)
@@ -366,15 +412,14 @@ impl FnClient {
             {
                 Ok(v) => return Ok(v),
                 Err(e) => {
-                    let retryable = e.contains("返回非 JSON") || e.contains("接口返回了网页");
-                    if !retryable {
+                    if !is_retryable_call_error(method, path, &e) {
                         return Err(e);
                     }
                     last_err = e;
                 }
             }
         }
-        Err(format!("{last_err}（已重试 2 次，疑似 NAS 限流或会话被弹回登录页）"))
+        Err(format!("{last_err}（已重试 2 次，疑似 NAS 瞬时并发限流或网关过载）"))
     }
 
     /// GET + 查询串（按飞牛规则对 query 签名）。用于 `/search/list?q=...` 这类
@@ -392,9 +437,10 @@ impl FnClient {
         let base = normalize_server(base);
         let spec = build_query(query);
         let mut last_err = String::new();
-        for (i, backoff_ms) in [0u64, 400, 1200].iter().enumerate() {
+        for (i, backoff_ms) in [0u64, 350, 1000].iter().enumerate() {
             if i > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(*backoff_ms)).await;
+                let wait = retry_backoff_with_jitter(*backoff_ms);
+                tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
             }
             match self
                 .call_inner(&base, path, "GET", token, None, Some(spec.clone()), 0, false)
@@ -402,15 +448,14 @@ impl FnClient {
             {
                 Ok(v) => return Ok(v),
                 Err(e) => {
-                    let retryable = e.contains("返回非 JSON") || e.contains("接口返回了网页");
-                    if !retryable {
+                    if !is_retryable_call_error("GET", path, &e) {
                         return Err(e);
                     }
                     last_err = e;
                 }
             }
         }
-        Err(format!("{last_err}（已重试 2 次，疑似 NAS 限流或会话被弹回登录页）"))
+        Err(format!("{last_err}（已重试 2 次，疑似 NAS 瞬时并发限流或网关过载）"))
     }
 
     /// 跟随 3xx 探测最终基址：fnOS 80 端口会把 /v/api/v1/* 302 到实际端口（实测 :17777）。
@@ -582,6 +627,9 @@ impl FnClient {
             return Err(ERR_AUTH_EXPIRED.to_string());
         }
         if matches!(status, 502 | 503 | 504) {
+            crate::libmpv::trace(&format!(
+                "[fnapi] 网关错误 HTTP {status}: {method} {path}"
+            ));
             return Err(format!("HTTP {status} 网关/代理不可达（请确认 NAS 在线且端口可达）"));
         }
         if ct.contains("text/html") {
@@ -749,5 +797,29 @@ mod lc1993_tests {
             split_redirect("http://192.168.3.8:5666", "https://192.168.3.8:5667/v/api/v1/login"),
             ("https://192.168.3.8:5667".to_string(), "/v/api/v1/login".to_string())
         );
+    }
+
+    /// 瞬时 502/503/504 网关错误仅对幂等请求自动重试；登录与写接口、业务错误与 401 绝不重试。
+    #[test]
+    fn gateway_5xx_retry_policy_is_bidirectional() {
+        let e502 = "HTTP 502 网关/代理不可达（请确认 NAS 在线且端口可达）";
+        let e503 = "HTTP 503 网关/代理不可达（请确认 NAS 在线且端口可达）";
+        let e504 = "HTTP 504 网关/代理不可达（请确认 NAS 在线且端口可达）";
+        assert!(is_retryable_call_error("GET", "/v/api/v1/play/list", e502));
+        assert!(is_retryable_call_error("GET", "/v/api/v1/mediadb/list", e503));
+        assert!(is_retryable_call_error("POST", "/v/api/v1/item/list", e504));
+        assert!(is_retryable_call_error("POST", "/v/api/v1/favorite/list", e502));
+        assert!(is_retryable_call_error("POST", "/v/api/v1/play/info", e502));
+        // 登录与写操作不得因 502 自动重发
+        assert!(!is_retryable_call_error("POST", "/v/api/v1/login", e502));
+        assert!(!is_retryable_call_error("POST", "/v/api/v1/play/record", e502));
+        assert!(!is_retryable_call_error("DELETE", "/v/api/v1/play/record", e502));
+        // 业务错误与会话过期绝不重试
+        assert!(!is_retryable_call_error("GET", "/v/api/v1/play/list", ERR_AUTH_EXPIRED));
+        assert!(!is_retryable_call_error("POST", "/v/api/v1/login", "HTTP 200 code=-15: Password Incorrect"));
+        assert!(!is_retryable_call_error("GET", "/v/api/v1/play/list", "HTTP 200 code=-6: Not Found"));
+        // 非 JSON / 门户 HTML 维持原可重试口径
+        assert!(is_retryable_call_error("GET", "/v/api/v1/play/list", "HTTP 200 返回非 JSON 数据"));
+        assert!(is_retryable_call_error("GET", "/v/api/v1/play/list", "HTTP 200 接口返回了网页(HTML)而非 JSON"));
     }
 }

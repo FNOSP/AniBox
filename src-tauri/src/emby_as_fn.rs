@@ -388,50 +388,92 @@ fn stats_from_seasons(rows: &[EmbyItem]) -> std::collections::HashMap<String, (u
 ///
 /// 一个 Emby View = 一个媒体库卡（与 Emby 自己的「我的媒体」一致）。
 /// 库封面：View 自己的 `Primary`（实测「番剧」有，`image/png`）→ 空（前端走占位）。
+/// 多账号并发查询并施以 6 秒单账号超时上限，避免离线 Emby/Tailscale 节点把首页冷启动卡死 20+ 秒。
 pub async fn libs_as_json() -> Vec<Value> {
+    let accounts = load_accounts();
+    if accounts.is_empty() {
+        return Vec::new();
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, acc) in accounts.into_iter().enumerate() {
+        set.spawn(async move {
+            let cards = libs_for_account(acc).await;
+            (idx, cards)
+        });
+    }
+    let mut results: Vec<(usize, Vec<Value>)> = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok(pair) = joined {
+            results.push(pair);
+        }
+    }
+    results.sort_by_key(|(idx, _)| *idx);
+    results.into_iter().flat_map(|(_, cards)| cards).collect()
+}
+
+async fn libs_for_account(acc: MediaServerAccount) -> Vec<Value> {
     let mut out = Vec::new();
-    for acc in load_accounts() {
-        // 每个账号独立兜错：一个服务器连不上不该把别的账号（或飞牛库）一起拖垮
-        let Ok((acc, token)) = find_account(&acc.id) else { continue };
-        let url = format!("{}/Users/{}/Views", acc.url, acc.user_id);
-        let v = match get_json_authed(&acc, &token, &url).await {
-            Ok(v) => v,
-            Err(e) => {
-                crate::libmpv::trace(&format!(
-                    "[emby_as_fn] 列库失败，跳过账号 {}（{}）: {e}",
-                    acc.id, acc.url
-                ));
-                continue;
+    // 每个账号独立兜错：一个服务器连不上不该把别的账号（或飞牛库）一起拖垮
+    let Ok((acc, token)) = find_account(&acc.id) else {
+        return out;
+    };
+    let url = format!("{}/Users/{}/Views", acc.url, acc.user_id);
+    let v = match tokio::time::timeout(
+        std::time::Duration::from_secs(6),
+        get_json_authed(&acc, &token, &url),
+    )
+    .await
+    {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => {
+            crate::libmpv::trace(&format!(
+                "[emby_as_fn] 列库失败，跳过账号 {}（{}）: {e}",
+                acc.id, acc.url
+            ));
+            return out;
+        }
+        Err(_) => {
+            crate::libmpv::trace(&format!(
+                "[emby_as_fn] 列库超时（>6s），跳过账号 {}（{}）",
+                acc.id, acc.url
+            ));
+            return out;
+        }
+    };
+    for view in v.get("Items").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+        let Some(it) = EmbyItem::from_json(&view) else { continue };
+        // 只收「视频类」库：Emby 还有 music / books / photos 这类非影视库，
+        // 它们进媒体库只会污染海报墙。CollectionType 缺省时按影视处理
+        // （宁可多一个空库，也别因为字段缺失把真库藏起来）。
+        let ctype = view.get("CollectionType").and_then(|x| x.as_str()).unwrap_or("");
+        if !ctype.is_empty() && !matches!(ctype, "movies" | "tvshows" | "homevideos" | "boxsets" | "mixed") {
+            continue;
+        }
+        let mut card = json!({
+            "guid": lib_guid(&acc.id, &it.id),
+            "title": it.name,
+            // 库卡右上角的分类文案：用账号名区分服务器（可能同时接了 Emby + Jellyfin）
+            "category": account_label(&acc),
+        });
+        let cover = if !it.primary_tag.is_empty() {
+            emby_img_url(&acc.id, &it.id, "Primary", &it.primary_tag, 600)
+        } else {
+            // 没有库封面 → 用库内第一张剧海报（与网盘库 `pick_lib_cover` 同一思路）
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(4),
+                first_poster(&acc, &token, &it.id),
+            )
+            .await
+            {
+                Ok(c) => c,
+                Err(_) => String::new(),
             }
         };
-        let _ = &token;
-        for view in v.get("Items").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
-            let Some(it) = EmbyItem::from_json(&view) else { continue };
-            // 只收「视频类」库：Emby 还有 music / books / photos 这类非影视库，
-            // 它们进媒体库只会污染海报墙。CollectionType 缺省时按影视处理
-            // （宁可多一个空库，也别因为字段缺失把真库藏起来）。
-            let ctype = view.get("CollectionType").and_then(|x| x.as_str()).unwrap_or("");
-            if !ctype.is_empty() && !matches!(ctype, "movies" | "tvshows" | "homevideos" | "boxsets" | "mixed") {
-                continue;
-            }
-            let mut card = json!({
-                "guid": lib_guid(&acc.id, &it.id),
-                "title": it.name,
-                // 库卡右上角的分类文案：用账号名区分服务器（可能同时接了 Emby + Jellyfin）
-                "category": account_label(&acc),
-            });
-            let cover = if !it.primary_tag.is_empty() {
-                emby_img_url(&acc.id, &it.id, "Primary", &it.primary_tag, 600)
-            } else {
-                // 没有库封面 → 用库内第一张剧海报（与网盘库 `pick_lib_cover` 同一思路）
-                first_poster(&acc, &token, &it.id).await
-            };
-            if !cover.is_empty() {
-                card["posters"] = json!([cover]);
-                card["backdrops"] = json!([cover]);
-            }
-            out.push(card);
+        if !cover.is_empty() {
+            card["posters"] = json!([cover]);
+            card["backdrops"] = json!([cover]);
         }
+        out.push(card);
     }
     out
 }

@@ -104,6 +104,8 @@ fn client() -> &'static reqwest::Client {
     static C: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()
+            // 显式短建连超时：避免离线 Emby / Tailscale 节点卡满 Windows TCP 21s 拖死首页冷启动
+            .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(20))
             .danger_accept_invalid_certs(true) // 自建服务器常见自签证书
             .build()

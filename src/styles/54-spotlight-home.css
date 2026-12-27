@@ -110,6 +110,68 @@
   isolation: isolate;
 }
 
+/* ── 0. 全屏沉浸 ⇄ 下滚右上小图平滑变形层（@property 真透明双轴羽化 + GPU 缩放） ── */
+@property --sphot-mask-left {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+@property --sphot-mask-bottom {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 102%;
+}
+
+.sphot-dock-ambient {
+  position: absolute;
+  inset: -32px;
+  z-index: 0;
+  pointer-events: none;
+  background-size: cover;
+  background-position: center 24%;
+  filter: blur(56px) saturate(1.22) brightness(0.46);
+  transform: scale(1.08);
+  opacity: 0;
+  transition: opacity 540ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-dock-ambient {
+  opacity: 1;
+}
+
+.sphot-backdrop-shell {
+  --sphot-mask-left: 0%;
+  --sphot-mask-bottom: 102%;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+  transform-origin: 100% 0%;
+  transform: translate3d(0, 0, 0) scale(1);
+  will-change: transform;
+  -webkit-mask-image:
+    linear-gradient(to right, transparent -2%, #000 var(--sphot-mask-left), #000 100%),
+    linear-gradient(to bottom, #000 0%, #000 var(--sphot-mask-bottom), transparent 102%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to right, transparent -2%, #000 var(--sphot-mask-left), #000 100%),
+    linear-gradient(to bottom, #000 0%, #000 var(--sphot-mask-bottom), transparent 102%);
+  mask-composite: intersect;
+  transition:
+    transform 540ms cubic-bezier(0.22, 1, 0.36, 1),
+    --sphot-mask-left 540ms cubic-bezier(0.22, 1, 0.36, 1),
+    --sphot-mask-bottom 540ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 鼠标往下滚一下：全屏聚焦大图以右上角为轴丝滑缩成小图、停泊右侧，左缘与下缘真透明羽化露出氛围底 */
+.sphot-hero.has-continue:not(.is-immersive) .sphot-backdrop-shell {
+  --sphot-mask-left: 38%;
+  --sphot-mask-bottom: 66%;
+  transform: translate3d(0, 0, 0) scale(var(--sphot-dock-scale, 0.64));
+}
+
 @media (max-height: 720px) {
   .sphot-hero.has-continue .sphot-deck {
     bottom: calc(var(--sphot-cont-h, 220px) + 10px);
@@ -316,11 +378,18 @@ html[data-ambient="on"] .sphot-ambient-glow {
   display: flex;
   align-items: flex-end;
   pointer-events: none;
+  transform: translate3d(0, 0, 0);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* 存在「继续观看」时，按其完整贴底实测高度实时让位（.home-sec-hero 已含顶底内边距），零重叠不虚高 */
 .sphot-hero.has-continue .sphot-deck {
   bottom: calc(var(--sphot-cont-h, 236px) + clamp(14px, 1.8vh, 24px));
+}
+
+/* 全屏沉浸默认态：原版主舞台信息顺滑锚定在全屏海报左下黄金底缘，原版一切元素不变 */
+.sphot-hero.has-continue.is-immersive .sphot-deck {
+  transform: translate3d(0, calc(var(--sphot-cont-h, 236px) - clamp(26px, 4.2vh, 48px)), 0);
 }
 
 /* 稳定外壳：锁定恒定展示宽度，彻底杜绝新旧标题/简介长短差异挤压退场幽灵层引起折行上下跳动 */
@@ -331,6 +400,12 @@ html[data-ambient="on"] .sphot-ambient-glow {
   max-width: min(720px, 64vw);
   min-width: 0;
   pointer-events: auto;
+  transition: max-width 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 下滚展开态（右小图 + 左信息 + 下继续观看）：信息区优雅收束至左侧半幅，与右侧小图层次分明 */
+.sphot-hero.has-continue:not(.is-immersive) .sphot-info-shell {
+  max-width: min(600px, 48vw);
 }
 
 /* mpv clear 皮肤同款柔糊渐隐浅底（Smooth Scrim）：
@@ -1334,6 +1409,34 @@ button.sphot-dot.is-active .sphot-dot-core {
   background: transparent;
   overflow: visible;
   pointer-events: none;
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  will-change: transform, opacity;
+  transition:
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 320ms ease-out;
+}
+
+/* 全屏沉浸默认态：锁住首屏并把「继续观看」藏在视口底边之下 */
+.home-spotlight.is-hero-immersive {
+  overflow-y: hidden;
+}
+
+.home-spotlight.is-hero-immersive .hero-stage::after {
+  opacity: 0;
+}
+
+.home-spotlight.is-hero-immersive .home-sec-hero {
+  transform: translate3d(0, calc(100% + 28px), 0);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease-in;
+}
+
+.home-spotlight.is-hero-immersive .home-sec-hero > * {
+  pointer-events: none;
 }
 
 /* 顶部无缝渐入的渐进磨砂暗透玻璃台座（呼应新详情页玻璃控制台，绝无生硬横线） */
@@ -1656,7 +1759,8 @@ html.perf .home-spotlight .home-sec-hero::before {
   background: rgba(10, 10, 14, 0.88);
 }
 
-html.perf .sphot-ambient-glow {
+html.perf .sphot-ambient-glow,
+html.perf .sphot-dock-ambient {
   display: none;
 }
 
@@ -1763,6 +1867,11 @@ html.perf .sphot-bg[data-anim="exit"] {
   .sphot-popover,
   .sphot-thumb,
   .sphot-thumb-media img,
+  .sphot-dock-ambient,
+  .sphot-backdrop-shell,
+  .sphot-info-shell,
+  .home-spotlight .home-sec-hero,
+  .sphot-deck,
   .home-spotlight .home-sec-hero .continue-card,
   .home-spotlight .home-sec-hero .continue-card .poster-box,
   .home-spotlight .home-sec-hero .continue-card .poster-box::after,

@@ -1,0 +1,100 @@
+package com.anibox.tv.ui.profile
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.anibox.core.model.FnLibrary
+import com.anibox.tv.app.LocalTvContainer
+import com.anibox.tv.ui.components.TvActionPill
+import com.anibox.tv.ui.components.TvAnimatedIcon
+import com.anibox.tv.ui.components.TvQrCodeImage
+import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.theme.TvThemeTokens
+import kotlinx.coroutines.launch
+
+@Composable
+fun TvProfileNasIptvPane(
+    libraries: List<FnLibrary>,
+) {
+    val container = LocalTvContainer.current
+    val palette = TvThemeTokens.palette
+    val scope = rememberCoroutineScope()
+    val nasPrefs by container.prefStore.nasIptvPrefs.collectAsState()
+    val iptvState by container.iptvRepository.state.collectAsState()
+
+    val qrUrl = remember {
+        container.lanPushServer.start()
+        container.lanPushServer.buildUrl(tab = "config")
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        ProfileSectionCard(title = "手机扫码配置直播源 / NAS / 弹幕") {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvQrCodeImage(content = qrUrl, modifier = Modifier.size(156.dp), padding = 8.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                    InfoLine("自定义 M3U", nasPrefs.customM3uUrl.ifBlank { "未配置" })
+                    InfoLine("AniBox NAS", nasPrefs.nasBaseUrl.ifBlank { "未配对" })
+                    InfoLine("已同步频道", "${iptvState.channels.size} 个")
+                    Text(qrUrl, color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    TvActionPill(
+                        onClick = {
+                            scope.launch {
+                                container.iptvRepository.sync(nasPrefs, force = true)
+                                TvToastBus.show("正在重新同步直播频道")
+                            }
+                        },
+                        horizontalPadding = 16.dp,
+                        verticalPadding = 8.dp,
+                    ) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(16.dp))
+                        Text("立即同步直播源", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+
+        if (libraries.isNotEmpty()) {
+            ProfileSectionCard(title = "首页显示的媒体库") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    libraries.chunked(3).forEach { rowLibs ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rowLibs.forEach { lib ->
+                                val visible = lib.guid !in nasPrefs.hiddenLibraryGuids
+                                TvActionPill(
+                                    onClick = { container.prefStore.toggleHiddenLibrary(lib.guid) },
+                                    selected = visible,
+                                    horizontalPadding = 16.dp,
+                                    verticalPadding = 9.dp,
+                                ) { _, fg ->
+                                    Text(
+                                        text = if (visible) "${lib.name} 显示" else "${lib.name} 隐藏",
+                                        color = fg,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

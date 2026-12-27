@@ -1,0 +1,483 @@
+package com.anibox.tv.ui.detail
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.anibox.core.model.FnEpisode
+import com.anibox.core.model.FnMediaItem
+import com.anibox.core.model.FnSession
+import com.anibox.tv.app.LocalTvContainer
+import com.anibox.tv.data.TvDetailBundle
+import com.anibox.tv.ui.components.TvActionPill
+import com.anibox.tv.ui.components.TvAnimatedIcon
+import com.anibox.tv.ui.components.TvPosterImage
+import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.theme.TvMetrics
+import com.anibox.tv.ui.theme.TvThemeTokens
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/**
+ * Apple TV 电影级详情页：
+ * - 全屏沉浸横幅背景 + 透明片名 Logo + 多源评分 + 规格徽章 + 剧情简介；
+ * - 立即播放 / 从头播放 / 收藏 / 已看胶囊操作；
+ * - 下方无缝衔接选季与 16:9 分集横排、多版本规格卡、演职员横排。
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun TvDetailScreen(
+    itemGuid: String,
+    seedItem: FnMediaItem?,
+    discoverOnly: Boolean,
+    session: FnSession?,
+    onBack: () -> Unit,
+    onPlay: (
+        targetGuid: String,
+        displayTitle: String,
+        seriesTitle: String,
+        episodes: List<FnEpisode>,
+        preferredMediaGuid: String?,
+        fromStart: Boolean,
+    ) -> Unit,
+) {
+    val container = LocalTvContainer.current
+    val palette = TvThemeTokens.palette
+    val scope = rememberCoroutineScope()
+    val playFocus = remember { FocusRequester() }
+
+    var bundle by remember(itemGuid) { mutableStateOf<TvDetailBundle?>(null) }
+    var loading by remember(itemGuid) { mutableStateOf(true) }
+    var selectedSeasonGuid by remember(itemGuid) { mutableStateOf("") }
+    var episodes by remember(itemGuid) { mutableStateOf<List<FnEpisode>>(emptyList()) }
+    var selectedMediaGuid by remember(itemGuid) { mutableStateOf<String?>(null) }
+    var isFavorite by remember(itemGuid) { mutableStateOf(seedItem?.isFavorite == true) }
+    var isWatched by remember(itemGuid) { mutableStateOf(seedItem?.watched == true) }
+
+    BackHandler(onBack = onBack)
+
+    LaunchedEffect(itemGuid, session?.accountCacheKey) {
+        loading = true
+        val loaded = container.detailRepository.loadDetail(session, itemGuid, seedItem, discoverOnly)
+        bundle = loaded
+        if (loaded != null) {
+            selectedSeasonGuid = loaded.seasons.firstOrNull()?.guid.orEmpty()
+            episodes = loaded.initialEpisodes
+            selectedMediaGuid = loaded.streamInfo?.mediaVersions?.firstOrNull()?.mediaGuid
+            isFavorite = loaded.item.isFavorite
+            isWatched = loaded.item.watched
+        }
+        loading = false
+    }
+
+    LaunchedEffect(bundle != null) {
+        if (bundle != null) {
+            runCatching { playFocus.requestFocus() }
+        }
+    }
+
+    if (loading && bundle == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.canvas),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
+        }
+        return
+    }
+
+    val detail = bundle ?: run {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.canvas),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("无法加载作品详情", color = palette.textSecondary, fontSize = 16.sp)
+                TvActionPill(onClick = onBack, primary = true) { _, fg ->
+                    Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        return
+    }
+
+    val item = detail.item
+    val resumeEpisode = remember(episodes) {
+        episodes.firstOrNull { !it.watched && it.watchedSec > 10.0 }
+            ?: episodes.firstOrNull { !it.watched }
+            ?: episodes.firstOrNull()
+    }
+
+    fun triggerPlay(fromStart: Boolean) {
+        if (discoverOnly || session == null) {
+            TvToastBus.show("该作品暂未入库飞牛影视，入库后即可直连播放")
+            return
+        }
+        val target = resumeEpisode?.guid ?: item.guid
+        val epLabel = resumeEpisode?.let {
+            if (it.episodeNumber > 0) "${item.title} 第 ${it.episodeNumber} 集" else "${item.title} ${it.title}"
+        } ?: item.title
+        onPlay(target, epLabel, item.title, episodes, selectedMediaGuid, fromStart)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.canvas),
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 56.dp),
+            verticalArrangement = Arrangement.spacedBy(26.dp),
+        ) {
+            // 顶部电影级沉浸 Hero
+            item(key = "detail_hero") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(470.dp),
+                ) {
+                    TvPosterImage(
+                        repository = container.mediaRepository,
+                        session = session,
+                        path = item.backdropPath ?: item.posterPath,
+                        width = 1600,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    // 左侧电影暗角
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.00f to palette.canvas.copy(alpha = 0.92f),
+                                    0.42f to palette.canvas.copy(alpha = 0.62f),
+                                    0.72f to palette.canvas.copy(alpha = 0.16f),
+                                    1.00f to Color.Transparent,
+                                ),
+                            ),
+                    )
+                    // 底部十段羽化
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.45f to palette.canvas.copy(alpha = 0.48f),
+                                    0.85f to palette.canvas.copy(alpha = 0.92f),
+                                    1f to palette.canvas,
+                                ),
+                            ),
+                    )
+
+                    // 左上角返回钮
+                    TvActionPill(
+                        onClick = onBack,
+                        horizontalPadding = 14.dp,
+                        verticalPadding = 8.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = TvMetrics.OverscanHorizontal, top = 26.dp),
+                    ) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(18.dp))
+                        Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+
+                    // 左下详情主体
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth(0.62f)
+                            .padding(start = TvMetrics.OverscanHorizontal, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (!detail.logoUrl.isNullOrBlank()) {
+                            TvPosterImage(
+                                repository = container.mediaRepository,
+                                session = session,
+                                path = detail.logoUrl,
+                                width = 960,
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.CenterStart,
+                                transparentFallback = true,
+                                modifier = Modifier
+                                    .fillMaxWidth(0.70f)
+                                    .height(78.dp),
+                            )
+                        } else {
+                            Text(
+                                text = item.title,
+                                color = palette.textPrimary,
+                                fontSize = 32.sp,
+                                lineHeight = 38.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        // 元数据与规格徽章行（无中点）
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (item.voteAverage > 0.0) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    TvAnimatedIcon(Icons.Rounded.Star, null, tint = palette.gold, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = String.format(Locale.US, "%.1f", item.voteAverage),
+                                        color = palette.gold,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            detail.bgmSummary?.takeIf { it.score > 0.0 }?.let { bgm ->
+                                DetailBadge("Bangumi ${String.format(Locale.US, "%.1f", bgm.score)}")
+                            }
+                            detail.multiRatings.take(2).forEach { r ->
+                                val scoreText = if (r.score != null && r.source.lowercase() in setOf("tomatoes", "rotten_tomatoes", "metacritic", "popcorn")) {
+                                    "${r.score}%"
+                                } else {
+                                    String.format(Locale.US, "%.1f", r.value)
+                                }
+                                DetailBadge("${r.source.uppercase()} $scoreText")
+                            }
+                            if (item.releaseYear.isNotBlank()) DetailBadge(item.releaseYear)
+                            val specRes = detail.streamInfo?.resolutionPx?.takeIf { it.isNotBlank() } ?: item.resolution
+                            if (specRes.isNotBlank()) DetailBadge(specRes)
+                            item.genres.take(3).forEach { g -> DetailBadge(g) }
+                        }
+
+                        val synopsis = item.overview.ifBlank { detail.tmdbExtras?.status.orEmpty() }
+                        if (synopsis.isNotBlank()) {
+                            Text(
+                                text = synopsis,
+                                color = palette.textSecondary.copy(alpha = 0.94f),
+                                fontSize = 14.sp,
+                                lineHeight = 22.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(2.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .focusRestorer()
+                                .focusGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            val playText = when {
+                                discoverOnly || session == null -> "暂未入库"
+                                resumeEpisode != null && resumeEpisode.watchedSec > 10.0 ->
+                                    "继续播放 第 ${resumeEpisode.episodeNumber} 集"
+                                resumeEpisode != null && resumeEpisode.episodeNumber > 0 ->
+                                    "播放 第 ${resumeEpisode.episodeNumber} 集"
+                                item.watchedSec > 10.0 -> "继续播放"
+                                else -> "立即播放"
+                            }
+                            TvActionPill(
+                                onClick = { triggerPlay(fromStart = false) },
+                                primary = true,
+                                horizontalPadding = 26.dp,
+                                verticalPadding = 12.dp,
+                                modifier = Modifier.focusRequester(playFocus),
+                            ) { _, fg ->
+                                TvAnimatedIcon(Icons.Rounded.PlayArrow, null, tint = fg, modifier = Modifier.size(20.dp))
+                                Text(playText, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            if (!discoverOnly && session != null) {
+                                TvActionPill(
+                                    onClick = { triggerPlay(fromStart = true) },
+                                    horizontalPadding = 18.dp,
+                                    verticalPadding = 12.dp,
+                                ) { _, fg ->
+                                    TvAnimatedIcon(Icons.Rounded.Replay, null, tint = fg, modifier = Modifier.size(18.dp))
+                                    Text("从头播放", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                }
+
+                                TvActionPill(
+                                    onClick = {
+                                        val next = !isFavorite
+                                        isFavorite = next
+                                        scope.launch {
+                                            container.mediaRepository.setItemFavorite(session, item.guid, next)
+                                            TvToastBus.show(if (next) "已加入收藏" else "已取消收藏")
+                                        }
+                                    },
+                                    selected = isFavorite,
+                                    horizontalPadding = 16.dp,
+                                    verticalPadding = 12.dp,
+                                ) { _, fg ->
+                                    TvAnimatedIcon(
+                                        if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                        null,
+                                        tint = if (isFavorite) palette.danger else fg,
+                                        triggerKey = isFavorite,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(if (isFavorite) "已收藏" else "收藏", color = fg, fontSize = 14.sp)
+                                }
+
+                                TvActionPill(
+                                    onClick = {
+                                        val next = !isWatched
+                                        isWatched = next
+                                        scope.launch {
+                                            container.mediaRepository.setItemWatched(session, item.guid, next)
+                                            TvToastBus.show(if (next) "已标记看过" else "已标记未看")
+                                        }
+                                    },
+                                    selected = isWatched,
+                                    horizontalPadding = 16.dp,
+                                    verticalPadding = 12.dp,
+                                ) { _, fg ->
+                                    TvAnimatedIcon(
+                                        Icons.Rounded.CheckCircle,
+                                        null,
+                                        tint = if (isWatched) palette.success else fg,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(if (isWatched) "已看过" else "标记已看", color = fg, fontSize = 14.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 选季与分集横排
+            if (detail.seasons.isNotEmpty() || episodes.isNotEmpty()) {
+                item(key = "detail_episodes") {
+                    TvDetailEpisodeRail(
+                        seasons = detail.seasons,
+                        selectedSeasonGuid = selectedSeasonGuid,
+                        episodes = episodes,
+                        fallbackBackdrop = item.backdropPath ?: item.posterPath,
+                        repository = container.mediaRepository,
+                        session = session,
+                        onSelectSeason = { season ->
+                            selectedSeasonGuid = season.guid
+                            if (session != null) {
+                                scope.launch {
+                                    episodes = container.detailRepository.loadEpisodes(session, season.guid)
+                                }
+                            }
+                        },
+                        onPlayEpisode = { ep ->
+                            if (session == null) return@TvDetailEpisodeRail
+                            val label = if (ep.episodeNumber > 0) {
+                                "${item.title} 第 ${ep.episodeNumber} 集"
+                            } else {
+                                "${item.title} ${ep.title}"
+                            }
+                            onPlay(ep.guid, label, item.title, episodes, selectedMediaGuid, false)
+                        },
+                    )
+                }
+            }
+
+            // 多版本选择
+            val versions = detail.streamInfo?.mediaVersions.orEmpty()
+            if (versions.size > 1) {
+                item(key = "detail_versions") {
+                    TvDetailVersionsRail(
+                        versions = versions,
+                        selectedMediaGuid = selectedMediaGuid,
+                        onSelectVersion = { ver ->
+                            selectedMediaGuid = ver.mediaGuid
+                            TvToastBus.show("已选择版本：${ver.label}")
+                        },
+                    )
+                }
+            }
+
+            // 演职员横排
+            val cast = detail.tmdbExtras?.cast.orEmpty()
+            if (cast.isNotEmpty()) {
+                item(key = "detail_cast") {
+                    TvDetailCastRail(
+                        cast = cast,
+                        repository = container.mediaRepository,
+                        session = session,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailBadge(text: String) {
+    val palette = TvThemeTokens.palette
+    val shape = RoundedCornerShape(7.dp)
+    Text(
+        text = text,
+        color = palette.textPrimary.copy(alpha = 0.88f),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.10f))
+            .border(0.8.dp, palette.glassBorder, shape)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}

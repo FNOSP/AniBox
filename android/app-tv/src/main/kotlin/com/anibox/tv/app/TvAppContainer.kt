@@ -1,0 +1,101 @@
+package com.anibox.tv.app
+
+import android.content.Context
+import androidx.compose.runtime.compositionLocalOf
+import com.anibox.core.network.AniBoxAccountClient
+import com.anibox.core.network.BgmDetailClient
+import com.anibox.core.network.DandanplayClient
+import com.anibox.core.network.DiscoverClient
+import com.anibox.core.network.FnApiClient
+import com.anibox.core.network.FnAuthxCredentials
+import com.anibox.core.network.FnMediaRepository
+import com.anibox.core.network.MdblistRatingsClient
+import com.anibox.core.network.TmdbLogoClient
+import com.anibox.core.player.MpvPlayerController
+import com.anibox.tv.BuildConfig
+import com.anibox.tv.data.TvDetailRepository
+import com.anibox.tv.data.TvHomeRepository
+import com.anibox.tv.data.TvIptvRepository
+import com.anibox.tv.data.TvLanPushServer
+import com.anibox.tv.data.TvPrefStore
+import com.anibox.tv.data.TvSessionStore
+
+/**
+ * TV 端应用级依赖容器（Composition Root）：
+ * 统一复用 core-network 与 core-player，管理单实例网络客户端、播放器内核、数据仓库与局域网推送服务。
+ */
+class TvAppContainer(context: Context) {
+    private val appContext = context.applicationContext
+
+    val sessionStore = TvSessionStore(appContext)
+    val prefStore = TvPrefStore(appContext)
+
+    val apiClient = FnApiClient(
+        FnAuthxCredentials(
+            apiKey = BuildConfig.FN_AUTHX_KEY,
+            apiSecret = BuildConfig.FN_AUTHX_SECRET,
+        ),
+    )
+
+    val mediaRepository = FnMediaRepository(
+        apiClient = apiClient,
+        bgmSecret = BuildConfig.FNTV_BGM_SECRET,
+        cacheDir = appContext.cacheDir,
+    )
+
+    val playerController = MpvPlayerController(
+        context = appContext,
+        isTv = true,
+    )
+
+    val tmdbLogoClient by lazy { TmdbLogoClient(BuildConfig.FNTV_TMDB_SECRET) }
+    val mdblistClient by lazy { MdblistRatingsClient(BuildConfig.FNTV_BGM_SECRET) }
+    val bgmDetailClient by lazy { BgmDetailClient(BuildConfig.FNTV_BGM_SECRET) }
+    val aniBoxAccountClient by lazy { AniBoxAccountClient(bgmSecret = BuildConfig.FNTV_BGM_SECRET) }
+
+    val discoverClient by lazy {
+        DiscoverClient(
+            tmdbSecret = BuildConfig.FNTV_TMDB_SECRET,
+            bgmSecret = BuildConfig.FNTV_BGM_SECRET,
+            cacheDir = appContext.cacheDir,
+        )
+    }
+
+    val dandanplayClient by lazy {
+        DandanplayClient(
+            appId = BuildConfig.DANDANPLAY_APP_ID,
+            appSecret = BuildConfig.DANDANPLAY_APP_SECRET,
+        )
+    }
+
+    val homeRepository by lazy {
+        TvHomeRepository(
+            appContext = appContext,
+            mediaRepository = mediaRepository,
+            tmdbLogoClient = tmdbLogoClient,
+            mdblistClient = mdblistClient,
+        )
+    }
+
+    val detailRepository by lazy {
+        TvDetailRepository(
+            appContext = appContext,
+            mediaRepository = mediaRepository,
+            tmdbLogoClient = tmdbLogoClient,
+            bgmDetailClient = bgmDetailClient,
+            mdblistClient = mdblistClient,
+        )
+    }
+
+    val iptvRepository by lazy { TvIptvRepository(appContext) }
+    val lanPushServer by lazy { TvLanPushServer() }
+
+    fun release() {
+        lanPushServer.stop()
+        playerController.destroy()
+    }
+}
+
+val LocalTvContainer = compositionLocalOf<TvAppContainer> {
+    error("LocalTvContainer 尚未提供")
+}

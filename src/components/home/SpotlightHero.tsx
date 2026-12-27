@@ -282,6 +282,31 @@ export function SpotlightHero({
 
   const activeSrc = activeItem ? backdropOf(activeItem) : "";
 
+  // 底层同源柔糊氛围图双槽缓冲（对照 izuko-tv TvWallPadHero：新图叠在旧图上 600ms 柔滑淡入，
+  // 淡入收官后及时卸掉旧槽释放 GPU 纹理，展开态切换轮播时绝不硬切或闪黑）
+  const [blurFront, setBlurFront] = useState<string>(activeSrc);
+  const [blurBack, setBlurBack] = useState<string>("");
+  const blurSwapGenRef = useRef(0);
+  const [blurGen, setBlurGen] = useState(0);
+  useEffect(() => {
+    if (!activeSrc) {
+      setBlurFront("");
+      setBlurBack("");
+      return;
+    }
+    if (activeSrc === blurFront) return;
+    const prev = blurFront;
+    setBlurBack(prev);
+    setBlurFront(activeSrc);
+    blurSwapGenRef.current += 1;
+    setBlurGen(blurSwapGenRef.current);
+    if (!prev) return;
+    const t = window.setTimeout(() => {
+      setBlurBack((cur) => (cur === prev ? "" : cur));
+    }, 660);
+    return () => window.clearTimeout(t);
+  }, [activeSrc, blurFront]);
+
   // 自动轮播：只依赖 (n, copyKey, paused)，完全与 CSS 进度条动画严丝合缝
   useEffect(() => {
     if (n < 2) return;
@@ -475,19 +500,27 @@ export function SpotlightHero({
       data-dir={slideDir}
       style={heroVars}
     >
-      {/* 0. 下滚画廊态同源柔糊开窗羽化层（置于清晰缩放剧照之上，静态 10 段 S 曲线右上透明开窗，
-          彻底藏住清晰剧照左/下物理边缘，过渡全程仅改 GPU opacity 零重绘 120fps） */}
-      <div className="sphot-dock-veil" aria-hidden="true">
-        {activeSrc && (
+      {/* 0. 底层同源柔糊氛围底板（对照 izuko-tv TvWallPadHero：铺在清晰图下方，新旧双槽柔滑交叉淡入；
+          上层清晰图经左/下双轴 Smoothstep 透明羽化后直接融进这层同源模糊底，全屏态隐身零蒙灰） */}
+      <div className="sphot-blur-backdrop" aria-hidden="true">
+        {blurBack && (
           <div
-            className="sphot-dock-veil-img"
-            style={{ backgroundImage: `url("${activeSrc}")` }}
+            className="sphot-blur-backdrop-img is-back"
+            style={{ backgroundImage: `url("${blurBack}")` }}
           />
         )}
-        <div className="sphot-dock-veil-tint" />
+        {blurFront && (
+          <div
+            key={blurGen}
+            className={`sphot-blur-backdrop-img${blurBack ? " is-entering" : ""}`}
+            style={{ backgroundImage: `url("${blurFront}")` }}
+          />
+        )}
+        <div className="sphot-blur-backdrop-tint" />
       </div>
 
-      {/* 1. WebGL 水波纹幕布背景转场容器：全屏态 100% 铺满；下滚时以右上角为轴纯 GPU 缩成小图停泊右侧 */}
+      {/* 1. 顶层高清剧照容器（WebGL 水波纹转场）：全屏态 100% 铺满无遮罩；
+          下滚时以右上角为轴缩成小图，同时对自身左缘与下缘施加 15 段 Smoothstep 双轴透明羽化露出底层同源柔糊底 */}
       <div className="sphot-backdrop-shell" aria-hidden="true">
         <HeroRippleBackdrop
           activeSrc={activeSrc}

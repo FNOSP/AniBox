@@ -14,11 +14,11 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { prefersReducedMotion } from "../../lib/motion";
 
-const SPRING_STIFFNESS = 190;
-const SPRING_EPSILON = 0.0015;
-const TRACKPAD_IDLE_SETTLE_MS = 95;
+const SPRING_STIFFNESS = 260;
+const SPRING_EPSILON = 0.0012;
+const TRACKPAD_IDLE_SETTLE_MS = 90;
 const REACH_TOP_GUARD_MS = 240;
-const EXPAND_SETTLE_GUARD_MS = 340;
+const EXPAND_SETTLE_GUARD_MS = 320;
 
 function stepCriticalSpring(
   current: number,
@@ -79,6 +79,10 @@ export function useHeroImmersiveWheel({
       const stage = stageRef.current;
       if (stage) {
         stage.style.setProperty("--sphot-dock-p", p.toFixed(4));
+        const nextDocking = p > 0.0005 ? "1" : "0";
+        if (stage.dataset.docking !== nextDocking) {
+          stage.dataset.docking = nextDocking;
+        }
       }
       const nextImmersive = p < 0.5;
       if (stateRef.current.immersiveUi !== nextImmersive) {

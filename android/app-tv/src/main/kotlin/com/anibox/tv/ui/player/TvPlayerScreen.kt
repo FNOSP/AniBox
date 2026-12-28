@@ -384,8 +384,8 @@ fun TvPlayerScreen(
             currentTitle = "${ctx.workTitle} ${targetEp.name}".trim()
             OnlineSourceSessionCache.updateLastPlayed(ctx.workTitle, targetEp.url)
 
-            // 后台异步补齐在线源作品透明 Logo（缓存未命中时自动请求 TMDB 并回写本地缓存）
-            if (resolvedLogoUrl.isNullOrBlank()) {
+            // 后台异步补齐在线源作品透明 Logo（直链短剧模式不额外请求 TMDB，避免无效网络与误配）
+            if (resolvedLogoUrl.isNullOrBlank() && !ctx.directStreamMode) {
                 launch {
                     val workName = resolvedSeriesTitle.ifBlank { seriesTitle }
                     val isMovieHint = resolvedIsMovie
@@ -407,6 +407,15 @@ fun TvPlayerScreen(
             val requestRes = if (!initialOnlineReqConsumed && reloadAttempt == 0 && targetIdx == ctx.currentIndex) {
                 initialOnlineReqConsumed = true
                 Result.success(onlinePlay.initialRequest)
+            } else if (ctx.directStreamMode) {
+                Result.success(
+                    PlaybackRequest(
+                        url = targetEp.url,
+                        title = currentTitle,
+                        initialShader = ShaderPreset.OFF,
+                        preferDirectEngine = ctx.preferDirectEngine,
+                    ),
+                )
             } else {
                 container.tvboxEngine.resolvePlayUrl(ctx.source, targetEp.url).map { play ->
                     PlaybackRequest(
@@ -414,6 +423,7 @@ fun TvPlayerScreen(
                         title = currentTitle,
                         userAgent = play.userAgent.takeIf { it.isNotBlank() },
                         referer = play.referer.takeIf { it.isNotBlank() },
+                        preferDirectEngine = ctx.preferDirectEngine,
                     )
                 }
             }
@@ -421,7 +431,9 @@ fun TvPlayerScreen(
                 loadError = err.message.orEmpty().ifBlank { "解析在线播放地址失败" }
             }.onSuccess { req ->
                 if (stoppedRef.get()) return@onSuccess
-                val shader = if (playerPrefs.autoAnimeShader && playerPrefs.defaultShader == ShaderPreset.OFF) {
+                val shader = if (ctx.directStreamMode) {
+                    ShaderPreset.OFF
+                } else if (playerPrefs.autoAnimeShader && playerPrefs.defaultShader == ShaderPreset.OFF) {
                     ShaderPreset.A4K_FAST_A
                 } else {
                     playerPrefs.defaultShader
@@ -437,9 +449,14 @@ fun TvPlayerScreen(
                     req.copy(
                         title = currentTitle,
                         initialShader = shader,
+                        preferDirectEngine = req.preferDirectEngine || ctx.preferDirectEngine,
                     ),
                 )
                 ownedGenRef.set(controller.currentGeneration())
+                ctx.onEpisodeSwitched?.invoke(targetIdx)
+                if (targetIdx + 1 in ctx.episodes.indices) {
+                    ctx.onPrewarmNext?.invoke(targetIdx + 1)
+                }
             }
             return@LaunchedEffect
         }
@@ -656,24 +673,31 @@ fun TvPlayerScreen(
         }
     }
 
-    // 3. 定时上报播放进度
+    // 3. 定时上报播放进度（同时兼容飞牛点播与短剧直链断点回写）
     LaunchedEffect(activePlayInfo?.itemGuid) {
         val info = activePlayInfo ?: return@LaunchedEffect
         while (true) {
-            delay(12_000L)
+            delay(8_000L)
             val pos = controller.currentPositionSec
             val dur = controller.state.value.durationSec
-            if (pos > 3.0 && dur > 10.0 && onlinePlay == null && session != null) {
-                runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
-                container.prefStore.recordWatch(
-                    TvWatchRecord(
-                        guid = info.itemGuid,
-                        title = currentTitle.ifBlank { info.title },
-                        subtitle = formatClock(pos),
-                        positionSec = pos,
-                        durationSec = dur,
-                    ),
-                )
+            if (pos > 2.0 && dur > 5.0) {
+                val onlineCb = onlinePlay?.context?.onProgressUpdate
+                if (onlineCb != null) {
+                    val idx = currentGuid.removePrefix("online:").toIntOrNull()
+                        ?: onlinePlay.context.currentIndex
+                    runCatching { onlineCb(idx, pos, dur) }
+                } else if (onlinePlay == null && session != null && dur > 10.0) {
+                    runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
+                    container.prefStore.recordWatch(
+                        TvWatchRecord(
+                            guid = info.itemGuid,
+                            title = currentTitle.ifBlank { info.title },
+                            subtitle = formatClock(pos),
+                            positionSec = pos,
+                            durationSec = dur,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -709,6 +733,10 @@ fun TvPlayerScreen(
         }
 
         val next = nextEpisode ?: return@LaunchedEffect
+        if (playerState.eofReached && playerPrefs.autoPlayNext) {
+            switchToEpisode(next)
+            return@LaunchedEffect
+        }
         val dur = playerState.durationSec
         if (dur <= 30.0) return@LaunchedEffect
 
@@ -849,7 +877,12 @@ fun TvPlayerScreen(
             val info = activePlayInfo
             val pos = controller.currentPositionSec
             val dur = controller.state.value.durationSec
-            if (info != null && pos > 3.0 && dur > 10.0 && onlinePlay == null && session != null) {
+            val onlineCb = onlinePlay?.context?.onProgressUpdate
+            if (onlineCb != null && pos > 2.0 && dur > 5.0) {
+                val idx = currentGuid.removePrefix("online:").toIntOrNull()
+                    ?: onlinePlay.context.currentIndex
+                runCatching { onlineCb(idx, pos, dur) }
+            } else if (info != null && pos > 3.0 && dur > 10.0 && onlinePlay == null && session != null) {
                 scope.launch {
                     runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
                 }
@@ -873,7 +906,12 @@ fun TvPlayerScreen(
             val info = activePlayInfo
             val pos = controller.currentPositionSec
             val dur = controller.state.value.durationSec
-            if (info != null && pos > 3.0 && dur > 10.0 && onlinePlay == null && session != null) {
+            val onlineCb = onlinePlay?.context?.onProgressUpdate
+            if (onlineCb != null && pos > 2.0 && dur > 5.0) {
+                val idx = currentGuid.removePrefix("online:").toIntOrNull()
+                    ?: onlinePlay.context.currentIndex
+                runCatching { onlineCb(idx, pos, dur) }
+            } else if (info != null && pos > 3.0 && dur > 10.0 && onlinePlay == null && session != null) {
                 scope.launch {
                     runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
                 }

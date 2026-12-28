@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Text
@@ -67,6 +68,7 @@ enum class TvMainTab(
     HOME("首页", Icons.Rounded.Home),
     DISCOVER("发现", Icons.Rounded.Explore),
     IPTV("直播", Icons.Rounded.LiveTv),
+    DUANJU("短剧", Icons.Rounded.Movie),
     SEARCH("搜索", Icons.Rounded.Search),
     PROFILE("我的", Icons.Rounded.Person),
 }
@@ -74,7 +76,7 @@ enum class TvMainTab(
 /**
  * Apple TV 风格顶部悬浮液态玻璃导航栏：
  * - 左侧品牌字标与飞牛连接微光点；
- * - 中央居中液态玻璃导航胶囊（首页 / 发现 / 直播 / 搜索 / 我的，不含书籍）；
+ * - 中央居中液态玻璃导航胶囊（首页 / 发现 / 直播 / 短剧 / 搜索 / 我的，不含书籍）；
  * - 右侧极简时间显示。
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -292,7 +294,7 @@ private fun TvNavTabItem(
                 }
             }
             .tvClickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TvAnimatedIcon(

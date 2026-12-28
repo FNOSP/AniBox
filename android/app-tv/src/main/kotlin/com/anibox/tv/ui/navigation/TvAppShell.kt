@@ -38,6 +38,9 @@ import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.components.TvTopNavBar
 import com.anibox.tv.ui.detail.TvDetailScreen
 import com.anibox.tv.ui.discover.TvDiscoverScreen
+import com.anibox.tv.ui.duanju.TvDuanjuDetailScreen
+import com.anibox.tv.ui.duanju.TvDuanjuPlayRouteBuilder
+import com.anibox.tv.ui.duanju.TvDuanjuScreen
 import com.anibox.tv.ui.home.TvHomeScreen
 import com.anibox.tv.ui.iptv.TvIptvScreen
 import com.anibox.tv.ui.iptv.TvLivePlayerScreen
@@ -264,6 +267,38 @@ fun TvAppShell(
                                 },
                             )
 
+                            TvMainTab.DUANJU -> TvDuanjuScreen(
+                                contentFocusRequester = contentFocus,
+                                onOpenDetail = { drama ->
+                                    route = TvRoute.DuanjuDetail(
+                                        drama = drama,
+                                        backTo = TvRoute.Main,
+                                    )
+                                },
+                                onPlaySession = { djSess ->
+                                    val built = TvDuanjuPlayRouteBuilder.build(
+                                        session = djSess,
+                                        nasPrefs = container.prefStore.nasIptvPrefs.value,
+                                        repository = container.duanjuRepository,
+                                        backgroundScope = scope,
+                                    )
+                                    if (built != null) {
+                                        route = TvRoute.Player(
+                                            targetGuid = "online:${built.context.currentIndex}",
+                                            displayTitle = built.initialRequest.title,
+                                            seriesTitle = djSess.seriesTitle,
+                                            fallbackBackdrop = djSess.coverUrl.takeIf { it.isNotBlank() },
+                                            onlinePlay = built,
+                                            backTo = TvRoute.Main,
+                                        )
+                                    }
+                                },
+                                onJumpSettings = {
+                                    profileInitialSection = TvProfileSection.NAS_IPTV
+                                    currentTab = TvMainTab.PROFILE
+                                },
+                            )
+
                             TvMainTab.SEARCH -> TvSearchScreen(
                                 session = session,
                                 contentFocusRequester = contentFocus,
@@ -444,6 +479,31 @@ fun TvAppShell(
                     channels = activeRoute.channels,
                     initialIndex = activeRoute.initialIndex,
                     onBack = { route = activeRoute.backTo },
+                )
+            }
+
+            is TvRoute.DuanjuDetail -> {
+                TvDuanjuDetailScreen(
+                    initialDrama = activeRoute.drama,
+                    onBack = { route = activeRoute.backTo },
+                    onPlaySession = { djSess ->
+                        val built = TvDuanjuPlayRouteBuilder.build(
+                            session = djSess,
+                            nasPrefs = container.prefStore.nasIptvPrefs.value,
+                            repository = container.duanjuRepository,
+                            backgroundScope = scope,
+                        )
+                        if (built != null) {
+                            route = TvRoute.Player(
+                                targetGuid = "online:${built.context.currentIndex}",
+                                displayTitle = built.initialRequest.title,
+                                seriesTitle = djSess.seriesTitle,
+                                fallbackBackdrop = djSess.coverUrl.takeIf { it.isNotBlank() },
+                                onlinePlay = built,
+                                backTo = activeRoute,
+                            )
+                        }
+                    },
                 )
             }
 

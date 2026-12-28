@@ -80,4 +80,5 @@ dependencies {
     implementation(libs.zxing.core)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    testImplementation(libs.junit)
 }

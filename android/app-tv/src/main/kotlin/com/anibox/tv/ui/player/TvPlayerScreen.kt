@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -122,13 +123,17 @@ fun TvPlayerScreen(
 
     val initialMappedEpisodes = remember(onlinePlay, episodes) {
         if (onlinePlay != null) {
+            val inferredSeason = TvPlayerTitleFormatter.extractSeasonNumber(onlinePlay.context.workTitle) ?: 1
+            val isMultiEp = onlinePlay.context.episodes.size > 1
             onlinePlay.context.episodes.mapIndexed { idx, ep ->
-                val epNum = Regex("""(\d+)""").find(ep.name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: (idx + 1)
+                val epNum = TvPlayerTitleFormatter.extractEpisodeNumber(ep.name)
+                    ?: if (isMultiEp) idx + 1 else 0
+                val epSeason = TvPlayerTitleFormatter.extractSeasonNumber(ep.name) ?: inferredSeason
                 FnEpisode(
                     guid = "online:$idx",
                     title = ep.name,
                     episodeNumber = epNum,
-                    seasonNumber = 1,
+                    seasonNumber = if (epNum > 0) epSeason else 0,
                 )
             }
         } else {
@@ -141,7 +146,12 @@ fun TvPlayerScreen(
     var resolvedSeriesTitle by remember(initialTargetGuid, seriesTitle) { mutableStateOf(seriesTitle) }
     var resolvedSeasonNum by remember(initialTargetGuid) { mutableIntStateOf(1) }
     var resolvedEpisodeNum by remember(initialTargetGuid) { mutableIntStateOf(0) }
+    var resolvedEpisodeTitle by remember(initialTargetGuid) { mutableStateOf("") }
+    var resolvedIsMovie by remember(initialTargetGuid) { mutableStateOf(false) }
+    var resolvedIsPersonalVideo by remember(initialTargetGuid) { mutableStateOf(false) }
+    var resolvedReleaseYear by remember(initialTargetGuid) { mutableStateOf("") }
     var danmakuReloadTick by remember { mutableIntStateOf(0) }
+    var reloadAttempt by remember { mutableIntStateOf(0) }
     var resolvedEpisodes by remember(initialTargetGuid, initialMappedEpisodes) { mutableStateOf(initialMappedEpisodes) }
     var resolvedLogoUrl by remember(initialTargetGuid, logoUrl) { mutableStateOf(logoUrl) }
     var resolvedFallbackBackdrop by remember(initialTargetGuid, fallbackBackdrop) { mutableStateOf(fallbackBackdrop) }
@@ -174,8 +184,12 @@ fun TvPlayerScreen(
     val progressFocus = remember { FocusRequester() }
     val bottomRowFirstFocus = remember { FocusRequester() }
     val skipTipFocus = remember { FocusRequester() }
+    val errorRetryFocus = remember { FocusRequester() }
+    val errorBackFocus = remember { FocusRequester() }
     val ownedGenRef = remember { AtomicLong(-1L) }
     val stoppedRef = remember { AtomicBoolean(false) }
+
+    val hasPlaybackError = loadError != null || !playerState.error.isNullOrBlank()
 
     val activeEpisodeGuid = remember(activePlayInfo?.itemGuid, currentGuid) {
         activePlayInfo?.itemGuid?.takeIf { it.isNotBlank() } ?: currentGuid
@@ -192,17 +206,34 @@ fun TvPlayerScreen(
         if (currentEpIdx in 0 until resolvedEpisodes.lastIndex) resolvedEpisodes[currentEpIdx + 1] else null
     }
 
-    val episodeSubtitle = remember(currentEpisode, currentTitle, seriesTitle) {
-        when {
-            currentEpisode != null && currentEpisode.episodeNumber > 0 -> {
-                val epName = currentEpisode.title.takeIf {
-                    it.isNotBlank() && it != seriesTitle && !it.startsWith("第 ${currentEpisode.episodeNumber}")
-                }.orEmpty()
-                if (epName.isNotBlank()) "第 ${currentEpisode.episodeNumber} 集  $epName" else "第 ${currentEpisode.episodeNumber} 集"
-            }
-            currentTitle.isNotBlank() && currentTitle != seriesTitle -> currentTitle
-            else -> ""
-        }
+    val effectiveSeriesTitle = remember(resolvedSeriesTitle, seriesTitle) {
+        resolvedSeriesTitle.ifBlank { seriesTitle }
+    }
+    val episodeSubtitle = remember(
+        currentEpisode,
+        resolvedSeasonNum,
+        resolvedEpisodeNum,
+        resolvedEpisodeTitle,
+        currentTitle,
+        effectiveSeriesTitle,
+        resolvedIsMovie,
+        resolvedIsPersonalVideo,
+    ) {
+        val epSeason = currentEpisode?.seasonNumber?.takeIf { it > 0 }
+            ?: if (resolvedIsPersonalVideo) 0 else resolvedSeasonNum
+        val epNum = currentEpisode?.episodeNumber?.takeIf { it > 0 } ?: resolvedEpisodeNum
+        val rawEpTitle = currentEpisode?.title?.takeIf { it.isNotBlank() }
+            ?: resolvedEpisodeTitle.takeIf { it.isNotBlank() }
+        val isPersonal = resolvedIsPersonalVideo || (currentEpisode != null && currentEpisode.seasonNumber == 0 && epNum > 0)
+        TvPlayerTitleFormatter.formatTopSubtitle(
+            seriesTitle = effectiveSeriesTitle,
+            seasonNumber = epSeason,
+            episodeNumber = epNum,
+            rawEpisodeTitle = rawEpTitle,
+            fallbackTitle = currentTitle,
+            isMovie = resolvedIsMovie,
+            isPersonalVideo = isPersonal,
+        )
     }
 
     // 片头跳过区间（优先 NAS 音频指纹智能分段，其次本地手动设置）
@@ -288,10 +319,12 @@ fun TvPlayerScreen(
         overlay.resetForNewEpisode()
         overlay.hideAll()
         currentGuid = ep.guid
-        resolvedSeasonNum = ep.seasonNumber.coerceAtLeast(1)
-        resolvedEpisodeNum = ep.episodeNumber.coerceAtLeast(1)
-        currentTitle = if (ep.episodeNumber > 0 && seriesTitle.isNotBlank()) {
-            "$seriesTitle 第 ${ep.episodeNumber} 集"
+        resolvedSeasonNum = if (ep.seasonNumber > 0) ep.seasonNumber else 0
+        resolvedEpisodeNum = ep.episodeNumber.coerceAtLeast(0)
+        resolvedEpisodeTitle = ep.title
+        resolvedIsPersonalVideo = ep.seasonNumber == 0 && ep.episodeNumber > 0
+        currentTitle = if (ep.episodeNumber > 0 && effectiveSeriesTitle.isNotBlank()) {
+            "$effectiveSeriesTitle 第 ${ep.episodeNumber} 集"
         } else {
             ep.title
         }
@@ -313,7 +346,7 @@ fun TvPlayerScreen(
     }
 
     // 1. 拉取播放直链、外挂字幕、NAS 智能分段与弹幕并起播
-    LaunchedEffect(currentGuid, preferredMediaGuid) {
+    LaunchedEffect(currentGuid, preferredMediaGuid, reloadAttempt) {
         loadError = null
         nasSubtitles = emptyList()
         danmakuItems = emptyList()
@@ -327,7 +360,7 @@ fun TvPlayerScreen(
         controller.setSubtitleScale(playerPrefs.subtitleScale)
         controller.setAudioPassthrough(playerPrefs.audioPassthrough)
 
-        // 1A. 在线源直链播放模式（免飞牛登录直连播放，支持选集条无缝切集与多源弹幕自动匹配）
+        // 1A. 在线源直链播放模式（免飞牛登录直连播放，支持选集条无缝切集、透明 Logo 补拉与多源弹幕自动匹配）
         if (onlinePlay != null) {
             val ctx = onlinePlay.context
             val targetIdx = currentGuid.removePrefix("online:").toIntOrNull() ?: ctx.currentIndex
@@ -336,15 +369,42 @@ fun TvPlayerScreen(
                 loadError = "无效的在线分集"
                 return@LaunchedEffect
             }
-            val parsedEpNum = Regex("""(\d+)""").find(targetEp.name)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                ?: (targetIdx + 1)
+            val isMultiEp = ctx.episodes.size > 1
+            val parsedSeason = TvPlayerTitleFormatter.extractSeasonNumber(targetEp.name)
+                ?: TvPlayerTitleFormatter.extractSeasonNumber(ctx.workTitle)
+                ?: 1
+            val parsedEpNum = TvPlayerTitleFormatter.extractEpisodeNumber(targetEp.name)
+                ?: if (isMultiEp) targetIdx + 1 else 0
             resolvedSeriesTitle = ctx.workTitle.ifBlank { seriesTitle }
-            resolvedSeasonNum = 1
+            resolvedSeasonNum = if (parsedEpNum > 0) parsedSeason else 0
             resolvedEpisodeNum = parsedEpNum
+            resolvedEpisodeTitle = targetEp.name
+            resolvedIsMovie = !isMultiEp && parsedEpNum <= 0
+            resolvedIsPersonalVideo = false
             currentTitle = "${ctx.workTitle} ${targetEp.name}".trim()
             OnlineSourceSessionCache.updateLastPlayed(ctx.workTitle, targetEp.url)
 
-            val requestRes = if (!initialOnlineReqConsumed && targetIdx == ctx.currentIndex) {
+            // 后台异步补齐在线源作品透明 Logo（缓存未命中时自动请求 TMDB 并回写本地缓存）
+            if (resolvedLogoUrl.isNullOrBlank()) {
+                launch {
+                    val workName = resolvedSeriesTitle.ifBlank { seriesTitle }
+                    val isMovieHint = resolvedIsMovie
+                    val cached = TvImageCache.getCachedLogo(context, title = workName, isMovie = isMovieHint)
+                    if (!cached.isNullOrBlank()) {
+                        resolvedLogoUrl = cached
+                    } else if (container.tmdbLogoClient.isConfigured && workName.isNotBlank()) {
+                        val fetched = runCatching {
+                            container.tmdbLogoClient.findTitleLogoUrl(title = workName, isMovie = isMovieHint)
+                        }.getOrNull()
+                        if (!fetched.isNullOrBlank()) {
+                            TvImageCache.putCachedLogo(context, fetched, title = workName, isMovie = isMovieHint)
+                            resolvedLogoUrl = fetched
+                        }
+                    }
+                }
+            }
+
+            val requestRes = if (!initialOnlineReqConsumed && reloadAttempt == 0 && targetIdx == ctx.currentIndex) {
                 initialOnlineReqConsumed = true
                 Result.success(onlinePlay.initialRequest)
             } else {
@@ -435,42 +495,77 @@ fun TvPlayerScreen(
                 }
             }
 
-            // 并发补全分集列表、真实剧名/季集号与透明 Logo（从首页续播直接进入播放时也能拥有完整 16:9 选集条与精准弹幕集号）
+            // 并发补全分集列表、真实剧名/季集号/详情集标题与透明 Logo（含 TMDB 异步补拉，确保全入口顶栏皆出 Logo）
             launch {
                 val existingEp = resolvedEpisodes.firstOrNull { it.guid == info.itemGuid || it.guid == currentGuid }
                 if (existingEp != null && existingEp.episodeNumber > 0) {
-                    resolvedSeasonNum = existingEp.seasonNumber.coerceAtLeast(1)
+                    resolvedSeasonNum = if (existingEp.seasonNumber > 0) existingEp.seasonNumber else 0
                     resolvedEpisodeNum = existingEp.episodeNumber
+                    resolvedEpisodeTitle = existingEp.title
+                    resolvedIsPersonalVideo = existingEp.seasonNumber == 0
                 }
                 val needDetail = resolvedEpisodes.isEmpty() ||
                     resolvedLogoUrl.isNullOrBlank() ||
                     resolvedEpisodeNum <= 0 ||
+                    resolvedEpisodeTitle.isBlank() ||
                     resolvedSeriesTitle.isBlank()
                 if (needDetail) {
                     val detail = runCatching { container.mediaRepository.fetchItemDetail(activeSession, info.itemGuid) }.getOrNull()
                     if (detail != null) {
+                        val isMovie = detail.type.equals("Movie", ignoreCase = true)
+                        val isVideo = detail.type.equals("Video", ignoreCase = true)
+                        resolvedIsMovie = isMovie
+                        resolvedIsPersonalVideo = isVideo
+                        if (detail.releaseYear.isNotBlank()) {
+                            resolvedReleaseYear = detail.releaseYear
+                        }
                         if (detail.title.isNotBlank() && !Regex("^第\\s*\\d+\\s*[集话話]").matches(detail.title.trim())) {
                             resolvedSeriesTitle = detail.title
                         }
+                        if (detail.episodeTitle.isNotBlank()) {
+                            resolvedEpisodeTitle = detail.episodeTitle
+                        }
                         if (detail.episodeNumber > 0) {
-                            resolvedSeasonNum = detail.seasonNumber.coerceAtLeast(1)
+                            resolvedSeasonNum = if (isVideo) 0 else detail.seasonNumber.coerceAtLeast(1)
                             resolvedEpisodeNum = detail.episodeNumber
-                        } else if (resolvedEpisodeNum <= 0) {
+                        } else if (!isMovie && resolvedEpisodeNum <= 0) {
                             resolvedEpisodeNum = 1
                         }
                         if (resolvedFallbackBackdrop.isNullOrBlank()) {
                             resolvedFallbackBackdrop = detail.backdropPath ?: detail.posterPath
                         }
                         if (resolvedLogoUrl.isNullOrBlank()) {
-                            val isMovie = detail.type.equals("Movie", ignoreCase = true)
-                            resolvedLogoUrl = detail.logoPath?.takeIf { it.isNotBlank() }
+                            val lookupTitle = resolvedSeriesTitle.ifBlank { detail.title }
+                            val localLogo = detail.logoPath?.takeIf { it.isNotBlank() }
                                 ?: TvImageCache.getCachedLogo(
                                     context,
                                     detail.guid,
-                                    resolvedSeriesTitle.ifBlank { detail.title },
+                                    lookupTitle,
                                     isMovie,
                                     detail.releaseYear,
                                 )
+                            if (!localLogo.isNullOrBlank()) {
+                                resolvedLogoUrl = localLogo
+                            } else if (!isVideo && container.tmdbLogoClient.isConfigured && lookupTitle.isNotBlank()) {
+                                val tmdbLogo = runCatching {
+                                    container.tmdbLogoClient.findTitleLogoUrl(
+                                        title = lookupTitle,
+                                        isMovie = isMovie,
+                                        year = detail.releaseYear,
+                                    )
+                                }.getOrNull()
+                                if (!tmdbLogo.isNullOrBlank()) {
+                                    TvImageCache.putCachedLogo(
+                                        context,
+                                        tmdbLogo,
+                                        detail.guid,
+                                        lookupTitle,
+                                        isMovie,
+                                        detail.releaseYear,
+                                    )
+                                    resolvedLogoUrl = tmdbLogo
+                                }
+                            }
                         }
                         if (resolvedEpisodes.isEmpty()) {
                             val fetchedEps = when {
@@ -497,8 +592,11 @@ fun TvPlayerScreen(
                                 resolvedEpisodes = fetchedEps
                                 fetchedEps.firstOrNull { it.guid == info.itemGuid || it.guid == currentGuid }?.let { hit ->
                                     if (hit.episodeNumber > 0) {
-                                        resolvedSeasonNum = hit.seasonNumber.coerceAtLeast(1)
+                                        resolvedSeasonNum = if (hit.seasonNumber > 0) hit.seasonNumber else 0
                                         resolvedEpisodeNum = hit.episodeNumber
+                                    }
+                                    if (hit.title.isNotBlank()) {
+                                        resolvedEpisodeTitle = hit.title
                                     }
                                 }
                             }
@@ -696,8 +794,15 @@ fun TvPlayerScreen(
         }
     }
 
-    // 8. 统一焦点调度器（弹窗关闭归还、层切换落点、纯视频态跳过片头/片尾焦点改派）
-    LaunchedEffect(overlay.layer, overlay.focusRequestTick, overlay.dialogDismissTick, showAnySkipTip) {
+    // 8. 统一焦点调度器（报错弹窗抢占首焦、弹窗关闭归还、层切换落点、纯视频态跳过片头/片尾焦点改派）
+    LaunchedEffect(hasPlaybackError, overlay.layer, overlay.focusRequestTick, overlay.dialogDismissTick, showAnySkipTip) {
+        if (hasPlaybackError) {
+            if (overlay.layer != TvPlayerLayer.HIDDEN || overlay.activeDialog != null) {
+                overlay.hideAll()
+            }
+            runCatching { errorRetryFocus.requestFocus() }
+            return@LaunchedEffect
+        }
         if (overlay.activeDialog != null) return@LaunchedEffect
         when (overlay.layer) {
             TvPlayerLayer.HIDDEN -> {
@@ -781,6 +886,7 @@ fun TvPlayerScreen(
 
     fun handleLayeredBack() {
         when {
+            hasPlaybackError -> exitPlayerImmediately()
             overlay.activeDialog != null -> overlay.dismissDialog()
             overlay.isScrubbing -> overlay.finishScrub(
                 commit = false,
@@ -834,6 +940,17 @@ fun TvPlayerScreen(
                 val isDown = ev.type == KeyEventType.KeyDown
                 val isUp = ev.type == KeyEventType.KeyUp
                 val isBack = key == Key.Back || key == Key.Escape
+
+                // 播放失败错误卡片显示时：放行方向键与确认键给「切换内核重试 / 返回」按钮，绝不抢占为底层快进或暂停；
+                // 按一次返回键直接退出播放器。
+                if (hasPlaybackError) {
+                    if (isBack) {
+                        if (isUp) exitPlayerImmediately()
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
+
                 val repeat = ev.nativeKeyEvent.repeatCount
                 val isConfirm = key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter
 
@@ -1118,41 +1235,72 @@ fun TvPlayerScreen(
         }
 
         // 4. 加载/缓冲指示（中央有快进反馈时暂隐避让）或一键切核重试错误卡
-        if (loadError != null || !playerState.error.isNullOrBlank()) {
+        if (hasPlaybackError) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .background(TvPlayerMetrics.GlassPanelColor)
-                    .border(0.6.dp, TvPlayerMetrics.GlassPanelBorder, RoundedCornerShape(20.dp))
-                    .padding(horizontal = 32.dp, vertical = 24.dp),
+                    .border(0.8.dp, TvPlayerMetrics.GlassPanelBorder, RoundedCornerShape(22.dp))
+                    .padding(horizontal = 36.dp, vertical = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 Text(
                     text = loadError ?: playerState.error.orEmpty(),
                     color = palette.danger,
-                    fontSize = 15.sp,
+                    fontSize = 17.sp,
+                    lineHeight = 24.sp,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    val isParseError = loadError != null && activePlayInfo == null
                     TvActionPill(
                         onClick = {
-                            val alt = if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER) {
-                                PlaybackEngineMode.MPV
+                            if (isParseError) {
+                                loadError = null
+                                reloadAttempt++
+                                TvToastBus.show("正在重新获取播放地址")
                             } else {
-                                PlaybackEngineMode.EXOPLAYER
+                                val alt = if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER) {
+                                    PlaybackEngineMode.MPV
+                                } else {
+                                    PlaybackEngineMode.EXOPLAYER
+                                }
+                                loadError = null
+                                controller.switchEngine(alt)
+                                ownedGenRef.set(controller.currentGeneration())
+                                TvToastBus.show("已切换至 ${alt.displayName} 重试")
                             }
-                            loadError = null
-                            controller.switchEngine(alt)
-                            ownedGenRef.set(controller.currentGeneration())
-                            TvToastBus.show("已切换至 ${alt.displayName} 重试")
                         },
                         primary = true,
+                        modifier = Modifier
+                            .focusRequester(errorRetryFocus)
+                            .focusProperties {
+                                right = errorBackFocus
+                                left = errorRetryFocus
+                                up = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            },
                     ) { _, fg ->
-                        Text("切换内核重试", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (isParseError) "重新加载" else "切换内核重试",
+                            color = fg,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
-                    TvActionPill(onClick = ::exitPlayerImmediately) { _, fg ->
-                        Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    TvActionPill(
+                        onClick = ::exitPlayerImmediately,
+                        modifier = Modifier
+                            .focusRequester(errorBackFocus)
+                            .focusProperties {
+                                left = errorRetryFocus
+                                right = errorBackFocus
+                                up = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            },
+                    ) { _, fg ->
+                        Text("返回", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -1187,7 +1335,7 @@ fun TvPlayerScreen(
         // 7. Prime 控制层（顶栏 + L2 吸底面板 + 胶囊行含跳过片头 + 精细进度条 + 极简图标行 + 底部 16:9 选集条）
         TvPlayerOsdOverlay(
             overlay = overlay,
-            seriesTitle = seriesTitle.ifBlank { currentTitle },
+            seriesTitle = effectiveSeriesTitle.ifBlank { currentTitle },
             episodeSubtitle = episodeSubtitle,
             logoUrl = resolvedLogoUrl,
             fallbackBackdrop = resolvedFallbackBackdrop,

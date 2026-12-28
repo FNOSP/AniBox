@@ -2,12 +2,14 @@ package com.anibox.tv.ui.player
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -36,7 +39,7 @@ import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.player.PlaybackEngineMode
 import com.anibox.core.player.PlayerUiState
-import com.anibox.tv.ui.components.TvPosterImage
+import com.anibox.tv.app.TvImageCache
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -98,19 +101,37 @@ internal fun TvPlayerTopInfo(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val mainTitle = seriesTitle.ifBlank { episodeSubtitle }.ifBlank { "AniBox 播放" }
-                if (!logoUrl.isNullOrBlank()) {
-                    TvPosterImage(
-                        repository = repository,
-                        session = session,
-                        path = logoUrl,
-                        width = 880,
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.CenterStart,
-                        transparentFallback = true,
+                val logoKey = TvImageCache.cacheKey(session, logoUrl, width = 920)
+                var logoBitmap by remember(logoKey) { mutableStateOf(TvImageCache.peek(logoKey)) }
+                LaunchedEffect(logoKey, repository) {
+                    if (logoKey == null || logoUrl.isNullOrBlank()) {
+                        logoBitmap = null
+                        return@LaunchedEffect
+                    }
+                    val hit = TvImageCache.peek(logoKey)
+                    if (hit != null) {
+                        logoBitmap = hit
+                    } else {
+                        logoBitmap = TvImageCache.loadBitmap(repository, session, logoUrl, width = 920)
+                    }
+                }
+
+                val readyLogo = logoBitmap
+                if (readyLogo != null) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.42f)
-                            .height(70.dp),
-                    )
+                            .fillMaxWidth(0.48f)
+                            .height(76.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Image(
+                            bitmap = readyLogo.asImageBitmap(),
+                            contentDescription = mainTitle,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.CenterStart,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 } else {
                     Text(
                         text = mainTitle,
@@ -129,14 +150,14 @@ internal fun TvPlayerTopInfo(
                 if (episodeSubtitle.isNotBlank() && episodeSubtitle != mainTitle) {
                     Text(
                         text = episodeSubtitle,
-                        color = Color.White.copy(alpha = 0.86f),
+                        color = Color.White.copy(alpha = 0.90f),
                         style = TextStyle(
                             fontSize = 20.sp,
-                            lineHeight = 26.sp,
+                            lineHeight = 27.sp,
                             fontWeight = FontWeight.SemiBold,
                             shadow = textShadow,
                         ),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

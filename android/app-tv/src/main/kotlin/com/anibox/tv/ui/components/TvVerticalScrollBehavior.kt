@@ -16,6 +16,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -126,44 +127,68 @@ fun Modifier.tvDpadEdgeScroll(
 }
 
 /**
- * 遥控器边缘补滚兜底（针对 LazyVerticalGrid）。
+ * 遥控器边缘补滚兜底（针对 LazyVerticalGrid）：
+ * - 当网格向下滚动导致上方前几排被回收（`firstVisibleItemIndex > 0`）时，若在首排可见项继续按上键，
+ *   优先在预览阶段向上滚回前排露出上一排卡片，避免焦点提前逃逸到顶栏或分组栏而永远走不回前几排；
+ * - 触顶或触底无法继续移焦但仍有留白时，补滚至绝对顶端或底端。
  */
 fun Modifier.tvDpadEdgeScroll(
     gridState: LazyGridState,
     stepDp: Dp = 200.dp,
+    focusedItemIndexProvider: (() -> Int)? = null,
 ): Modifier = composed {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val stepPx = with(LocalDensity.current) { stepDp.toPx() }
 
-    onKeyEvent { ev ->
-        if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
-        when (ev.key) {
-            Key.DirectionUp -> {
-                if (gridState.canScrollBackward && !focusManager.moveFocus(FocusDirection.Up)) {
-                    scope.launch {
-                        if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset <= stepPx.toInt()) {
-                            gridState.animateScrollToItem(0, 0)
-                        } else {
-                            gridState.animateScrollBy(-stepPx)
-                        }
-                    }
-                    true
-                } else {
-                    false
-                }
+    this
+        .onPreviewKeyEvent { ev ->
+            if (ev.type != KeyEventType.KeyDown || ev.key != Key.DirectionUp) return@onPreviewKeyEvent false
+            if (gridState.firstVisibleItemIndex <= 0) return@onPreviewKeyEvent false
+            val focusedIdx = focusedItemIndexProvider?.invoke() ?: return@onPreviewKeyEvent false
+            val visible = gridState.layoutInfo.visibleItemsInfo
+            if (focusedIdx < 0 || visible.isEmpty()) return@onPreviewKeyEvent false
+            val minY = visible.minOf { it.offset.y }
+            val inTopVisibleRow = visible.any { it.index == focusedIdx && it.offset.y <= minY + 24 }
+            if (!inTopVisibleRow) return@onPreviewKeyEvent false
+
+            // 处于当前视口最顶排且上方仍有被回收的前排：先滚出上一排再自动上移焦点，1键1排丝滑回顶，杜绝提前飞进顶栏！
+            val rowHeight = visible.firstOrNull { it.index == focusedIdx }?.size?.height?.toFloat()
+                ?.takeIf { it > 40f } ?: stepPx
+            scope.launch {
+                gridState.animateScrollBy(-(rowHeight + 36f))
+                focusManager.moveFocus(FocusDirection.Up)
             }
-            Key.DirectionDown -> {
-                if (gridState.canScrollForward && !focusManager.moveFocus(FocusDirection.Down)) {
-                    scope.launch { gridState.animateScrollBy(stepPx) }
-                    true
-                } else {
-                    false
-                }
-            }
-            else -> false
+            true
         }
-    }
+        .onKeyEvent { ev ->
+            if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+            when (ev.key) {
+                Key.DirectionUp -> {
+                    if (gridState.canScrollBackward && !focusManager.moveFocus(FocusDirection.Up)) {
+                        scope.launch {
+                            if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset <= stepPx.toInt()) {
+                                gridState.animateScrollToItem(0, 0)
+                            } else {
+                                gridState.animateScrollBy(-stepPx)
+                            }
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                Key.DirectionDown -> {
+                    if (gridState.canScrollForward && !focusManager.moveFocus(FocusDirection.Down)) {
+                        scope.launch { gridState.animateScrollBy(stepPx) }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
 }
 
 /**

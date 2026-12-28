@@ -576,6 +576,10 @@ fun TvDuanjuScreen(
 
             else -> {
                 val bringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 48.dp, bottomMargin = 104.dp)
+                val showContinueRail = searchQuery.isBlank() && mode == TvDuanjuFeedMode.RECOMMEND && recents.isNotEmpty()
+                val showSearchHint = searchQuery.isNotBlank()
+                val headerSpanCount = (if (showContinueRail) 1 else 0) + (if (showSearchHint) 1 else 0)
+                var focusedGridItemIdx by remember(mode, genre, searchQuery) { mutableIntStateOf(-1) }
                 CompositionLocalProvider(LocalBringIntoViewSpec provides bringSpec) {
                     LazyVerticalGrid(
                         state = gridState,
@@ -590,7 +594,10 @@ fun TvDuanjuScreen(
                         verticalArrangement = Arrangement.spacedBy(22.dp),
                         modifier = Modifier
                             .fillMaxSize()
-                            .tvDpadEdgeScroll(gridState)
+                            .tvDpadEdgeScroll(
+                                gridState = gridState,
+                                focusedItemIndexProvider = { focusedGridItemIdx },
+                            )
                             .tvVerticalFadingEdge(
                                 gridState = gridState,
                                 topFadeHeight = 22.dp,
@@ -598,9 +605,14 @@ fun TvDuanjuScreen(
                             ),
                     ) {
                         // 推荐页顶部内嵌「继续观看」横滑历史轨
-                        if (searchQuery.isBlank() && mode == TvDuanjuFeedMode.RECOMMEND && recents.isNotEmpty()) {
+                        if (showContinueRail) {
                             item(key = "dj_continue_rail", span = { GridItemSpan(maxLineSpan) }) {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.onFocusChanged { st ->
+                                        if (st.hasFocus) focusedGridItemIdx = 0
+                                    },
+                                ) {
                                     Text(
                                         text = "继续观看",
                                         color = palette.textPrimary,
@@ -625,7 +637,7 @@ fun TvDuanjuScreen(
                             }
                         }
 
-                        if (searchQuery.isNotBlank()) {
+                        if (showSearchHint) {
                             item(key = "dj_search_hint", span = { GridItemSpan(maxLineSpan) }) {
                                 Text(
                                     text = "「$searchQuery」的搜索结果（${visibleItems.size} 部）",
@@ -640,7 +652,11 @@ fun TvDuanjuScreen(
                             items = visibleItems,
                             key = { idx, d -> "dj_${idx}_${d.seriesId}" },
                         ) { index, drama ->
+                            val gridIdx = headerSpanCount + index
                             val itemMod = Modifier.onFocusChanged { st ->
+                                if (st.hasFocus) {
+                                    focusedGridItemIdx = gridIdx
+                                }
                                 if (st.hasFocus &&
                                     index >= (visibleItems.size - 10).coerceAtLeast(0) &&
                                     hasMore &&

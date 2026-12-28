@@ -37,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -230,6 +231,7 @@ fun TvIptvScreen(
             }
         } else {
             val gridState = rememberLazyGridState()
+            var focusedGridIdx by remember(selectedGroup) { mutableIntStateOf(-1) }
             val gridBringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 48.dp, bottomMargin = 88.dp)
             CompositionLocalProvider(LocalBringIntoViewSpec provides gridBringSpec) {
                 LazyVerticalGrid(
@@ -245,7 +247,10 @@ fun TvIptvScreen(
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .tvDpadEdgeScroll(gridState)
+                        .tvDpadEdgeScroll(
+                            gridState = gridState,
+                            focusedItemIndexProvider = { focusedGridIdx },
+                        )
                         .tvVerticalFadingEdge(
                             gridState = gridState,
                             topFadeHeight = 24.dp,
@@ -258,6 +263,7 @@ fun TvIptvScreen(
                         onClick = { onOpenLivePlayer(filteredChannels, idx) },
                         shape = RoundedCornerShape(TvMetrics.RadiusMd),
                         focusedScale = 1.045f,
+                        onFocusChange = { focused -> if (focused) focusedGridIdx = idx },
                         modifier = Modifier.height(108.dp),
                     ) {
                         Row(

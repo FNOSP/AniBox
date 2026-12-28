@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,9 +28,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
@@ -277,7 +278,23 @@ internal fun TvSpotlightPlayPill(
             pressedGlow = Glow.None,
         ),
     ) {
-        Box(modifier = Modifier.height(48.dp)) {
+        Box(
+            modifier = Modifier
+                .height(48.dp)
+                .drawWithContent {
+                    drawContent()
+                    // 仅按按钮自身真实渲染宽度绘制底部 3dp 细进度条，不参与测量以免撑宽药丸
+                    if (spec.progressPct > 0) {
+                        val barH = 3.dp.toPx()
+                        val barW = size.width * (spec.progressPct.coerceIn(1, 100) / 100f)
+                        drawRect(
+                            color = Color(0x290E1015),
+                            topLeft = Offset(0f, size.height - barH),
+                            size = Size(barW, barH),
+                        )
+                    }
+                },
+        ) {
             Row(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -322,16 +339,6 @@ internal fun TvSpotlightPlayPill(
                         )
                     }
                 }
-            }
-
-            if (spec.progressPct > 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth(spec.progressPct.coerceIn(1, 100) / 100f)
-                        .height(3.dp)
-                        .background(Color(0x290E1015)),
-                )
             }
         }
     }

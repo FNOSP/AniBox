@@ -19,6 +19,8 @@ class TvSearchMatcherTest {
         '我' to "w", '造' to "z", '洛' to "l", '奇' to "qj",
         '冷' to "l", '淡' to "d", '佐' to "z", '藤' to "t", '同' to "t", '只' to "z",
         '对' to "d", '撒' to "s", '娇' to "j",
+        '体' to "t", '育' to "y", '广' to "g", '东' to "d", '湖' to "h", '南' to "n",
+        '卫' to "w", '视' to "s", '赛' to "s", '事' to "s", '最' to "z", '经' to "j", '典' to "d",
     )
 
     private val resolver = TvSearchMatcher.CjkInitialResolver { ch -> testPinyinMap[ch].orEmpty() }
@@ -85,5 +87,32 @@ class TvSearchMatcherTest {
         assertFalse(TvSearchMatcher.shouldQueryTmdb("XS"))
         assertTrue(TvSearchMatcher.shouldQueryTmdb("学"))
         assertTrue(TvSearchMatcher.shouldQueryTmdb("ROCKY"))
+    }
+
+    @Test
+    fun matchesLiveChannelsByNameMixedPrefixAndDemotesGroupMatch() {
+        // 中英数字混排直播台：CCTV5 / CCTV5TY / C5TY / 5 / 广东体育 GDTY / 湖南卫视 HNWS
+        assertTrue(TvSearchMatcher.scoreLiveChannel("CCTV5", "CCTV5体育", "体育", resolver) >= 1000)
+        assertTrue(TvSearchMatcher.scoreLiveChannel("CCTV5TY", "CCTV5体育", "体育", resolver) >= 1000)
+        assertTrue(TvSearchMatcher.scoreLiveChannel("C5TY", "CCTV5体育", "体育", resolver) >= 900)
+        assertTrue(TvSearchMatcher.scoreLiveChannel("5", "CCTV5体育", "体育", resolver) >= 900)
+        assertTrue(TvSearchMatcher.scoreLiveChannel("GDTY", "广东体育", "体育", resolver) >= 1000)
+        assertTrue(TvSearchMatcher.scoreLiveChannel("HNWS", "湖南卫视", "卫视", resolver) >= 1000)
+
+        // 频道名命中分必须严格高于仅分组命中分（TY 同时命中 广东体育 名与 赛事最经典 体育分组）
+        val nameHit = TvSearchMatcher.scoreLiveChannel("TY", "广东体育", "体育", resolver)
+        val groupHit = TvSearchMatcher.scoreLiveChannel("TY", "赛事最经典", "体育", resolver)
+        assertTrue(nameHit > groupHit)
+        assertTrue(groupHit > 0)
+
+        // 单字母绝不触发分组宽泛匹配（输入 T 不得把 赛事最经典 仅因分组为「体育」而乱拉出来）
+        assertEquals(0, TvSearchMatcher.scoreLiveChannel("T", "赛事最经典", "体育", resolver))
+
+        // 飞牛媒体库直播类型判定：仅 LiveChannel / IPTV 归类为直播电视源，影视类型绝不误判
+        assertTrue(TvSearchMatcher.isFnLiveChannelType("LiveChannel"))
+        assertTrue(TvSearchMatcher.isFnLiveChannelType("IPTV"))
+        assertFalse(TvSearchMatcher.isFnLiveChannelType("Movie"))
+        assertFalse(TvSearchMatcher.isFnLiveChannelType("TV"))
+        assertFalse(TvSearchMatcher.isFnLiveChannelType("Directory"))
     }
 }

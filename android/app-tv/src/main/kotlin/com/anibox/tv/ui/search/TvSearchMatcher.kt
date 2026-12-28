@@ -28,6 +28,8 @@ internal object TvSearchMatcher {
         val hanInitialSlots: List<String>,
         /** 混合序列：英文单词取词首字母、每个汉字取拼音首字母、数字逐位保留。 */
         val mixedInitialSlots: List<String>,
+        /** 展开混合序列：英文按字母保留 + 数字逐位保留 + 汉字取拼音首字母（专用于中英混排前缀，如 CCTV5TY）。 */
+        val expandedMixedSlots: List<String>,
         /** 英文单词列表（含 CamelCase 拆分，全小写，例如 OnlyFans -> ["only", "fans"]）。 */
         val englishTokens: List<String>,
         /** 英文多词首字母串（例如 Harry Potter -> "hp"，OnlyFans -> "of"）。 */
@@ -137,6 +139,7 @@ internal object TvSearchMatcher {
         val compact = StringBuilder(rawLower.length)
         val hanSlots = ArrayList<String>(rawLower.length)
         val mixedSlots = ArrayList<String>(rawLower.length)
+        val expandedSlots = ArrayList<String>(rawLower.length)
         val englishTokens = ArrayList<String>()
         val numberTokens = ArrayList<String>()
 
@@ -151,6 +154,7 @@ internal object TvSearchMatcher {
                     if (initials.isNotEmpty()) {
                         hanSlots.add(initials)
                         mixedSlots.add(initials)
+                        expandedSlots.add(initials)
                     }
                     i++
                 }
@@ -160,6 +164,9 @@ internal object TvSearchMatcher {
                     val rawWord = title.substring(start, i)
                     val lowerWord = rawWord.lowercase()
                     compact.append(lowerWord)
+                    for (letter in lowerWord) {
+                        expandedSlots.add(letter.toString())
+                    }
                     val subWords = splitCamelCase(rawWord)
                     for (sub in subWords) {
                         if (sub.isNotEmpty()) {
@@ -178,6 +185,7 @@ internal object TvSearchMatcher {
                         val s = d.toString()
                         hanSlots.add(s)
                         mixedSlots.add(s)
+                        expandedSlots.add(s)
                     }
                 }
                 else -> i++
@@ -193,10 +201,22 @@ internal object TvSearchMatcher {
             compactLower = compact.toString(),
             hanInitialSlots = hanSlots,
             mixedInitialSlots = mixedSlots,
+            expandedMixedSlots = expandedSlots,
             englishTokens = englishTokens,
             englishAcronym = englishAcronym,
             numberTokens = numberTokens,
         )
+    }
+
+    /**
+     * 判断飞牛媒体库条目类型是否属于直播电视源（LiveChannel / IPTV），
+     * 供搜索页在默认关闭「搜索直播电视源」时彻底将其排除出影视检索范围。
+     */
+    fun isFnLiveChannelType(type: String): Boolean {
+        val t = type.trim()
+        return t.equals("LiveChannel", ignoreCase = true) ||
+            t.equals("IPTV", ignoreCase = true) ||
+            t.contains("LiveChannel", ignoreCase = true)
     }
 
     /**
@@ -241,6 +261,41 @@ internal object TvSearchMatcher {
             0
         }
         return maxOf(primaryScore, originalScore)
+    }
+
+    /**
+     * 计算单个直播电视频道（频道名 + 分组名）对查询词的精准匹配分数（0 = 不匹配，越高越相关）：
+     * - 频道名按全量规则打分（支持 CCTV5 / CCTV5TY / GDTY / HNWS / 5 / 广东体育 等）；
+     * - 仅当查询含汉字或有效长度 >= 2 时，额外支持按分组名匹配（降档计分，保证频道名命中绝对优先于分组命中）。
+     */
+    fun scoreLiveChannel(
+        query: String,
+        channelName: String,
+        groupName: String = "",
+        resolver: CjkInitialResolver = defaultResolver,
+    ): Int {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return 0
+        return scoreLiveChannelIndexed(
+            query = cleanQuery,
+            nameIndex = indexOf(channelName, resolver),
+            groupIndex = if (groupName.isNotBlank()) indexOf(groupName, resolver) else null,
+        )
+    }
+
+    internal fun scoreLiveChannelIndexed(
+        query: String,
+        nameIndex: TitleSearchIndex,
+        groupIndex: TitleSearchIndex?,
+    ): Int {
+        val nameScore = scoreTitle(query, nameIndex)
+        if (nameScore > 0) return nameScore
+        if (groupIndex == null) return 0
+        val hasCjk = query.any(::isCjk)
+        val compactLen = query.count { isAsciiLetter(it) || it.isDigit() }
+        if (!hasCjk && compactLen < 2) return 0
+        val grpScore = scoreTitle(query, groupIndex)
+        return if (grpScore > 0) (grpScore * 55 / 100).coerceAtLeast(1) else 0
     }
 
     internal fun scoreTitle(
@@ -313,13 +368,23 @@ internal object TvSearchMatcher {
             }
         }
 
-        // 2E. 中英混合首字母连续匹配（如 RCLKD -> Re:从零开始的异世界生活）
+        // 2E. 中英混合首字母连续匹配（如 RCLKD -> Re:从零开始的异世界生活，C5TY -> CCTV5体育）
         if (index.mixedInitialSlots.isNotEmpty()) {
             val matchPos = findSlotSequence(qCompact, index.mixedInitialSlots)
             if (matchPos == 0) {
                 best = maxOf(best, 950)
             } else if (matchPos > 0 && qCompact.length >= 2) {
                 best = maxOf(best, 760)
+            }
+        }
+
+        // 2E-2. 中英混排完整英文前缀 + 汉字首字母匹配（仅对同时含英文字母与汉字的标题生效，
+        //       如 CCTV5TY -> CCTV5体育、RECLKS -> Re:从零开始的异世界生活，严格从位置 0 起避免纯英文短子串误命中）
+        if (index.hanInitialSlots.isNotEmpty() && index.englishTokens.isNotEmpty() && index.expandedMixedSlots.isNotEmpty()) {
+            val matchPos = findSlotSequence(qCompact, index.expandedMixedSlots)
+            if (matchPos == 0) {
+                val exactBonus = if (qCompact.length == index.expandedMixedSlots.size) 90 else 0
+                best = maxOf(best, 980 + exactBonus)
             }
         }
 

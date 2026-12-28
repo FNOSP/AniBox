@@ -95,6 +95,7 @@ class TvNasServiceClient(context: Context) {
         path: String,
         query: Map<String, String>? = null,
         bodyJson: JSONObject? = null,
+        timeoutMs: Long = 20_000L,
     ): Pair<Int, JSONObject> {
         val base = normalizeBase(rawBase)
         require(base.isNotEmpty()) { "未配置 AniBox NAS 服务地址" }
@@ -133,7 +134,16 @@ class TvNasServiceClient(context: Context) {
             reqBuilder.get()
         }
 
-        return http.newCall(reqBuilder.build()).execute().use { resp ->
+        val client = if (timeoutMs == 20_000L) {
+            http
+        } else {
+            http.newBuilder()
+                .connectTimeout(timeoutMs.coerceAtMost(15_000L), TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        }
+
+        return client.newCall(reqBuilder.build()).execute().use { resp ->
             val str = resp.body?.string().orEmpty()
             val root = runCatching { JSONObject(str) }.getOrElse {
                 JSONObject().apply {
@@ -143,6 +153,43 @@ class TvNasServiceClient(context: Context) {
             }
             resp.code to root
         }
+    }
+
+    /**
+     * 通过 ABK1 签名链路调用 NAS 短剧服务端接口（GET / POST `/api/v1/duanju/...`），
+     * 自动完成 TV 实例激活并在非 2xx 时透出服务端真实错误文案。
+     */
+    fun duanjuSignedRequest(
+        rawBase: String,
+        authCode: String,
+        method: String,
+        path: String,
+        query: Map<String, String>? = null,
+        bodyJson: JSONObject? = null,
+        timeoutMs: Long = 20_000L,
+    ): JSONObject {
+        val base = normalizeBase(rawBase)
+        require(base.isNotEmpty()) { "未配置 AniBox NAS 服务地址" }
+        val code = authCode.trim()
+        require(code.isNotEmpty()) { "未配置 ABK1 授权码" }
+        ensureActivated(base, code)
+        val (status, root) = signedRequest(
+            rawBase = base,
+            authCode = code,
+            method = method,
+            path = path,
+            query = query,
+            bodyJson = bodyJson,
+            timeoutMs = timeoutMs,
+        )
+        if (status !in 200..299) {
+            val msg = root.optString("error")
+                .ifBlank { root.optString("detail") }
+                .ifBlank { root.optString("msg") }
+                .ifBlank { "NAS 短剧服务返回异常（HTTP $status）" }
+            error(msg)
+        }
+        return root
     }
 
     /**

@@ -14,8 +14,8 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { prefersReducedMotion } from "../../lib/motion";
 
-const SPRING_STIFFNESS = 260;
-const SPRING_EPSILON = 0.0012;
+const SPRING_STIFFNESS = 250;
+const SPRING_EPSILON = 0.0005;
 const TRACKPAD_IDLE_SETTLE_MS = 90;
 const REACH_TOP_GUARD_MS = 240;
 const EXPAND_SETTLE_GUARD_MS = 320;
@@ -76,14 +76,20 @@ export function useHeroImmersiveWheel({
   const applyProgress = useCallback(
     (rawP: number) => {
       const p = Math.max(0, Math.min(1, rawP));
-      // 羽化宽度采用快速展开曲线（p^0.45）：清晰图刚离开屏幕边界 1px，左缘与下缘物理边即恒定 alpha=0
-      // 且迅速长出远超缩进距离的 Smoothstep 丝绸羽化带，正反切换任意一帧都绝不暴露方正矩形边缘。
-      const fp = p <= 0.0005 ? 0 : Math.min(1, Math.pow(p, 0.45));
+      // 有限斜率平滑展开曲线 1 - (1 - p)^2.6：
+      // · 起点/回全屏收尾 p→0 时导数有限（p=0.0005 时羽化宽仅 <1px），彻底消灭 p^0.45 奇点导致最后“咔哒”跳变；
+      // · 过渡中途（如 p=0.10..0.30）羽化宽度仍保持缩进距离的 3~4 倍且物理边恒定 alpha=0，绝不露方正硬边；
+      // · 停泊终态（p>=0.9995）切入 data-dock-state="docked" 使用零 calc() 纯静态遮罩，由 GPU 永久缓存。
+      const fp = p <= 0.0004 ? 0 : p >= 0.9996 ? 1 : 1 - Math.pow(1 - p, 2.6);
+      const nextState = p <= 0.0004 ? "full" : p >= 0.9996 ? "docked" : "moving";
       const stage = stageRef.current;
       if (stage) {
         stage.style.setProperty("--sphot-dock-p", p.toFixed(4));
         stage.style.setProperty("--sphot-feather-p", fp.toFixed(4));
-        const nextDocking = p > 0.0005 ? "1" : "0";
+        if (stage.dataset.dockState !== nextState) {
+          stage.dataset.dockState = nextState;
+        }
+        const nextDocking = nextState === "full" ? "0" : "1";
         if (stage.dataset.docking !== nextDocking) {
           stage.dataset.docking = nextDocking;
         }

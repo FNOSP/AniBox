@@ -32,6 +32,7 @@ import {
   type HeroResumeInfo,
 } from "../../lib/heroResume";
 import { imgUrl, NAS_HERO_IMG_WIDTH } from "../../lib/images";
+import { getBlurredHeroUrl, peekBlurredHeroUrl } from "../../lib/heroBlurCache";
 import { prefersReducedMotion } from "../../lib/motion";
 import {
   createCycleClock,
@@ -282,30 +283,88 @@ export function SpotlightHero({
 
   const activeSrc = activeItem ? backdropOf(activeItem) : "";
 
-  // 底层同源柔糊氛围图双槽缓冲（对照 izuko-tv TvWallPadHero：新图叠在旧图上 600ms 柔滑淡入，
-  // 淡入收官后及时卸掉旧槽释放 GPU 纹理，展开态切换轮播时绝不硬切或闪黑）
-  const [blurFront, setBlurFront] = useState<string>(activeSrc);
-  const [blurBack, setBlurBack] = useState<string>("");
-  const blurSwapGenRef = useRef(0);
+  // 底层同源柔糊氛围图双槽缓冲（参照 izuko-tv TvBackdropBlur + TvWallPadHero）：
+  // 1) 优先使用 160×90 预模糊小图 dataURL（0% 实时 CSS blur 开销，根治 WebView2 离屏模糊频闪）；
+  // 2) 用 ref 持有上一张 URL 与清理定时器，绝不把 front 放进依赖数组导致清理定时器被误杀残留双层 DOM。
+  type BlurSlotState = { url: string; preblurred: boolean };
+  const [blurFront, setBlurFront] = useState<BlurSlotState>(() => {
+    if (!activeSrc) return { url: "", preblurred: false };
+    const cached = peekBlurredHeroUrl(activeSrc);
+    return cached ? { url: cached, preblurred: true } : { url: activeSrc, preblurred: false };
+  });
+  const [blurBack, setBlurBack] = useState<BlurSlotState | null>(null);
   const [blurGen, setBlurGen] = useState(0);
+  const blurFrontRef = useRef<BlurSlotState>(blurFront);
+  blurFrontRef.current = blurFront;
+  const blurRawSrcRef = useRef<string>(activeSrc);
+  const blurClearTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
+    if (blurClearTimerRef.current != null) {
+      window.clearTimeout(blurClearTimerRef.current);
+      blurClearTimerRef.current = null;
+    }
     if (!activeSrc) {
-      setBlurFront("");
-      setBlurBack("");
+      blurRawSrcRef.current = "";
+      setBlurFront({ url: "", preblurred: false });
+      setBlurBack(null);
       return;
     }
-    if (activeSrc === blurFront) return;
-    const prev = blurFront;
-    setBlurBack(prev);
-    setBlurFront(activeSrc);
-    blurSwapGenRef.current += 1;
-    setBlurGen(blurSwapGenRef.current);
-    if (!prev) return;
-    const t = window.setTimeout(() => {
-      setBlurBack((cur) => (cur === prev ? "" : cur));
-    }, 660);
-    return () => window.clearTimeout(t);
-  }, [activeSrc, blurFront]);
+    let alive = true;
+    const commit = (next: BlurSlotState) => {
+      if (!alive) return;
+      const prev = blurFrontRef.current;
+      if (prev.url === next.url && prev.preblurred === next.preblurred) {
+        blurRawSrcRef.current = activeSrc;
+        return;
+      }
+      // 仅真正切换影片时做 600ms 双槽交叉淡入；同图异步完成预模糊小图升级时静默原地替换，零多余动画
+      const isMovieSwap = Boolean(blurRawSrcRef.current && blurRawSrcRef.current !== activeSrc);
+      const shouldFade = isMovieSwap && Boolean(prev.url && prev.url !== next.url);
+      blurRawSrcRef.current = activeSrc;
+      if (shouldFade) {
+        setBlurBack(prev);
+        setBlurGen((g) => g + 1);
+      } else {
+        setBlurBack(null);
+      }
+      blurFrontRef.current = next;
+      setBlurFront(next);
+      if (shouldFade) {
+        if (blurClearTimerRef.current != null) window.clearTimeout(blurClearTimerRef.current);
+        blurClearTimerRef.current = window.setTimeout(() => {
+          setBlurBack(null);
+          blurClearTimerRef.current = null;
+        }, 640);
+      }
+    };
+
+    const hit = peekBlurredHeroUrl(activeSrc);
+    if (hit !== undefined) {
+      commit(hit ? { url: hit, preblurred: true } : { url: activeSrc, preblurred: false });
+      return () => {
+        alive = false;
+      };
+    }
+
+    // 未命中缓存时先异步生成 160×90 预模糊小图（约 15~30ms），生成完直接一次切换，避免同图先糊后换闪一次
+    void getBlurredHeroUrl(activeSrc).then((blurred) => {
+      commit(blurred ? { url: blurred, preblurred: true } : { url: activeSrc, preblurred: false });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activeSrc]);
+
+  useEffect(
+    () => () => {
+      if (blurClearTimerRef.current != null) {
+        window.clearTimeout(blurClearTimerRef.current);
+        blurClearTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   // 自动轮播：只依赖 (n, copyKey, paused)，完全与 CSS 进度条动画严丝合缝
   useEffect(() => {
@@ -343,7 +402,10 @@ export function SpotlightHero({
     for (const it of neighbors) {
       if (!it) continue;
       const bdUrl = backdropOf(it);
-      if (bdUrl) prefetchRippleImage(bdUrl);
+      if (bdUrl) {
+        prefetchRippleImage(bdUrl);
+        void getBlurredHeroUrl(bdUrl);
+      }
       if (logos[it.guid]) prefetchDomImage(imgUrl(logos[it.guid]));
       const rawPoster = posters?.[it.guid] || (visualReady ? it.poster || "" : "");
       if (rawPoster) prefetchDomImage(imgUrl(rawPoster));
@@ -500,27 +562,29 @@ export function SpotlightHero({
       data-dir={slideDir}
       style={heroVars}
     >
-      {/* 0. 底层同源柔糊氛围底板（对照 izuko-tv TvWallPadHero：铺在清晰图下方，新旧双槽柔滑交叉淡入；
+      {/* 0. 底层同源柔糊氛围底板（160×90 预模糊小图 GPU 双线性拉伸，0% 实时 blur 开销；
           上层清晰图经左/下双轴 Smoothstep 透明羽化后直接融进这层同源模糊底，全屏态隐身零蒙灰） */}
       <div className="sphot-blur-backdrop" aria-hidden="true">
-        {blurBack && (
+        {blurBack?.url && (
           <div
-            className="sphot-blur-backdrop-img is-back"
-            style={{ backgroundImage: `url("${blurBack}")` }}
+            className={`sphot-blur-backdrop-img is-back${blurBack.preblurred ? "" : " is-css-blur"}`}
+            style={{ backgroundImage: `url("${blurBack.url}")` }}
           />
         )}
-        {blurFront && (
+        {blurFront.url && (
           <div
             key={blurGen}
-            className={`sphot-blur-backdrop-img${blurBack ? " is-entering" : ""}`}
-            style={{ backgroundImage: `url("${blurFront}")` }}
+            className={`sphot-blur-backdrop-img${blurBack?.url ? " is-entering" : ""}${
+              blurFront.preblurred ? "" : " is-css-blur"
+            }`}
+            style={{ backgroundImage: `url("${blurFront.url}")` }}
           />
         )}
         <div className="sphot-blur-backdrop-tint" />
       </div>
 
-      {/* 1. 顶层高清剧照容器（WebGL 水波纹转场）：全屏态 100% 铺满无遮罩；
-          下滚时以右上角为轴缩成小图，同时对自身左缘与下缘施加 15 段 Smoothstep 双轴透明羽化露出底层同源柔糊底 */}
+      {/* 1. 顶层高清剧照容器：全屏态 100% 保留 WebGL 水波纹转场；
+          下滚羽化停泊态自动切为纯 CSS 双槽 600ms 柔滑淡入，杜绝 WebGL 与 mask-composite 离屏合成冲突频闪 */}
       <div className="sphot-backdrop-shell" aria-hidden="true">
         <HeroRippleBackdrop
           activeSrc={activeSrc}
@@ -528,6 +592,7 @@ export function SpotlightHero({
           hasSwapped={hasSwapped}
           transitionKey={copyKey}
           reduced={reduced}
+          simpleFade={!immersive}
           durationMs={BG_SPRING_MS}
         />
       </div>

@@ -294,6 +294,7 @@ export function HeroRippleBackdrop({
   hasSwapped,
   transitionKey,
   reduced = false,
+  simpleFade = false,
   durationMs = 900,
 }: {
   activeSrc: string;
@@ -301,6 +302,8 @@ export function HeroRippleBackdrop({
   hasSwapped: boolean;
   transitionKey: number;
   reduced?: boolean;
+  /** 缩小羽化停泊态启用纯 CSS 双槽柔滑淡入，避免 WebGL <canvas> 嵌在 mask-composite 离屏合成层内引发 Windows DirectComposition 频闪 */
+  simpleFade?: boolean;
   durationMs?: number;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -308,10 +311,15 @@ export function HeroRippleBackdrop({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const glRef = useRef<GlResources | null>(null);
   const rafRef = useRef<number | null>(null);
+  const fadeTimerRef = useRef<number | null>(null);
   const prevSrcRef = useRef<string>("");
   const ripplingRef = useRef(false);
+  const simpleFadeRef = useRef(simpleFade);
+  simpleFadeRef.current = simpleFade;
 
   const [displaySrc, setDisplaySrc] = useState<string>(activeSrc);
+  const [fadeBackSrc, setFadeBackSrc] = useState<string>("");
+  const [fadeGen, setFadeGen] = useState(0);
   const [rippling, setRippling] = useState(false);
   // 每次水波纹结束递增，确保底层 Ken Burns 从 scale(1) 0% 帧起步，撤掉 canvas 时零跳变
   const [mediaKey, setMediaKey] = useState(0);
@@ -336,12 +344,16 @@ export function HeroRippleBackdrop({
     };
   }, []);
 
-  // 组件卸载时彻底释放 WebGL 资源与动画帧
+  // 组件卸载时彻底释放 WebGL 资源、淡入清理定时器与动画帧
   useEffect(() => {
     return () => {
       if (rafRef.current != null) {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
+      }
+      if (fadeTimerRef.current != null) {
+        window.clearTimeout(fadeTimerRef.current);
+        fadeTimerRef.current = null;
       }
       disposeGlResources(glRef.current);
       glRef.current = null;
@@ -360,7 +372,7 @@ export function HeroRippleBackdrop({
 
     const prevSrc = prevSrcRef.current;
 
-    // 首次加载、同图刷新或开启减弱动效：不跑水波纹，直接更新静态背景
+    // 首次加载、同图刷新或开启减弱动效：不跑转场，直接更新静态背景
     if (!activeSrc || !hasSwapped || reduced || !prevSrc || prevSrc === activeSrc) {
       stopRaf();
       ripplingRef.current = false;
@@ -371,11 +383,37 @@ export function HeroRippleBackdrop({
         prefetchRippleImage(activeSrc);
       } else {
         setDisplaySrc("");
+        setFadeBackSrc("");
       }
       return;
     }
 
-    // 真正切页：并发确保旧图与新图解码完成后，启动 WebGL 水波纹幕布动画
+    // 缩小羽化停泊态：改走纯 CSS 双槽 600ms 交叉淡入（旧图托底不闪黑，新图解码就绪后原地淡入，
+    // 彻底避开 WebGL 交换链与 CSS 双轴 mask 离屏层的 DirectComposition 冲突频闪）
+    if (simpleFadeRef.current) {
+      stopRaf();
+      ripplingRef.current = false;
+      setRippling(false);
+      void loadRippleImage(activeSrc).then(() => {
+        if (cancelled) return;
+        const old = prevSrcRef.current;
+        prevSrcRef.current = activeSrc;
+        setFadeBackSrc(old && old !== activeSrc ? old : "");
+        setDisplaySrc(activeSrc);
+        setFadeGen((g) => g + 1);
+        if (fadeTimerRef.current != null) window.clearTimeout(fadeTimerRef.current);
+        fadeTimerRef.current = window.setTimeout(() => {
+          setFadeBackSrc("");
+          fadeTimerRef.current = null;
+        }, 640);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // 全屏沉浸态真正切页：并发确保旧图与新图解码完成后，启动原版 WebGL 水波纹幕布动画
+    setFadeBackSrc("");
     void (async () => {
       const [fromImg, toImg] = await Promise.all([
         loadRippleImage(prevSrc),
@@ -519,10 +557,16 @@ export function HeroRippleBackdrop({
       data-anim={displaySrc ? "init" : "empty"}
       aria-hidden="true"
     >
+      {fadeBackSrc && (
+        <div
+          className="sphot-bg-media sphot-bg-media-back"
+          style={{ backgroundImage: `url('${fadeBackSrc}')` }}
+        />
+      )}
       <div
         ref={mediaRef}
-        key={mediaKey}
-        className="sphot-bg-media"
+        key={`${mediaKey}-${fadeGen}`}
+        className={`sphot-bg-media${fadeBackSrc ? " is-crossfade-in" : ""}`}
         style={
           displaySrc
             ? {

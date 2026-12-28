@@ -31,7 +31,9 @@ import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
+import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 
@@ -106,7 +108,8 @@ fun TvProfileAccountPane(
                             onClick = { onPlayWatchRecord(rec.guid, rec.title) },
                             shape = RoundedCornerShape(12.dp),
                             focusedScale = 1.02f,
-                            unfocusedBg = palette.surface2,
+                            unfocusedBg = palette.surface1,
+                            focusedBg = palette.surface2,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -164,9 +167,7 @@ internal fun ProfileSectionCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(palette.surface1)
-            .border(1.dp, palette.glassBorder, shape)
+            .tvFrostedGlass(shape = shape, level = TvGlassLevel.PANEL)
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {

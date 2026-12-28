@@ -1,6 +1,8 @@
 package com.anibox.tv.ui.profile
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -31,25 +33,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.anibox.core.model.FnLibrary
 import com.anibox.core.model.FnSession
+import com.anibox.tv.ui.components.LocalTvLitePerformance
 import com.anibox.tv.ui.components.TvAnimatedIcon
-import com.anibox.tv.ui.components.TvFocusCard
+import com.anibox.tv.ui.components.TvGlassLevel
+import com.anibox.tv.ui.components.tvClickable
+import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvMotion
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -67,7 +77,10 @@ enum class TvProfileSection(
 }
 
 /**
- * 优化重构的 Apple TV 风格双栏「我的与设置」中心（移除书籍与碎片化弹窗，左侧目录 + 右侧大屏玻璃面板）。
+ * Apple TV 浅灰半透玻璃双栏「我的与设置」中心：
+ * - 左侧标签栏遥控器上下移焦即刻直接切换右侧面板（无需再按确定键）；
+ * - 从右侧设置面板按左键返回时精准落焦当前选中标签，绝不误切回其它项；
+ * - 按确定键或右键顺滑进入右侧当前面板。
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -84,7 +97,10 @@ fun TvProfileScreen(
 ) {
     val palette = TvThemeTokens.palette
     val reduced = rememberReducedMotion()
+    val focusManager = LocalFocusManager.current
     var activeSection by remember(initialSection) { mutableStateOf(initialSection) }
+    val latestActiveSection by rememberUpdatedState(activeSection)
+    val sectionRequesters = remember { TvProfileSection.entries.associateWith { FocusRequester() } }
 
     Row(
         modifier = modifier
@@ -97,24 +113,21 @@ fun TvProfileScreen(
             ),
         horizontalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        // 左侧 Apple TV 风格优雅设置侧栏
+        // 左侧 Apple TV 浅灰半透玻璃设置侧栏
         Column(
             modifier = Modifier
                 .width(276.dp)
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 顶部极简个人名片卡
+            // 顶部极简个人名片卡（浅灰半透玻璃）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(TvMetrics.RadiusLg))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF1A243E), palette.surface1),
-                        ),
+                    .tvFrostedGlass(
+                        shape = RoundedCornerShape(TvMetrics.RadiusLg),
+                        level = TvGlassLevel.PANEL,
                     )
-                    .border(1.dp, palette.glassBorder, RoundedCornerShape(TvMetrics.RadiusLg))
                     .padding(18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -123,13 +136,13 @@ fun TvProfileScreen(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(palette.accentSoft),
+                        .background(Color.White.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     TvAnimatedIcon(
                         imageVector = Icons.Rounded.AccountCircle,
                         contentDescription = null,
-                        tint = palette.accent,
+                        tint = palette.textPrimary,
                         modifier = Modifier.size(28.dp),
                     )
                 }
@@ -154,59 +167,46 @@ fun TvProfileScreen(
 
             Spacer(modifier = Modifier.height(4.dp))
 
+            val entries = TvProfileSection.entries
             Column(
                 modifier = Modifier
-                    .focusRequester(contentFocusRequester)
-                    .focusRestorer()
+                    .focusProperties {
+                        @Suppress("DEPRECATION")
+                        enter = { sectionRequesters[latestActiveSection] ?: FocusRequester.Default }
+                    }
                     .focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TvProfileSection.entries.forEach { sec ->
+                entries.forEachIndexed { index, sec ->
                     val selected = sec == activeSection
-                    TvFocusCard(
-                        onClick = { activeSection = sec },
-                        shape = RoundedCornerShape(TvMetrics.RadiusMd),
-                        focusedScale = 1.035f,
-                        unfocusedBg = if (selected) palette.accentSoft else Color.Transparent,
-                        focusedBg = palette.primaryActionBg,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { focused ->
-                        val fg = when {
-                            focused -> palette.primaryActionOn
-                            selected -> palette.accent
-                            else -> palette.textSecondary
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            TvAnimatedIcon(
-                                imageVector = sec.icon,
-                                contentDescription = sec.label,
-                                tint = fg,
-                                triggerKey = if (focused || selected) "${sec.name}_$focused" else null,
-                                modifier = Modifier.size(19.dp),
-                            )
-                            Text(
-                                text = sec.label,
-                                color = fg,
-                                fontSize = 15.sp,
-                                fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        }
-                    }
+                    TvProfileNavItem(
+                        section = sec,
+                        selected = selected,
+                        isLast = index == entries.lastIndex,
+                        itemRequester = sectionRequesters.getValue(sec),
+                        contentFocusRequester = if (selected) contentFocusRequester else null,
+                        onFocusSelect = {
+                            if (latestActiveSection != sec) {
+                                activeSection = sec
+                            }
+                        },
+                        onEnterRightPane = {
+                            if (latestActiveSection != sec) {
+                                activeSection = sec
+                            }
+                            focusManager.moveFocus(FocusDirection.Right)
+                        },
+                    )
                 }
             }
         }
 
-        // 右侧精致内容舞台
+        // 右侧浅灰半透玻璃内容舞台
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
+                .focusGroup()
                 .verticalScroll(rememberScrollState()),
         ) {
             AnimatedContent(
@@ -230,5 +230,100 @@ fun TvProfileScreen(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun TvProfileNavItem(
+    section: TvProfileSection,
+    selected: Boolean,
+    isLast: Boolean,
+    itemRequester: FocusRequester,
+    contentFocusRequester: FocusRequester?,
+    onFocusSelect: () -> Unit,
+    onEnterRightPane: () -> Unit,
+) {
+    val palette = TvThemeTokens.palette
+    val reduced = rememberReducedMotion()
+    val lite = LocalTvLitePerformance.current
+    var focused by remember { mutableStateOf(false) }
+
+    val scale by animateFloatAsState(
+        targetValue = if (focused) (if (reduced || lite) 1.015f else 1.035f) else 1f,
+        animationSpec = TvMotion.focusScaleSpec(reduced),
+        label = "profile_nav_scale",
+    )
+    val bg by animateColorAsState(
+        targetValue = when {
+            focused -> palette.primaryActionBg
+            selected -> Color(0x45EFF4FA)
+            else -> Color(0x20E4EAF5)
+        },
+        animationSpec = TvMotion.colorSpec(reduced),
+        label = "profile_nav_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            focused -> palette.focusRing
+            selected -> Color.White.copy(alpha = 0.42f)
+            else -> Color.White.copy(alpha = 0.22f)
+        },
+        animationSpec = TvMotion.colorSpec(reduced),
+        label = "profile_nav_border",
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            focused -> palette.primaryActionOn
+            selected -> Color.White
+            else -> palette.textSecondary
+        },
+        animationSpec = TvMotion.colorSpec(reduced),
+        label = "profile_nav_fg",
+    )
+    val shape = RoundedCornerShape(TvMetrics.RadiusMd)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(if (focused) 6f else 0f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(bg)
+            .border(if (focused) 2.dp else 1.dp, borderColor, shape)
+            .then(if (contentFocusRequester != null) Modifier.focusRequester(contentFocusRequester) else Modifier)
+            .focusRequester(itemRequester)
+            .focusProperties {
+                left = FocusRequester.Cancel
+                if (isLast) down = FocusRequester.Cancel
+            }
+            .onFocusChanged { state ->
+                val now = state.isFocused
+                focused = now
+                if (now) {
+                    onFocusSelect()
+                }
+            }
+            .tvClickable(onClick = onEnterRightPane)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        TvAnimatedIcon(
+            imageVector = section.icon,
+            contentDescription = section.label,
+            tint = fg,
+            triggerKey = if (focused || selected) "${section.name}_${focused}_$selected" else null,
+            modifier = Modifier.size(19.dp),
+        )
+        Text(
+            text = section.label,
+            color = fg,
+            fontSize = 15.sp,
+            fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
+        )
     }
 }

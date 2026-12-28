@@ -37,8 +37,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -46,6 +48,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,8 +106,8 @@ fun TvTopNavBar(
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.62f),
-                    0.7f to Color.Black.copy(alpha = 0.24f),
+                    0f to Color(0x4D1C1F26),
+                    0.68f to Color(0x1C1C1F26),
                     1f to Color.Transparent,
                 ),
             )
@@ -131,25 +134,22 @@ fun TvTopNavBar(
             )
             Text(
                 text = "TV",
-                color = palette.accent,
+                color = Color.White.copy(alpha = 0.94f),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(palette.accentSoft)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .tvFrostedGlass(shape = RoundedCornerShape(7.dp), level = TvGlassLevel.PILL, borderWidth = 0.8.dp)
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
             )
         }
 
-        // 中央液态玻璃悬浮导航胶囊（方向键/按键移焦即刻整体切页，从内容区按上键返回时稳落当前选中项）
+        // 中央浅灰半透玻璃悬浮导航胶囊（方向键/按键移焦即刻整体切页，从内容区按上键返回时稳落当前选中项）
         val capsuleShape = RoundedCornerShape(TvMetrics.RadiusPill)
         val tabEntries = TvMainTab.entries
         Row(
             modifier = Modifier
                 .align(Alignment.Center)
-                .clip(capsuleShape)
-                .background(palette.glassBg)
-                .border(1.dp, palette.glassBorder, capsuleShape)
+                .tvFrostedGlass(shape = capsuleShape, level = TvGlassLevel.BAR)
                 .padding(horizontal = 6.dp, vertical = 5.dp)
                 .onFocusChanged { onNavFocusChanged(it.hasFocus) }
                 .focusProperties {
@@ -236,7 +236,7 @@ private fun TvNavTabItem(
     val bg by animateColorAsState(
         targetValue = when {
             focused -> palette.primaryActionBg
-            selected -> Color.White.copy(alpha = 0.18f)
+            selected -> Color.White.copy(alpha = 0.28f)
             else -> Color.Transparent
         },
         animationSpec = TvMotion.colorSpec(reduced),
@@ -245,12 +245,21 @@ private fun TvNavTabItem(
     val fg by animateColorAsState(
         targetValue = when {
             focused -> palette.primaryActionOn
-            selected -> palette.textPrimary
-            else -> palette.textSecondary
+            selected -> Color.White
+            else -> Color(0xEBEEF3FA)
         },
         animationSpec = TvMotion.colorSpec(reduced),
         label = "nav_tab_fg",
     )
+    val labelShadow = if (focused) {
+        null
+    } else {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.34f),
+            offset = Offset(0f, 1f),
+            blurRadius = 6f,
+        )
+    }
     val shape = RoundedCornerShape(TvMetrics.RadiusPill)
 
     Row(
@@ -299,6 +308,7 @@ private fun TvNavTabItem(
             color = fg,
             fontSize = 14.sp,
             fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
+            style = if (labelShadow != null) TextStyle(shadow = labelShadow) else TextStyle.Default,
         )
     }
 }

@@ -30,6 +30,7 @@ import com.anibox.tv.app.TvImageCache
 import com.anibox.tv.data.TvLanPushEvent
 import com.anibox.tv.data.TvPerformanceMode
 import com.anibox.tv.ui.components.LocalTvLitePerformance
+import com.anibox.tv.ui.components.TvGlassAmbientCanvas
 import com.anibox.tv.ui.components.TvMainTab
 import com.anibox.tv.ui.components.TvOverlayToastHost
 import com.anibox.tv.ui.components.TvToastBus
@@ -73,6 +74,7 @@ fun TvAppShell(
     var homeRefreshTick by remember { mutableIntStateOf(0) }
     var lastExitBackMs by remember { mutableLongStateOf(0L) }
     var topNavHasFocus by remember { mutableStateOf(false) }
+    var switchFromTopNav by remember { mutableStateOf(false) }
     var focusTopNavTick by remember { mutableIntStateOf(0) }
 
     val topNavFocus = remember { FocusRequester() }
@@ -116,19 +118,22 @@ fun TvAppShell(
         }
     }
 
-    // 首次进入或从二级页切回主页时把默认焦点交给内容舞台
+    // 首次进入或从二级页切回主页时把默认焦点交给内容舞台（不覆写 topNavHasFocus，避免加载态失败后破坏顶栏焦点状态）
     LaunchedEffect(route) {
         if (route is TvRoute.Main) {
-            topNavHasFocus = false
             runCatching { contentFocus.requestFocus() }
         }
     }
 
-    // 非顶栏焦点触发的切页（如首页“浏览发现页”、直播“前往设置”等）才自动聚焦到新页面内容区；
-    // 用户在顶部标签栏左右按键切换时保留顶栏焦点，确保可以一路连续顺滑直切所有页面。
+    // 非顶栏触发的切页（如首页“浏览发现页”、直播“前往设置”等）才自动聚焦到新页面内容区；
+    // 用户在顶部标签栏左右按键切换时严格保留顶栏焦点，确保可以一路连续顺滑直切所有页面。
     LaunchedEffect(currentTab) {
-        if (route is TvRoute.Main && !topNavHasFocus) {
-            runCatching { contentFocus.requestFocus() }
+        if (route is TvRoute.Main) {
+            if (switchFromTopNav || topNavHasFocus) {
+                switchFromTopNav = false
+            } else {
+                runCatching { contentFocus.requestFocus() }
+            }
         }
     }
 
@@ -198,10 +203,9 @@ fun TvAppShell(
 
     CompositionLocalProvider(LocalTvLitePerformance provides isLitePerf) {
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.canvas),
+        modifier = Modifier.fillMaxSize(),
     ) {
+        TvGlassAmbientCanvas()
         when (val activeRoute = route) {
             TvRoute.Main -> {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -323,6 +327,7 @@ fun TvAppShell(
                         username = session?.username.orEmpty(),
                         navFocusRequester = topNavFocus,
                         onSelectTab = { next ->
+                            switchFromTopNav = true
                             if (next == TvMainTab.PROFILE && currentTab != TvMainTab.PROFILE) {
                                 profileInitialSection = TvProfileSection.ACCOUNT
                             }

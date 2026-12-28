@@ -36,32 +36,32 @@ object TvMetrics {
 }
 
 /**
- * AniBox TV 深邃影院调色盘（基于 Radix Dark Slate / Indigo / Amber / Green / Red 规范）。
+ * AniBox TV 浅灰半透玻璃影院调色盘（基于 Apple tvOS / Radix Neutral Gray 规范，告别实心黑）：
  */
 @Immutable
 data class TvPalette(
-    val canvas: Color = Color(0xFF07090E),
-    val surface1: Color = Color(0xFF10141F),
-    val surface2: Color = Color(0xFF171D2C),
-    val surface3: Color = Color(0xFF20283B),
-    val glassBg: Color = Color(0xB8121723),
-    val glassFill: Color = Color(0x1AFFFFFF),
-    val glassFillFocused: Color = Color(0x33FFFFFF),
-    val glassBorder: Color = Color(0x26FFFFFF),
-    val focusRing: Color = Color(0xF0FFFFFF),
-    val focusHalo: Color = Color(0x40FFFFFF),
-    val textPrimary: Color = Color(0xFFF5F7FB),
-    val textSecondary: Color = Color(0xFFB3BDCE),
-    val textMuted: Color = Color(0xFF7C879C),
-    val accent: Color = Color(0xFF6B93FF),
-    val accentSoft: Color = Color(0x2B6B93FF),
-    val primaryActionBg: Color = Color(0xFFF5F7FB),
-    val primaryActionOn: Color = Color(0xFF0B0E14),
+    val canvas: Color = Color(0xFF1C1F26),
+    val surface1: Color = Color(0x2CE6ECF5),
+    val surface2: Color = Color(0x42EEF3FA),
+    val surface3: Color = Color(0x59F2F6FC),
+    val glassBg: Color = Color(0x6E6C7382),
+    val glassFill: Color = Color(0x2EE6ECF5),
+    val glassFillFocused: Color = Color(0x4FF2F6FC),
+    val glassBorder: Color = Color(0x3DFFFFFF),
+    val focusRing: Color = Color(0xF5FFFFFF),
+    val focusHalo: Color = Color(0x47FFFFFF),
+    val textPrimary: Color = Color(0xFFF7F9FC),
+    val textSecondary: Color = Color(0xDCE4EAF4),
+    val textMuted: Color = Color(0xA8C8D1E0),
+    val accent: Color = Color(0xFF6BA6FF),
+    val accentSoft: Color = Color(0x336BA6FF),
+    val primaryActionBg: Color = Color(0xFFF7F9FC),
+    val primaryActionOn: Color = Color(0xFF11141B),
     val gold: Color = Color(0xFFF5C451),
-    val success: Color = Color(0xFF46A758),
-    val warning: Color = Color(0xFFE5A033),
-    val danger: Color = Color(0xFFE5484D),
-    val divider: Color = Color(0x1CFFFFFF),
+    val success: Color = Color(0xFF4CD964),
+    val warning: Color = Color(0xFFFFC043),
+    val danger: Color = Color(0xFFFF6961),
+    val divider: Color = Color(0x24FFFFFF),
 )
 
 val LocalTvPalette = staticCompositionLocalOf { TvPalette() }

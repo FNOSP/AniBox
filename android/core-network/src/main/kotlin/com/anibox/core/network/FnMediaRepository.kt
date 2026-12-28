@@ -412,8 +412,15 @@ class FnMediaRepository(
         val resp = apiClient.call(session.server, "/v/api/v1/item/list", "POST", session.token, body)
         val items = extractArray(resp).mapNotNull { parseMediaItem(it) }
         val dataObj = resp["data"] as? JsonObject
-        val total = dataObj?.int("total") ?: items.size
-        val hasMore = (page * pageSize) < total && items.isNotEmpty()
+        val rawTotal = dataObj?.int("total") ?: 0
+        val total = if (rawTotal > 0) rawTotal else items.size
+        // 与桌面端 library.rs::should_load_more 保持一致：服务端给了 total 用 (page*pageSize) < total，
+        // 若未返回 total 则凭本页满页（items.size >= pageSize）判定是否仍有下一页。
+        val hasMore = if (rawTotal > 0) {
+            (page * pageSize) < rawTotal && items.isNotEmpty()
+        } else {
+            items.size >= pageSize
+        }
         return FnPagedItems(items = items, total = total, page = page, hasMore = hasMore)
     }
 

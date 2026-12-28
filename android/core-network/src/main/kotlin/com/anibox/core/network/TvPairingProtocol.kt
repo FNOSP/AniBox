@@ -64,6 +64,11 @@ data class TvPairCommitBody(
     val nasAuthCode: String = "",
     val customM3uUrl: String = "",
     val customDanmuUrl: String = "",
+    val tvboxSyncProvided: Boolean = false,
+    val tvboxPanelEnabled: Boolean = false,
+    val tvboxLastConfigUrl: String = "",
+    val tvboxVodSources: List<TvboxVodSource> = emptyList(),
+    val tvboxLiveSources: List<TvboxLiveSource> = emptyList(),
     val keyword: String = "",
     val mobileDevice: String = "AniBox 手机端",
 )

@@ -71,8 +71,49 @@ class TvPairingProtocolTest {
         // 跨会话 pairId 或 purpose 不匹配（AAD 校验）必须失败
         assertTrue(TvPairingProtocol.decryptCommitBody(key, "otherpairid", "login", blob.cipher, blob.iv).isFailure)
         assertTrue(TvPairingProtocol.decryptCommitBody(key, pairId, "config", blob.cipher, blob.iv).isFailure)
-        // 篡改密文必须失败
-        val tampered = blob.cipher.dropLast(1) + if (blob.cipher.last() == 'A') 'B' else 'A'
+        // 篡改密文首字节必须失败（避开无填充 Base64 尾字符低位零填充）
+        val tampered = (if (blob.cipher.first() == 'A') 'B' else 'A') + blob.cipher.drop(1)
         assertTrue(TvPairingProtocol.decryptCommitBody(key, pairId, "login", tampered, blob.iv).isFailure)
+    }
+
+    @Test
+    fun syncOnlineSourcesRoundTrip() {
+        val key = TvPairingProtocol.generateSecretKey()
+        val pairId = "11223344556677889900aabb"
+        val body = TvPairCommitBody(
+            mode = "config",
+            tvboxSyncProvided = true,
+            tvboxPanelEnabled = true,
+            tvboxLastConfigUrl = "https://example.com/tvbox.json",
+            tvboxVodSources = listOf(
+                TvboxVodSource(
+                    id = "builtin_modu",
+                    name = "魔都动漫",
+                    kind = TvboxSourceKind.MACCMS,
+                    api = "https://www.mdzyapi.com/api.php/provide/vod",
+                    enabled = true,
+                ),
+                TvboxVodSource(
+                    id = "custom_csp",
+                    name = "巴士动漫",
+                    kind = TvboxSourceKind.CSP,
+                    api = "csp_Dm84Guard",
+                    jar = "https://example.com/spider.jar",
+                    enabled = false,
+                ),
+            ),
+            tvboxLiveSources = listOf(
+                TvboxLiveSource(name = "备用直播", url = "https://example.com/live.m3u"),
+            ),
+            mobileDevice = "OnePlus 13",
+        )
+
+        val blob = TvPairingProtocol.encryptCommitBody(key, pairId, "config", body)
+        val decrypted = TvPairingProtocol.decryptCommitBody(key, pairId, "config", blob.cipher, blob.iv).getOrThrow()
+        assertEquals(body, decrypted)
+        assertTrue(decrypted.tvboxSyncProvided)
+        assertTrue(decrypted.tvboxPanelEnabled)
+        assertEquals(2, decrypted.tvboxVodSources.size)
+        assertEquals(1, decrypted.tvboxLiveSources.size)
     }
 }

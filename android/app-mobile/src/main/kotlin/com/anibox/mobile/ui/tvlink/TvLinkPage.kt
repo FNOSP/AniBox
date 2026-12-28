@@ -65,6 +65,7 @@ import com.anibox.mobile.ui.profile.NasServiceStore
 import com.anibox.mobile.ui.profile.ProfileSubPageScaffold
 import com.anibox.mobile.ui.profile.SettingsCardDivider
 import com.anibox.mobile.ui.profile.SettingsGroupCard
+import com.anibox.mobile.ui.profile.TvboxSourceStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -98,6 +99,11 @@ fun TvLinkPage(
 
     val nasConfig = remember(context) { NasServiceStore(context).load() }
     val danmakuSources = remember(context) { DanmakuSourceStore(context).load() }
+    val tvboxState = remember(context) { TvboxSourceStore.load(context) }
+    val enabledOnlineCount = remember(tvboxState) { tvboxState.vodSources.count { it.enabled } }
+    val hasOnlineSources = remember(tvboxState) {
+        tvboxState.panelEnabled || tvboxState.vodSources.isNotEmpty() || tvboxState.liveSources.isNotEmpty()
+    }
 
     var phase by remember(embedded) {
         mutableStateOf(if (embedded) TvLinkPhase.HUB else TvLinkPhase.SCANNING)
@@ -117,6 +123,9 @@ fun TvLinkPage(
                 danmakuSources.customSources.any { it.enabled && it.baseUrl.isNotBlank() },
         )
     }
+    var alsoSyncOnlineSources by remember(tvboxState) {
+        mutableStateOf(tvboxState.panelEnabled || tvboxState.vodSources.isNotEmpty())
+    }
     var manualServer by remember(session) { mutableStateOf(session?.server ?: "http://192.168.") }
     var manualUsername by remember(session) { mutableStateOf(session?.username.orEmpty()) }
     var manualPassword by remember { mutableStateOf("") }
@@ -129,6 +138,9 @@ fun TvLinkPage(
         mutableStateOf(
             danmakuSources.customSources.firstOrNull { it.enabled && it.baseUrl.isNotBlank() }?.baseUrl.orEmpty(),
         )
+    }
+    var cfgSyncOnlineSources by remember(tvboxState) {
+        mutableStateOf(tvboxState.panelEnabled || tvboxState.vodSources.isNotEmpty())
     }
 
     // SEARCH 模式状态
@@ -191,6 +203,12 @@ fun TvLinkPage(
         if (busy) return
         actionError = null
 
+        val packedVodSources = tvboxState.vodSources
+            .sortedByDescending { it.enabled }
+            .take(120)
+            .map { src -> if (src.ext.length > 4096) src.copy(ext = src.ext.take(4096)) else src }
+        val packedLiveSources = tvboxState.liveSources.take(24)
+
         val body = when (payload.parsedPurpose) {
             TvPairPurpose.LOGIN -> {
                 val syncNasUrl = if (alsoSyncNasConfig) nasConfig.normalizedBaseUrl() else ""
@@ -200,6 +218,7 @@ fun TvLinkPage(
                 } else {
                     ""
                 }
+                val syncOnline = alsoSyncOnlineSources && hasOnlineSources
                 if (useCurrentSession && session != null) {
                     TvPairCommitBody(
                         mode = "session",
@@ -207,6 +226,11 @@ fun TvLinkPage(
                         nasBaseUrl = syncNasUrl,
                         nasAuthCode = syncNasCode,
                         customDanmuUrl = syncDanmu,
+                        tvboxSyncProvided = syncOnline,
+                        tvboxPanelEnabled = if (syncOnline) tvboxState.panelEnabled else false,
+                        tvboxLastConfigUrl = if (syncOnline) tvboxState.lastConfigUrl else "",
+                        tvboxVodSources = if (syncOnline) packedVodSources else emptyList(),
+                        tvboxLiveSources = if (syncOnline) packedLiveSources else emptyList(),
                     )
                 } else {
                     val srv = manualServer.trim()
@@ -223,13 +247,19 @@ fun TvLinkPage(
                         nasBaseUrl = syncNasUrl,
                         nasAuthCode = syncNasCode,
                         customDanmuUrl = syncDanmu,
+                        tvboxSyncProvided = syncOnline,
+                        tvboxPanelEnabled = if (syncOnline) tvboxState.panelEnabled else false,
+                        tvboxLastConfigUrl = if (syncOnline) tvboxState.lastConfigUrl else "",
+                        tvboxVodSources = if (syncOnline) packedVodSources else emptyList(),
+                        tvboxLiveSources = if (syncOnline) packedLiveSources else emptyList(),
                     )
                 }
             }
 
             TvPairPurpose.CONFIG -> {
-                if (cfgNasUrl.isBlank() && cfgNasCode.isBlank() && cfgM3uUrl.isBlank() && cfgDanmuUrl.isBlank()) {
-                    actionError = "请至少填写一项需要同步到电视的配置"
+                val syncOnline = cfgSyncOnlineSources && hasOnlineSources
+                if (cfgNasUrl.isBlank() && cfgNasCode.isBlank() && cfgM3uUrl.isBlank() && cfgDanmuUrl.isBlank() && !syncOnline) {
+                    actionError = "请至少填写或开启一项需要同步到电视的配置"
                     return
                 }
                 TvPairCommitBody(
@@ -238,6 +268,11 @@ fun TvLinkPage(
                     nasAuthCode = cfgNasCode.trim(),
                     customM3uUrl = cfgM3uUrl.trim(),
                     customDanmuUrl = cfgDanmuUrl.trim(),
+                    tvboxSyncProvided = syncOnline,
+                    tvboxPanelEnabled = if (syncOnline) tvboxState.panelEnabled else false,
+                    tvboxLastConfigUrl = if (syncOnline) tvboxState.lastConfigUrl else "",
+                    tvboxVodSources = if (syncOnline) packedVodSources else emptyList(),
+                    tvboxLiveSources = if (syncOnline) packedLiveSources else emptyList(),
                 )
             }
 
@@ -621,9 +656,78 @@ fun TvLinkPage(
                                 }
                             }
                         }
+
+                        if (hasOnlineSources) {
+                            SettingsGroupCard {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "一并同步在线源",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.text0,
+                                        )
+                                        val statusDesc = if (tvboxState.panelEnabled) {
+                                            "已开启，将同步 ${tvboxState.vodSources.size} 个点播源（启用 $enabledOnlineCount 个）"
+                                        } else {
+                                            "将同步 ${tvboxState.vodSources.size} 个在线源配置至电视"
+                                        }
+                                        Text(
+                                            text = statusDesc,
+                                            fontSize = 12.sp,
+                                            color = palette.text2,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = alsoSyncOnlineSources,
+                                        onCheckedChange = { alsoSyncOnlineSources = it },
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     TvPairPurpose.CONFIG -> {
+                        if (hasOnlineSources) {
+                            SettingsGroupCard {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "同步本机在线源清单",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.text0,
+                                        )
+                                        val statusDesc = if (tvboxState.panelEnabled) {
+                                            "已开启，将同步 ${tvboxState.vodSources.size} 个点播源（启用 $enabledOnlineCount 个）"
+                                        } else {
+                                            "当前共 ${tvboxState.vodSources.size} 个源，同步后可在电视端直接开启使用"
+                                        }
+                                        Text(
+                                            text = statusDesc,
+                                            fontSize = 12.sp,
+                                            color = palette.text2,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = cfgSyncOnlineSources,
+                                        onCheckedChange = { cfgSyncOnlineSources = it },
+                                    )
+                                }
+                            }
+                        }
                         SettingsGroupCard {
                             Column(
                                 modifier = Modifier

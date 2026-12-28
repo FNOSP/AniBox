@@ -173,7 +173,14 @@ pub async fn webdav_account_add(name: String, url: String, username: String, pas
 pub async fn webdav_account_del(id: String) -> Result<(), String> {
     let mut list = load_accounts();
     list.retain(|a| a.id != id);
-    save_accounts(&list)
+    save_accounts(&list)?;
+    crate::cloud_library::clear_provider_index(&format!("webdav:{id}"));
+    Ok(())
+}
+
+/// 同步判断指定 id 的 WebDAV 账号是否存在（供 cloud::is_provider_logged 总闸门复用）。
+pub(crate) fn has_account(id: &str) -> bool {
+    !id.is_empty() && load_accounts().iter().any(|a| a.id == id)
 }
 
 fn find_account(id: &str) -> Result<WebdavAccount, String> {

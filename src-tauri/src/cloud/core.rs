@@ -53,6 +53,25 @@ pub(crate) fn load_provider_auth(provider: &str) -> Option<Value> {
     load_auth().get(provider).cloned()
 }
 
+/// 同步判断任意网盘 / WebDAV 来源当前是否处于有效登录态：
+/// - `"115"`：115 CookieJar 文件有效；
+/// - `"webdav:<id>"`：对应 WebDAV 账号仍存在；
+/// - 其余云盘（`baidu`/`quark`/`aliyun`/`123`/`guangyapan`）：`direct-cloud-auth.json` 中存在对应凭据。
+/// 供 `cloud_library` 与 `cloud_as_fn` 做统一登录态总闸门过滤，确保已退出登录的网盘媒体库与剧集绝不残留展示。
+pub(crate) fn is_provider_logged(provider: &str) -> bool {
+    let p = provider.trim();
+    if p.is_empty() {
+        return false;
+    }
+    if p == "115" {
+        return crate::cloud115::is_logged_in();
+    }
+    if let Some(wd_id) = p.strip_prefix("webdav:") {
+        return crate::webdav::has_account(wd_id);
+    }
+    load_provider_auth(p).is_some()
+}
+
 pub(crate) fn save_provider_auth(provider: &str, cred: Value) -> Result<(), String> {
     let p = auth_path().ok_or("app_data_dir 未初始化")?;
     if let Some(dir) = p.parent() {

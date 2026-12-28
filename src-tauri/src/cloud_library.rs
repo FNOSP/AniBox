@@ -113,8 +113,27 @@ pub struct CloudLibraryStore {
    外部模块只需要「读一份最新的索引」，不该关心写盘。包一层也让将来的缓存策略
    只改这一处。 */
 /// 读一份最新索引（供 `cloud_as_fn` 把网盘库映射成飞牛形状）。
+/// 统一按当前登录态过滤：任何已退出登录的网盘/已删除的 WebDAV 账号不再暴露库与剧集。
 pub fn load_index_for_as_fn() -> CloudLibraryStore {
-    load_store()
+    let mut st = load_store();
+    st.libs
+        .retain(|l| crate::cloud::is_provider_logged(&l.provider));
+    st
+}
+
+/// 同步移除某网盘（或 `webdav:<id>`）在本地 `cloud-library.json` 中的已扫描索引与收藏根目录。
+/// 退出网盘登录或删除账号时同步调用，避免旧剧集残留。
+pub(crate) fn clear_provider_index(provider: &str) {
+    let target = provider.trim();
+    if target.is_empty() {
+        return;
+    }
+    let mut st = load_store_raw();
+    let before = st.libs.len();
+    st.libs.retain(|l| l.provider != target);
+    if st.libs.len() != before {
+        let _ = save_store(&st);
+    }
 }
 
 /// 读一份元数据表（同上）。
@@ -449,7 +468,7 @@ fn upsert_lib<'a>(st: &'a mut CloudLibraryStore, provider: &str) -> &'a mut Clou
 /// 库总览（每盘：根目录、条目数、上次扫描时间）
 #[tauri::command]
 pub async fn cloud_library_all() -> Result<Value, String> {
-    let st = load_store();
+    let st = load_index_for_as_fn();
     let libs: Vec<Value> = st
         .libs
         .iter()
@@ -471,7 +490,7 @@ pub async fn cloud_library_all() -> Result<Value, String> {
 /// 前端每个「网盘库」都是按 root 打开，不带上这个就会看到整盘内容混在一起。
 #[tauri::command]
 pub async fn cloud_library_items(provider: String, root_name: Option<String>) -> Result<Value, String> {
-    let st = load_store();
+    let st = load_index_for_as_fn();
     let lib = st.libs.iter().find(|l| l.provider == provider);
     let root_prefix = root_name.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let items: Vec<CloudItem> = match (lib, root_prefix) {
@@ -511,7 +530,7 @@ pub async fn cloud_library_items(provider: String, root_name: Option<String>) ->
 /// 在首页并列显示。
 #[tauri::command]
 pub async fn cloud_library_overview(provider_labels: Option<Value>) -> Result<Value, String> {
-    let st = load_store();
+    let st = load_index_for_as_fn();
     let meta = load_meta();
     let labels: std::collections::HashMap<String, String> = provider_labels
         .as_ref()
@@ -735,7 +754,7 @@ const AUTO_SCAN_MAX_PROVIDERS: usize = 3;
 /// 前端换窗口/清缓存都不会丢进度。
 #[tauri::command]
 pub async fn cloud_library_health() -> Result<Value, String> {
-    let st = load_store();
+    let st = load_index_for_as_fn();
     let now = now_ms();
     let mut rows: Vec<Value> = Vec::new();
     for l in &st.libs {
@@ -771,7 +790,7 @@ pub async fn cloud_library_health() -> Result<Value, String> {
 /// 返回本次实际处理的盘与结果摘要；无事可做返回 `{ scanned: [] }`。
 #[tauri::command]
 pub async fn cloud_library_auto_scan_tick(app: AppHandle) -> Result<Value, String> {
-    let st = load_store();
+    let st = load_index_for_as_fn();
     let now = now_ms();
     let mut due: Vec<String> = Vec::new();
     for l in &st.libs {
@@ -951,7 +970,7 @@ pub async fn cloud_library_scrape_paths(
 /// 哪些目录已被收藏入库（前端给目录行画星 / 复选框预选状态用）。
 #[tauri::command]
 pub async fn cloud_library_favorites() -> Result<Value, String> {
-    let st = load_store();
+    let st = load_index_for_as_fn();
     let mut out: Vec<Value> = Vec::new();
     for l in &st.libs {
         for r in &l.roots {

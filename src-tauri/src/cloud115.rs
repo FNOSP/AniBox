@@ -365,10 +365,15 @@ async fn qr_poll_core(
     Ok((2, Some((uid_c, cid_c, seid_c, user_name))))
 }
 
+/// 同步判断 115 网盘当前是否已登录（零网络 IO，供 cloud_as_fn 过滤已退出网盘库）。
+pub(crate) fn is_logged_in() -> bool {
+    load_jar().is_some()
+}
+
 /// 登录状态（不打网络，只看本地 Cookie + 名称）。
 #[tauri::command]
 pub async fn cloud115_status(_app: AppHandle) -> Result<Value, String> {
-    let logged = load_jar().is_some();
+    let logged = is_logged_in();
     let user = load_jar().map(|j| j.user_name).unwrap_or_default();
     Ok(json!({ "logged": logged, "userName": user }))
 }
@@ -378,6 +383,7 @@ pub async fn cloud115_logout(_app: AppHandle) -> Result<(), String> {
     if let Some(p) = jar_path() {
         let _ = std::fs::remove_file(p);
     }
+    crate::cloud_library::clear_provider_index("115");
     Ok(())
 }
 

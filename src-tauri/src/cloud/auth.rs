@@ -82,6 +82,7 @@ pub async fn cloud_logout(app: AppHandle, provider: String) -> Result<(), String
         return crate::cloud115::cloud115_logout(app).await;
     }
     drop_provider_auth(&provider);
+    crate::cloud_library::clear_provider_index(&provider);
     Ok(())
 }
 

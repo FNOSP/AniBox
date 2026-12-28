@@ -112,3 +112,6 @@
 /* 发现页新版「IPTV」（绑定 NAS 增强服务自动同步） */
 
 /* 发现页新版「短剧」（绑定 NAS 红果短剧引擎） */
+
+/* 全局渲染异常兜底页（AppErrorBoundary） */
+@import "./81-error-boundary.css";

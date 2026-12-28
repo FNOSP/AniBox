@@ -1,0 +1,227 @@
+/* 全局渲染异常兜底页（AppErrorBoundary）：复用 01-tokens 语义变量，支持浅/深色主题与窗口拖拽关闭。 */
+
+.err-boundary-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--bg-1);
+  color: var(--text);
+}
+
+.err-boundary-bar {
+  height: 40px;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: var(--sp-4);
+  user-select: none;
+}
+
+.err-boundary-brand {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.err-boundary-close {
+  width: 46px;
+  height: 40px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--dur-tap) var(--ease), color var(--dur-tap) var(--ease);
+}
+
+.err-boundary-close:hover {
+  background: var(--danger-solid, #c4261c);
+  color: #ffffff;
+}
+
+.err-boundary-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-5);
+  overflow-y: auto;
+}
+
+.err-boundary-card {
+  width: min(520px, 100%);
+  padding: var(--sp-5);
+  border-radius: var(--r-lg);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(22px) saturate(160%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  animation: errBoundaryIn var(--dur-move) var(--ease-enter);
+}
+
+@keyframes errBoundaryIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.err-boundary-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+
+.err-boundary-icon {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  border-radius: var(--r-md);
+  background: var(--err-bg);
+  border: 1px solid var(--err-border);
+  color: var(--err-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.err-boundary-titles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.err-boundary-title {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-strong);
+}
+
+.err-boundary-summary {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  line-height: 1.5;
+  color: var(--text-2);
+  word-break: break-word;
+}
+
+.err-boundary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.err-boundary-btn {
+  height: var(--btn-h-lg);
+  padding: 0 var(--btn-px-lg);
+  border-radius: var(--r-md);
+  border: 1px solid var(--btn-border-strong);
+  background: var(--btn-bg);
+  color: var(--text-strong);
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-tap) var(--ease),
+    border-color var(--dur-tap) var(--ease),
+    transform var(--dur-tap) var(--ease);
+}
+
+.err-boundary-btn:hover {
+  background: var(--btn-bg-hover);
+}
+
+.err-boundary-btn:active {
+  transform: scale(0.98);
+}
+
+.err-boundary-btn.primary {
+  border-color: transparent;
+  background: var(--accent-solid);
+  color: var(--accent-on);
+}
+
+.err-boundary-btn.primary:hover {
+  filter: brightness(1.08);
+  background: var(--accent-solid);
+}
+
+.err-boundary-toggle {
+  align-self: flex-start;
+  border: none;
+  background: transparent;
+  padding: var(--sp-1) 0;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--fs-cap);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  cursor: pointer;
+  transition: color var(--dur-tap) var(--ease);
+}
+
+.err-boundary-toggle:hover {
+  color: var(--text);
+}
+
+.err-boundary-chevron {
+  display: inline-flex;
+  transition: transform var(--dur-tap) var(--ease);
+}
+
+.err-boundary-chevron.open {
+  transform: rotate(180deg);
+}
+
+.err-boundary-stack {
+  margin: 0;
+  padding: var(--sp-3);
+  max-height: 200px;
+  overflow: auto;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  color: var(--text-2);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .err-boundary-card {
+    animation: none;
+  }
+  .err-boundary-btn,
+  .err-boundary-close,
+  .err-boundary-toggle,
+  .err-boundary-chevron {
+    transition: none;
+  }
+}

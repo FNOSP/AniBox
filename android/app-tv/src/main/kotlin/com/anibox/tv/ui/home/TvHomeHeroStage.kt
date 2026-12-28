@@ -412,13 +412,16 @@ fun TvHomeHeroStage(
                 },
         )
 
-        // ── 3. 左下无框柔糊浅底主舞台（大号 2:3 竖版立卡海报 + 透明 Logo / 元信息 / 简介 / 双操作药丸）──
+        // ── 3. 左下无框柔糊浅底主舞台（大号 2:3 竖版立卡海报 178×267dp + 右侧等高信息与操作区上下严格齐平）──
         val deckBottomPad = if (hasContinue) contHeightDp + 8.dp else 36.dp
+        val posterWidth = 178.dp
+        val posterHeight = 267.dp
+        val hasPoster = posterPath.isNotBlank()
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(start = TvMetrics.OverscanHorizontal, bottom = deckBottomPad)
-                .fillMaxWidth(0.66f)
+                .fillMaxWidth(0.70f)
                 .graphicsLayer {
                     transformOrigin = TransformOrigin(0f, 1f)
                     val deckScale = 1f - dockProgress * 0.14f
@@ -445,85 +448,92 @@ fun TvHomeHeroStage(
                     .fillMaxWidth()
                     .focusRestorer()
                     .focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(26.dp),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                if (posterPath.isNotBlank()) {
+                if (hasPoster) {
                     TvSpotlightPosterCard(
                         posterPath = posterPath,
                         repository = repository,
                         session = session,
                         onClick = openCurrentDetail,
                         onFocusChange = { heroControlFocused = it },
+                        posterWidth = posterWidth,
                     )
                 }
 
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (hasPoster) Modifier.height(posterHeight) else Modifier),
+                    verticalArrangement = if (hasPoster) Arrangement.SpaceBetween else Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.Start,
                 ) {
-                    // 1) 透明片名 Logo 或柔和渐变大标题
-                    if (!logoPath.isNullOrBlank()) {
-                        TvPosterImage(
-                            repository = repository,
-                            session = session,
-                            path = logoPath,
-                            width = 960,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.BottomStart,
-                            transparentFallback = true,
-                            modifier = Modifier
-                                .fillMaxWidth(0.86f)
-                                .height(86.dp),
-                        )
-                    } else {
-                        Text(
-                            text = item.title,
-                            fontSize = 38.sp,
-                            lineHeight = 44.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(
-                                brush = Brush.linearGradient(
-                                    0.32f to Color.White,
-                                    1.00f to Color.White.copy(alpha = 0.78f),
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.Start,
+                    ) {
+                        // 1) 透明片名 Logo（顶边对齐左侧海报顶边）或柔和渐变大标题
+                        if (!logoPath.isNullOrBlank()) {
+                            TvPosterImage(
+                                repository = repository,
+                                session = session,
+                                path = logoPath,
+                                width = 960,
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.TopStart,
+                                transparentFallback = true,
+                                modifier = Modifier
+                                    .fillMaxWidth(0.86f)
+                                    .height(86.dp),
+                            )
+                        } else {
+                            Text(
+                                text = item.title,
+                                fontSize = 38.sp,
+                                lineHeight = 44.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    brush = Brush.linearGradient(
+                                        0.32f to Color.White,
+                                        1.00f to Color.White.copy(alpha = 0.78f),
+                                    ),
+                                    shadow = Shadow(
+                                        color = Color.Black.copy(alpha = 0.50f),
+                                        offset = Offset(0f, 6f),
+                                        blurRadius = 18f,
+                                    ),
                                 ),
-                                shadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.50f),
-                                    offset = Offset(0f, 6f),
-                                    blurRadius = 18f,
+                            )
+                        }
+
+                        // 2) 无框元信息条（评分 / 年份 / 斜杠题材 / 连载状态胶囊 / 集数）
+                        TvSpotlightMetaBar(meta = spotlightMeta)
+
+                        // 3) 2 行大屏电影简介
+                        if (item.overview.isNotBlank()) {
+                            Text(
+                                text = item.overview,
+                                color = Color(0xE8F6F8FD),
+                                fontSize = 17.sp,
+                                lineHeight = 25.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    shadow = Shadow(
+                                        color = Color.Black.copy(alpha = 0.58f),
+                                        offset = Offset(0f, 1.5f),
+                                        blurRadius = 12f,
+                                    ),
                                 ),
-                            ),
-                        )
+                            )
+                        }
                     }
 
-                    // 2) 无框元信息条（评分 / 年份 / 斜杠题材 / 连载状态胶囊 / 集数）
-                    TvSpotlightMetaBar(meta = spotlightMeta)
-
-                    // 3) 2 行大屏电影简介
-                    if (item.overview.isNotBlank()) {
-                        Text(
-                            text = item.overview,
-                            color = Color(0xE8F6F8FD),
-                            fontSize = 17.sp,
-                            lineHeight = 25.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(
-                                shadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.58f),
-                                    offset = Offset(0f, 1.5f),
-                                    blurRadius = 12f,
-                                ),
-                            ),
-                        )
-                    }
-
-                    // 4) 纯白双行播放药丸 + 通透暗灰「详情 ↗」药丸（客厅大屏 60dp 高度）
+                    // 4) 纯白双行播放药丸 + 通透暗灰「详情 ↗」药丸（底边严格贴齐左侧海报底边）
                     Row(
-                        modifier = Modifier.padding(top = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

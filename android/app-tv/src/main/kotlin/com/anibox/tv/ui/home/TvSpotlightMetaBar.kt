@@ -39,6 +39,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -66,6 +67,7 @@ internal fun TvSpotlightPosterCard(
     session: FnSession,
     onClick: () -> Unit,
     onFocusChange: (Boolean) -> Unit,
+    posterWidth: Dp = 178.dp,
     modifier: Modifier = Modifier,
 ) {
     val reduced = rememberReducedMotion()
@@ -76,7 +78,7 @@ internal fun TvSpotlightPosterCard(
     Surface(
         onClick = onClick,
         modifier = modifier
-            .width(146.dp)
+            .width(posterWidth)
             .aspectRatio(2f / 3f)
             .zIndex(if (focused) 8f else 0f)
             .onFocusChanged {
@@ -110,7 +112,7 @@ internal fun TvSpotlightPosterCard(
             repository = repository,
             session = session,
             path = posterPath,
-            width = 360,
+            width = 480,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )

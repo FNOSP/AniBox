@@ -26,9 +26,10 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Backspace
+import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -98,27 +99,48 @@ fun TvSearchScreen(
 
     LaunchedEffect(query) {
         val kw = query.trim()
-        if (kw.isEmpty()) {
+        if (!TvSearchMatcher.shouldQueryTmdb(kw)) {
             tmdbHits = emptyList()
             searching = false
             return@LaunchedEffect
         }
         delay(320L)
         searching = true
-        tmdbHits = runCatching { container.discoverClient.searchTmdb(kw) }.getOrDefault(emptyList())
+        val rawHits = runCatching { container.discoverClient.searchTmdb(kw) }.getOrDefault(emptyList())
+        val hasCjk = kw.any { it.code in 0x4E00..0x9FFF || it.code in 0x3400..0x4DBF }
+        tmdbHits = if (hasCjk) {
+            rawHits.sortedByDescending { item ->
+                TvSearchMatcher.scoreItem(kw, item.title, item.originalTitle, item.year)
+            }
+        } else {
+            // 纯字母/数字输入时对 TMDB 返回结果做严格相关性过滤，彻底踢掉强行模糊凑数的乱匹配
+            rawHits.mapNotNull { item ->
+                val score = TvSearchMatcher.scoreItem(kw, item.title, item.originalTitle, item.year)
+                if (score > 0) item to score else null
+            }.sortedWith(
+                compareByDescending<Pair<DiscoverMediaItem, Int>> { it.second }
+                    .thenByDescending { it.first.voteAverage },
+            ).map { it.first }
+        }
         searching = false
     }
 
-    val localHits = remember(query, allLibItems) {
-        val kw = query.trim().lowercase()
+    val indexedLibItems = remember(allLibItems) {
+        allLibItems.map { item -> item to TvSearchMatcher.indexOf(item.title) }
+    }
+
+    val localHits = remember(query, indexedLibItems) {
+        val kw = query.trim()
         if (kw.isEmpty()) {
             emptyList()
         } else {
-            allLibItems.filter { item ->
-                item.title.lowercase().contains(kw) ||
-                    item.overview.lowercase().contains(kw) ||
-                    item.genres.any { it.lowercase().contains(kw) }
-            }.take(24)
+            indexedLibItems.mapNotNull { (item, idx) ->
+                val score = TvSearchMatcher.scoreTitle(kw, idx, item.releaseYear)
+                if (score > 0) item to score else null
+            }.sortedWith(
+                compareByDescending<Pair<FnMediaItem, Int>> { it.second }
+                    .thenBy { it.first.title.length },
+            ).take(36).map { it.first }
         }
     }
 
@@ -129,6 +151,22 @@ fun TvSearchScreen(
                 val n = normalizeTitleKey(it.title)
                 if (n.isNotEmpty()) putIfAbsent("t:$n", it)
             }
+        }
+    }
+
+    // 过滤掉已在本地命中列表展示过的 TMDB 条目，避免同一部片出现重复卡片
+    val filteredTmdbHits = remember(tmdbHits, localHits, libIndex) {
+        val localGuids = localHits.mapTo(HashSet(localHits.size)) { it.guid }
+        val localTitleKeys = localHits.mapNotNullTo(HashSet(localHits.size)) {
+            normalizeTitleKey(it.title).takeIf { k -> k.isNotEmpty() }
+        }
+        tmdbHits.filter { item ->
+            val mapped = libIndex["tmdb:${item.tmdbId}"]
+                ?: libIndex["t:${normalizeTitleKey(item.title)}"]
+            if (mapped != null && mapped.guid in localGuids) return@filter false
+            val normKey = normalizeTitleKey(item.title)
+            if (normKey.isNotEmpty() && normKey in localTitleKeys) return@filter false
+            true
         }
     }
 
@@ -200,26 +238,39 @@ fun TvSearchScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvActionPill(
+                        onClick = {
+                            if (query.isNotEmpty() && !query.endsWith(' ')) {
+                                query += " "
+                            }
+                        },
+                        horizontalPadding = 12.dp,
+                        verticalPadding = if (compact) 8.dp else 10.dp,
+                        modifier = Modifier.weight(1f),
+                    ) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.SpaceBar, "空格", tint = fg, modifier = Modifier.size(18.dp))
+                        Text("空格", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
                     TvActionPill(
                         onClick = { if (query.isNotEmpty()) query = query.dropLast(1) },
-                        horizontalPadding = 16.dp,
+                        horizontalPadding = 12.dp,
                         verticalPadding = if (compact) 8.dp else 10.dp,
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(contentFocusRequester),
                     ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Backspace, "退格", tint = fg, modifier = Modifier.size(19.dp))
-                        Text("退格", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        TvAnimatedIcon(Icons.AutoMirrored.Rounded.Backspace, "退格", tint = fg, modifier = Modifier.size(18.dp))
+                        Text("退格", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     }
                     TvActionPill(
                         onClick = { query = "" },
-                        horizontalPadding = 16.dp,
+                        horizontalPadding = 12.dp,
                         verticalPadding = if (compact) 8.dp else 10.dp,
                         modifier = Modifier.weight(1f),
                     ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Clear, "清空", tint = fg, modifier = Modifier.size(19.dp))
-                        Text("清空", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        TvAnimatedIcon(Icons.Rounded.Clear, "清空", tint = fg, modifier = Modifier.size(18.dp))
+                        Text("清空", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     }
                 }
 
@@ -276,16 +327,16 @@ fun TvSearchScreen(
                 if (query.isBlank()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            text = "输入片名、番剧名或首字母开始搜索",
+                            text = "输入拼音首字母或英文片名搜索",
                             color = palette.textSecondary,
                             fontSize = 19.sp,
                         )
                     }
-                } else if (searching && localHits.isEmpty() && tmdbHits.isEmpty()) {
+                } else if (searching && localHits.isEmpty() && filteredTmdbHits.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
                     }
-                } else if (localHits.isEmpty() && tmdbHits.isEmpty()) {
+                } else if (localHits.isEmpty() && filteredTmdbHits.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("未找到与 \"$query\" 相关的影片", color = palette.textSecondary, fontSize = 19.sp)
                     }
@@ -323,7 +374,7 @@ fun TvSearchScreen(
                                 onClick = { onOpenFnItem(item) },
                             )
                         }
-                        items(tmdbHits, key = { "tmdb_${it.mediaType}_${it.tmdbId}" }) { item ->
+                        items(filteredTmdbHits, key = { "tmdb_${it.mediaType}_${it.tmdbId}" }) { item ->
                             val localHit = libIndex["tmdb:${item.tmdbId}"]
                                 ?: libIndex["t:${normalizeTitleKey(item.title)}"]
                             TvDiscoverPosterCard(

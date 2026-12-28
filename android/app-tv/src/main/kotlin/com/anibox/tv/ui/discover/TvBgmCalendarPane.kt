@@ -1,11 +1,14 @@
 package com.anibox.tv.ui.discover
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +37,8 @@ import com.anibox.core.model.BgmCalendarItem
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.tv.ui.components.TvActionPill
+import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
+import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -41,7 +47,7 @@ import java.time.LocalDate
 /**
  * Bangumi 每日新番放送表大屏视图（周一至周日切换 + 自动定位今日 + 已在库高亮）。
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun TvBgmCalendarPane(
     session: FnSession?,
@@ -66,13 +72,14 @@ fun TvBgmCalendarPane(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = TvMetrics.OverscanHorizontal, vertical = 10.dp)
                 .focusRestorer()
                 .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val labels = listOf(1 to "周一", 2 to "周二", 3 to "周三", 4 to "周四", 5 to "周五", 6 to "周六", 7 to "周日")
             labels.forEach { (id, name) ->
@@ -94,39 +101,43 @@ fun TvBgmCalendarPane(
             }
         } else {
             val gridState = rememberLazyGridState()
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = 188.dp),
-                contentPadding = PaddingValues(
-                    start = TvMetrics.OverscanHorizontal,
-                    end = TvMetrics.OverscanHorizontal,
-                    top = 16.dp,
-                    bottom = 44.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .tvVerticalFadingEdge(
-                        gridState = gridState,
-                        topFadeHeight = 24.dp,
-                        bottomFadeHeight = 44.dp,
+            val gridBringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 48.dp, bottomMargin = 96.dp)
+            CompositionLocalProvider(LocalBringIntoViewSpec provides gridBringSpec) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(minSize = 188.dp),
+                    contentPadding = PaddingValues(
+                        start = TvMetrics.OverscanHorizontal,
+                        end = TvMetrics.OverscanHorizontal,
+                        top = 18.dp,
+                        bottom = 88.dp,
                     ),
-            ) {
-                items(activeItems, key = { "cal_${selectedWeekday}_${it.id}" }) { bgm ->
-                    TvDiscoverPosterCard(
-                        title = bgm.displayTitle,
-                        imageUrl = bgm.imageUrl,
-                        score = bgm.score,
-                        subLabel = listOf(bgm.airTimeLabel, bgm.nextEpisodeLabel)
-                            .filter { it.isNotBlank() }
-                            .joinToString("  ")
-                            .ifBlank { bgm.airDate },
-                        inLibrary = matchBgmInLibrary(bgm) != null,
-                        rankNumber = null,
-                        session = session,
-                        onClick = { onClickBgm(bgm) },
-                    )
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvDpadEdgeScroll(gridState)
+                        .tvVerticalFadingEdge(
+                            gridState = gridState,
+                            topFadeHeight = 24.dp,
+                            bottomFadeHeight = 44.dp,
+                        ),
+                ) {
+                    items(activeItems, key = { "cal_${selectedWeekday}_${it.id}" }) { bgm ->
+                        TvDiscoverPosterCard(
+                            title = bgm.displayTitle,
+                            imageUrl = bgm.imageUrl,
+                            score = bgm.score,
+                            subLabel = listOf(bgm.airTimeLabel, bgm.nextEpisodeLabel)
+                                .filter { it.isNotBlank() }
+                                .joinToString("  ")
+                                .ifBlank { bgm.airDate },
+                            inLibrary = matchBgmInLibrary(bgm) != null,
+                            rankNumber = null,
+                            session = session,
+                            onClick = { onClickBgm(bgm) },
+                        )
+                    }
                 }
             }
         }

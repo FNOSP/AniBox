@@ -1,8 +1,10 @@
 package com.anibox.tv.ui.iptv
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -60,6 +63,8 @@ import com.anibox.tv.ui.components.TvFocusCard
 import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.TvPosterImage
 import com.anibox.tv.ui.components.TvQrCodeImage
+import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
+import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.theme.TvMetrics
@@ -72,7 +77,7 @@ import kotlinx.coroutines.launch
  * - 顶部分组过滤（全部 / 收藏 / 最近 / 各自定义频道组），下方大屏台标卡片墙；
  * - 未配置源时提供扫码推送二维码与跳转设置入口。
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun TvIptvScreen(
     contentFocusRequester: FocusRequester,
@@ -225,25 +230,28 @@ fun TvIptvScreen(
             }
         } else {
             val gridState = rememberLazyGridState()
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = 256.dp),
-                contentPadding = PaddingValues(
-                    start = TvMetrics.OverscanHorizontal,
-                    end = TvMetrics.OverscanHorizontal,
-                    top = 14.dp,
-                    bottom = 44.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .tvVerticalFadingEdge(
-                        gridState = gridState,
-                        topFadeHeight = 24.dp,
-                        bottomFadeHeight = 44.dp,
+            val gridBringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 48.dp, bottomMargin = 88.dp)
+            CompositionLocalProvider(LocalBringIntoViewSpec provides gridBringSpec) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(minSize = 256.dp),
+                    contentPadding = PaddingValues(
+                        start = TvMetrics.OverscanHorizontal,
+                        end = TvMetrics.OverscanHorizontal,
+                        top = 16.dp,
+                        bottom = 84.dp,
                     ),
-            ) {
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvDpadEdgeScroll(gridState)
+                        .tvVerticalFadingEdge(
+                            gridState = gridState,
+                            topFadeHeight = 24.dp,
+                            bottomFadeHeight = 44.dp,
+                        ),
+                ) {
                 itemsIndexed(filteredChannels, key = { _, ch -> "ch_${ch.id}" }) { idx, ch ->
                     val isFav = ch.id in iptvState.favoriteIds
                     TvFocusCard(
@@ -314,6 +322,7 @@ fun TvIptvScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -54,7 +54,10 @@ import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvGlassLevel
+import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.components.tvFrostedGlass
+import com.anibox.tv.ui.components.tvVerticalFadingEdge
+import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 
@@ -214,11 +217,16 @@ fun TvHomeScreen(
         }
     }
 
-    // 首屏防乱推 BringIntoView 规范：
+    // 首屏防乱推 + 下方媒体库/海报墙安全缓冲 BringIntoView 规范：
     // 1) 在首屏展开弹簧动画期（dockAnimGuard）或焦点停留在首屏底部「继续观看」行时，返回 0 阻止 LazyColumn
-    //    因卡片尚在 translationY 滑入途中而错误把首屏往上顶撞顶栏；
-    // 2) 聚焦下方「媒体库 / 海报墙」时正常平滑滚入视口。
-    val homeVerticalBringSpec = remember {
+    //    把首屏往上顶撞顶栏；
+    // 2) 聚焦下方「媒体库 / 海报墙」时，顶部保留 TopBarClearance + 52dp 让上方区块标题完整露在悬浮顶栏之下，
+    //    底部保留 96dp 让海报卡下方的片名与留白完整托进画面，绝不被顶栏或底缘遮挡。
+    val shelfBringSpec = rememberTvVerticalBringIntoViewSpec(
+        topMargin = TvMetrics.TopBarClearance + 52.dp,
+        bottomMargin = 96.dp,
+    )
+    val homeVerticalBringSpec = remember(shelfBringSpec) {
         object : BringIntoViewSpec {
             override fun calculateScrollDistance(
                 offset: Float,
@@ -226,12 +234,7 @@ fun TvHomeScreen(
                 containerSize: Float,
             ): Float {
                 if (dockAnimGuard || continueRowFocused) return 0f
-                val trailingEdge = offset + size
-                return when {
-                    offset >= -2f && trailingEdge <= containerSize + 2f -> 0f
-                    offset < 0f -> offset
-                    else -> trailingEdge - containerSize
-                }
+                return shelfBringSpec.calculateScrollDistance(offset, size, containerSize)
             }
         }
     }
@@ -245,8 +248,24 @@ fun TvHomeScreen(
         CompositionLocalProvider(LocalBringIntoViewSpec provides homeVerticalBringSpec) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 56.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvDpadEdgeScroll(listState)
+                    .tvVerticalFadingEdge(
+                        topFadeHeight = 44.dp,
+                        bottomFadeHeight = 0.dp,
+                        topClearance = TvMetrics.TopBarClearance - 14.dp,
+                        topStrengthProvider = {
+                            when {
+                                listState.firstVisibleItemIndex > 0 -> 1f
+                                listState.firstVisibleItemScrollOffset > 36 ->
+                                    ((listState.firstVisibleItemScrollOffset - 36) / 100f).coerceIn(0f, 1f)
+                                else -> 0f
+                            }
+                        },
+                        bottomStrengthProvider = { 0f },
+                    ),
+                contentPadding = PaddingValues(bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(26.dp),
             ) {
                 if (data.heroItems.isNotEmpty()) {

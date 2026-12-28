@@ -3,9 +3,11 @@ package com.anibox.tv.ui.profile
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,7 +62,9 @@ import com.anibox.core.model.FnSession
 import com.anibox.tv.ui.components.LocalTvLitePerformance
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvGlassLevel
+import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
 import com.anibox.tv.ui.components.tvClickable
+import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.theme.TvMetrics
@@ -85,7 +90,7 @@ enum class TvProfileSection(
  * - 从右侧设置面板按左键返回时精准落焦当前选中标签，绝不误切回其它项；
  * - 按确定键或右键顺滑进入右侧当前面板。
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun TvProfileScreen(
     session: FnSession?,
@@ -211,35 +216,42 @@ fun TvProfileScreen(
                 label = "tv_profile_section",
             ) { sec ->
                 val paneScrollState = rememberScrollState()
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .tvVerticalFadingEdge(
-                            scrollState = paneScrollState,
-                            topFadeHeight = 46.dp,
-                            bottomFadeHeight = 60.dp,
-                            topClearance = TvMetrics.TopBarClearance - 14.dp,
-                        )
-                        .verticalScroll(paneScrollState)
-                        .padding(
-                            top = TvMetrics.TopBarClearance + 10.dp,
-                            bottom = 44.dp,
-                        ),
-                ) {
-                    when (sec) {
-                        TvProfileSection.ACCOUNT -> TvProfileAccountPane(
-                            session = session,
-                            onOpenLogin = onOpenLogin,
-                            onUpdateSession = onUpdateSession,
-                            onSignOut = onSignOut,
-                            onPlayWatchRecord = onPlayWatchRecord,
-                        )
+                val profileBringSpec = rememberTvVerticalBringIntoViewSpec(
+                    topMargin = TvMetrics.TopBarClearance + 36.dp,
+                    bottomMargin = 96.dp,
+                )
+                CompositionLocalProvider(LocalBringIntoViewSpec provides profileBringSpec) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .tvDpadEdgeScroll(paneScrollState)
+                            .tvVerticalFadingEdge(
+                                scrollState = paneScrollState,
+                                topFadeHeight = 46.dp,
+                                bottomFadeHeight = 60.dp,
+                                topClearance = TvMetrics.TopBarClearance - 14.dp,
+                            )
+                            .verticalScroll(paneScrollState)
+                            .padding(
+                                top = TvMetrics.TopBarClearance + 10.dp,
+                                bottom = 92.dp,
+                            ),
+                    ) {
+                        when (sec) {
+                            TvProfileSection.ACCOUNT -> TvProfileAccountPane(
+                                session = session,
+                                onOpenLogin = onOpenLogin,
+                                onUpdateSession = onUpdateSession,
+                                onSignOut = onSignOut,
+                                onPlayWatchRecord = onPlayWatchRecord,
+                            )
 
-                        TvProfileSection.PLAYBACK -> TvProfilePlaybackPane()
-                        TvProfileSection.DANMAKU -> TvProfileDanmakuPane()
-                        TvProfileSection.ONLINE_SOURCES -> TvProfileOnlineSourcesPane()
-                        TvProfileSection.NAS_IPTV -> TvProfileNasIptvPane(libraries = libraries)
-                        TvProfileSection.ABOUT -> TvProfileAboutPane()
+                            TvProfileSection.PLAYBACK -> TvProfilePlaybackPane()
+                            TvProfileSection.DANMAKU -> TvProfileDanmakuPane()
+                            TvProfileSection.ONLINE_SOURCES -> TvProfileOnlineSourcesPane()
+                            TvProfileSection.NAS_IPTV -> TvProfileNasIptvPane(libraries = libraries)
+                            TvProfileSection.ABOUT -> TvProfileAboutPane()
+                        }
                     }
                 }
             }

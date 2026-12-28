@@ -1,11 +1,14 @@
 package com.anibox.tv.ui.discover
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,6 +39,8 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
+import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
+import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -42,7 +48,7 @@ import com.anibox.tv.ui.theme.TvThemeTokens
 /**
  * 高级分类检索大屏视图（剧集/电影 × 当季热播/高分经典/即将上映 × 排序，支持无限分页加载）。
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun TvClassicBrowsePane(
     session: FnSession?,
@@ -83,14 +89,14 @@ fun TvClassicBrowsePane(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = TvMetrics.OverscanHorizontal, vertical = 10.dp)
                 .focusRestorer()
                 .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             TvActionPill(onClick = { mediaType = "tv" }, selected = mediaType == "tv", horizontalPadding = 18.dp, verticalPadding = 10.dp) { _, fg ->
                 Text("剧集", color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -124,39 +130,43 @@ fun TvClassicBrowsePane(
             }
         } else {
             val gridState = rememberLazyGridState()
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = 188.dp),
-                contentPadding = PaddingValues(
-                    start = TvMetrics.OverscanHorizontal,
-                    end = TvMetrics.OverscanHorizontal,
-                    top = 16.dp,
-                    bottom = 44.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .tvVerticalFadingEdge(
-                        gridState = gridState,
-                        topFadeHeight = 24.dp,
-                        bottomFadeHeight = 44.dp,
+            val gridBringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 48.dp, bottomMargin = 96.dp)
+            CompositionLocalProvider(LocalBringIntoViewSpec provides gridBringSpec) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(minSize = 188.dp),
+                    contentPadding = PaddingValues(
+                        start = TvMetrics.OverscanHorizontal,
+                        end = TvMetrics.OverscanHorizontal,
+                        top = 18.dp,
+                        bottom = 88.dp,
                     ),
-            ) {
-                itemsIndexed(items, key = { _, it -> "br_${mediaType}_${subTab}_${it.tmdbId}" }) { idx, item ->
-                    if (idx >= items.size - 8 && hasMore && !loading) {
-                        LaunchedEffect(items.size) { page++ }
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvDpadEdgeScroll(gridState)
+                        .tvVerticalFadingEdge(
+                            gridState = gridState,
+                            topFadeHeight = 24.dp,
+                            bottomFadeHeight = 44.dp,
+                        ),
+                ) {
+                    itemsIndexed(items, key = { _, it -> "br_${mediaType}_${subTab}_${it.tmdbId}" }) { idx, item ->
+                        if (idx >= items.size - 8 && hasMore && !loading) {
+                            LaunchedEffect(items.size) { page++ }
+                        }
+                        TvDiscoverPosterCard(
+                            title = item.title,
+                            imageUrl = item.posterUrl ?: item.backdropUrl,
+                            score = item.voteAverage,
+                            subLabel = item.year,
+                            inLibrary = matchInLibrary(item) != null,
+                            rankNumber = null,
+                            session = session,
+                            onClick = { onClickTmdb(item) },
+                        )
                     }
-                    TvDiscoverPosterCard(
-                        title = item.title,
-                        imageUrl = item.posterUrl ?: item.backdropUrl,
-                        score = item.voteAverage,
-                        subLabel = item.year,
-                        inLibrary = matchInLibrary(item) != null,
-                        rankNumber = null,
-                        session = session,
-                        onClick = { onClickTmdb(item) },
-                    )
                 }
             }
         }

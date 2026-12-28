@@ -1,6 +1,8 @@
 package com.anibox.tv.ui.library
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,6 +42,8 @@ import com.anibox.core.model.FnSession
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
+import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
+import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.home.TvMediaPosterTile
 import com.anibox.tv.ui.theme.TvMetrics
@@ -47,6 +52,7 @@ import com.anibox.tv.ui.theme.TvThemeTokens
 /**
  * 单个媒体库完整大屏海报墙网格页（支持文件夹多级钻取与无线滚动分页）。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TvLibraryScreen(
     library: FnLibrary,
@@ -194,41 +200,45 @@ fun TvLibraryScreen(
             }
         } else {
             val gridState = rememberLazyGridState()
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = 188.dp),
-                contentPadding = PaddingValues(
-                    start = TvMetrics.OverscanHorizontal,
-                    end = TvMetrics.OverscanHorizontal,
-                    top = 16.dp,
-                    bottom = 44.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .tvVerticalFadingEdge(
-                        gridState = gridState,
-                        topFadeHeight = 26.dp,
-                        bottomFadeHeight = 46.dp,
+            val gridBringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 48.dp, bottomMargin = 96.dp)
+            CompositionLocalProvider(LocalBringIntoViewSpec provides gridBringSpec) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(minSize = 188.dp),
+                    contentPadding = PaddingValues(
+                        start = TvMetrics.OverscanHorizontal,
+                        end = TvMetrics.OverscanHorizontal,
+                        top = 18.dp,
+                        bottom = 88.dp,
                     ),
-            ) {
-                itemsIndexed(items, key = { _, it -> "grid_${it.guid}" }) { index, item ->
-                    if (index >= items.size - 8 && hasMore && !loading) {
-                        LaunchedEffect(items.size) { page++ }
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvDpadEdgeScroll(gridState)
+                        .tvVerticalFadingEdge(
+                            gridState = gridState,
+                            topFadeHeight = 26.dp,
+                            bottomFadeHeight = 46.dp,
+                        ),
+                ) {
+                    itemsIndexed(items, key = { _, it -> "grid_${it.guid}" }) { index, item ->
+                        if (index >= items.size - 8 && hasMore && !loading) {
+                            LaunchedEffect(items.size) { page++ }
+                        }
+                        TvMediaPosterTile(
+                            item = item,
+                            repository = container.mediaRepository,
+                            session = session,
+                            onClick = {
+                                when (item.type) {
+                                    "Directory", "Folder" -> folderStack.add(item)
+                                    "LiveChannel" -> onPlayMedia(item)
+                                    else -> onOpenDetail(item)
+                                }
+                            },
+                        )
                     }
-                    TvMediaPosterTile(
-                        item = item,
-                        repository = container.mediaRepository,
-                        session = session,
-                        onClick = {
-                            when (item.type) {
-                                "Directory", "Folder" -> folderStack.add(item)
-                                "LiveChannel" -> onPlayMedia(item)
-                                else -> onOpenDetail(item)
-                            }
-                        },
-                    )
                 }
             }
         }

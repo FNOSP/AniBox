@@ -1,12 +1,16 @@
 package com.anibox.tv.ui.detail
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -28,6 +33,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -42,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -69,6 +76,8 @@ import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvPosterImage
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
+import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.launch
@@ -80,7 +89,7 @@ import java.util.Locale
  * - 立即播放 / 从头播放 / 收藏 / 已看胶囊操作；
  * - 下方无缝衔接选季与 16:9 分集横排、多版本规格卡、演职员横排。
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun TvDetailScreen(
     itemGuid: String,
@@ -286,6 +295,15 @@ fun TvDetailScreen(
         )
     }
 
+    val listState = rememberLazyListState()
+    val detailBringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 96.dp, bottomMargin = 124.dp)
+
+    fun scrollHeroToTopIfNeeded() {
+        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+            scope.launch { listState.animateScrollToItem(0, 0) }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -299,17 +317,21 @@ fun TvDetailScreen(
                 }
             },
     ) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides detailBringSpec) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 56.dp),
-            verticalArrangement = Arrangement.spacedBy(26.dp),
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .tvDpadEdgeScroll(listState),
+            contentPadding = PaddingValues(bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            // 顶部电影级沉浸 Hero
+            // 顶部电影级沉浸 Hero（430dp 在 540dp 客厅屏一进页即能预览下方剧集抬头，按上键回顶全显无遮挡）
             item(key = "detail_hero") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(500.dp),
+                        .height(430.dp),
                 ) {
                     TvPosterImage(
                         repository = container.mediaRepository,
@@ -348,11 +370,12 @@ fun TvDetailScreen(
                             ),
                     )
 
-                    // 左上角返回钮
+                    // 左上角返回钮（获焦自动平滑回顶）
                     TvActionPill(
                         onClick = onBack,
                         horizontalPadding = 18.dp,
                         verticalPadding = 10.dp,
+                        onFocusChange = { if (it) scrollHeroToTopIfNeeded() },
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(start = TvMetrics.OverscanHorizontal, top = 26.dp),
@@ -444,11 +467,13 @@ fun TvDetailScreen(
 
                         Spacer(modifier = Modifier.height(4.dp))
 
-                        Row(
+                        FlowRow(
                             modifier = Modifier
+                                .onFocusChanged { if (it.hasFocus) scrollHeroToTopIfNeeded() }
                                 .focusRestorer()
                                 .focusGroup(),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             val playText = when {
                                 (discoverOnly || session == null) && onlineQuickPlay.available && onlineQuickPlay.label.isNotBlank() ->
@@ -644,6 +669,7 @@ fun TvDetailScreen(
                     )
                 }
             }
+        }
         }
     }
 }

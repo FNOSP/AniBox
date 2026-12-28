@@ -1,7 +1,9 @@
 package com.anibox.tv.ui.search
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +56,8 @@ import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
+import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
+import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.discover.TvDiscoverPosterCard
 import com.anibox.tv.ui.discover.normalizeTitleKey
@@ -66,6 +71,7 @@ import kotlinx.coroutines.delay
  * - 左栏：紧凑搜索输入框 + 退格/清空 + A-Z 与 0-9 共 36 键一屏全显固定网格（无滚动、无扫码遮挡）；
  * - 右栏：飞牛本地媒体库实时过滤 + TMDB 全球片库检索结果。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TvSearchScreen(
     session: FnSession?,
@@ -285,24 +291,30 @@ fun TvSearchScreen(
                     }
                 } else {
                     val resultGridState = rememberLazyGridState()
-                    LazyVerticalGrid(
-                        state = resultGridState,
-                        columns = GridCells.Adaptive(minSize = 188.dp),
-                        contentPadding = PaddingValues(
-                            top = TvMetrics.TopBarClearance + 4.dp,
-                            bottom = 44.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .tvVerticalFadingEdge(
-                                gridState = resultGridState,
-                                topFadeHeight = 40.dp,
-                                bottomFadeHeight = 52.dp,
-                                topClearance = TvMetrics.TopBarClearance - 14.dp,
+                    val resultBringSpec = rememberTvVerticalBringIntoViewSpec(
+                        topMargin = TvMetrics.TopBarClearance + 28.dp,
+                        bottomMargin = 96.dp,
+                    )
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides resultBringSpec) {
+                        LazyVerticalGrid(
+                            state = resultGridState,
+                            columns = GridCells.Adaptive(minSize = 188.dp),
+                            contentPadding = PaddingValues(
+                                top = TvMetrics.TopBarClearance + 8.dp,
+                                bottom = 88.dp,
                             ),
-                    ) {
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .tvDpadEdgeScroll(resultGridState)
+                                .tvVerticalFadingEdge(
+                                    gridState = resultGridState,
+                                    topFadeHeight = 40.dp,
+                                    bottomFadeHeight = 52.dp,
+                                    topClearance = TvMetrics.TopBarClearance - 14.dp,
+                                ),
+                        ) {
                         items(localHits, key = { "loc_${it.guid}" }) { item ->
                             TvMediaPosterTile(
                                 item = item,
@@ -327,6 +339,7 @@ fun TvSearchScreen(
                                 },
                             )
                         }
+                    }
                     }
                 }
             }

@@ -1,10 +1,14 @@
 package com.anibox.tv.ui.discover
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +28,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -55,6 +60,8 @@ import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
 import com.anibox.tv.ui.components.TvPivotRow
 import com.anibox.tv.ui.components.TvPosterImage
+import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
+import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -66,7 +73,7 @@ import java.util.Locale
 /**
  * Polaris 大屏精选发现流（今日趋势横幅 + 热门榜单 + 今日新番 + 地区高分 + 平台片厂）。
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun TvDiscoverFlowPane(
     session: FnSession?,
@@ -136,16 +143,19 @@ fun TvDiscoverFlowPane(
     }
 
     val listState = rememberLazyListState()
+    val flowBringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 76.dp, bottomMargin = 96.dp)
+    CompositionLocalProvider(LocalBringIntoViewSpec provides flowBringSpec) {
     LazyColumn(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
+            .tvDpadEdgeScroll(listState)
             .tvVerticalFadingEdge(
                 listState = listState,
                 topFadeHeight = 26.dp,
                 bottomFadeHeight = 46.dp,
             ),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 56.dp),
+        contentPadding = PaddingValues(top = 14.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
         // 1. 今日焦点趋势宽幅横幅
@@ -351,9 +361,10 @@ fun TvDiscoverFlowPane(
             }
         }
     }
+    }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun DiscoverShelfBlock(
     title: String,
@@ -377,11 +388,13 @@ private fun DiscoverShelfBlock(
                 fontSize = 24.sp,
                 fontWeight = FontWeight.SemiBold,
             )
-            Row(
+            FlowRow(
                 modifier = Modifier
+                    .weight(1f)
                     .focusRestorer()
                     .focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 tabs.forEach { tab ->
                     TvActionPill(

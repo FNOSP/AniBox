@@ -152,7 +152,7 @@ internal fun TvPlayerEpisodeStrip(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 18.dp)
+                .padding(top = 12.dp, bottom = 24.dp)
                 .onFocusChanged { if (it.hasFocus) onFocusedRegion() }
                 .focusGroup(),
         ) {
@@ -443,6 +443,7 @@ private fun TvEpisodeStripCard(
             text = displayLine,
             color = Color.White,
             fontSize = 13.sp,
+            lineHeight = 17.sp,
             fontWeight = if (focused || isPlaying) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -452,7 +453,7 @@ private fun TvEpisodeStripCard(
                 .padding(
                     start = 10.dp,
                     end = 10.dp,
-                    bottom = if (hasProgress) 12.dp else 8.dp,
+                    bottom = if (hasProgress) 14.dp else 10.dp,
                 ),
         )
 

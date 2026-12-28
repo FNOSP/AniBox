@@ -79,7 +79,7 @@ internal object TvPlayerMetrics {
     val IconButtonSize = 38.dp
     val IconSize = 20.dp
     val IconSizeCompensated = 18.dp
-    val BottomRowLabelHeight = 18.dp
+    val BottomRowLabelHeight = 26.dp
     val DividerHeight = 16.dp
     const val DividerAlpha = 0.35f
 
@@ -153,15 +153,21 @@ internal fun TvPlayerPillShell(
 
 /**
  * 图标行聚焦标签固定槽位（对标 izuko-tv TvBottomRowLabeled）：
- * 下方常驻 18dp 零宽居中槽位，聚焦时浮现功能名，零布局跳动。
+ * 下方常驻 26dp 槽位，聚焦时完整浮现功能名（支持首尾左右对齐防越界裁切），零布局跳动、绝不削汉字底边。
  */
 @Composable
 internal fun TvPlayerLabeledSlot(
     label: String?,
     modifier: Modifier = Modifier,
+    labelAlignment: Alignment = Alignment.TopCenter,
     content: @Composable () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val horizontalAlign = when (labelAlignment) {
+        Alignment.TopStart -> Alignment.Start
+        Alignment.TopEnd -> Alignment.End
+        else -> Alignment.CenterHorizontally
+    }
     Column(
         modifier = modifier.onFocusChanged { focused = it.hasFocus },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -170,17 +176,18 @@ internal fun TvPlayerLabeledSlot(
         Box(
             modifier = Modifier
                 .height(TvPlayerMetrics.BottomRowLabelHeight)
-                .width(0.dp),
-            contentAlignment = Alignment.TopCenter,
+                .width(if (label != null) TvPlayerMetrics.IconButtonSize else 0.dp),
+            contentAlignment = labelAlignment,
         ) {
             if (focused && !label.isNullOrBlank()) {
                 Text(
                     text = label,
                     modifier = Modifier
-                        .padding(top = 2.dp)
-                        .wrapContentWidth(align = Alignment.CenterHorizontally, unbounded = true),
+                        .padding(top = 4.dp)
+                        .wrapContentWidth(align = horizontalAlign, unbounded = true),
                     color = Color.White,
                     fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
@@ -191,7 +198,7 @@ internal fun TvPlayerLabeledSlot(
 }
 
 /**
- * 图标行 38dp 纯白极简圆钮（聚焦反色白底黑图标 + 下方浮现功能名）。
+ * 图标行 38dp 纯白极简圆钮（聚焦反色白底黑图标 + 下方浮现完整功能名）。
  */
 @Composable
 internal fun TvPlayerIconButton(
@@ -201,11 +208,16 @@ internal fun TvPlayerIconButton(
     modifier: Modifier = Modifier,
     iconSize: Dp = TvPlayerMetrics.IconSize,
     activeDot: Boolean = false,
+    labelAlignment: Alignment = Alignment.TopCenter,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
 
-    TvPlayerLabeledSlot(label = label, modifier = modifier) {
+    TvPlayerLabeledSlot(
+        label = label,
+        labelAlignment = labelAlignment,
+        modifier = modifier,
+    ) {
         Surface(
             onClick = onClick,
             modifier = Modifier.size(TvPlayerMetrics.IconButtonSize),

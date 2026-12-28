@@ -204,12 +204,12 @@ internal fun TvPlayerOsdOverlay(
             modifier = chromeModifier.align(Alignment.TopCenter),
         )
 
-        // 底部主容器：控制行（面板 + 胶囊行 + 进度条 + 图标行）与底部选集条同位淡切
+        // 底部主容器：控制行（面板 + 胶囊行 + 进度条 + 图标行）与底部选集条同位淡切（留足 26dp 过扫描安全距防底字裁切）
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(bottom = 18.dp),
+                .padding(bottom = 26.dp),
         ) {
             // 控制行（未展开选集条时显示；或控制层隐去但需原位托住「跳过片头」胶囊时留布局）
             AnimatedVisibility(
@@ -398,16 +398,18 @@ internal fun TvPlayerOsdOverlay(
                             },
                     )
 
-                    // 下行：极简图标行（聚焦胶囊/面板时优雅弹簧收起；图标行按上键显式回进度条）
+                    // 下行：极简图标行（聚焦胶囊/面板时优雅弹簧收起；禁用裁切避免底部标签被横削）
                     AnimatedVisibility(
                         visible = showBottomRow,
                         enter = expandVertically(
                             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                             expandFrom = Alignment.Top,
+                            clip = false,
                         ) + fadeIn(tween(180)),
                         exit = shrinkVertically(
                             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                             shrinkTowards = Alignment.Top,
+                            clip = false,
                         ) + fadeOut(tween(140)),
                     ) {
                         TvPlayerBottomIconRow(
@@ -502,12 +504,13 @@ private fun TvPlayerBottomIconRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // 播放组：从头开始 / 下一集 / 快进 85s
+        // 播放组：从头开始 / 下一集 / 快进 85s（首项左对齐防左侧文字越界裁切）
         TvPlayerIconButton(
             icon = Icons.Rounded.Replay,
             label = "从头开始",
             onClick = onRestart,
             iconSize = TvPlayerMetrics.IconSizeCompensated,
+            labelAlignment = Alignment.TopStart,
             modifier = Modifier.focusRequester(firstButtonFocus),
         )
         if (hasNextEpisode) {
@@ -580,6 +583,7 @@ private fun TvPlayerBottomIconRow(
             label = if (overlay.showPlayerStats) "隐藏统计" else "播放统计",
             onClick = onToggleStats,
             activeDot = overlay.showPlayerStats,
+            labelAlignment = Alignment.TopEnd,
         )
     }
 }

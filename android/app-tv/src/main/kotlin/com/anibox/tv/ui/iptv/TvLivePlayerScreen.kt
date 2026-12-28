@@ -279,17 +279,17 @@ fun TvLivePlayerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "${currentIndex + 1}  ${channel.name}",
                         color = Color.White,
-                        fontSize = 24.sp,
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = "${channel.group}  ${activeLine?.label.orEmpty()}  上下键换台  右键换源  确认键选台",
                         color = palette.textSecondary,
-                        fontSize = 13.sp,
+                        fontSize = 16.sp,
                     )
                 }
             }
@@ -304,48 +304,48 @@ fun TvLivePlayerScreen(
         ) {
             Column(
                 modifier = Modifier
-                    .width(360.dp)
+                    .width(410.dp)
                     .fillMaxHeight()
                     .background(Color(0xCC484E5C))
                     .border(1.dp, palette.glassBorder)
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(26.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("频道列表", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("频道列表", color = palette.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val isFav = channel.id in iptvState.favoriteIds
                         TvActionPill(
                             onClick = {
                                 val added = container.iptvRepository.toggleFavorite(channel.id)
                                 TvToastBus.show(if (added) "已收藏 ${channel.name}" else "已取消收藏")
                             },
-                            horizontalPadding = 10.dp,
-                            verticalPadding = 7.dp,
+                            horizontalPadding = 12.dp,
+                            verticalPadding = 9.dp,
                         ) { _, fg ->
                             TvAnimatedIcon(
                                 if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                 "收藏",
                                 tint = if (isFav) palette.danger else fg,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                         TvActionPill(
                             onClick = { switchLine() },
-                            horizontalPadding = 10.dp,
-                            verticalPadding = 7.dp,
+                            horizontalPadding = 12.dp,
+                            verticalPadding = 9.dp,
                         ) { _, fg ->
-                            TvAnimatedIcon(Icons.Rounded.SwapHoriz, "切线", tint = fg, modifier = Modifier.size(16.dp))
+                            TvAnimatedIcon(Icons.Rounded.SwapHoriz, "切线", tint = fg, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
 
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
                     modifier = Modifier.weight(1f),
                 ) {
@@ -357,7 +357,7 @@ fun TvLivePlayerScreen(
                                 drawerOpen = false
                                 bannerVisible = true
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             focusedScale = 1.03f,
                             unfocusedBg = if (active) palette.accentSoft else Color.Transparent,
                             modifier = Modifier.fillMaxWidth(),
@@ -365,14 +365,14 @@ fun TvLivePlayerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = "${idx + 1}  ${ch.name}",
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 15.sp,
+                                    fontSize = 18.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -381,7 +381,7 @@ fun TvLivePlayerScreen(
                                 Text(
                                     text = ch.group,
                                     color = palette.textMuted,
-                                    fontSize = 12.sp,
+                                    fontSize = 14.sp,
                                 )
                             }
                         }

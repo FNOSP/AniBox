@@ -210,32 +210,32 @@ fun TvLoginScreen(
         val outerHorizontalPad = if (compact) 32.dp else TvMetrics.OverscanHorizontal
         val cardPad = if (compact) 20.dp else 28.dp
         val cardGap = if (compact) 20.dp else 28.dp
-        val qrSize = if (compact) 156.dp else 190.dp
-        val fieldHeight = if (compact) 40.dp else 46.dp
-        val formSpacing = if (compact) 10.dp else 14.dp
+        val qrSize = if (compact) 158.dp else 204.dp
+        val fieldHeight = if (compact) 42.dp else 48.dp
+        val formSpacing = if (compact) 10.dp else 13.dp
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = outerHorizontalPad, vertical = outerVerticalPad),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 TvActionPill(
                     onClick = onBack,
-                    horizontalPadding = 14.dp,
-                    verticalPadding = if (compact) 7.dp else 9.dp,
+                    horizontalPadding = 18.dp,
+                    verticalPadding = if (compact) 8.dp else 10.dp,
                 ) { _, fg ->
-                    TvAnimatedIcon(Icons.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(17.dp))
-                    Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    TvAnimatedIcon(Icons.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(20.dp))
+                    Text("返回", color = fg, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                 }
                 Text(
                     text = "连接飞牛影视",
                     color = palette.textPrimary,
-                    fontSize = if (compact) 22.sp else 26.sp,
+                    fontSize = if (compact) 24.sp else 30.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -258,18 +258,18 @@ fun TvLoginScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         TvAnimatedIcon(
                             Icons.Rounded.QrCodeScanner,
                             null,
                             tint = palette.accent,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                         Text(
                             text = "AniBox 手机端扫码登录",
                             color = palette.textPrimary,
-                            fontSize = if (compact) 17.sp else 20.sp,
+                            fontSize = if (compact) 19.sp else 23.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
@@ -455,7 +455,7 @@ fun TvLoginScreen(
                     Text(
                         text = "打开 AniBox 手机端「我的」扫一扫授权",
                         color = palette.textPrimary,
-                        fontSize = 13.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
@@ -466,7 +466,7 @@ fun TvLoginScreen(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         val timeText = String.format(Locale.US, "%02d:%02d", remainingSec / 60, remainingSec % 60)
                         val statusText = when (curPair?.stage) {
@@ -479,16 +479,16 @@ fun TvLoginScreen(
                         Text(
                             text = statusText,
                             color = if (curPair?.stage == TvPairStage.SCANNED) palette.success else palette.textSecondary,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                         )
                         TvActionPill(
                             onClick = { refreshQrCode(manual = true) },
-                            horizontalPadding = 12.dp,
-                            verticalPadding = 5.dp,
+                            horizontalPadding = 14.dp,
+                            verticalPadding = 7.dp,
                         ) { _, fg ->
-                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(14.dp))
-                            Text("换一码", color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(16.dp))
+                            Text("换一码", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
@@ -500,13 +500,13 @@ fun TvLoginScreen(
                         .fillMaxHeight()
                         .tvFrostedGlass(shape = RoundedCornerShape(TvMetrics.RadiusXl), level = TvGlassLevel.PANEL)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = cardPad, vertical = if (compact) 16.dp else 24.dp),
+                        .padding(horizontal = cardPad, vertical = if (compact) 16.dp else 22.dp),
                     verticalArrangement = Arrangement.spacedBy(formSpacing),
                 ) {
                     Text(
                         text = "手动直连登录",
                         color = palette.textPrimary,
-                        fontSize = if (compact) 17.sp else 20.sp,
+                        fontSize = if (compact) 19.sp else 23.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
 
@@ -554,18 +554,18 @@ fun TvLoginScreen(
                             onClick = { submitLogin(server, username, password) },
                             primary = true,
                             enabled = !busy,
-                            horizontalPadding = 26.dp,
-                            verticalPadding = if (compact) 10.dp else 12.dp,
+                            horizontalPadding = 28.dp,
+                            verticalPadding = if (compact) 10.dp else 13.dp,
                         ) { _, fg ->
                             if (busy) {
-                                CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                             } else {
-                                TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(17.dp))
+                                TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(20.dp))
                             }
                             Text(
                                 text = if (busy) "正在连接" else "立即登录",
                                 color = fg,
-                                fontSize = 14.sp,
+                                fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -577,13 +577,13 @@ fun TvLoginScreen(
                                     server = latest.server
                                     username = latest.username
                                 },
-                                horizontalPadding = 14.dp,
-                                verticalPadding = if (compact) 9.dp else 11.dp,
+                                horizontalPadding = 16.dp,
+                                verticalPadding = if (compact) 9.dp else 12.dp,
                             ) { _, fg ->
                                 Text(
                                     text = "填入 ${latest.username.ifBlank { latest.server.substringAfter("://").take(16) }}",
                                     color = fg,
-                                    fontSize = 12.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -638,11 +638,11 @@ private fun TvCompactTextField(
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(12.dp)
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(
             text = label,
             color = if (focused) palette.textPrimary else palette.textSecondary,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
         )
         Box(
@@ -656,14 +656,14 @@ private fun TvCompactTextField(
                     color = if (focused) palette.focusRing else palette.glassBorder,
                     shape = shape,
                 )
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 16.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             if (value.isEmpty()) {
                 Text(
                     text = placeholder,
                     color = palette.textMuted,
-                    fontSize = 14.sp,
+                    fontSize = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -675,7 +675,7 @@ private fun TvCompactTextField(
                 interactionSource = interaction,
                 textStyle = TextStyle(
                     color = palette.textPrimary,
-                    fontSize = 14.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Normal,
                 ),
                 cursorBrush = SolidColor(palette.accent),

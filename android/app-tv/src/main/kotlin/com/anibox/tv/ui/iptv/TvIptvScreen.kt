@@ -119,33 +119,33 @@ fun TvIptvScreen(
             ) {
                 TvQrCodeImage(
                     content = pairState?.qrContent.orEmpty(),
-                    modifier = Modifier.size(180.dp),
-                    padding = 8.dp,
+                    modifier = Modifier.size(204.dp),
+                    padding = 10.dp,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.width(400.dp)) {
-                    Text("配置电视直播源", color = palette.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.width(440.dp)) {
+                    Text("配置电视直播源", color = palette.textPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                     Text(
                         text = "请打开 AniBox 手机端「我的」扫一扫，一键同步 M3U 订阅链接或 AniBox NAS 直播源",
                         color = palette.textSecondary,
-                        fontSize = 14.sp,
-                        lineHeight = 22.sp,
+                        fontSize = 17.sp,
+                        lineHeight = 25.sp,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         TvActionPill(
                             onClick = onJumpSettings,
                             primary = true,
                             modifier = Modifier.focusRequester(contentFocusRequester),
                         ) { _, fg ->
-                            TvAnimatedIcon(Icons.Rounded.Settings, null, tint = fg, modifier = Modifier.size(18.dp))
-                            Text("前往设置配置", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            TvAnimatedIcon(Icons.Rounded.Settings, null, tint = fg, modifier = Modifier.size(21.dp))
+                            Text("前往设置配置", color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                         }
                         TvActionPill(
                             onClick = { container.lanPushServer.createSession(TvPairPurpose.CONFIG, manual = true) },
-                            horizontalPadding = 16.dp,
-                            verticalPadding = 10.dp,
+                            horizontalPadding = 20.dp,
+                            verticalPadding = 12.dp,
                         ) { _, fg ->
-                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(16.dp))
-                            Text("刷新二维码", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(19.dp))
+                            Text("刷新二维码", color = fg, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
@@ -193,21 +193,21 @@ fun TvIptvScreen(
                     TvActionPill(
                         onClick = { selectedGroup = grp },
                         selected = selectedGroup == grp,
-                        horizontalPadding = 16.dp,
-                        verticalPadding = 8.dp,
+                        horizontalPadding = 20.dp,
+                        verticalPadding = 10.dp,
                     ) { _, fg ->
-                        Text(grp, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(grp, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
             Spacer(modifier = Modifier.width(12.dp))
             TvActionPill(
                 onClick = { scope.launch { container.iptvRepository.sync(nasPrefs, force = true) } },
-                horizontalPadding = 14.dp,
-                verticalPadding = 8.dp,
+                horizontalPadding = 18.dp,
+                verticalPadding = 10.dp,
             ) { _, fg ->
-                TvAnimatedIcon(Icons.Rounded.Refresh, "刷新", tint = fg, modifier = Modifier.size(16.dp))
-                Text("同步", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                TvAnimatedIcon(Icons.Rounded.Refresh, "刷新", tint = fg, modifier = Modifier.size(19.dp))
+                Text("同步", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             }
         }
 
@@ -217,25 +217,25 @@ fun TvIptvScreen(
             }
         } else if (iptvState.error != null && iptvState.channels.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(iptvState.error.orEmpty(), color = palette.danger, fontSize = 15.sp)
+                Text(iptvState.error.orEmpty(), color = palette.danger, fontSize = 18.sp)
             }
         } else if (filteredChannels.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("当前分组暂无频道", color = palette.textSecondary, fontSize = 15.sp)
+                Text("当前分组暂无频道", color = palette.textSecondary, fontSize = 18.sp)
             }
         } else {
             val gridState = rememberLazyGridState()
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Adaptive(minSize = 216.dp),
+                columns = GridCells.Adaptive(minSize = 256.dp),
                 contentPadding = PaddingValues(
                     start = TvMetrics.OverscanHorizontal,
                     end = TvMetrics.OverscanHorizontal,
                     top = 14.dp,
                     bottom = 44.dp,
                 ),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
                 modifier = Modifier
                     .fillMaxSize()
                     .tvVerticalFadingEdge(
@@ -250,19 +250,19 @@ fun TvIptvScreen(
                         onClick = { onOpenLivePlayer(filteredChannels, idx) },
                         shape = RoundedCornerShape(TvMetrics.RadiusMd),
                         focusedScale = 1.045f,
-                        modifier = Modifier.height(92.dp),
+                        modifier = Modifier.height(108.dp),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 16.dp),
+                                .padding(horizontal = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .size(58.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(Color.White.copy(alpha = 0.08f)),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -271,27 +271,27 @@ fun TvIptvScreen(
                                         repository = container.mediaRepository,
                                         session = null,
                                         path = ch.logoUrl,
-                                        width = 160,
+                                        width = 180,
                                         contentScale = ContentScale.Fit,
                                         transparentFallback = true,
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(6.dp),
+                                            .padding(7.dp),
                                     )
                                 } else {
                                     TvAnimatedIcon(
                                         Icons.Rounded.LiveTv,
                                         null,
                                         tint = palette.accent,
-                                        modifier = Modifier.size(24.dp),
+                                        modifier = Modifier.size(28.dp),
                                     )
                                 }
                             }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     text = ch.name,
                                     color = palette.textPrimary,
-                                    fontSize = 15.sp,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -299,7 +299,7 @@ fun TvIptvScreen(
                                 Text(
                                     text = "${ch.group}  ${ch.sources.size} 条线路",
                                     color = palette.textSecondary,
-                                    fontSize = 12.sp,
+                                    fontSize = 14.sp,
                                     maxLines = 1,
                                 )
                             }
@@ -308,7 +308,7 @@ fun TvIptvScreen(
                                     Icons.Rounded.Favorite,
                                     null,
                                     tint = palette.danger,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }

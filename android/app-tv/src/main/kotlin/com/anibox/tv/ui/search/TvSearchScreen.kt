@@ -144,7 +144,7 @@ fun TvSearchScreen(
             // 左侧：搜索输入 + 退格/清空 + 完整 6×6 字母数字键盘（A-Z + 0-9 一屏全显）
             Column(
                 modifier = Modifier
-                    .width(340.dp)
+                    .width(372.dp)
                     .fillMaxHeight()
                     .padding(top = TvMetrics.TopBarClearance + 4.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
@@ -156,7 +156,7 @@ fun TvSearchScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (compact) 44.dp else 48.dp)
+                        .height(if (compact) 46.dp else 52.dp)
                         .clip(inputShape)
                         .background(if (inputFocused) palette.surface2 else palette.surface1)
                         .border(
@@ -164,17 +164,17 @@ fun TvSearchScreen(
                             color = if (inputFocused) palette.focusRing else palette.glassBorder,
                             shape = inputShape,
                         )
-                        .padding(horizontal = 14.dp),
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    TvAnimatedIcon(Icons.Rounded.Search, null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                    TvAnimatedIcon(Icons.Rounded.Search, null, tint = palette.accent, modifier = Modifier.size(22.dp))
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) {
                             Text(
                                 text = "输入片名或关键词",
                                 color = palette.textMuted,
-                                fontSize = 15.sp,
+                                fontSize = 18.sp,
                                 maxLines = 1,
                             )
                         }
@@ -185,7 +185,7 @@ fun TvSearchScreen(
                             interactionSource = inputInteraction,
                             textStyle = TextStyle(
                                 color = palette.textPrimary,
-                                fontSize = 15.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
                             cursorBrush = SolidColor(palette.accent),
@@ -194,26 +194,26 @@ fun TvSearchScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TvActionPill(
                         onClick = { if (query.isNotEmpty()) query = query.dropLast(1) },
-                        horizontalPadding = 14.dp,
-                        verticalPadding = if (compact) 7.dp else 9.dp,
+                        horizontalPadding = 16.dp,
+                        verticalPadding = if (compact) 8.dp else 10.dp,
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(contentFocusRequester),
                     ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Backspace, "退格", tint = fg, modifier = Modifier.size(16.dp))
-                        Text("退格", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        TvAnimatedIcon(Icons.Rounded.Backspace, "退格", tint = fg, modifier = Modifier.size(19.dp))
+                        Text("退格", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
                     TvActionPill(
                         onClick = { query = "" },
-                        horizontalPadding = 14.dp,
-                        verticalPadding = if (compact) 7.dp else 9.dp,
+                        horizontalPadding = 16.dp,
+                        verticalPadding = if (compact) 8.dp else 10.dp,
                         modifier = Modifier.weight(1f),
                     ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Clear, "清空", tint = fg, modifier = Modifier.size(16.dp))
-                        Text("清空", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        TvAnimatedIcon(Icons.Rounded.Clear, "清空", tint = fg, modifier = Modifier.size(19.dp))
+                        Text("清空", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
                 }
 
@@ -249,7 +249,7 @@ fun TvSearchScreen(
                                         Text(
                                             text = ch,
                                             color = if (focused) palette.primaryActionOn else palette.textPrimary,
-                                            fontSize = if (compact) 14.sp else 15.sp,
+                                            fontSize = if (compact) 16.sp else 18.sp,
                                             fontWeight = FontWeight.SemiBold,
                                         )
                                     }
@@ -272,7 +272,7 @@ fun TvSearchScreen(
                         Text(
                             text = "输入片名、番剧名或首字母开始搜索",
                             color = palette.textSecondary,
-                            fontSize = 16.sp,
+                            fontSize = 19.sp,
                         )
                     }
                 } else if (searching && localHits.isEmpty() && tmdbHits.isEmpty()) {
@@ -281,13 +281,13 @@ fun TvSearchScreen(
                     }
                 } else if (localHits.isEmpty() && tmdbHits.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("未找到与 \"$query\" 相关的影片", color = palette.textSecondary, fontSize = 16.sp)
+                        Text("未找到与 \"$query\" 相关的影片", color = palette.textSecondary, fontSize = 19.sp)
                     }
                 } else {
                     val resultGridState = rememberLazyGridState()
                     LazyVerticalGrid(
                         state = resultGridState,
-                        columns = GridCells.Adaptive(minSize = 158.dp),
+                        columns = GridCells.Adaptive(minSize = 188.dp),
                         contentPadding = PaddingValues(
                             top = TvMetrics.TopBarClearance + 4.dp,
                             bottom = 44.dp,

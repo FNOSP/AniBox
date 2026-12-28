@@ -145,14 +145,14 @@ fun TvLibraryScreen(
                             onBack()
                         }
                     },
-                    horizontalPadding = 14.dp,
-                    verticalPadding = 9.dp,
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 11.dp,
                 ) { _, fg ->
-                    TvAnimatedIcon(Icons.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(18.dp))
-                    Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    TvAnimatedIcon(Icons.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(21.dp))
+                    Text("返回", color = fg, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     val heading = if (currentFolder != null) {
                         "${library.name} / ${currentFolder.title}"
                     } else {
@@ -161,14 +161,14 @@ fun TvLibraryScreen(
                     Text(
                         text = heading,
                         color = palette.textPrimary,
-                        fontSize = 22.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     if (total > 0) {
                         Text(
                             text = "共 $total 项",
                             color = palette.textSecondary,
-                            fontSize = 13.sp,
+                            fontSize = 16.sp,
                         )
                     }
                 }
@@ -176,11 +176,11 @@ fun TvLibraryScreen(
 
             TvActionPill(
                 onClick = { reloadTick++ },
-                horizontalPadding = 16.dp,
-                verticalPadding = 9.dp,
+                horizontalPadding = 20.dp,
+                verticalPadding = 11.dp,
             ) { _, fg ->
-                TvAnimatedIcon(Icons.Rounded.Refresh, "刷新", tint = fg, modifier = Modifier.size(18.dp))
-                Text("刷新", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                TvAnimatedIcon(Icons.Rounded.Refresh, "刷新", tint = fg, modifier = Modifier.size(21.dp))
+                Text("刷新", color = fg, fontSize = 17.sp, fontWeight = FontWeight.Medium)
             }
         }
 
@@ -190,13 +190,13 @@ fun TvLibraryScreen(
             }
         } else if (items.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("当前媒体库暂无可展示内容", color = palette.textSecondary, fontSize = 16.sp)
+                Text("当前媒体库暂无可展示内容", color = palette.textSecondary, fontSize = 19.sp)
             }
         } else {
             val gridState = rememberLazyGridState()
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Adaptive(minSize = 166.dp),
+                columns = GridCells.Adaptive(minSize = 188.dp),
                 contentPadding = PaddingValues(
                     start = TvMetrics.OverscanHorizontal,
                     end = TvMetrics.OverscanHorizontal,

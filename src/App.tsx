@@ -601,11 +601,9 @@ function App() {
   }, []);
   const onRequireLogin = useCallback(() => nav.setView("login"), [nav]);
 
-  // 登出：彻底清空飞牛会话、进程级单例缓存（收藏/已看/库索引）与探活门闩，杜绝跨账号污染
+  // 登出：先等待后端清空飞牛会话/凭据落盘，再同步清空前端状态、快照与单例缓存，杜绝并发覆盖 config.json 或跨账号残留
   const handleLogout = useCallback(() => {
     setSettingsOpen(false);
-    invoke("logout").catch(() => {});
-    void patchSettings({ autoLogin: false });
     for (const k of ["fntv-home-cache", "anibox-fnid", "anibox-guest"]) {
       try {
         localStorage.removeItem(k);
@@ -618,9 +616,15 @@ function App() {
     invalidateWatchedCache();
     invalidateLibIndexCache();
     home.clearHomeState();
+    setUserName("");
     setGuest(false);
-    nav.setPage("home");
-    nav.setView("login");
+    void invoke("logout")
+      .catch(() => {})
+      .finally(() => {
+        void patchSettings({ autoLogin: false });
+        nav.setPage("home");
+        nav.setView("login");
+      });
   }, [home, nav, patchSettings]);
 
   let body: ReactNode;

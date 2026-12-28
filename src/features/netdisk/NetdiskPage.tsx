@@ -17,6 +17,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { Plus } from "@/components/icons";
 import { NetdiskBrowser } from "./NetdiskBrowser";
 import { NetdiskLoginModal } from "./NetdiskLoginModal";
+import { invalidateLibIndexCache } from "../../hooks/useLibIndex";
+import { notifyLibraryChanged } from "../../lib/cloudLibrary";
 import {
   listMediaServerAccounts,
   listProviders,
@@ -137,6 +139,8 @@ export function NetdiskPage({ onBack }: { onBack: () => void }) {
       }
       setActiveKey("");
       await reload();
+      invalidateLibIndexCache();
+      notifyLibraryChanged();
       setToast("已断开");
     } catch (e) {
       setToast(String(e));
@@ -204,6 +208,8 @@ export function NetdiskPage({ onBack }: { onBack: () => void }) {
           onChanged={() => {
             void reload();
             setActiveKey("");
+            invalidateLibIndexCache();
+            notifyLibraryChanged();
           }}
         />
       )}

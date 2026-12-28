@@ -7,6 +7,8 @@ import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { LogOut as IcoLogoutL } from "@/components/icons";
 import { ALLOW_JAVHUB } from "../../lib/storeEdition";
+import { invalidateLibIndexCache } from "../../hooks/useLibIndex";
+import { notifyLibraryChanged } from "../../lib/cloudLibrary";
 import { useCloudQrLogin } from "../../hooks/useCloudQrLogin";
 import {
   CloudQrLoginBox,
@@ -312,6 +314,8 @@ export function CloudPanel({
     }
     await invoke("cloud_logout", { provider: active }).catch(() => {});
     await refreshProviders();
+    invalidateLibIndexCache();
+    notifyLibraryChanged();
     setItems([]);
     setCrumbs([{ fid: "", name: "根目录" }]);
     void startQr(active);
@@ -362,6 +366,8 @@ export function CloudPanel({
   const delWdAccount = async (id: string) => {
     await invoke("webdav_account_del", { id }).catch(() => {});
     const list = await loadWdAccounts();
+    invalidateLibIndexCache();
+    notifyLibraryChanged();
     if (wdActive === id) {
       setWdActive(list.length ? list[0].id : null);
       setItems([]);
@@ -390,6 +396,8 @@ export function CloudPanel({
       });
       setMsForm(null);
       await loadMsAccounts();
+      invalidateLibIndexCache();
+      notifyLibraryChanged();
       if (r?.id) await connectMsAccount(r.id);
     } catch (ex) {
       setErr(String(ex));
@@ -399,6 +407,8 @@ export function CloudPanel({
   const delMsAccount = async (id: string) => {
     await invoke("media_server_del", { id }).catch(() => {});
     const list = await loadMsAccounts();
+    invalidateLibIndexCache();
+    notifyLibraryChanged();
     if (msActive === id) {
       const mine = list.filter((a) => a.kind === active);
       const pick = mine[0]?.id ?? null;

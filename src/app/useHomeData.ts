@@ -832,14 +832,25 @@ export function useHomeData({
     };
   }, []);
 
-  // 网盘库内容变化时重拉首页
+  // 网盘 / Emby 媒体库增删或退出登录时立刻清掉首页快照并按当前身份重拉首页
+  const guestRef = useRef(guest);
+  guestRef.current = guest;
   useEffect(() => {
     const reload = () => {
-      void loadHome().catch(() => {});
+      try {
+        localStorage.removeItem(HOME_CACHE_KEY);
+      } catch {
+        /* ignore */
+      }
+      if (guestRef.current) {
+        void loadGuestHome().catch(() => {});
+      } else {
+        void loadHome().catch(() => {});
+      }
     };
     window.addEventListener(CLOUD_LIB_CHANGED, reload);
     return () => window.removeEventListener(CLOUD_LIB_CHANGED, reload);
-  }, [loadHome]);
+  }, [loadGuestHome, loadHome]);
 
   // 首页快照轻量化落盘（防抖 1200ms + 每库截断至首屏 16 条，避免主线程卡顿）
   useEffect(() => {

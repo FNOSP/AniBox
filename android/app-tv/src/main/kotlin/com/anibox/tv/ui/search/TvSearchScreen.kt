@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,16 +21,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +66,7 @@ import com.anibox.core.model.DiscoverMediaItem
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.tv.app.LocalTvContainer
+import com.anibox.tv.data.TvIptvChannel
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
@@ -89,17 +92,25 @@ fun TvSearchScreen(
     session: FnSession?,
     contentFocusRequester: FocusRequester,
     onOpenFnItem: (FnMediaItem) -> Unit,
+    onPlayFnLive: (FnMediaItem) -> Unit,
     onOpenDiscoverTmdb: (DiscoverMediaItem) -> Unit,
+    onOpenLivePlayer: (channels: List<TvIptvChannel>, index: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val container = LocalTvContainer.current
     val palette = TvThemeTokens.palette
     val focusManager = LocalFocusManager.current
     val filterPillFocus = remember { FocusRequester() }
+    val iptvState by container.iptvRepository.state.collectAsState()
+    val nasPrefs by container.prefStore.nasIptvPrefs.collectAsState()
+    val hasLiveSource = (nasPrefs.nasBaseUrl.isNotBlank() && nasPrefs.nasAuthCode.isNotBlank()) ||
+        nasPrefs.customM3uUrl.isNotBlank()
 
     var query by remember { mutableStateOf("") }
     // 默认仅筛选本地媒体库已有资源；关闭后同步检索全部资源（本地媒体库 + TMDB 全球片库）
     var onlyLibraryResources by remember { mutableStateOf(true) }
+    // 默认不搜索直播电视源；开启后按需同步 IPTV 频道表并纳入搜索结果
+    var includeLiveChannels by remember { mutableStateOf(false) }
     var allLibItems by remember(session?.accountCacheKey) { mutableStateOf<List<FnMediaItem>>(emptyList()) }
     var tmdbHits by remember { mutableStateOf<List<DiscoverMediaItem>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
@@ -109,6 +120,13 @@ fun TvSearchScreen(
             allLibItems = runCatching {
                 container.mediaRepository.fetchAllLibraryItems(session)
             }.getOrDefault(emptyList())
+        }
+    }
+
+    // 仅当用户主动开启「搜索直播电视源」且尚未拉取过频道时，按需触发一次直播源同步
+    LaunchedEffect(includeLiveChannels, nasPrefs.nasBaseUrl, nasPrefs.nasAuthCode, nasPrefs.customM3uUrl) {
+        if (includeLiveChannels && hasLiveSource && iptvState.channels.isEmpty()) {
+            container.iptvRepository.sync(nasPrefs, force = false)
         }
     }
 
@@ -145,8 +163,17 @@ fun TvSearchScreen(
         searching = false
     }
 
-    val indexedLibItems = remember(allLibItems) {
-        allLibItems.map { item -> item to TvSearchMatcher.indexOf(item.title) }
+    // 严格分离飞牛媒体库中的影视资源与飞牛自带直播电视源（LiveChannel / IPTV），
+    // 确保「搜索直播电视源」默认关闭时，不会把几百个无封面的飞牛 LiveChannel 混进影视搜索结果。
+    val vodLibItems = remember(allLibItems) {
+        allLibItems.filterNot { TvSearchMatcher.isFnLiveChannelType(it.type) }
+    }
+    val fnLiveLibItems = remember(allLibItems) {
+        allLibItems.filter { TvSearchMatcher.isFnLiveChannelType(it.type) }
+    }
+
+    val indexedLibItems = remember(vodLibItems) {
+        vodLibItems.map { item -> item to TvSearchMatcher.indexOf(item.title) }
     }
 
     val localHits = remember(query, indexedLibItems) {
@@ -164,9 +191,9 @@ fun TvSearchScreen(
         }
     }
 
-    val libIndex = remember(allLibItems) {
+    val libIndex = remember(vodLibItems) {
         buildMap<String, FnMediaItem> {
-            allLibItems.forEach {
+            vodLibItems.forEach {
                 if (it.tmdbId > 0) put("tmdb:${it.tmdbId}", it)
                 val n = normalizeTitleKey(it.title)
                 if (n.isNotEmpty()) putIfAbsent("t:$n", it)
@@ -188,6 +215,91 @@ fun TvSearchScreen(
             val normKey = normalizeTitleKey(item.title)
             if (normKey.isNotEmpty() && normKey in localTitleKeys) return@filter false
             true
+        }
+    }
+
+    val indexedIptvChannels = remember(includeLiveChannels, iptvState.channels) {
+        if (!includeLiveChannels) {
+            emptyList()
+        } else {
+            iptvState.channels.map { ch ->
+                Triple(
+                    ch,
+                    TvSearchMatcher.indexOf(ch.name),
+                    ch.group.takeIf { it.isNotBlank() }?.let { TvSearchMatcher.indexOf(it) },
+                )
+            }
+        }
+    }
+
+    val indexedFnLiveItems = remember(includeLiveChannels, fnLiveLibItems) {
+        if (!includeLiveChannels) {
+            emptyList()
+        } else {
+            fnLiveLibItems.map { item -> item to TvSearchMatcher.indexOf(item.title) }
+        }
+    }
+
+    // 开启「搜索直播电视源」后融合 IPTV 订阅源与飞牛媒体库 LiveChannel（按频道名去重，优先保留功能更完整的 IPTV 源）
+    val liveHits = remember(
+        query,
+        includeLiveChannels,
+        indexedIptvChannels,
+        indexedFnLiveItems,
+        iptvState.favoriteIds,
+    ) {
+        val kw = query.trim()
+        if (!includeLiveChannels || kw.isEmpty()) {
+            emptyList()
+        } else {
+            val scoredIptv = indexedIptvChannels.mapNotNull { (ch, nameIdx, groupIdx) ->
+                val score = TvSearchMatcher.scoreLiveChannelIndexed(kw, nameIdx, groupIdx)
+                if (score > 0) {
+                    TvSearchLiveHit.Iptv(
+                        channel = ch,
+                        isFavorite = ch.id in iptvState.favoriteIds,
+                    ) to score
+                } else {
+                    null
+                }
+            }.sortedWith(
+                compareByDescending<Pair<TvSearchLiveHit.Iptv, Int>> { it.second }
+                    .thenByDescending { it.first.isFavorite }
+                    .thenBy { it.first.name.length },
+            )
+
+            val seenNames = HashSet<String>(scoredIptv.size)
+            val seenIds = HashSet<String>(scoredIptv.size)
+            val merged = ArrayList<Pair<TvSearchLiveHit, Int>>(32)
+
+            for ((hit, score) in scoredIptv) {
+                val norm = normalizeTitleKey(hit.name).ifBlank { hit.name.trim().lowercase() }
+                if (seenIds.add(hit.channel.id) && seenNames.add(norm)) {
+                    merged.add(hit to score)
+                }
+            }
+
+            // 补入仅存在于飞牛电视直播媒体库中的 LiveChannel（未与 IPTV 同名重复）
+            val scoredFnLive = indexedFnLiveItems.mapNotNull { (item, nameIdx) ->
+                val score = TvSearchMatcher.scoreTitle(kw, nameIdx)
+                if (score > 0) TvSearchLiveHit.FnLive(item) to score else null
+            }.sortedWith(
+                compareByDescending<Pair<TvSearchLiveHit.FnLive, Int>> { it.second }
+                    .thenBy { it.first.name.length },
+            )
+
+            for ((hit, score) in scoredFnLive) {
+                val norm = normalizeTitleKey(hit.name).ifBlank { hit.name.trim().lowercase() }
+                if (seenNames.add(norm)) {
+                    merged.add(hit to (score - 5).coerceAtLeast(1))
+                }
+            }
+
+            merged.sortedWith(
+                compareByDescending<Pair<TvSearchLiveHit, Int>> { it.second }
+                    .thenByDescending { it.first.isFavorite }
+                    .thenBy { it.first.name.length },
+            ).take(30).map { it.first }
         }
     }
 
@@ -359,7 +471,7 @@ fun TvSearchScreen(
                 }
             }
 
-            // 右侧：顶部筛选控制栏（默认开启「仅筛选已有资源」）+ 搜索结果海报网格
+            // 右侧：顶部筛选控制栏（仅筛选已有资源 + 搜索直播电视源）+ 搜索结果网格
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -367,55 +479,42 @@ fun TvSearchScreen(
                     .padding(top = TvMetrics.TopBarClearance + 4.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (compact) 46.dp else 52.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TvActionPill(
-                        onClick = {
-                            onlyLibraryResources = !onlyLibraryResources
-                            TvToastBus.show(
-                                if (onlyLibraryResources) "已开启仅筛选已有资源" else "已切换为搜索全部资源",
-                            )
-                        },
-                        selected = onlyLibraryResources,
-                        horizontalPadding = 18.dp,
-                        verticalPadding = if (compact) 9.dp else 11.dp,
-                        modifier = Modifier.focusRequester(filterPillFocus),
-                    ) { _, fg ->
-                        TvAnimatedIcon(
-                            imageVector = if (onlyLibraryResources) {
-                                Icons.Rounded.CheckCircle
-                            } else {
-                                Icons.Rounded.RadioButtonUnchecked
-                            },
-                            contentDescription = "仅筛选已有资源",
-                            tint = fg,
-                            modifier = Modifier.size(19.dp),
-                        )
-                        Text(
-                            text = "仅筛选已有资源",
-                            color = fg,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                val mediaHitCount = localHits.size + filteredTmdbHits.size
+                val totalHits = liveHits.size + mediaHitCount
+                val isLoadingAny = searching || (includeLiveChannels && iptvState.loading && iptvState.channels.isEmpty())
 
-                    val totalHits = localHits.size + filteredTmdbHits.size
-                    if (query.isNotBlank() && !searching && totalHits > 0) {
-                        Text(
-                            text = "共 $totalHits 项",
-                            color = palette.textSecondary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
+                TvSearchFilterBar(
+                    onlyLibraryResources = onlyLibraryResources,
+                    includeLiveChannels = includeLiveChannels,
+                    compact = compact,
+                    totalHits = totalHits,
+                    showTotalHits = query.isNotBlank() && !isLoadingAny,
+                    firstFilterFocus = filterPillFocus,
+                    onToggleOnlyLibrary = {
+                        onlyLibraryResources = !onlyLibraryResources
+                        TvToastBus.show(
+                            if (onlyLibraryResources) "已开启仅筛选已有资源" else "已切换为搜索全部资源",
                         )
-                    }
-                }
+                    },
+                    onToggleIncludeLive = {
+                        includeLiveChannels = !includeLiveChannels
+                        TvToastBus.show(
+                            when {
+                                !includeLiveChannels -> "已关闭搜索直播电视源"
+                                !hasLiveSource && fnLiveLibItems.isEmpty() -> "已开启搜索直播电视源（暂未配置直播源）"
+                                else -> "已开启搜索直播电视源"
+                            },
+                        )
+                    },
+                )
 
                 if (query.isBlank()) {
+                    val idleHint = when {
+                        onlyLibraryResources && includeLiveChannels -> "输入关键词筛选已有资源与直播频道"
+                        onlyLibraryResources -> "输入拼音首字母或英文片名筛选已有资源"
+                        includeLiveChannels -> "输入关键词搜索全部影视与直播频道"
+                        else -> "输入拼音首字母或英文片名搜索全部资源"
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -423,16 +522,12 @@ fun TvSearchScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (onlyLibraryResources) {
-                                "输入拼音首字母或英文片名筛选已有资源"
-                            } else {
-                                "输入拼音首字母或英文片名搜索全部资源"
-                            },
+                            text = idleHint,
                             color = palette.textSecondary,
                             fontSize = 19.sp,
                         )
                     }
-                } else if (searching && localHits.isEmpty() && filteredTmdbHits.isEmpty()) {
+                } else if (isLoadingAny && totalHits == 0) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -441,7 +536,13 @@ fun TvSearchScreen(
                     ) {
                         CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
                     }
-                } else if (localHits.isEmpty() && filteredTmdbHits.isEmpty()) {
+                } else if (totalHits == 0) {
+                    val emptyHint = when {
+                        onlyLibraryResources && includeLiveChannels -> "已有资源与直播频道中未找到 \"$query\""
+                        onlyLibraryResources -> "已有资源中未找到 \"$query\""
+                        includeLiveChannels -> "未找到与 \"$query\" 相关的影片或直播频道"
+                        else -> "未找到与 \"$query\" 相关的影片"
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -449,17 +550,17 @@ fun TvSearchScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (onlyLibraryResources) {
-                                "已有资源中未找到 \"$query\""
-                            } else {
-                                "未找到与 \"$query\" 相关的影片"
-                            },
+                            text = emptyHint,
                             color = palette.textSecondary,
                             fontSize = 19.sp,
                         )
                     }
                 } else {
                     val resultGridState = rememberLazyGridState()
+                    // 每次切换筛选开关或变更关键词时立即回顶，确保顶部「直播电视」等最新分区第一时间可见
+                    LaunchedEffect(query, onlyLibraryResources, includeLiveChannels) {
+                        resultGridState.scrollToItem(0)
+                    }
                     val resultBringSpec = rememberTvVerticalBringIntoViewSpec(
                         topMargin = 36.dp,
                         bottomMargin = 96.dp,
@@ -473,7 +574,7 @@ fun TvSearchScreen(
                                 bottom = 88.dp,
                             ),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
@@ -484,31 +585,96 @@ fun TvSearchScreen(
                                     bottomFadeHeight = 52.dp,
                                 ),
                         ) {
-                        items(localHits, key = { "loc_${it.guid}" }) { item ->
-                            TvMediaPosterTile(
-                                item = item,
-                                repository = container.mediaRepository,
-                                session = session,
-                                onClick = { onOpenFnItem(item) },
-                            )
+                            if (liveHits.isNotEmpty()) {
+                                item(
+                                    key = "search_header_live",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
+                                    Text(
+                                        text = "直播电视（${liveHits.size}）",
+                                        color = palette.textSecondary,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                                // 直播频道横卡按双列宽排（每张宽约 345dp），完整展示台名、分组与线路数不截断
+                                val liveRows = liveHits.chunked(2)
+                                itemsIndexed(
+                                    items = liveRows,
+                                    key = { rowIdx, row -> "live_row_${rowIdx}_${row.first().stableId}" },
+                                    span = { _, _ -> GridItemSpan(maxLineSpan) },
+                                ) { _, rowHits ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    ) {
+                                        rowHits.forEach { hit ->
+                                            TvSearchLiveChannelTile(
+                                                hit = hit,
+                                                repository = container.mediaRepository,
+                                                session = session,
+                                                onClick = {
+                                                    when (hit) {
+                                                        is TvSearchLiveHit.Iptv -> {
+                                                            val fullPool = iptvState.channels.ifEmpty { listOf(hit.channel) }
+                                                            val targetIdx = fullPool.indexOfFirst { it.id == hit.channel.id }
+                                                                .coerceAtLeast(0)
+                                                            onOpenLivePlayer(fullPool, targetIdx)
+                                                        }
+                                                        is TvSearchLiveHit.FnLive -> onPlayFnLive(hit.item)
+                                                    }
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                        if (rowHits.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (mediaHitCount > 0 && liveHits.isNotEmpty()) {
+                                item(
+                                    key = "search_header_media",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
+                                    Text(
+                                        text = "影视资源（$mediaHitCount）",
+                                        color = palette.textSecondary,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(top = 8.dp),
+                                    )
+                                }
+                            }
+
+                            items(localHits, key = { "loc_${it.guid}" }) { item ->
+                                TvMediaPosterTile(
+                                    item = item,
+                                    repository = container.mediaRepository,
+                                    session = session,
+                                    onClick = { onOpenFnItem(item) },
+                                )
+                            }
+                            items(filteredTmdbHits, key = { "tmdb_${it.mediaType}_${it.tmdbId}" }) { item ->
+                                val localHit = libIndex["tmdb:${item.tmdbId}"]
+                                    ?: libIndex["t:${normalizeTitleKey(item.title)}"]
+                                TvDiscoverPosterCard(
+                                    title = item.title,
+                                    imageUrl = item.posterUrl ?: item.backdropUrl,
+                                    score = item.voteAverage,
+                                    subLabel = item.year.ifBlank { if (item.mediaType == "movie") "电影" else "剧集" },
+                                    inLibrary = localHit != null,
+                                    rankNumber = null,
+                                    session = session,
+                                    onClick = {
+                                        if (localHit != null) onOpenFnItem(localHit) else onOpenDiscoverTmdb(item)
+                                    },
+                                )
+                            }
                         }
-                        items(filteredTmdbHits, key = { "tmdb_${it.mediaType}_${it.tmdbId}" }) { item ->
-                            val localHit = libIndex["tmdb:${item.tmdbId}"]
-                                ?: libIndex["t:${normalizeTitleKey(item.title)}"]
-                            TvDiscoverPosterCard(
-                                title = item.title,
-                                imageUrl = item.posterUrl ?: item.backdropUrl,
-                                score = item.voteAverage,
-                                subLabel = item.year.ifBlank { if (item.mediaType == "movie") "电影" else "剧集" },
-                                inLibrary = localHit != null,
-                                rankNumber = null,
-                                session = session,
-                                onClick = {
-                                    if (localHit != null) onOpenFnItem(localHit) else onOpenDiscoverTmdb(item)
-                                },
-                            )
-                        }
-                    }
                     }
                 }
             }

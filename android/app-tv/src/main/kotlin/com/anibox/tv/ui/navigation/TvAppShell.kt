@@ -275,7 +275,28 @@ fun TvAppShell(
                                         backTo = TvRoute.Main,
                                     )
                                 },
+                                onPlayFnLive = { item ->
+                                    if (session == null) {
+                                        route = TvRoute.Login(backTo = TvRoute.Main)
+                                    } else {
+                                        route = TvRoute.Player(
+                                            targetGuid = item.guid,
+                                            displayTitle = item.title,
+                                            seriesTitle = item.title,
+                                            logoUrl = item.logoPath,
+                                            fallbackBackdrop = item.backdropPath ?: item.posterPath,
+                                            backTo = TvRoute.Main,
+                                        )
+                                    }
+                                },
                                 onOpenDiscoverTmdb = ::openDiscoverTmdb,
+                                onOpenLivePlayer = { list, idx ->
+                                    route = TvRoute.LivePlayer(
+                                        channels = list,
+                                        initialIndex = idx,
+                                        backTo = TvRoute.Main,
+                                    )
+                                },
                             )
 
                             TvMainTab.PROFILE -> TvProfileScreen(

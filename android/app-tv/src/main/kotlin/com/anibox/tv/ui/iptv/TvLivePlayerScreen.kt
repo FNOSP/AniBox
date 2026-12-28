@@ -68,6 +68,8 @@ import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.delay
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 全屏电视直播播放器（专攻遥控器盲操）：
@@ -97,9 +99,29 @@ fun TvLivePlayerScreen(
     var drawerOpen by remember { mutableStateOf(false) }
     var bannerVisible by remember { mutableStateOf(true) }
     val rootFocus = remember { FocusRequester() }
+    val ownedGenRef = remember { AtomicLong(-1L) }
+    val stoppedRef = remember { AtomicBoolean(false) }
 
     val channel = channels[currentIndex]
     val activeLine = channel.sources.getOrNull(lineIndex) ?: channel.sources.firstOrNull()
+
+    fun stopAndReleasePlayback() {
+        val owned = ownedGenRef.get()
+        if (owned < 0L) {
+            controller.stop()
+        } else {
+            controller.stopIfGeneration(owned)
+        }
+        controller.detachSurface()
+    }
+
+    fun exitLivePlayer() {
+        if (stoppedRef.compareAndSet(false, true)) {
+            controller.stop()
+            controller.detachSurface()
+        }
+        onBack()
+    }
 
     fun switchChannel(delta: Int) {
         currentIndex = (currentIndex + delta + channels.size) % channels.size
@@ -117,6 +139,7 @@ fun TvLivePlayerScreen(
     }
 
     LaunchedEffect(currentIndex, lineIndex) {
+        if (stoppedRef.get()) return@LaunchedEffect
         val line = activeLine ?: return@LaunchedEffect
         container.iptvRepository.markWatched(channel.id)
         controller.prepareForSwitch()
@@ -129,6 +152,7 @@ fun TvLivePlayerScreen(
                 initialShader = ShaderPreset.OFF,
             ),
         )
+        ownedGenRef.set(controller.currentGeneration())
     }
 
     LaunchedEffect(bannerVisible, currentIndex, lineIndex) {
@@ -144,10 +168,9 @@ fun TvLivePlayerScreen(
     }
 
     DisposableEffect(Unit) {
-        val gen = controller.currentGeneration()
         onDispose {
-            controller.stopIfGeneration(gen)
-            controller.detachSurface()
+            stoppedRef.set(true)
+            stopAndReleasePlayback()
         }
     }
 
@@ -155,7 +178,7 @@ fun TvLivePlayerScreen(
         if (drawerOpen) {
             drawerOpen = false
         } else {
-            onBack()
+            exitLivePlayer()
         }
     }
 
@@ -166,6 +189,16 @@ fun TvLivePlayerScreen(
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { ev ->
+                if (ev.key == Key.Back || ev.key == Key.Escape) {
+                    if (ev.type == KeyEventType.KeyUp) {
+                        if (drawerOpen) {
+                            drawerOpen = false
+                        } else {
+                            exitLivePlayer()
+                        }
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (drawerOpen) {
                     if (ev.key == Key.DirectionRight) {

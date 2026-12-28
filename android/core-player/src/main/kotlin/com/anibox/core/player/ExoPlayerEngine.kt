@@ -531,7 +531,16 @@ class ExoPlayerEngine(
                 it.playWhenReady = false
                 it.stop()
                 it.clearMediaItems()
+                it.clearVideoSurface()
             }
+            emitSnapshot(
+                currentSnapshot.copy(
+                    isLoading = false,
+                    isBuffering = false,
+                    isPlaying = false,
+                    eofReached = false,
+                )
+            )
         }
     }
 

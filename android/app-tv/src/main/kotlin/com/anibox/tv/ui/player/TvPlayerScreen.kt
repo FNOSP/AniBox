@@ -75,6 +75,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 private const val UP_NEXT_LEAD_SEC = 10.0
 
@@ -146,6 +148,8 @@ fun TvPlayerScreen(
     val progressFocus = remember { FocusRequester() }
     val bottomRowFirstFocus = remember { FocusRequester() }
     val skipTipFocus = remember { FocusRequester() }
+    val ownedGenRef = remember { AtomicLong(-1L) }
+    val stoppedRef = remember { AtomicBoolean(false) }
 
     val activeEpisodeGuid = remember(activePlayInfo?.itemGuid, currentGuid) {
         activePlayInfo?.itemGuid?.takeIf { it.isNotBlank() } ?: currentGuid
@@ -272,6 +276,7 @@ fun TvPlayerScreen(
             } else {
                 playerPrefs.defaultShader
             }
+            if (stoppedRef.get()) return@onSuccess
             controller.load(
                 PlaybackRequest(
                     url = info.streamUrl,
@@ -282,6 +287,7 @@ fun TvPlayerScreen(
                     isLive = info.isLive,
                 ),
             )
+            ownedGenRef.set(controller.currentGeneration())
 
             // 并发拉取飞牛外挂字幕
             launch {
@@ -556,8 +562,8 @@ fun TvPlayerScreen(
     }
 
     DisposableEffect(Unit) {
-        val gen = controller.currentGeneration()
         onDispose {
+            stoppedRef.set(true)
             if (overlay.fastForwarding) {
                 controller.setSpeed(savedSpeedBeforeHold)
             }
@@ -570,9 +576,34 @@ fun TvPlayerScreen(
                     runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
                 }
             }
-            controller.stopIfGeneration(gen)
+            val owned = ownedGenRef.get()
+            if (owned < 0L) {
+                controller.stop()
+            } else {
+                controller.stopIfGeneration(owned)
+            }
             controller.detachSurface()
         }
+    }
+
+    fun exitPlayerImmediately() {
+        if (stoppedRef.compareAndSet(false, true)) {
+            if (overlay.fastForwarding) {
+                controller.setSpeed(savedSpeedBeforeHold)
+            }
+            afrController.restore()
+            val info = activePlayInfo
+            val pos = controller.currentPositionSec
+            val dur = controller.state.value.durationSec
+            if (info != null && pos > 3.0 && dur > 10.0) {
+                scope.launch {
+                    runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
+                }
+            }
+            controller.stop()
+            controller.detachSurface()
+        }
+        onBack()
     }
 
     fun handleLayeredBack() {
@@ -601,7 +632,7 @@ fun TvPlayerScreen(
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressMs < 2000L) {
-                    onBack()
+                    exitPlayerImmediately()
                 } else {
                     lastBackPressMs = now
                     TvToastBus.show("再按一次返回键退出播放")
@@ -928,13 +959,14 @@ fun TvPlayerScreen(
                             }
                             loadError = null
                             controller.switchEngine(alt)
+                            ownedGenRef.set(controller.currentGeneration())
                             TvToastBus.show("已切换至 ${alt.displayName} 重试")
                         },
                         primary = true,
                     ) { _, fg ->
                         Text("切换内核重试", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    TvActionPill(onClick = onBack) { _, fg ->
+                    TvActionPill(onClick = ::exitPlayerImmediately) { _, fg ->
                         Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }
                 }
@@ -1095,6 +1127,7 @@ fun TvPlayerScreen(
             onSelectEngine = { mode ->
                 container.prefStore.updatePlayerPrefs { it.copy(engineMode = mode) }
                 controller.switchEngine(mode)
+                ownedGenRef.set(controller.currentGeneration())
                 TvToastBus.show("已切换内核：${mode.displayName}")
             },
             onSelectHwdec = { hwdec ->

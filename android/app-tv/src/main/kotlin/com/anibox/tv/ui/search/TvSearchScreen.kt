@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -52,6 +53,7 @@ import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
+import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.discover.TvDiscoverPosterCard
 import com.anibox.tv.ui.discover.normalizeTitleKey
 import com.anibox.tv.ui.home.TvMediaPosterTile
@@ -131,14 +133,9 @@ fun TvSearchScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(
-                top = TvMetrics.TopBarClearance + 4.dp,
-                start = TvMetrics.OverscanHorizontal,
-                end = TvMetrics.OverscanHorizontal,
-                bottom = 20.dp,
-            ),
+            .padding(horizontal = TvMetrics.OverscanHorizontal),
     ) {
-        val compact = maxHeight <= 390.dp
+        val compact = maxHeight <= 496.dp
 
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -148,7 +145,8 @@ fun TvSearchScreen(
             Column(
                 modifier = Modifier
                     .width(340.dp)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .padding(top = TvMetrics.TopBarClearance + 4.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
             ) {
                 val inputInteraction = remember { MutableInteractionSource() }
@@ -286,12 +284,24 @@ fun TvSearchScreen(
                         Text("未找到与 \"$query\" 相关的影片", color = palette.textSecondary, fontSize = 16.sp)
                     }
                 } else {
+                    val resultGridState = rememberLazyGridState()
                     LazyVerticalGrid(
+                        state = resultGridState,
                         columns = GridCells.Adaptive(minSize = 158.dp),
-                        contentPadding = PaddingValues(bottom = 28.dp),
+                        contentPadding = PaddingValues(
+                            top = TvMetrics.TopBarClearance + 4.dp,
+                            bottom = 44.dp,
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .tvVerticalFadingEdge(
+                                gridState = resultGridState,
+                                topFadeHeight = 40.dp,
+                                bottomFadeHeight = 52.dp,
+                                topClearance = TvMetrics.TopBarClearance - 14.dp,
+                            ),
                     ) {
                         items(localHits, key = { "loc_${it.guid}" }) { item ->
                             TvMediaPosterTile(

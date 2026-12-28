@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,6 +61,7 @@ import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.TvPosterImage
 import com.anibox.tv.ui.components.TvQrCodeImage
 import com.anibox.tv.ui.components.tvFrostedGlass
+import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.launch
@@ -222,12 +224,25 @@ fun TvIptvScreen(
                 Text("当前分组暂无频道", color = palette.textSecondary, fontSize = 15.sp)
             }
         } else {
+            val gridState = rememberLazyGridState()
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(minSize = 216.dp),
-                contentPadding = PaddingValues(horizontal = TvMetrics.OverscanHorizontal, vertical = 18.dp),
+                contentPadding = PaddingValues(
+                    start = TvMetrics.OverscanHorizontal,
+                    end = TvMetrics.OverscanHorizontal,
+                    top = 14.dp,
+                    bottom = 44.dp,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvVerticalFadingEdge(
+                        gridState = gridState,
+                        topFadeHeight = 24.dp,
+                        bottomFadeHeight = 44.dp,
+                    ),
             ) {
                 itemsIndexed(filteredChannels, key = { _, ch -> "ch_${ch.id}" }) { idx, ch ->
                     val isFav = ch.id in iptvState.favoriteIds

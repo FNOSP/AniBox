@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import com.anibox.core.model.BgmCalendarItem
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.tv.ui.components.TvActionPill
+import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 import java.time.LocalDate
@@ -91,12 +93,25 @@ fun TvBgmCalendarPane(
                 Text("当日暂无新番放送数据", color = palette.textSecondary, fontSize = 15.sp)
             }
         } else {
+            val gridState = rememberLazyGridState()
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(minSize = 166.dp),
-                contentPadding = PaddingValues(horizontal = TvMetrics.OverscanHorizontal, vertical = 18.dp),
+                contentPadding = PaddingValues(
+                    start = TvMetrics.OverscanHorizontal,
+                    end = TvMetrics.OverscanHorizontal,
+                    top = 16.dp,
+                    bottom = 44.dp,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvVerticalFadingEdge(
+                        gridState = gridState,
+                        topFadeHeight = 24.dp,
+                        bottomFadeHeight = 44.dp,
+                    ),
             ) {
                 items(activeItems, key = { "cal_${selectedWeekday}_${it.id}" }) { bgm ->
                     TvDiscoverPosterCard(

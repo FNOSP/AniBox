@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +35,7 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
+import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 
@@ -121,12 +123,25 @@ fun TvClassicBrowsePane(
                 Text("暂无匹配筛选条件的作品", color = palette.textSecondary, fontSize = 15.sp)
             }
         } else {
+            val gridState = rememberLazyGridState()
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(minSize = 166.dp),
-                contentPadding = PaddingValues(horizontal = TvMetrics.OverscanHorizontal, vertical = 18.dp),
+                contentPadding = PaddingValues(
+                    start = TvMetrics.OverscanHorizontal,
+                    end = TvMetrics.OverscanHorizontal,
+                    top = 16.dp,
+                    bottom = 44.dp,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvVerticalFadingEdge(
+                        gridState = gridState,
+                        topFadeHeight = 24.dp,
+                        bottomFadeHeight = 44.dp,
+                    ),
             ) {
                 itemsIndexed(items, key = { _, it -> "br_${mediaType}_${subTab}_${it.tmdbId}" }) { idx, item ->
                     if (idx >= items.size - 8 && hasMore && !loading) {

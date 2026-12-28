@@ -1,7 +1,6 @@
 package com.anibox.tv.ui.library
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Refresh
@@ -39,6 +39,7 @@ import com.anibox.core.model.FnSession
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
+import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.home.TvMediaPosterTile
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -123,7 +124,6 @@ fun TvLibraryScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.canvas)
             .padding(top = 28.dp),
     ) {
         Row(
@@ -193,15 +193,25 @@ fun TvLibraryScreen(
                 Text("当前媒体库暂无可展示内容", color = palette.textSecondary, fontSize = 16.sp)
             }
         } else {
+            val gridState = rememberLazyGridState()
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(minSize = 166.dp),
                 contentPadding = PaddingValues(
-                    horizontal = TvMetrics.OverscanHorizontal,
-                    vertical = 20.dp,
+                    start = TvMetrics.OverscanHorizontal,
+                    end = TvMetrics.OverscanHorizontal,
+                    top = 16.dp,
+                    bottom = 44.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvVerticalFadingEdge(
+                        gridState = gridState,
+                        topFadeHeight = 26.dp,
+                        bottomFadeHeight = 46.dp,
+                    ),
             ) {
                 itemsIndexed(items, key = { _, it -> "grid_${it.guid}" }) { index, item ->
                     if (index >= items.size - 8 && hasMore && !loading) {

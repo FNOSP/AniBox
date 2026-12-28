@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -54,6 +55,7 @@ import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
 import com.anibox.tv.ui.components.TvPivotRow
 import com.anibox.tv.ui.components.TvPosterImage
+import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.async
@@ -133,8 +135,16 @@ fun TvDiscoverFlowPane(
         return
     }
 
+    val listState = rememberLazyListState()
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .tvVerticalFadingEdge(
+                listState = listState,
+                topFadeHeight = 26.dp,
+                bottomFadeHeight = 46.dp,
+            ),
         contentPadding = PaddingValues(top = 12.dp, bottom = 56.dp),
         verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {

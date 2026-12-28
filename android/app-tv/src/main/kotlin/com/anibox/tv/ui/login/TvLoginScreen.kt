@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -81,6 +83,7 @@ import java.util.Locale
  * - 左栏：AniBox 手机端专属动态一次性二维码（仅 AniBox 手机端扫一扫可识别，有效期 180 秒可刷新，实时展示握手授权态）；
  * - 右栏：Apple TV 风格紧凑手动直连表单 + 最近服务器一键回填。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TvLoginScreen(
     onBack: () -> Unit,
@@ -550,10 +553,10 @@ fun TvLoginScreen(
                         )
                     }
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.padding(top = if (compact) 2.dp else 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         TvActionPill(
                             onClick = { submitLogin(server, username, password) },
@@ -586,34 +589,37 @@ fun TvLoginScreen(
                                 verticalPadding = if (compact) 9.dp else 12.dp,
                             ) { _, fg ->
                                 Text(
-                                    text = "填入 ${latest.username.ifBlank { latest.server.substringAfter("://").take(16) }}",
+                                    text = "填入 ${latest.username.ifBlank { latest.server.substringAfter("://") }}",
                                     color = fg,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    softWrap = false,
                                 )
                             }
                         }
                     }
 
                     if (history.size > 1) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             history.drop(1).take(2).forEach { rec ->
                                 TvActionPill(
                                     onClick = {
                                         server = rec.server
                                         username = rec.username
                                     },
-                                    horizontalPadding = 12.dp,
-                                    verticalPadding = 6.dp,
+                                    horizontalPadding = 14.dp,
+                                    verticalPadding = 7.dp,
                                 ) { _, fg ->
                                     Text(
-                                        text = "${rec.username} ${rec.server.substringAfter("://").take(18)}",
+                                        text = "${rec.username} ${rec.server.substringAfter("://")}",
                                         color = fg,
-                                        fontSize = 12.sp,
+                                        fontSize = 13.sp,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        softWrap = false,
                                     )
                                 }
                             }

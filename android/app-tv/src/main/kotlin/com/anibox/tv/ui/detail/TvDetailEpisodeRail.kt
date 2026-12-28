@@ -5,6 +5,8 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,7 +47,7 @@ import com.anibox.tv.ui.theme.TvThemeTokens
 /**
  * 详情页选季与 16:9 分集横排（带已看角标与播放进度细条）。
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun TvDetailEpisodeRail(
     seasons: List<FnSeason>,
@@ -75,11 +77,12 @@ fun TvDetailEpisodeRail(
                 fontWeight = FontWeight.SemiBold,
             )
             if (seasons.size > 1) {
-                Row(
+                FlowRow(
                     modifier = Modifier
                         .focusRestorer()
                         .focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     seasons.forEach { season ->
                         TvActionPill(

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -468,8 +469,8 @@ internal fun TvPlayerGlassDialog(
         ) {
             Surface(
                 modifier = Modifier
-                    .widthIn(min = 420.dp, max = maxWidth)
                     .fillMaxWidth(widthFraction)
+                    .widthIn(min = 420.dp, max = maxWidth)
                     .heightIn(max = 580.dp),
                 shape = RoundedCornerShape(TvPlayerMetrics.GlassPanelCorner),
                 color = TvPlayerMetrics.GlassPanelColor,
@@ -551,17 +552,17 @@ internal fun TvGlassOptionRow(
                     text = title,
                     color = primaryFg,
                     fontSize = 17.sp,
+                    lineHeight = 22.sp,
                     fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
                 )
                 if (subtitle.isNotBlank()) {
                     Text(
                         text = subtitle,
                         color = secondaryFg,
                         fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 19.sp,
+                        maxLines = 2,
                     )
                 }
             }
@@ -606,7 +607,7 @@ internal fun TvGlassChoiceChip(
 
     Surface(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.defaultMinSize(minWidth = 86.dp),
         shape = RoundedCornerShape(14.dp),
         color = bg,
         contentColor = fg,
@@ -615,8 +616,7 @@ internal fun TvGlassChoiceChip(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 13.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -626,7 +626,6 @@ internal fun TvGlassChoiceChip(
                 fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }

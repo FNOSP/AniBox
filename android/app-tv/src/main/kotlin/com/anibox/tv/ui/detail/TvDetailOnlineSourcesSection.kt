@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -484,42 +484,38 @@ fun TvDetailOnlineSourcesSection(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                activeRoad.episodes.withIndex().toList().chunked(5).forEach { rowEps ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        rowEps.forEach { (epIdx, ep) ->
-                            val resolving = resolvingEpUrl == ep.url
-                            val highlighted = lastPlayedEpUrl == ep.url
-                            TvActionPill(
-                                onClick = {
-                                    val sel = selectedItem ?: return@TvActionPill
-                                    playEpisode(sel, activeRoad, epIdx)
-                                },
-                                enabled = !resolving,
-                                selected = highlighted,
-                                horizontalPadding = 12.dp,
-                                verticalPadding = 11.dp,
-                                modifier = Modifier.weight(1f),
-                            ) { _, fg ->
-                                if (resolving) {
-                                    CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                } else {
-                                    TvAnimatedIcon(Icons.Rounded.PlayArrow, null, tint = fg, modifier = Modifier.size(17.dp))
-                                    Text(
-                                        text = ep.name,
-                                        color = fg,
-                                        fontSize = 15.sp,
-                                        fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                activeRoad.episodes.forEachIndexed { epIdx, ep ->
+                    val resolving = resolvingEpUrl == ep.url
+                    val highlighted = lastPlayedEpUrl == ep.url
+                    TvActionPill(
+                        onClick = {
+                            val sel = selectedItem ?: return@TvActionPill
+                            playEpisode(sel, activeRoad, epIdx)
+                        },
+                        enabled = !resolving,
+                        selected = highlighted,
+                        horizontalPadding = 16.dp,
+                        verticalPadding = 11.dp,
+                        modifier = Modifier.defaultMinSize(minWidth = 116.dp),
+                    ) { _, fg ->
+                        if (resolving) {
+                            CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        } else {
+                            TvAnimatedIcon(Icons.Rounded.PlayArrow, null, tint = fg, modifier = Modifier.size(17.dp))
+                            Text(
+                                text = ep.name,
+                                color = fg,
+                                fontSize = 15.sp,
+                                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
-                        repeat(5 - rowEps.size) { Spacer(modifier = Modifier.weight(1f)) }
                     }
                 }
             }

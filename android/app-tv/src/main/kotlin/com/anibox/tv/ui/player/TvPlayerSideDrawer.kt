@@ -1,9 +1,13 @@
 package com.anibox.tv.ui.player
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,8 +17,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +48,7 @@ import kotlin.math.abs
  * 彻底取代原本远离视线中心的 440dp 侧栏黑柱，将字幕、音轨、倍速、画面比例、内核超分、弹幕设置
  * 拆分为独立轻透居中弹窗（圆角 24dp、中性深灰 88%、细白描边、下层视频隐约透出，返回精准还焦）。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TvPlayerCenterDialogHost(
     activeDialog: TvPlayerDialog?,
@@ -69,22 +76,24 @@ internal fun TvPlayerCenterDialogHost(
 ) {
     val dialog = activeDialog ?: return
     val entryFocus = remember(dialog) { FocusRequester() }
+    val dialogBringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 32.dp, bottomMargin = 48.dp)
 
     LaunchedEffect(dialog) {
         runCatching { entryFocus.requestFocus() }
     }
 
+    CompositionLocalProvider(LocalBringIntoViewSpec provides dialogBringSpec) {
     when (dialog) {
         TvPlayerDialog.SUBTITLE -> {
             TvPlayerGlassDialog(
                 title = "字幕",
-                widthFraction = 0.62f,
-                maxWidth = 640.dp,
+                widthFraction = 0.72f,
+                maxWidth = 700.dp,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
                 LazyColumn(
-                    contentPadding = PaddingValues(bottom = 8.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item {
@@ -215,8 +224,14 @@ internal fun TvPlayerCenterDialogHost(
                 ) {
                     items(speeds, key = { "spd_$it" }) { spd ->
                         val active = abs(spd - playerState.speed) < 0.04
+                        val spdLabel = when {
+                            spd == 1.0 -> "1.0x  正常速度"
+                            abs(spd * 100 - kotlin.math.round(spd * 100)) < 0.01 && (kotlin.math.round(spd * 100).toInt() % 10 != 0) ->
+                                String.format(Locale.US, "%.2fx", spd)
+                            else -> String.format(Locale.US, "%.1fx", spd)
+                        }
                         TvGlassOptionRow(
-                            title = if (spd == 1.0) "1.0x  正常速度" else String.format(Locale.US, "%.2gx", spd),
+                            title = spdLabel,
                             selected = active,
                             onClick = {
                                 onSelectSpeed(spd)
@@ -263,13 +278,13 @@ internal fun TvPlayerCenterDialogHost(
         TvPlayerDialog.ENGINE_SHADER -> {
             TvPlayerGlassDialog(
                 title = "内核与画质",
-                widthFraction = 0.74f,
-                maxWidth = 740.dp,
+                widthFraction = 0.78f,
+                maxWidth = 780.dp,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
                 LazyColumn(
-                    contentPadding = PaddingValues(bottom = 8.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item { TvGlassSectionTitle("播放内核") }
@@ -306,16 +321,12 @@ internal fun TvPlayerCenterDialogHost(
                     item { TvGlassSectionTitle("Anime4K 实时超分（libmpv）") }
                     item {
                         val presets = remember { ShaderPreset.entries.filter { it.tvRecommended } }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            presets.chunked(3).forEach { chunk ->
-                                GlassChoiceRow(
-                                    options = chunk,
-                                    labelOf = { it.displayName.substringBefore("（").trim() },
-                                    selected = { it == playerState.shaderPreset },
-                                    onSelect = onSelectShader,
-                                )
-                            }
-                        }
+                        GlassChoiceRow(
+                            options = presets,
+                            labelOf = { it.displayName.substringBefore("（").trim() },
+                            selected = { it == playerState.shaderPreset },
+                            onSelect = onSelectShader,
+                        )
                     }
 
                     item { TvGlassSectionTitle("AFR 自动刷新率匹配") }
@@ -334,13 +345,13 @@ internal fun TvPlayerCenterDialogHost(
         TvPlayerDialog.DANMAKU_SETTINGS -> {
             TvPlayerGlassDialog(
                 title = "弹幕设置",
-                widthFraction = 0.64f,
-                maxWidth = 640.dp,
+                widthFraction = 0.70f,
+                maxWidth = 700.dp,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
                 LazyColumn(
-                    contentPadding = PaddingValues(bottom = 8.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item {
@@ -408,8 +419,10 @@ internal fun TvPlayerCenterDialogHost(
             }
         }
     }
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun <T> GlassChoiceRow(
     options: List<T>,
@@ -418,16 +431,17 @@ private fun <T> GlassChoiceRow(
     onSelect: (T) -> Unit,
     firstItemModifier: Modifier = Modifier,
 ) {
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         options.forEachIndexed { idx, opt ->
             TvGlassChoiceChip(
                 label = labelOf(opt),
                 selected = selected(opt),
                 onClick = { onSelect(opt) },
-                modifier = (if (idx == 0) firstItemModifier else Modifier).weight(1f),
+                modifier = if (idx == 0) firstItemModifier else Modifier,
             )
         }
     }

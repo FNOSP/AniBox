@@ -167,8 +167,10 @@ class MpvPlayerController(
             Log.w(TAG, "ExoPlayer fallback to libmpv software decode: $reason")
             activeEngine = PlaybackEngineMode.MPV
             skipExoForCurrentLoad = true
+            // ExoPlayer 硬解异常或音画滞后回退时，同步强制 libmpv 使用 FFmpeg 多线程软解，避免落回同一故障硬解器
+            forceSoftForSyncFallback = true
             _state.value = _state.value.copy(activeEngine = PlaybackEngineMode.MPV)
-            emitFallbackNotice("直通内核不支持当前流，已自动切回 libmpv 软解")
+            emitFallbackNotice("直通内核已自动切换 libmpv 精准同步播放")
             val retryReq = if (resumeSec > 0.5) req.copy(startPositionSec = resumeSec) else req
             currentSurface?.let { s ->
                 mpv?.attachSurface(s)
@@ -187,6 +189,10 @@ class MpvPlayerController(
     private var lastAddedExternalSid: Int = -1
     @Volatile
     private var autoSoftForColorSpace: Boolean = false
+    @Volatile
+    private var forceSoftForSyncFallback: Boolean = false
+    @Volatile
+    private var isCurrentDuanjuStream: Boolean = false
     @Volatile
     private var userLockedHwdecForCurrentFile: Boolean = false
     @Volatile
@@ -800,7 +806,11 @@ class MpvPlayerController(
             tlsRetryAttempted = false
             skipExoForCurrentLoad = false
             mpvAutoFallbackToExoTried = false
+            forceSoftForSyncFallback = false
         }
+        val duanjuStream = request.url.contains("/duanju/stream", ignoreCase = true) ||
+            request.url.contains("/duanju-api/stream", ignoreCase = true)
+        isCurrentDuanjuStream = duanjuStream
         val preHint = inspectRequestColorHints(request)
         val hasAssExternal = request.subtitlePaths.any {
             it.endsWith(".ass", ignoreCase = true) || it.endsWith(".ssa", ignoreCase = true)
@@ -895,6 +905,17 @@ class MpvPlayerController(
             instance.setPropertyString("demuxer-readahead-secs", "4")
             instance.setPropertyString("cache-pause-wait", "0.2")
             instance.setPropertyString("demuxer-lavf-o", "http_persistent=0")
+        } else if (duanjuStream) {
+            // 红果短剧采用高压缩 16 帧深度 B 帧金字塔 HEVC（ctts 重排达 633ms）+ 音视频双 elst：
+            // 紧致 AudioTrack 缓冲（0.12s）+ 严格音频主时钟，避免累积延迟引发口型错位。
+            instance.setPropertyString("audio-buffer", "0.12")
+            instance.setPropertyString("autosync", "0")
+            instance.setPropertyString("initial-audio-sync", "yes")
+            instance.setPropertyString("video-sync", "audio")
+            instance.setPropertyString("framedrop", "decoder+vo")
+            instance.setPropertyString("demuxer-readahead-secs", "20")
+            instance.setPropertyString("cache-pause-wait", "0.25")
+            instance.setPropertyString("demuxer-lavf-o", "")
         } else {
             val budget = PlaybackBudget.resolve(
                 context = appContext,
@@ -936,6 +957,15 @@ class MpvPlayerController(
             Log.i(
                 TAG,
                 "Pre-load DV/HDR hint detected (dv=${preHint.isDolbyVision} hdr=${preHint.isHdrOr10Bit}), using hwdec=no for accurate libplacebo tone-mapping",
+            )
+            instance.setPropertyString("hwdec", "no")
+        } else if (duanjuStream || forceSoftForSyncFallback) {
+            // 红果短剧 16 帧深度 B 帧金字塔 HEVC 在部分硬解（8 帧 DPB）上会产生 600ms~2s 解码延迟与 PTS 错位；
+            // 采用 FFmpeg 多线程参考级软解完整支持 16 帧 DPB 重排与 elst 裁剪，死保毫秒级音画同步。
+            autoSoftForColorSpace = true
+            Log.i(
+                TAG,
+                "Using FFmpeg multithreaded software decode (hwdec=no) for A/V sync (duanju=$duanjuStream syncFallback=$forceSoftForSyncFallback)",
             )
             instance.setPropertyString("hwdec", "no")
         } else if (autoSoftForColorSpace) {
@@ -1505,12 +1535,14 @@ class MpvPlayerController(
     }
 
     /**
-     * 轻量音画同步自愈守护（每 4s 采样一次 avsync）：
-     * 若在稳定播放态下连续 2 次检测到 |avsync| > 0.35s，自动执行无感相对 0s 校准重锁时钟，
-     * 防止极端弱机/网络卡顿或解码波动造成持久音画漂移。
+     * 轻量音画同步自愈守护：
+     * - 普通片源每 4s 采样一次，连续 2 次 |avsync| > 0.35s 触发无感校准；
+     * - 红果短剧每 2.5s 采样一次，连续 2 次 |avsync| > 0.14s 立即重锁音频主时钟，保障口型严丝合缝。
      */
     private fun scheduleAvSyncWatchdog(expectedGen: Long) {
         cancelAvSyncWatchdog()
+        val pollMs = if (isCurrentDuanjuStream) 2_500L else 4_000L
+        val thresholdSec = if (isCurrentDuanjuStream) 0.14 else 0.35
         val runnable = object : Runnable {
             override fun run() {
                 if (playbackGen.get() != expectedGen || !playerActive || stopRequested || activeEngine != PlaybackEngineMode.MPV) {
@@ -1518,12 +1550,12 @@ class MpvPlayerController(
                 }
                 val instance = mpv ?: return
                 val st = _state.value
-                if (st.isPlaying && !st.isLoading && !st.isBuffering && !st.eofReached && st.positionSec > 1.5) {
+                if (st.isPlaying && !st.isLoading && !st.isBuffering && !st.eofReached && currentPositionSec > 1.0) {
                     val avsync = runCatching { instance.getPropertyDouble("avsync") }.getOrNull() ?: 0.0
-                    if (kotlin.math.abs(avsync) > 0.35) {
+                    if (kotlin.math.abs(avsync) > thresholdSec) {
                         avSyncDriftStreak++
                         val now = android.os.SystemClock.elapsedRealtime()
-                        if (avSyncDriftStreak >= 2 && now - lastAvSyncResyncElapsedMs > 12_000L) {
+                        if (avSyncDriftStreak >= 2 && now - lastAvSyncResyncElapsedMs > 8_000L) {
                             avSyncDriftStreak = 0
                             lastAvSyncResyncElapsedMs = now
                             Log.w(TAG, "A/V drift detected (avsync=${String.format(java.util.Locale.US, "%.3f", avsync)}s), forcing instant resync")
@@ -1536,11 +1568,11 @@ class MpvPlayerController(
                 } else {
                     avSyncDriftStreak = 0
                 }
-                mainHandler.postDelayed(this, 4_000L)
+                mainHandler.postDelayed(this, pollMs)
             }
         }
         avSyncWatchdogRunnable = runnable
-        mainHandler.postDelayed(runnable, 4_000L)
+        mainHandler.postDelayed(runnable, pollMs)
     }
 
     private fun emitFallbackNotice(message: String) {

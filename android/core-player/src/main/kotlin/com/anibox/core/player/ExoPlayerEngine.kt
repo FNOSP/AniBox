@@ -23,6 +23,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.anibox.core.model.AppErrorReporter
@@ -82,6 +83,8 @@ class ExoPlayerEngine(
     private val trackRefs = mutableListOf<TrackRef>()
     private var active: Boolean = false
     private var allowFallbackToMpv: Boolean = true
+    private var severeLagStreak: Int = 0
+    private var droppedFramesTotal: Int = 0
     @Volatile
     private var audioPassthroughEnabled: Boolean = false
 
@@ -227,6 +230,66 @@ class ExoPlayerEngine(
         }
     }
 
+    private val analyticsListener = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long,
+        ) {
+            if (!active) return
+            MobilePlayTracer.log("EXO", "videoDecoder=$decoderName initMs=$initializationDurationMs")
+        }
+
+        override fun onDroppedVideoFrames(
+            eventTime: AnalyticsListener.EventTime,
+            droppedFrames: Int,
+            elapsedMs: Long,
+        ) {
+            if (!active || droppedFrames <= 0) return
+            droppedFramesTotal += droppedFrames
+            MobilePlayTracer.log("EXO-SYNC", "dropped=$droppedFrames elapsed=${elapsedMs}ms total=$droppedFramesTotal")
+            val req = currentRequest ?: return
+            if (!allowFallbackToMpv || req.isLive) return
+            val highRate = elapsedMs > 0L && droppedFrames >= 16 && (droppedFrames * 1000L / elapsedMs) >= 8L
+            if (highRate || droppedFramesTotal >= 32) {
+                triggerSyncFallback("硬件解码持续丢帧(${droppedFrames}帧/${elapsedMs}ms)")
+            }
+        }
+
+        override fun onVideoFrameProcessingOffset(
+            eventTime: AnalyticsListener.EventTime,
+            totalProcessingOffsetUs: Long,
+            frameCount: Int,
+        ) {
+            if (!active || frameCount <= 0) return
+            val avgOffsetMs = (totalProcessingOffsetUs / frameCount) / 1000L
+            // 仅对严重持续滞后计数，规避偶发单帧抖动误切换
+            if (avgOffsetMs >= 260L) {
+                severeLagStreak++
+                MobilePlayTracer.log("EXO-SYNC", "videoLagAvg=${avgOffsetMs}ms frames=$frameCount streak=$severeLagStreak")
+                val req = currentRequest ?: return
+                if (allowFallbackToMpv && !req.isLive && severeLagStreak >= 3) {
+                    triggerSyncFallback("视频解码持续滞后(${avgOffsetMs}ms)")
+                }
+            } else {
+                severeLagStreak = 0
+            }
+        }
+    }
+
+    private fun triggerSyncFallback(reason: String) {
+        val req = currentRequest ?: return
+        val resumeSec = if (req.isLive) {
+            0.0
+        } else {
+            (player?.currentPosition ?: 0L).coerceAtLeast(0L) / 1000.0
+        }
+        Log.w(TAG, "ExoPlayer A/V sync guard triggered ($reason), falling back to libmpv @${resumeSec}s")
+        stop()
+        onFallbackToMpv(req, resumeSec, reason)
+    }
+
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             block()
@@ -270,6 +333,7 @@ class ExoPlayerEngine(
 
         val existing = player
         if (existing != null) {
+            existing.removeAnalyticsListener(analyticsListener)
             existing.removeListener(listener)
             existing.release()
         }
@@ -316,8 +380,12 @@ class ExoPlayerEngine(
             .setTrackSelector(selector)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, false)
+            // 严禁 ExoPlayer 自动调用 Surface.setFrameRate 在 30Hz/60Hz 间频繁横跳，
+            // 刷新率匹配由宿主 AFR 控制器统一管理，避免破坏 VideoFrameReleaseHelper 同步时钟。
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
             .build()
         nextPlayer.addListener(listener)
+        nextPlayer.addAnalyticsListener(analyticsListener)
         currentSurface?.let { nextPlayer.setVideoSurface(it) }
         player = nextPlayer
         return nextPlayer
@@ -347,6 +415,8 @@ class ExoPlayerEngine(
         runOnMain {
             active = true
             allowFallbackToMpv = allowFallback
+            severeLagStreak = 0
+            droppedFramesTotal = 0
             currentRequest = request
             trackRefs.clear()
             val startMs = (request.startPositionSec.coerceAtLeast(0.0) * 1000.0).toLong()
@@ -553,9 +623,12 @@ class ExoPlayerEngine(
     fun release() {
         runOnMain {
             active = false
+            severeLagStreak = 0
+            droppedFramesTotal = 0
             mainHandler.removeCallbacks(progressPoller)
             trackRefs.clear()
             player?.let {
+                it.removeAnalyticsListener(analyticsListener)
                 it.removeListener(listener)
                 it.release()
             }

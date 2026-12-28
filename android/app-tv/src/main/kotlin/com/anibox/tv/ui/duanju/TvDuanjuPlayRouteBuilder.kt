@@ -17,7 +17,9 @@ import kotlinx.coroutines.launch
 
 /**
  * 将短剧播放会话装配为 TV 播放器直链路由（TvOnlinePlayRoute）：
- * - 启用 directStreamMode + preferDirectEngine（ExoPlayer 零拷贝硬解直通，避免音画不同步）；
+ * - 红果短剧普遍采用 16 帧深度 B 帧金字塔 HEVC（ctts 重排达 633ms）+ 音视频双 elst，
+ *   部分电视盒子/模拟器硬解仅 8 帧 DPB 会引发 600ms+ 音画不同步；
+ *   TV 端默认走 libmpv + FFmpeg 多线程参考级解码与低延迟 AudioTrack 主时钟强同步（仍支持手动切换 ExoPlayer）；
  * - 注入原生红果弹幕直链、下一集自动 prewarmVid 预热、切集与定时断点进度回写。
  */
 internal object TvDuanjuPlayRouteBuilder {
@@ -49,7 +51,7 @@ internal object TvDuanjuPlayRouteBuilder {
             },
             currentIndex = safeIdx,
             directStreamMode = true,
-            preferDirectEngine = true,
+            preferDirectEngine = false,
             danmakuDirectUrls = danmakuUrls,
             onPrewarmNext = { nextIdx ->
                 val nextVid = session.episodes.getOrNull(nextIdx)?.vid
@@ -73,7 +75,7 @@ internal object TvDuanjuPlayRouteBuilder {
             title = "${session.seriesTitle} ${ep.title}".trim(),
             startPositionSec = session.startPositionSec,
             initialShader = ShaderPreset.OFF,
-            preferDirectEngine = true,
+            preferDirectEngine = false,
         )
         return TvOnlinePlayRoute(
             initialRequest = initialReq,

@@ -1,4 +1,4 @@
-package com.anibox.mobile.tvbox
+package com.anibox.core.tvbox
 
 import android.content.Context
 import android.util.Log
@@ -26,7 +26,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - HTTP 源与 CSP 源独立信号量分池并发，HTTP 快源优先发射，0.5~1.5s 出首结果即刻推送给 UI，
  *   不再被 CSP 下载 JAR 或慢源/死源阻塞。
  */
-class MobileTvboxEngine private constructor(context: Context) {
+class TvboxRuntimeEngine private constructor(context: Context) {
     private val httpClient = TvboxClient()
     private val cspRuntime = AndroidCspSpiderRuntime(context)
     private val animekoSelectorRuntime = AnimekoSelectorRuntime(context)
@@ -139,11 +139,11 @@ class MobileTvboxEngine private constructor(context: Context) {
         private const val TAG = "AniBoxTvbox"
 
         @Volatile
-        private var instance: MobileTvboxEngine? = null
+        private var instance: TvboxRuntimeEngine? = null
 
-        fun get(context: Context): MobileTvboxEngine {
+        fun get(context: Context): TvboxRuntimeEngine {
             return instance ?: synchronized(this) {
-                instance ?: MobileTvboxEngine(context.applicationContext).also { instance = it }
+                instance ?: TvboxRuntimeEngine(context.applicationContext).also { instance = it }
             }
         }
 

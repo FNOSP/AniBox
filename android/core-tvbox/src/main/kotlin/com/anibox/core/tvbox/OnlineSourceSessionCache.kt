@@ -1,4 +1,4 @@
-package com.anibox.mobile.tvbox
+package com.anibox.core.tvbox
 
 import com.anibox.core.network.TvboxEpisode
 import com.anibox.core.network.TvboxRoad

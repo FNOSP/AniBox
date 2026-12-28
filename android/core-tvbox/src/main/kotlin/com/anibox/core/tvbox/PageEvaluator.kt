@@ -1,4 +1,4 @@
-package com.anibox.mobile.tvbox
+package com.anibox.core.tvbox
 
 /**
  * 在线源页面与请求状态唯一判决器（借鉴 open-ani/animeko `PageEvaluator` 思想）：

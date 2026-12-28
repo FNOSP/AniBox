@@ -50,10 +50,10 @@ import com.anibox.core.network.TvboxRoad
 import com.anibox.core.network.TvboxSearchItem
 import com.anibox.core.network.TvboxSourceSearchGroup
 import com.anibox.core.network.TvboxVodSource
-import com.anibox.mobile.tvbox.MobileTvboxEngine
-import com.anibox.mobile.tvbox.OnlinePlayContext
-import com.anibox.mobile.tvbox.OnlineSourceSessionCache
-import com.anibox.mobile.tvbox.OnlineWorkCacheEntry
+import com.anibox.core.tvbox.OnlinePlayContext
+import com.anibox.core.tvbox.OnlineSourceSessionCache
+import com.anibox.core.tvbox.OnlineWorkCacheEntry
+import com.anibox.core.tvbox.TvboxRuntimeEngine
 import com.anibox.mobile.ui.profile.TvboxSourceStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.GlasmioMotion
@@ -87,7 +87,7 @@ fun DetailOnlineSourcesSection(
     val palette = AniBoxColors.palette
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val engine = remember(context) { MobileTvboxEngine.get(context) }
+    val engine = remember(context) { TvboxRuntimeEngine.get(context) }
     val tvboxState by TvboxSourceStore.observe(context).collectAsState()
 
     val enabledSources = remember(tvboxState.vodSources) {

@@ -1,4 +1,4 @@
-package com.anibox.mobile.tvbox
+package com.anibox.core.tvbox
 
 import android.content.Context
 import android.os.Build

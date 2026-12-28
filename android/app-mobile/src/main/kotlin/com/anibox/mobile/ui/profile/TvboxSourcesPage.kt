@@ -51,7 +51,8 @@ import com.anibox.core.network.TvboxConfigParser
 import com.anibox.core.network.TvboxImportPreview
 import com.anibox.core.network.TvboxSourceKind
 import com.anibox.core.network.TvboxVodSource
-import com.anibox.mobile.tvbox.MobileTvboxEngine
+import com.anibox.core.tvbox.BuiltinTvboxSources
+import com.anibox.core.tvbox.TvboxRuntimeEngine
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
 import kotlinx.coroutines.launch
@@ -76,7 +77,7 @@ fun TvboxSourcesPage(
     val palette = AniBoxColors.palette
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val engine = remember(context) { MobileTvboxEngine.get(context) }
+    val engine = remember(context) { TvboxRuntimeEngine.get(context) }
     val storeState by TvboxSourceStore.observe(context).collectAsState()
 
     var configUrl by remember(storeState.lastConfigUrl) { mutableStateOf(storeState.lastConfigUrl) }

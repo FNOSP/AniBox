@@ -40,7 +40,7 @@ import com.anibox.mobile.app.ImageMemoryCacheRegistry
 import com.anibox.mobile.app.LocalAppContainer
 import com.anibox.mobile.app.MobileAppContainer
 import com.anibox.mobile.auth.LocalFnConnectionManager
-import com.anibox.mobile.tvbox.SpiderDialogGuard
+import com.anibox.core.tvbox.SpiderDialogGuard
 import com.anibox.mobile.player.BackgroundAudioService
 import com.anibox.mobile.ui.AppShell
 import com.anibox.mobile.ui.components.LaunchSplashOverlay

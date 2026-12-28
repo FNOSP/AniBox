@@ -1,4 +1,4 @@
-package com.anibox.mobile.tvbox
+package com.anibox.core.tvbox
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement

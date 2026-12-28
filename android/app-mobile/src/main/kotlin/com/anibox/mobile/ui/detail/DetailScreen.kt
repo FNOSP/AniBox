@@ -79,7 +79,7 @@ import com.anibox.mobile.data.DetailContentLoader
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.LogoUrlCache
 import com.anibox.mobile.ui.components.liquidGlassSurface
-import com.anibox.mobile.tvbox.OnlinePlayContext
+import com.anibox.core.tvbox.OnlinePlayContext
 import com.anibox.mobile.ui.profile.RatingDisplayPrefStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius

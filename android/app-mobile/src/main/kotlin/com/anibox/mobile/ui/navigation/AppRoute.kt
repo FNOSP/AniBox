@@ -9,7 +9,7 @@ import com.anibox.core.network.TvboxEpisode
 import com.anibox.core.network.TvboxSourceKind
 import com.anibox.core.network.TvboxVodSource
 import com.anibox.mobile.app.AppBackgroundScope
-import com.anibox.mobile.tvbox.OnlinePlayContext
+import com.anibox.core.tvbox.OnlinePlayContext
 import com.anibox.mobile.ui.duanju.DuanjuPlaySession
 import com.anibox.mobile.ui.duanju.DuanjuRepository
 import com.anibox.mobile.ui.iptv.IptvPlayContext

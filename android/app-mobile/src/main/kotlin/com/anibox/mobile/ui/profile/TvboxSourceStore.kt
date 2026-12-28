@@ -5,7 +5,8 @@ import com.anibox.core.network.TvboxConfigParser
 import com.anibox.core.network.TvboxLiveSource
 import com.anibox.core.network.TvboxSourceKind
 import com.anibox.core.network.TvboxVodSource
-import com.anibox.mobile.tvbox.OnlineSourceSessionCache
+import com.anibox.core.tvbox.BuiltinTvboxSources
+import com.anibox.core.tvbox.OnlineSourceSessionCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

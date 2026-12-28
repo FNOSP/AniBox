@@ -108,9 +108,9 @@ import com.anibox.mobile.device.SystemBarsController
 import com.anibox.mobile.player.BackgroundAudioService
 import com.anibox.mobile.player.DanmakuOverlay
 import com.anibox.mobile.player.DanmakuView
-import com.anibox.mobile.tvbox.MobileTvboxEngine
-import com.anibox.mobile.tvbox.OnlinePlayContext
-import com.anibox.mobile.tvbox.OnlineSourceSessionCache
+import com.anibox.core.tvbox.OnlinePlayContext
+import com.anibox.core.tvbox.OnlineSourceSessionCache
+import com.anibox.core.tvbox.TvboxRuntimeEngine
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -589,7 +589,7 @@ fun FullPlayerScreen(
         statusText = "正在解析 ${targetEp.name}..."
         OnlineSourceSessionCache.updateLastPlayed(ctx.workTitle, targetEp.url)
         scope.launch {
-            MobileTvboxEngine.get(context).resolvePlayUrl(ctx.source, targetEp.url).fold(
+            TvboxRuntimeEngine.get(context).resolvePlayUrl(ctx.source, targetEp.url).fold(
                 onSuccess = { play ->
                     statusText = null
                     currentGuid = "online:$targetIndex"
@@ -1095,13 +1095,14 @@ fun FullPlayerScreen(
     val progressReportActive = isAppStarted || isInPipMode || playerPref.backgroundAudioEnabled
     LaunchedEffect(onlinePlayContext, activeOnlineIndex, progressReportActive) {
         val ctx = onlinePlayContext ?: return@LaunchedEffect
-        if (!ctx.directStreamMode || ctx.onProgressUpdate == null || !progressReportActive) return@LaunchedEffect
+        val onProgress = ctx.onProgressUpdate ?: return@LaunchedEffect
+        if (!ctx.directStreamMode || !progressReportActive) return@LaunchedEffect
         while (true) {
             delay(5_000L)
             val s = controller.state.value
             val pos = controller.currentPositionSec
             if (s.isPlaying && pos > 1.0 && activeOnlineIndex >= 0) {
-                ctx.onProgressUpdate.invoke(activeOnlineIndex, pos, s.durationSec)
+                onProgress(activeOnlineIndex, pos, s.durationSec)
             }
         }
     }

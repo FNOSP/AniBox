@@ -1,4 +1,4 @@
-package com.anibox.mobile.ui.profile
+package com.anibox.core.tvbox
 
 import com.anibox.core.network.TvboxSourceKind
 import com.anibox.core.network.TvboxVodSource

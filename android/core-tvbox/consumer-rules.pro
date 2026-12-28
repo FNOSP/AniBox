@@ -1,0 +1,2 @@
+-keep class com.github.catvod.** { *; }
+-keep class com.anibox.core.tvbox.** { *; }

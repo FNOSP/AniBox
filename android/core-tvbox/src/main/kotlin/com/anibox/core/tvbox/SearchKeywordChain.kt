@@ -1,4 +1,4 @@
-package com.anibox.mobile.tvbox
+package com.anibox.core.tvbox
 
 /**
  * 在线源搜索关键词回退链与标题归一化工具（借鉴 open-ani/animeko `media-source.md`）：

@@ -219,10 +219,10 @@ fun TvDetailScreen(
                 .background(palette.canvas),
             contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("无法加载作品详情", color = palette.textSecondary, fontSize = 16.sp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Text("无法加载作品详情", color = palette.textSecondary, fontSize = 19.sp)
                 TvActionPill(onClick = onBack, primary = true) { _, fg ->
-                    Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("返回", color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -289,7 +289,7 @@ fun TvDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(470.dp),
+                        .height(500.dp),
                 ) {
                     TvPosterImage(
                         repository = container.mediaRepository,
@@ -331,23 +331,23 @@ fun TvDetailScreen(
                     // 左上角返回钮
                     TvActionPill(
                         onClick = onBack,
-                        horizontalPadding = 14.dp,
-                        verticalPadding = 8.dp,
+                        horizontalPadding = 18.dp,
+                        verticalPadding = 10.dp,
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(start = TvMetrics.OverscanHorizontal, top = 26.dp),
                     ) { _, fg ->
-                        TvAnimatedIcon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(18.dp))
-                        Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        TvAnimatedIcon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(22.dp))
+                        Text("返回", color = fg, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                     }
 
                     // 左下详情主体
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .fillMaxWidth(0.62f)
+                            .fillMaxWidth(0.68f)
                             .padding(start = TvMetrics.OverscanHorizontal, bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         if (!logoUrl.isNullOrBlank()) {
                             TvPosterImage(
@@ -359,15 +359,15 @@ fun TvDetailScreen(
                                 alignment = Alignment.CenterStart,
                                 transparentFallback = true,
                                 modifier = Modifier
-                                    .fillMaxWidth(0.70f)
-                                    .height(78.dp),
+                                    .fillMaxWidth(0.76f)
+                                    .height(94.dp),
                             )
                         } else {
                             Text(
                                 text = item.title,
                                 color = palette.textPrimary,
-                                fontSize = 32.sp,
-                                lineHeight = 38.sp,
+                                fontSize = 40.sp,
+                                lineHeight = 46.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -376,19 +376,19 @@ fun TvDetailScreen(
 
                         // 元数据与规格徽章行（无中点）
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (item.voteAverage > 0.0) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    TvAnimatedIcon(Icons.Rounded.Star, null, tint = palette.gold, modifier = Modifier.size(16.dp))
+                                    TvAnimatedIcon(Icons.Rounded.Star, null, tint = palette.gold, modifier = Modifier.size(20.dp))
                                     Text(
                                         text = String.format(Locale.US, "%.1f", item.voteAverage),
                                         color = palette.gold,
-                                        fontSize = 14.sp,
+                                        fontSize = 18.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
@@ -415,20 +415,20 @@ fun TvDetailScreen(
                             Text(
                                 text = synopsis,
                                 color = palette.textSecondary.copy(alpha = 0.94f),
-                                fontSize = 14.sp,
-                                lineHeight = 22.sp,
+                                fontSize = 17.sp,
+                                lineHeight = 25.sp,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
 
                         Row(
                             modifier = Modifier
                                 .focusRestorer()
                                 .focusGroup(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             val playText = when {
                                 discoverOnly || session == null -> "暂未入库"
@@ -442,22 +442,22 @@ fun TvDetailScreen(
                             TvActionPill(
                                 onClick = { triggerPlay(fromStart = false) },
                                 primary = true,
-                                horizontalPadding = 26.dp,
-                                verticalPadding = 12.dp,
+                                horizontalPadding = 30.dp,
+                                verticalPadding = 14.dp,
                                 modifier = Modifier.focusRequester(playFocus),
                             ) { _, fg ->
-                                TvAnimatedIcon(Icons.Rounded.PlayArrow, null, tint = fg, modifier = Modifier.size(20.dp))
-                                Text(playText, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                TvAnimatedIcon(Icons.Rounded.PlayArrow, null, tint = fg, modifier = Modifier.size(24.dp))
+                                Text(playText, color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             }
 
                             if (!discoverOnly && session != null) {
                                 TvActionPill(
                                     onClick = { triggerPlay(fromStart = true) },
-                                    horizontalPadding = 18.dp,
-                                    verticalPadding = 12.dp,
+                                    horizontalPadding = 22.dp,
+                                    verticalPadding = 14.dp,
                                 ) { _, fg ->
-                                    TvAnimatedIcon(Icons.Rounded.Replay, null, tint = fg, modifier = Modifier.size(18.dp))
-                                    Text("从头播放", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    TvAnimatedIcon(Icons.Rounded.Replay, null, tint = fg, modifier = Modifier.size(21.dp))
+                                    Text("从头播放", color = fg, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                                 }
 
                                 TvActionPill(
@@ -470,17 +470,17 @@ fun TvDetailScreen(
                                         }
                                     },
                                     selected = isFavorite,
-                                    horizontalPadding = 16.dp,
-                                    verticalPadding = 12.dp,
+                                    horizontalPadding = 20.dp,
+                                    verticalPadding = 14.dp,
                                 ) { _, fg ->
                                     TvAnimatedIcon(
                                         if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                         null,
                                         tint = if (isFavorite) palette.danger else fg,
                                         triggerKey = isFavorite,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(21.dp),
                                     )
-                                    Text(if (isFavorite) "已收藏" else "收藏", color = fg, fontSize = 14.sp)
+                                    Text(if (isFavorite) "已收藏" else "收藏", color = fg, fontSize = 17.sp)
                                 }
 
                                 TvActionPill(
@@ -493,16 +493,16 @@ fun TvDetailScreen(
                                         }
                                     },
                                     selected = isWatched,
-                                    horizontalPadding = 16.dp,
-                                    verticalPadding = 12.dp,
+                                    horizontalPadding = 20.dp,
+                                    verticalPadding = 14.dp,
                                 ) { _, fg ->
                                     TvAnimatedIcon(
                                         Icons.Rounded.CheckCircle,
                                         null,
                                         tint = if (isWatched) palette.success else fg,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(21.dp),
                                     )
-                                    Text(if (isWatched) "已看过" else "标记已看", color = fg, fontSize = 14.sp)
+                                    Text(if (isWatched) "已看过" else "标记已看", color = fg, fontSize = 17.sp)
                                 }
                             }
                         }
@@ -567,7 +567,7 @@ fun TvDetailScreen(
                         Text(
                             text = "正在加载剧集列表",
                             color = palette.textSecondary,
-                            fontSize = 14.sp,
+                            fontSize = 17.sp,
                         )
                     }
                 }
@@ -606,16 +606,16 @@ fun TvDetailScreen(
 @Composable
 private fun DetailBadge(text: String) {
     val palette = TvThemeTokens.palette
-    val shape = RoundedCornerShape(7.dp)
+    val shape = RoundedCornerShape(8.dp)
     Text(
         text = text,
-        color = palette.textPrimary.copy(alpha = 0.88f),
-        fontSize = 12.sp,
+        color = palette.textPrimary.copy(alpha = 0.90f),
+        fontSize = 15.sp,
         fontWeight = FontWeight.Medium,
         modifier = Modifier
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.10f))
+            .background(Color.White.copy(alpha = 0.12f))
             .border(0.8.dp, palette.glassBorder, shape)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }

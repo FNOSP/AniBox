@@ -71,7 +71,7 @@ fun TvDetailEpisodeRail(
             Text(
                 text = "剧集列表",
                 color = palette.textPrimary,
-                fontSize = 20.sp,
+                fontSize = 24.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             if (seasons.size > 1) {
@@ -79,16 +79,16 @@ fun TvDetailEpisodeRail(
                     modifier = Modifier
                         .focusRestorer()
                         .focusGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     seasons.forEach { season ->
                         TvActionPill(
                             onClick = { onSelectSeason(season) },
                             selected = season.guid == selectedSeasonGuid,
-                            horizontalPadding = 14.dp,
-                            verticalPadding = 6.dp,
+                            horizontalPadding = 18.dp,
+                            verticalPadding = 8.dp,
                         ) { _, fg ->
-                            Text(season.title, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(season.title, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -99,23 +99,23 @@ fun TvDetailEpisodeRail(
             TvPivotRow {
                 items(episodes, key = { "ep_${it.guid}" }) { ep ->
                     Column(
-                        modifier = Modifier.width(248.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier.width(288.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         TvFocusCard(
                             onClick = { onPlayEpisode(ep) },
                             shape = RoundedCornerShape(TvMetrics.RadiusMd),
                             focusedScale = 1.055f,
                             modifier = Modifier
-                                .width(248.dp)
-                                .height(140.dp),
+                                .width(288.dp)
+                                .height(162.dp),
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 TvPosterImage(
                                     repository = repository,
                                     session = session,
                                     path = ep.stillPath ?: fallbackBackdrop,
-                                    width = 520,
+                                    width = 600,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -123,7 +123,7 @@ fun TvDetailEpisodeRail(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
-                                        .height(60.dp)
+                                        .height(68.dp)
                                         .background(
                                             Brush.verticalGradient(
                                                 0f to Color.Transparent,
@@ -134,11 +134,11 @@ fun TvDetailEpisodeRail(
                                 Text(
                                     text = if (ep.episodeNumber > 0) "第 ${ep.episodeNumber} 集" else ep.title,
                                     color = Color.White,
-                                    fontSize = 12.sp,
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
                                         .align(Alignment.BottomStart)
-                                        .padding(start = 10.dp, bottom = 12.dp),
+                                        .padding(start = 12.dp, bottom = 14.dp),
                                 )
                                 if (ep.watched) {
                                     TvAnimatedIcon(
@@ -147,8 +147,8 @@ fun TvDetailEpisodeRail(
                                         tint = palette.success,
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .padding(8.dp)
-                                            .size(18.dp),
+                                            .padding(10.dp)
+                                            .size(22.dp),
                                     )
                                 }
                                 if (ep.progress > 0.01f && !ep.watched) {
@@ -156,15 +156,15 @@ fun TvDetailEpisodeRail(
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                            .height(3.dp)
+                                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            .height(4.dp)
                                             .clip(RoundedCornerShape(99.dp))
                                             .background(Color.White.copy(alpha = 0.25f)),
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth(ep.progress.coerceIn(0.03f, 1f))
-                                                .height(3.dp)
+                                                .height(4.dp)
                                                 .clip(RoundedCornerShape(99.dp))
                                                 .background(Color.White),
                                         )
@@ -176,7 +176,7 @@ fun TvDetailEpisodeRail(
                         Text(
                             text = ep.title,
                             color = palette.textPrimary,
-                            fontSize = 14.sp,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -185,7 +185,7 @@ fun TvDetailEpisodeRail(
                             Text(
                                 text = ep.overview,
                                 color = palette.textMuted,
-                                fontSize = 12.sp,
+                                fontSize = 14.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

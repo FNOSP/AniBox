@@ -49,7 +49,7 @@ fun TvDetailVersionsRail(
         Text(
             text = "媒体版本",
             color = palette.textPrimary,
-            fontSize = 20.sp,
+            fontSize = 24.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = TvMetrics.OverscanHorizontal),
         )
@@ -62,19 +62,19 @@ fun TvDetailVersionsRail(
                     focusedScale = 1.045f,
                     unfocusedBg = if (active) palette.accentSoft else palette.surface1,
                     modifier = Modifier
-                        .width(240.dp)
-                        .height(82.dp),
+                        .width(284.dp)
+                        .height(98.dp),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
                             text = ver.label,
                             color = if (active) palette.accent else palette.textPrimary,
-                            fontSize = 15.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -87,7 +87,7 @@ fun TvDetailVersionsRail(
                         Text(
                             text = spec.ifBlank { ver.fileName },
                             color = palette.textSecondary,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -111,7 +111,7 @@ fun TvDetailCastRail(
         Text(
             text = "演职员",
             color = palette.textPrimary,
-            fontSize = 20.sp,
+            fontSize = 24.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = TvMetrics.OverscanHorizontal),
         )
@@ -123,30 +123,30 @@ fun TvDetailCastRail(
                     focusedScale = 1.05f,
                     unfocusedBg = palette.surface1,
                     modifier = Modifier
-                        .width(126.dp)
-                        .height(164.dp),
+                        .width(154.dp)
+                        .height(198.dp),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(12.dp),
+                            .padding(14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
                         TvPosterImage(
                             repository = repository,
                             session = session,
                             path = person.profileUrl,
-                            width = 240,
+                            width = 280,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(76.dp)
+                                .size(92.dp)
                                 .clip(CircleShape),
                         )
                         Text(
                             text = person.name,
                             color = palette.textPrimary,
-                            fontSize = 13.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
@@ -157,7 +157,7 @@ fun TvDetailCastRail(
                             Text(
                                 text = person.character,
                                 color = palette.textMuted,
-                                fontSize = 12.sp,
+                                fontSize = 14.sp,
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

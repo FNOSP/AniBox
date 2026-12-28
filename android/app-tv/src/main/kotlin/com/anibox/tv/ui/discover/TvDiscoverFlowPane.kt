@@ -155,7 +155,7 @@ fun TvDiscoverFlowPane(
                     Text(
                         text = "今日焦点趋势",
                         color = palette.textPrimary,
-                        fontSize = 20.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = TvMetrics.OverscanHorizontal),
                     )
@@ -167,15 +167,15 @@ fun TvDiscoverFlowPane(
                                 shape = RoundedCornerShape(TvMetrics.RadiusLg),
                                 focusedScale = 1.045f,
                                 modifier = Modifier
-                                    .width(380.dp)
-                                    .height(210.dp),
+                                    .width(432.dp)
+                                    .height(242.dp),
                             ) {
                                 Box(modifier = Modifier.fillMaxSize()) {
                                     TvPosterImage(
                                         repository = container.mediaRepository,
                                         session = session,
                                         path = item.backdropUrl ?: item.posterUrl,
-                                        width = 780,
+                                        width = 860,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
                                     )
@@ -193,32 +193,32 @@ fun TvDiscoverFlowPane(
                                         InLibBadge(
                                             modifier = Modifier
                                                 .align(Alignment.TopStart)
-                                                .padding(12.dp),
+                                                .padding(14.dp),
                                         )
                                     }
                                     Column(
                                         modifier = Modifier
                                             .align(Alignment.BottomStart)
-                                            .padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            .padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
                                         Text(
                                             text = item.title,
                                             color = Color.White,
-                                            fontSize = 18.sp,
+                                            fontSize = 22.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                             if (item.year.isNotBlank()) {
-                                                Text(item.year, color = palette.textSecondary, fontSize = 12.sp)
+                                                Text(item.year, color = palette.textSecondary, fontSize = 15.sp)
                                             }
                                             if (item.voteAverage > 0.0) {
                                                 Text(
                                                     text = String.format(Locale.US, "TMDB %.1f", item.voteAverage),
                                                     color = palette.gold,
-                                                    fontSize = 12.sp,
+                                                    fontSize = 15.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                 )
                                             }
@@ -271,16 +271,16 @@ fun TvDiscoverFlowPane(
                         Text(
                             text = "今日新番放送",
                             color = palette.textPrimary,
-                            fontSize = 20.sp,
+                            fontSize = 24.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         TvActionPill(
                             onClick = onJumpCalendar,
-                            horizontalPadding = 14.dp,
-                            verticalPadding = 6.dp,
+                            horizontalPadding = 18.dp,
+                            verticalPadding = 8.dp,
                         ) { _, fg ->
-                            Text("完整放送表", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            TvAnimatedIcon(Icons.Rounded.ChevronRight, null, tint = fg, modifier = Modifier.size(16.dp))
+                            Text("完整放送表", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            TvAnimatedIcon(Icons.Rounded.ChevronRight, null, tint = fg, modifier = Modifier.size(20.dp))
                         }
                     }
                     TvPivotRow {
@@ -374,23 +374,23 @@ private fun DiscoverShelfBlock(
             Text(
                 text = title,
                 color = palette.textPrimary,
-                fontSize = 20.sp,
+                fontSize = 24.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Row(
                 modifier = Modifier
                     .focusRestorer()
                     .focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 tabs.forEach { tab ->
                     TvActionPill(
                         onClick = { onSelectTab(tab) },
                         selected = tab.key == selected.key,
-                        horizontalPadding = 13.dp,
-                        verticalPadding = 6.dp,
+                        horizontalPadding = 16.dp,
+                        verticalPadding = 8.dp,
                     ) { _, fg ->
-                        Text(tab.label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(tab.label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -415,23 +415,23 @@ internal fun TvDiscoverPosterCard(
     val palette = TvThemeTokens.palette
 
     Column(
-        modifier = modifier.width(158.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.width(184.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         TvFocusCard(
             onClick = onClick,
             shape = RoundedCornerShape(TvMetrics.RadiusMd),
             focusedScale = 1.06f,
             modifier = Modifier
-                .width(158.dp)
-                .height(234.dp),
+                .width(184.dp)
+                .height(272.dp),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 TvPosterImage(
                     repository = container.mediaRepository,
                     session = session,
                     path = imageUrl,
-                    width = 380,
+                    width = 440,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -439,7 +439,7 @@ internal fun TvDiscoverPosterCard(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .height(64.dp)
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
@@ -451,38 +451,38 @@ internal fun TvDiscoverPosterCard(
                     Text(
                         text = "$rankNumber",
                         color = Color.White,
-                        fontSize = 14.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(8.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (rankNumber <= 3) palette.accent else Color(0x8A5D6574))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (rankNumber <= 3) palette.accent else Color(0x8C5D6574))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 } else if (inLibrary) {
                     InLibBadge(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(8.dp),
+                            .padding(10.dp),
                     )
                 }
                 if (score > 0.0) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Color(0x855D6574))
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x8C5D6574))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        TvAnimatedIcon(Icons.Rounded.Star, null, tint = palette.gold, modifier = Modifier.size(12.dp))
+                        TvAnimatedIcon(Icons.Rounded.Star, null, tint = palette.gold, modifier = Modifier.size(14.dp))
                         Text(
                             text = String.format(Locale.US, "%.1f", score),
                             color = palette.gold,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -490,13 +490,13 @@ internal fun TvDiscoverPosterCard(
                 if (subLabel.isNotBlank()) {
                     Text(
                         text = subLabel,
-                        color = Color.White.copy(alpha = 0.88f),
-                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
             }
@@ -504,7 +504,7 @@ internal fun TvDiscoverPosterCard(
         Text(
             text = title,
             color = palette.textPrimary,
-            fontSize = 14.sp,
+            fontSize = 17.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -518,11 +518,11 @@ internal fun InLibBadge(modifier: Modifier = Modifier) {
     Text(
         text = "已在库",
         color = Color.White,
-        fontSize = 12.sp,
+        fontSize = 14.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = modifier
-            .clip(RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(palette.success.copy(alpha = 0.90f))
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+            .padding(horizontal = 9.dp, vertical = 4.dp),
     )
 }

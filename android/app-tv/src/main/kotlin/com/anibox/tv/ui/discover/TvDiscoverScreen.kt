@@ -145,22 +145,22 @@ fun TvDiscoverScreen(
                     TvActionPill(
                         onClick = { subTab = tab },
                         selected = subTab == tab,
-                        horizontalPadding = 18.dp,
-                        verticalPadding = 9.dp,
+                        horizontalPadding = 22.dp,
+                        verticalPadding = 11.dp,
                     ) { _, fg ->
-                        TvAnimatedIcon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
-                        Text(tab.label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        TvAnimatedIcon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
+                        Text(tab.label, color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
             TvActionPill(
                 onClick = { refreshTick++ },
-                horizontalPadding = 14.dp,
-                verticalPadding = 9.dp,
+                horizontalPadding = 18.dp,
+                verticalPadding = 11.dp,
             ) { _, fg ->
-                TvAnimatedIcon(Icons.Rounded.Refresh, "刷新", tint = fg, modifier = Modifier.size(16.dp))
-                Text("刷新", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                TvAnimatedIcon(Icons.Rounded.Refresh, "刷新", tint = fg, modifier = Modifier.size(19.dp))
+                Text("刷新", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             }
         }
 

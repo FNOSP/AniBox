@@ -80,23 +80,23 @@ fun TvBgmCalendarPane(
                 TvActionPill(
                     onClick = { selectedWeekday = id },
                     selected = selectedWeekday == id,
-                    horizontalPadding = 16.dp,
-                    verticalPadding = 8.dp,
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
                 ) { _, fg ->
-                    Text(text, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(text, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
         if (activeItems.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("当日暂无新番放送数据", color = palette.textSecondary, fontSize = 15.sp)
+                Text("当日暂无新番放送数据", color = palette.textSecondary, fontSize = 18.sp)
             }
         } else {
             val gridState = rememberLazyGridState()
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Adaptive(minSize = 166.dp),
+                columns = GridCells.Adaptive(minSize = 188.dp),
                 contentPadding = PaddingValues(
                     start = TvMetrics.OverscanHorizontal,
                     end = TvMetrics.OverscanHorizontal,

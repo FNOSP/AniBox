@@ -92,25 +92,25 @@ fun TvClassicBrowsePane(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TvActionPill(onClick = { mediaType = "tv" }, selected = mediaType == "tv", horizontalPadding = 16.dp, verticalPadding = 8.dp) { _, fg ->
-                Text("剧集", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            TvActionPill(onClick = { mediaType = "tv" }, selected = mediaType == "tv", horizontalPadding = 18.dp, verticalPadding = 10.dp) { _, fg ->
+                Text("剧集", color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
-            TvActionPill(onClick = { mediaType = "movie" }, selected = mediaType == "movie", horizontalPadding = 16.dp, verticalPadding = 8.dp) { _, fg ->
-                Text("电影", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            TvActionPill(onClick = { subTab = "season" }, selected = subTab == "season", horizontalPadding = 16.dp, verticalPadding = 8.dp) { _, fg ->
-                Text("当季热播", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            }
-            TvActionPill(onClick = { subTab = "popular" }, selected = subTab == "popular", horizontalPadding = 16.dp, verticalPadding = 8.dp) { _, fg ->
-                Text("经典热门", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            }
-            TvActionPill(onClick = { subTab = "upcoming" }, selected = subTab == "upcoming", horizontalPadding = 16.dp, verticalPadding = 8.dp) { _, fg ->
-                Text("即将上映", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            TvActionPill(onClick = { mediaType = "movie" }, selected = mediaType == "movie", horizontalPadding = 18.dp, verticalPadding = 10.dp) { _, fg ->
+                Text("电影", color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
 
-            TvActionPill(onClick = { sortByRating = !sortByRating }, selected = sortByRating, horizontalPadding = 16.dp, verticalPadding = 8.dp) { _, fg ->
-                Text(if (sortByRating) "按评分排序" else "按热度排序", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            TvActionPill(onClick = { subTab = "season" }, selected = subTab == "season", horizontalPadding = 18.dp, verticalPadding = 10.dp) { _, fg ->
+                Text("当季热播", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            }
+            TvActionPill(onClick = { subTab = "popular" }, selected = subTab == "popular", horizontalPadding = 18.dp, verticalPadding = 10.dp) { _, fg ->
+                Text("经典热门", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            }
+            TvActionPill(onClick = { subTab = "upcoming" }, selected = subTab == "upcoming", horizontalPadding = 18.dp, verticalPadding = 10.dp) { _, fg ->
+                Text("即将上映", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            }
+
+            TvActionPill(onClick = { sortByRating = !sortByRating }, selected = sortByRating, horizontalPadding = 18.dp, verticalPadding = 10.dp) { _, fg ->
+                Text(if (sortByRating) "按评分排序" else "按热度排序", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             }
         }
 
@@ -120,13 +120,13 @@ fun TvClassicBrowsePane(
             }
         } else if (items.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("暂无匹配筛选条件的作品", color = palette.textSecondary, fontSize = 15.sp)
+                Text("暂无匹配筛选条件的作品", color = palette.textSecondary, fontSize = 18.sp)
             }
         } else {
             val gridState = rememberLazyGridState()
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Adaptive(minSize = 166.dp),
+                columns = GridCells.Adaptive(minSize = 188.dp),
                 contentPadding = PaddingValues(
                     start = TvMetrics.OverscanHorizontal,
                     end = TvMetrics.OverscanHorizontal,

@@ -115,35 +115,10 @@ fun TvTopNavBar(
             )
             .padding(horizontal = TvMetrics.OverscanHorizontal, vertical = 18.dp),
     ) {
-        // 左侧品牌字标
-        Row(
+        // 左侧官网同款彩色品牌 Logo 与 Baloo 2 彩色字标
+        TvBrandLogo(
             modifier = Modifier.align(Alignment.CenterStart),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(if (isLoggedIn) palette.success else palette.textMuted),
-            )
-            Text(
-                text = "AniBox",
-                color = palette.textPrimary,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp,
-            )
-            Text(
-                text = "TV",
-                color = Color.White.copy(alpha = 0.94f),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .tvFrostedGlass(shape = RoundedCornerShape(8.dp), level = TvGlassLevel.PILL, borderWidth = 0.8.dp)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            )
-        }
+        )
 
         // 中央浅灰半透玻璃悬浮导航胶囊（方向键/按键移焦即刻整体切页，从内容区按上键返回时稳落当前选中项）
         val capsuleShape = RoundedCornerShape(TvMetrics.RadiusPill)
@@ -189,19 +164,30 @@ fun TvTopNavBar(
             }
         }
 
-        // 右侧时间与用户简标
+        // 右侧连接微光点、用户简标与实时时钟
         Row(
             modifier = Modifier.align(Alignment.CenterEnd),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (isLoggedIn && username.isNotBlank()) {
-                Text(
-                    text = username,
-                    color = palette.textSecondary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(palette.success),
+                    )
+                    Text(
+                        text = username,
+                        color = palette.textSecondary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
             Text(
                 text = clockText,

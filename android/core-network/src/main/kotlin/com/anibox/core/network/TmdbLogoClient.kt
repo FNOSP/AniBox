@@ -30,8 +30,10 @@ data class TmdbHeroEnrich(
     val statusLabel: String = "",
     val isOngoing: Boolean = false,
     val episodeCount: Int = 0,
+    val airedEpisodeCount: Int = 0,
     val runtimeMin: Int = 0,
     val voteAverage: Double = 0.0,
+    val genres: List<String> = emptyList(),
 )
 
 /**
@@ -90,18 +92,24 @@ class TmdbLogoClient(
             val posterUrl = detail.str("poster_path")?.let { "$TMDB_MIRROR_BASE/img/t/p/w500$it" }
 
             val rawStatus = detail.str("status").orEmpty()
-            val isOngoing = rawStatus == "Returning Series" || rawStatus == "In Production"
+            val isOngoing = rawStatus == "Returning Series" || rawStatus == "In Production" ||
+                rawStatus == "Planned" || rawStatus == "Pilot"
             val statusLabel = when (rawStatus) {
-                "Returning Series" -> "更新中"
+                "Returning Series", "In Production", "Planned", "Pilot" -> "连载中"
                 "Ended", "Canceled" -> "已完结"
                 "Released" -> "已上映"
-                "In Production" -> "制作中"
+                "Post Production" -> "后期制作"
                 else -> ""
             }
             val episodeCount = detail.int("number_of_episodes") ?: 0
+            val lastEpObj = detail["last_episode_to_air"] as? JsonObject
+            val airedEpisodeCount = lastEpObj?.int("episode_number") ?: 0
             val runtimeMin = detail.int("runtime") ?: 0
             val voteAverage = detail.double("vote_average") ?: 0.0
             val tagline = detail.str("tagline")?.trim().orEmpty()
+            val genres = (detail["genres"] as? JsonArray).orEmpty().mapNotNull { el ->
+                (el as? JsonObject)?.str("name")
+            }.take(2)
 
             TmdbHeroEnrich(
                 tmdbId = id,
@@ -111,8 +119,10 @@ class TmdbLogoClient(
                 statusLabel = statusLabel,
                 isOngoing = isOngoing,
                 episodeCount = episodeCount,
+                airedEpisodeCount = airedEpisodeCount,
                 runtimeMin = runtimeMin,
                 voteAverage = voteAverage,
+                genres = genres,
             )
         }.getOrDefault(TmdbHeroEnrich())
     }

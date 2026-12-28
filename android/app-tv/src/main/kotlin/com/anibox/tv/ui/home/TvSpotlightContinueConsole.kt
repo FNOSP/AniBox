@@ -82,7 +82,7 @@ internal fun TvSpotlightContinueConsole(
     val reduced = rememberReducedMotion()
     val lite = LocalTvLitePerformance.current
     val horizontalPad = TvMetrics.OverscanHorizontal
-    val cardGap = 14.dp
+    val cardGap = 16.dp
 
     Column(
         modifier = modifier
@@ -96,7 +96,7 @@ internal fun TvSpotlightContinueConsole(
                     1.00f to Color(0xC21C1F26),
                 ),
             )
-            .padding(top = 18.dp, bottom = 18.dp)
+            .padding(top = 14.dp, bottom = 14.dp)
             .onFocusChanged { onFocusWithinRow(it.hasFocus) }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
@@ -108,20 +108,20 @@ internal fun TvSpotlightContinueConsole(
             },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 区块标题 + 计数胶囊（对齐 54-spotlight-home.css:1671-1695）
+        // 区块标题 + 计数胶囊（客厅大屏 20sp 标题）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = horizontalPad),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = "继续观看",
-                color = Color.White.copy(alpha = 0.92f),
-                fontSize = 15.sp,
+                color = Color.White.copy(alpha = 0.94f),
+                fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.5.sp,
+                letterSpacing = 0.4.sp,
                 style = TextStyle(
                     shadow = Shadow(
                         color = Color.Black.copy(alpha = 0.5f),
@@ -132,21 +132,21 @@ internal fun TvSpotlightContinueConsole(
             )
             Text(
                 text = items.size.toString(),
-                color = Color.White.copy(alpha = 0.56f),
-                fontSize = 12.sp,
+                color = Color.White.copy(alpha = 0.70f),
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .clip(RoundedCornerShape(TvMetrics.RadiusPill))
-                    .background(Color.White.copy(alpha = 0.09f))
-                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(TvMetrics.RadiusPill))
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(TvMetrics.RadiusPill))
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
             )
         }
 
-        // 一屏精确 5 卡横向铺排（对齐 `calc((100% - 4 * gap) / 5)`）
+        // 一屏精准 4 张客厅大卡横向铺排（单卡宽 ~204dp，客厅 3 米清晰可读）
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val usableWidth = (maxWidth - horizontalPad * 2).coerceAtLeast(320.dp)
-            val cardWidth = ((usableWidth - cardGap * 4) / 5f).coerceIn(142.dp, 260.dp)
+            val cardWidth = ((usableWidth - cardGap * 3) / 4f).coerceIn(176.dp, 280.dp)
 
             TvPivotRow(
                 contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 6.dp),
@@ -273,34 +273,34 @@ private fun TvSpotlightContinueCard(
                 if (epBadge.isNotEmpty()) {
                     Text(
                         text = epBadge,
-                        color = Color.White.copy(alpha = 0.94f),
-                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.96f),
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 7.dp, end = 7.dp)
+                            .padding(top = 8.dp, end = 8.dp)
                             .clip(badgeShape)
-                            .background(Color(0x785D6574))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.34f), badgeShape)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                            .background(Color(0x885D6574))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.36f), badgeShape)
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
                     )
                 }
             }
         }
 
-        // 图外无底透明双行文字（对齐 54-spotlight-home.css:1780-1822）
+        // 图外无底透明双行大字
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
                 text = item.title,
                 color = Color.White.copy(alpha = if (focused) 1f else 0.95f),
-                fontSize = 13.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
-                lineHeight = 16.sp,
+                lineHeight = 20.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = TextStyle(shadow = textShadow),
@@ -313,9 +313,9 @@ private fun TvSpotlightContinueCard(
                 ) {
                     Text(
                         text = epCombined,
-                        color = Color(0xB8EBF0F8),
-                        fontSize = 12.sp,
-                        lineHeight = 15.sp,
+                        color = Color(0xC2EBF0F8),
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(shadow = textShadow),
@@ -324,12 +324,12 @@ private fun TvSpotlightContinueCard(
                     if (remainLabel.isNotEmpty()) {
                         Text(
                             text = remainLabel,
-                            color = Color(0x8AEBF0F8),
-                            fontSize = 12.sp,
-                            lineHeight = 15.sp,
+                            color = Color(0x9AEBF0F8),
+                            fontSize = 14.sp,
+                            lineHeight = 18.sp,
                             maxLines = 1,
                             style = TextStyle(shadow = textShadow),
-                            modifier = Modifier.padding(start = 6.dp),
+                            modifier = Modifier.padding(start = 8.dp),
                         )
                     }
                 }

@@ -71,12 +71,12 @@ internal fun TvSpotlightPosterCard(
     val reduced = rememberReducedMotion()
     val lite = LocalTvLitePerformance.current
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(16.dp)
 
     Surface(
         onClick = onClick,
         modifier = modifier
-            .width(106.dp)
+            .width(146.dp)
             .aspectRatio(2f / 3f)
             .zIndex(if (focused) 8f else 0f)
             .onFocusChanged {
@@ -133,24 +133,24 @@ internal fun TvSpotlightMetaBar(
     )
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(15.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (meta.rating.isNotEmpty()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 TvAnimatedIcon(
                     imageVector = Icons.Rounded.StarBorder,
                     contentDescription = null,
                     tint = Color(0xFFF5C518),
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(19.dp),
                 )
                 Text(
                     text = meta.rating,
                     color = Color.White,
-                    fontSize = 13.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     style = TextStyle(shadow = metaShadow),
                 )
@@ -160,8 +160,8 @@ internal fun TvSpotlightMetaBar(
         if (meta.year.isNotEmpty()) {
             Text(
                 text = meta.year,
-                color = Color(0xDBF4F7FC),
-                fontSize = 13.sp,
+                color = Color(0xE6F4F7FC),
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Medium,
                 style = TextStyle(shadow = metaShadow),
                 maxLines = 1,
@@ -171,8 +171,8 @@ internal fun TvSpotlightMetaBar(
         if (meta.genresLabel.isNotEmpty()) {
             Text(
                 text = meta.genresLabel,
-                color = Color(0xDBF4F7FC),
-                fontSize = 13.sp,
+                color = Color(0xE6F4F7FC),
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Medium,
                 style = TextStyle(shadow = metaShadow),
                 maxLines = 1,
@@ -188,24 +188,24 @@ internal fun TvSpotlightMetaBar(
 
             Row(
                 modifier = Modifier
-                    .height(22.dp)
+                    .height(28.dp)
                     .clip(RoundedCornerShape(TvMetrics.RadiusPill))
                     .background(pillBg)
                     .border(1.dp, pillBorder, RoundedCornerShape(TvMetrics.RadiusPill))
-                    .padding(horizontal = 9.dp),
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(5.5.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
                         .background(dotColor),
                 )
                 Text(
                     text = meta.statusText,
                     color = pillText,
-                    fontSize = 12.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
@@ -215,8 +215,8 @@ internal fun TvSpotlightMetaBar(
         if (meta.episodesText.isNotEmpty()) {
             Text(
                 text = meta.episodesText,
-                color = Color(0xDBF4F7FC),
-                fontSize = 13.sp,
+                color = Color(0xE6F4F7FC),
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Medium,
                 style = TextStyle(shadow = metaShadow),
                 maxLines = 1,
@@ -247,7 +247,7 @@ internal fun TvSpotlightPlayPill(
     Surface(
         onClick = onClick,
         modifier = modifier
-            .height(48.dp)
+            .height(60.dp)
             .zIndex(if (focused) 8f else 0f)
             .onFocusChanged {
                 if (focused != it.isFocused) {
@@ -280,12 +280,12 @@ internal fun TvSpotlightPlayPill(
     ) {
         Box(
             modifier = Modifier
-                .height(48.dp)
+                .height(60.dp)
                 .drawWithContent {
                     drawContent()
-                    // 仅按按钮自身真实渲染宽度绘制底部 3dp 细进度条，不参与测量以免撑宽药丸
+                    // 仅按按钮自身真实渲染宽度绘制底部 4dp 细进度条，不参与测量以免撑宽药丸
                     if (spec.progressPct > 0) {
-                        val barH = 3.dp.toPx()
+                        val barH = 4.dp.toPx()
                         val barW = size.width * (spec.progressPct.coerceIn(1, 100) / 100f)
                         drawRect(
                             color = Color(0x290E1015),
@@ -298,13 +298,13 @@ internal fun TvSpotlightPlayPill(
             Row(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .padding(start = 8.dp, end = 24.dp),
+                    .padding(start = 10.dp, end = 28.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(Color(0x140E1015)),
                     contentAlignment = Alignment.Center,
@@ -314,27 +314,27 @@ internal fun TvSpotlightPlayPill(
                         contentDescription = null,
                         tint = Color(0xFF0E1015),
                         triggerKey = if (focused) "play_${spec.title}_${spec.subtitle}" else null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
                         text = spec.title,
                         color = Color(0xFF0E1015),
-                        fontSize = 14.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 16.sp,
+                        lineHeight = 20.sp,
                         maxLines = 1,
                     )
                     if (spec.subtitle.isNotEmpty()) {
                         Text(
                             text = spec.subtitle,
-                            color = Color(0x940E1015),
-                            fontSize = 12.sp,
+                            color = Color(0x9C0E1015),
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
-                            lineHeight = 14.sp,
+                            lineHeight = 16.sp,
                             maxLines = 1,
                         )
                     }
@@ -362,7 +362,7 @@ internal fun TvSpotlightDetailPill(
     Surface(
         onClick = onClick,
         modifier = modifier
-            .height(48.dp)
+            .height(60.dp)
             .zIndex(if (focused) 8f else 0f)
             .onFocusChanged {
                 if (focused != it.isFocused) {
@@ -393,18 +393,18 @@ internal fun TvSpotlightDetailPill(
             pressedGlow = Glow.None,
         ),
     ) {
-        val fg = if (focused) palette.primaryActionOn else Color(0xF2FFFFFF)
+        val fg = if (focused) palette.primaryActionOn else Color(0xF5FFFFFF)
         Row(
             modifier = Modifier
-                .height(48.dp)
-                .padding(horizontal = 22.dp),
+                .height(60.dp)
+                .padding(horizontal = 28.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Text(
                 text = "详情",
                 color = fg,
-                fontSize = 14.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             TvAnimatedIcon(
@@ -412,7 +412,7 @@ internal fun TvSpotlightDetailPill(
                 contentDescription = null,
                 tint = fg,
                 triggerKey = if (focused) "detail_arrow" else null,
-                modifier = Modifier.size(15.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
     }

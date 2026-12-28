@@ -54,7 +54,7 @@ fun TvLibraryShortcutsRow(
         Text(
             text = "媒体库",
             color = palette.textPrimary,
-            fontSize = 20.sp,
+            fontSize = 24.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = TvMetrics.OverscanHorizontal),
         )
@@ -69,8 +69,8 @@ fun TvLibraryShortcutsRow(
                     shape = RoundedCornerShape(TvMetrics.RadiusMd),
                     focusedScale = 1.055f,
                     modifier = Modifier
-                        .width(214.dp)
-                        .height(104.dp),
+                        .width(252.dp)
+                        .height(122.dp),
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (sample != null) {
@@ -78,7 +78,7 @@ fun TvLibraryShortcutsRow(
                                 repository = repository,
                                 session = session,
                                 path = sample.backdropPath ?: sample.posterPath,
-                                width = 460,
+                                width = 520,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -98,13 +98,13 @@ fun TvLibraryShortcutsRow(
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
                                 text = lib.name,
                                 color = palette.textPrimary,
-                                fontSize = 16.sp,
+                                fontSize = 20.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -114,7 +114,7 @@ fun TvLibraryShortcutsRow(
                                 Text(
                                     text = "$count 部作品",
                                     color = palette.textSecondary,
-                                    fontSize = 12.sp,
+                                    fontSize = 15.sp,
                                 )
                             }
                         }

@@ -207,16 +207,16 @@ fun TvHomeHeroStage(
     )
 
     val viewportHeightPx = with(density) { viewportHeight.toPx().coerceAtLeast(360f) }
-    val defaultContHeightPx = with(density) { 188.dp.toPx() }
+    val defaultContHeightPx = with(density) { 212.dp.toPx() }
     var contHeightPx by remember { mutableFloatStateOf(defaultContHeightPx) }
     val contHeightDp = with(density) { contHeightPx.toDp() }
     val dockScale = remember(viewportHeightPx, contHeightPx, density) {
-        val overlapPx = with(density) { 42.dp.toPx() }
-        ((viewportHeightPx - contHeightPx + overlapPx) / viewportHeightPx).coerceIn(0.66f, 0.73f)
+        val overlapPx = with(density) { 46.dp.toPx() }
+        ((viewportHeightPx - contHeightPx + overlapPx) / viewportHeightPx).coerceIn(0.64f, 0.72f)
     }
-    val deckRestGapPx = with(density) { 20.dp.toPx() }
-    val continueHiddenExtraPx = with(density) { 26.dp.toPx() }
-    val railOffsetCompensationPx = with(density) { 16.dp.toPx() }
+    val deckRestGapPx = with(density) { 28.dp.toPx() }
+    val continueHiddenExtraPx = with(density) { 28.dp.toPx() }
+    val railOffsetCompensationPx = with(density) { 18.dp.toPx() }
 
     val openCurrentDetail = {
         onOpenDetail(
@@ -385,24 +385,24 @@ fun TvHomeHeroStage(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    val deckBottomPx = if (hasContinue) contHeightPx + 10.dp.toPx() else 30.dp.toPx()
+                    val deckBottomPx = if (hasContinue) contHeightPx + 8.dp.toPx() else 36.dp.toPx()
                     val deckShiftY = if (hasContinue) {
                         (1f - dockProgress) * (contHeightPx - deckRestGapPx).coerceAtLeast(0f)
                     } else {
                         0f
                     }
-                    val cx = size.width * 0.27f
-                    val cy = size.height - deckBottomPx - 98.dp.toPx() + deckShiftY
-                    val radius = (size.height * 0.44f).coerceAtLeast(180f)
+                    val cx = size.width * 0.30f
+                    val cy = size.height - deckBottomPx - 122.dp.toPx() + deckShiftY
+                    val radius = (size.height * 0.50f).coerceAtLeast(220f)
                     withTransform({
-                        scale(scaleX = 1.55f, scaleY = 0.82f, pivot = Offset(cx, cy))
+                        scale(scaleX = 1.62f, scaleY = 0.86f, pivot = Offset(cx, cy))
                     }) {
                         drawCircle(
                             brush = Brush.radialGradient(
-                                0.00f to Color(0x75080A0F),
-                                0.35f to Color(0x52080A0F),
-                                0.65f to Color(0x21080A0F),
-                                0.88f to Color(0x08080A0F),
+                                0.00f to Color(0x7A080A0F),
+                                0.35f to Color(0x57080A0F),
+                                0.65f to Color(0x24080A0F),
+                                0.88f to Color(0x0A080A0F),
                                 1.00f to Color.Transparent,
                                 center = Offset(cx, cy),
                                 radius = radius,
@@ -414,14 +414,18 @@ fun TvHomeHeroStage(
                 },
         )
 
-        // ── 3. 左下无框柔糊浅底主舞台（2:3 竖版立卡海报 + 右侧透明 Logo / 元信息 / 简介 / 双操作药丸）──
-        val deckBottomPad = if (hasContinue) contHeightDp + 10.dp else 30.dp
+        // ── 3. 左下无框柔糊浅底主舞台（大号 2:3 竖版立卡海报 + 透明 Logo / 元信息 / 简介 / 双操作药丸）──
+        val deckBottomPad = if (hasContinue) contHeightDp + 8.dp else 36.dp
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(start = TvMetrics.OverscanHorizontal, bottom = deckBottomPad)
-                .fillMaxWidth(0.56f)
+                .fillMaxWidth(0.66f)
                 .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 1f)
+                    val deckScale = 1f - dockProgress * 0.14f
+                    scaleX = deckScale
+                    scaleY = deckScale
                     if (hasContinue) {
                         translationY = (1f - dockProgress) * (contHeightPx - deckRestGapPx).coerceAtLeast(0f)
                     }
@@ -443,7 +447,7 @@ fun TvHomeHeroStage(
                     .fillMaxWidth()
                     .focusRestorer()
                     .focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(26.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 if (posterPath.isNotBlank()) {
@@ -458,7 +462,7 @@ fun TvHomeHeroStage(
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.Start,
                 ) {
                     // 1) 透明片名 Logo 或柔和渐变大标题
@@ -472,21 +476,21 @@ fun TvHomeHeroStage(
                             alignment = Alignment.BottomStart,
                             transparentFallback = true,
                             modifier = Modifier
-                                .fillMaxWidth(0.80f)
-                                .height(62.dp),
+                                .fillMaxWidth(0.86f)
+                                .height(86.dp),
                         )
                     } else {
                         Text(
                             text = item.title,
-                            fontSize = 30.sp,
-                            lineHeight = 34.sp,
+                            fontSize = 38.sp,
+                            lineHeight = 44.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
                                 brush = Brush.linearGradient(
                                     0.32f to Color.White,
-                                    1.00f to Color.White.copy(alpha = 0.76f),
+                                    1.00f to Color.White.copy(alpha = 0.78f),
                                 ),
                                 shadow = Shadow(
                                     color = Color.Black.copy(alpha = 0.50f),
@@ -500,13 +504,13 @@ fun TvHomeHeroStage(
                     // 2) 无框元信息条（评分 / 年份 / 斜杠题材 / 连载状态胶囊 / 集数）
                     TvSpotlightMetaBar(meta = spotlightMeta)
 
-                    // 3) 2 行电影简介
+                    // 3) 2 行大屏电影简介
                     if (item.overview.isNotBlank()) {
                         Text(
                             text = item.overview,
-                            color = Color(0xE0F6F8FD),
-                            fontSize = 13.sp,
-                            lineHeight = 20.sp,
+                            color = Color(0xE8F6F8FD),
+                            fontSize = 17.sp,
+                            lineHeight = 25.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
@@ -519,10 +523,10 @@ fun TvHomeHeroStage(
                         )
                     }
 
-                    // 4) 纯白双行播放药丸 + 通透暗灰「详情 ↗」药丸（与桌面端 100% 同构）
+                    // 4) 纯白双行播放药丸 + 通透暗灰「详情 ↗」药丸（客厅大屏 60dp 高度）
                     Row(
-                        modifier = Modifier.padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TvSpotlightPlayPill(

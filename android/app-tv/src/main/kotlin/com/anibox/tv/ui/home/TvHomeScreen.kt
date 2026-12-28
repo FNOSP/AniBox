@@ -135,20 +135,20 @@ fun TvHomeScreen(
                 Text(
                     text = errorMsg.orEmpty(),
                     color = palette.textSecondary,
-                    fontSize = 16.sp,
+                    fontSize = 19.sp,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     TvActionPill(
                         onClick = { retryTick++ },
                         primary = true,
                         modifier = Modifier.focusRequester(contentFocusRequester),
                     ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(18.dp))
-                        Text("重新连接", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(21.dp))
+                        Text("重新连接", color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     }
                     TvActionPill(onClick = onOpenLogin) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(18.dp))
-                        Text("切换服务器", color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(21.dp))
+                        Text("切换服务器", color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -344,41 +344,41 @@ private fun TvHomeGuestStage(
             Text(
                 text = "AniBox 客厅影院",
                 color = palette.textPrimary,
-                fontSize = 32.sp,
+                fontSize = 38.sp,
                 fontWeight = FontWeight.Bold,
             )
             Text(
                 text = "连接飞牛影视同步海报墙与续播进度，或直接探索发现页与电视直播",
                 color = palette.textSecondary,
-                fontSize = 15.sp,
+                fontSize = 18.sp,
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 TvActionPill(
                     onClick = onOpenLogin,
                     primary = true,
-                    horizontalPadding = 26.dp,
-                    verticalPadding = 13.dp,
+                    horizontalPadding = 30.dp,
+                    verticalPadding = 15.dp,
                     modifier = Modifier.focusRequester(primaryFocusRequester),
                 ) { _, fg ->
-                    TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(19.dp))
-                    Text("连接飞牛影视", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(22.dp))
+                    Text("连接飞牛影视", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
                 TvActionPill(
                     onClick = onJumpDiscover,
-                    horizontalPadding = 22.dp,
-                    verticalPadding = 13.dp,
+                    horizontalPadding = 26.dp,
+                    verticalPadding = 15.dp,
                 ) { _, fg ->
-                    TvAnimatedIcon(Icons.Rounded.Explore, null, tint = fg, modifier = Modifier.size(19.dp))
-                    Text("浏览发现页", color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    TvAnimatedIcon(Icons.Rounded.Explore, null, tint = fg, modifier = Modifier.size(22.dp))
+                    Text("浏览发现页", color = fg, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
                 TvActionPill(
                     onClick = onJumpIptv,
-                    horizontalPadding = 22.dp,
-                    verticalPadding = 13.dp,
+                    horizontalPadding = 26.dp,
+                    verticalPadding = 15.dp,
                 ) { _, fg ->
-                    TvAnimatedIcon(Icons.Rounded.LiveTv, null, tint = fg, modifier = Modifier.size(19.dp))
-                    Text("观看电视直播", color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    TvAnimatedIcon(Icons.Rounded.LiveTv, null, tint = fg, modifier = Modifier.size(22.dp))
+                    Text("观看电视直播", color = fg, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

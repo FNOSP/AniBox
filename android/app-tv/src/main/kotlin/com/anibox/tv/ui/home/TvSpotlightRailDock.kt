@@ -120,13 +120,13 @@ internal fun TvSpotlightRailDock(
                 }
             }
             .focusable(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         for (i in 0 until count) {
             val active = i == activeIndex
             val dotHeight by animateDpAsState(
-                targetValue = if (active) 28.dp else 7.dp,
+                targetValue = if (active) 36.dp else 9.dp,
                 animationSpec = if (reduced) {
                     tween(1)
                 } else {
@@ -137,7 +137,7 @@ internal fun TvSpotlightRailDock(
             val dotShape = RoundedCornerShape(999.dp)
             Box(
                 modifier = Modifier
-                    .width(7.dp)
+                    .width(9.dp)
                     .height(dotHeight)
                     .clip(dotShape)
                     .background(

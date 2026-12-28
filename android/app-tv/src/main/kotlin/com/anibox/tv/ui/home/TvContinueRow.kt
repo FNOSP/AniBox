@@ -54,7 +54,7 @@ fun TvContinueRow(
         Text(
             text = "继续观看",
             color = palette.textPrimary,
-            fontSize = 20.sp,
+            fontSize = 24.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = TvMetrics.OverscanHorizontal),
         )
@@ -62,23 +62,23 @@ fun TvContinueRow(
         TvPivotRow {
             items(items, key = { "cont_${it.guid}" }) { item ->
                 Column(
-                    modifier = Modifier.width(276.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.width(312.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     TvFocusCard(
                         onClick = { onResume(item) },
                         shape = RoundedCornerShape(TvMetrics.RadiusMd),
                         focusedScale = 1.055f,
                         modifier = Modifier
-                            .width(276.dp)
-                            .height(155.dp),
+                            .width(312.dp)
+                            .height(176.dp),
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             TvPosterImage(
                                 repository = repository,
                                 session = session,
                                 path = item.backdropPath ?: item.posterPath,
-                                width = 640,
+                                width = 680,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -86,7 +86,7 @@ fun TvContinueRow(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .height(74.dp)
+                                    .height(82.dp)
                                     .background(
                                         Brush.verticalGradient(
                                             0f to Color.Transparent,
@@ -99,14 +99,14 @@ fun TvContinueRow(
                             if (sub.isNotBlank()) {
                                 Text(
                                     text = sub,
-                                    color = Color.White.copy(alpha = 0.90f),
-                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .align(Alignment.BottomStart)
-                                        .padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 16.dp),
                                 )
                             }
                             // 底部极细高亮播放进度条
@@ -114,15 +114,15 @@ fun TvContinueRow(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                                    .height(3.5.dp)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .height(4.dp)
                                     .clip(RoundedCornerShape(99.dp))
                                     .background(Color.White.copy(alpha = 0.24f)),
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth(item.progress.coerceIn(0.03f, 1f))
-                                        .height(3.5.dp)
+                                        .height(4.dp)
                                         .clip(RoundedCornerShape(99.dp))
                                         .background(Color.White),
                                 )
@@ -140,7 +140,7 @@ fun TvContinueRow(
                         Text(
                             text = item.title,
                             color = palette.textPrimary,
-                            fontSize = 14.sp,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

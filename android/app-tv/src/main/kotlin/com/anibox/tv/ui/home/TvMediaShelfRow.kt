@@ -72,25 +72,25 @@ fun TvMediaShelfRow(
             Text(
                 text = library.name,
                 color = palette.textPrimary,
-                fontSize = 20.sp,
+                fontSize = 24.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             TvActionPill(
                 onClick = { onOpenLibrary(library) },
-                horizontalPadding = 14.dp,
-                verticalPadding = 6.dp,
+                horizontalPadding = 18.dp,
+                verticalPadding = 8.dp,
             ) { _, fg ->
                 Text(
                     text = "全部",
                     color = fg,
-                    fontSize = 13.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                 )
                 TvAnimatedIcon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
                     tint = fg,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -120,23 +120,23 @@ fun TvMediaPosterTile(
     val isFolder = item.type == "Directory" || item.type == "Folder"
 
     Column(
-        modifier = modifier.width(158.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.width(184.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         TvFocusCard(
             onClick = onClick,
             shape = RoundedCornerShape(TvMetrics.RadiusMd),
             focusedScale = 1.06f,
             modifier = Modifier
-                .width(158.dp)
-                .height(234.dp),
+                .width(184.dp)
+                .height(272.dp),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 TvPosterImage(
                     repository = repository,
                     session = session,
                     path = item.posterPath ?: item.backdropPath,
-                    width = 400,
+                    width = 440,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -147,14 +147,14 @@ fun TvMediaPosterTile(
                         tint = palette.accent,
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .size(44.dp),
+                            .size(52.dp),
                     )
                 }
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .height(64.dp)
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
@@ -166,23 +166,23 @@ fun TvMediaPosterTile(
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Color(0x855D6574))
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x8C5D6574))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         TvAnimatedIcon(
                             imageVector = Icons.Rounded.Star,
                             contentDescription = null,
                             tint = palette.gold,
-                            modifier = Modifier.size(12.dp),
+                            modifier = Modifier.size(14.dp),
                         )
                         Text(
                             text = String.format(Locale.US, "%.1f", item.voteAverage),
                             color = palette.gold,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -191,12 +191,12 @@ fun TvMediaPosterTile(
                 if (tag.isNotBlank()) {
                     Text(
                         text = tag,
-                        color = Color.White.copy(alpha = 0.90f),
-                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
             }
@@ -205,7 +205,7 @@ fun TvMediaPosterTile(
         Text(
             text = item.title,
             color = palette.textPrimary,
-            fontSize = 14.sp,
+            fontSize = 17.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

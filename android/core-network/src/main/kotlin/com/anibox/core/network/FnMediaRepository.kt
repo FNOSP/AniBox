@@ -84,16 +84,24 @@ class FnMediaRepository(
             val carouselDeferred = async { runCatching { fetchCarouselItems(session) }.getOrDefault(emptyList()) }
 
             val libraries = libsDeferred.await()
-            // 并发拉取全部媒体库的首页预览，避免排在后面的个人视频库或直播库在首页无数据
-            val itemsPairs = libraries.map { lib ->
+            // 并发拉取全部媒体库的首页预览与真实总条目数（total），避免卡片被 pageSize=18 误显为「18 部作品」
+            val pagePairs = libraries.map { lib ->
                 async {
-                    val list = runCatching { fetchLibraryItems(session, lib.guid, pageSize = 18) }
-                        .getOrDefault(emptyList())
-                    lib.guid to list
+                    val pageRes = runCatching { fetchLibraryPage(session, lib.guid, page = 1, pageSize = 18) }
+                        .getOrElse { FnPagedItems(emptyList(), total = lib.itemCount, page = 1, hasMore = false) }
+                    lib.guid to pageRes
                 }
             }.awaitAll()
             val itemsMap = linkedMapOf<String, List<FnMediaItem>>()
-            itemsPairs.forEach { (guid, list) -> itemsMap[guid] = list }
+            val totalMap = hashMapOf<String, Int>()
+            pagePairs.forEach { (guid, pageRes) ->
+                itemsMap[guid] = pageRes.items
+                if (pageRes.total > 0) totalMap[guid] = pageRes.total
+            }
+            val librariesWithTotals = libraries.map { lib ->
+                val realTotal = totalMap[lib.guid] ?: lib.itemCount
+                if (realTotal > 0 && realTotal != lib.itemCount) lib.copy(itemCount = realTotal) else lib
+            }
 
             // 轮播图优先采用全局最近更新前 8 部（对齐桌面端 src/App.tsx:852 .slice(0, 8)）；
             // 若全局接口为空或失败，再回退各媒体库条目，确保不白屏
@@ -117,7 +125,7 @@ class FnMediaRepository(
             val continueList = continueDeferred.await().filter { it.type != "LiveChannel" }
 
             FnHomeData(
-                libraries = libraries,
+                libraries = librariesWithTotals,
                 continueWatching = continueList,
                 itemsByLibrary = itemsMap,
                 heroItems = enrichedHeroes,
@@ -190,10 +198,15 @@ class FnMediaRepository(
             val obj = el as? JsonObject ?: return@mapNotNull null
             val guid = obj.str("guid") ?: obj.str("id") ?: return@mapNotNull null
             val name = obj.str("name") ?: obj.str("title") ?: "媒体库"
+            val itemCount = obj.int("item_count")
+                ?: obj.int("count")
+                ?: obj.int("total")
+                ?: 0
             FnLibrary(
                 guid = guid,
                 name = name,
                 category = obj.str("category").orEmpty(),
+                itemCount = itemCount,
             )
         }
     }

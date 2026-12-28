@@ -78,8 +78,8 @@ internal fun TvPlayerCenterDialogHost(
         TvPlayerDialog.SUBTITLE -> {
             TvPlayerGlassDialog(
                 title = "字幕",
-                widthFraction = 0.56f,
-                maxWidth = 580.dp,
+                widthFraction = 0.62f,
+                maxWidth = 640.dp,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
@@ -205,7 +205,7 @@ internal fun TvPlayerCenterDialogHost(
             val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0)
             TvPlayerGlassDialog(
                 title = "播放倍速",
-                maxWidth = 420.dp,
+                maxWidth = 480.dp,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
@@ -236,7 +236,7 @@ internal fun TvPlayerCenterDialogHost(
         TvPlayerDialog.ASPECT -> {
             TvPlayerGlassDialog(
                 title = "画面比例",
-                maxWidth = 420.dp,
+                maxWidth = 480.dp,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
@@ -263,8 +263,8 @@ internal fun TvPlayerCenterDialogHost(
         TvPlayerDialog.ENGINE_SHADER -> {
             TvPlayerGlassDialog(
                 title = "内核与画质",
-                widthFraction = 0.68f,
-                maxWidth = 680.dp,
+                widthFraction = 0.74f,
+                maxWidth = 740.dp,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
@@ -334,8 +334,8 @@ internal fun TvPlayerCenterDialogHost(
         TvPlayerDialog.DANMAKU_SETTINGS -> {
             TvPlayerGlassDialog(
                 title = "弹幕设置",
-                widthFraction = 0.58f,
-                maxWidth = 580.dp,
+                widthFraction = 0.64f,
+                maxWidth = 640.dp,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
@@ -452,13 +452,13 @@ internal fun TvPlayerStatsOverlay(
             .clip(shape)
             .background(Color(0xB84D5462))
             .border(0.8.dp, Color.White.copy(alpha = 0.28f), shape)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Text(
             text = "播放统计",
             color = Color.White,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             fontFamily = FontFamily.Monospace,
         )
@@ -502,19 +502,19 @@ internal fun TvPlayerStatsOverlay(
 @Composable
 private fun StatsMonoRow(label: String, value: String) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = label,
-            color = Color.White.copy(alpha = 0.62f),
-            fontSize = 12.sp,
+            color = Color.White.copy(alpha = 0.68f),
+            fontSize = 14.sp,
             fontFamily = FontFamily.Monospace,
         )
         Text(
             text = value,
             color = Color.White,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontFamily = FontFamily.Monospace,
         )
     }

@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -37,6 +39,7 @@ import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TvProfileAccountPane(
     session: FnSession?,
@@ -49,13 +52,13 @@ fun TvProfileAccountPane(
     val palette = TvThemeTokens.palette
     val history by container.prefStore.watchHistory.collectAsState()
 
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         ProfileSectionCard(title = "飞牛影视连接") {
             if (session == null) {
-                Text("尚未连接飞牛服务器", color = palette.textSecondary, fontSize = 14.sp)
+                Text("尚未连接飞牛服务器", color = palette.textSecondary, fontSize = 16.sp)
                 TvActionPill(onClick = onOpenLogin, primary = true) { _, fg ->
-                    TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(18.dp))
-                    Text("扫码或直连登录", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(21.dp))
+                    Text("扫码或直连登录", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
             } else {
                 InfoLine("当前账号", session.username.ifBlank { "已登录用户" })
@@ -63,8 +66,11 @@ fun TvProfileAccountPane(
                 if (session.lanServer.isNotBlank()) InfoLine("内网地址", session.lanServer)
                 if (session.wanServer.isNotBlank()) InfoLine("外网地址", session.wanServer)
 
-                Text("访问线路策略", color = palette.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("访问线路策略", color = palette.textSecondary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     val modes = listOf(
                         FnRouteMode.AUTO to "自动优选",
                         FnRouteMode.LAN to "优先内网",
@@ -79,22 +85,25 @@ fun TvProfileAccountPane(
                                 TvToastBus.show("线路策略已切至：$label")
                             },
                             selected = curMode == mode,
-                            horizontalPadding = 16.dp,
-                            verticalPadding = 8.dp,
+                            horizontalPadding = 18.dp,
+                            verticalPadding = 10.dp,
                         ) { _, fg ->
-                            Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TvActionPill(onClick = onOpenLogin, horizontalPadding = 18.dp, verticalPadding = 10.dp) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(17.dp))
-                        Text("切换服务器", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TvActionPill(onClick = onOpenLogin, horizontalPadding = 20.dp, verticalPadding = 11.dp) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(20.dp))
+                        Text("切换服务器", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
-                    TvActionPill(onClick = onSignOut, horizontalPadding = 18.dp, verticalPadding = 10.dp) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Logout, null, tint = palette.danger, modifier = Modifier.size(17.dp))
-                        Text("退出登录", color = palette.danger, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    TvActionPill(onClick = onSignOut, horizontalPadding = 20.dp, verticalPadding = 11.dp) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.Logout, null, tint = palette.danger, modifier = Modifier.size(20.dp))
+                        Text("退出登录", color = palette.danger, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -102,11 +111,11 @@ fun TvProfileAccountPane(
 
         if (history.isNotEmpty()) {
             ProfileSectionCard(title = "最近观看") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     history.take(6).forEach { rec ->
                         TvFocusCard(
                             onClick = { onPlayWatchRecord(rec.guid, rec.title) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             focusedScale = 1.02f,
                             unfocusedBg = palette.surface1,
                             focusedBg = palette.surface2,
@@ -115,27 +124,27 @@ fun TvProfileAccountPane(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier.weight(1f),
                                 ) {
-                                    TvAnimatedIcon(Icons.Rounded.PlayArrow, null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                                    TvAnimatedIcon(Icons.Rounded.PlayArrow, null, tint = palette.accent, modifier = Modifier.size(21.dp))
                                     Text(
                                         text = rec.title,
                                         color = palette.textPrimary,
-                                        fontSize = 14.sp,
+                                        fontSize = 16.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 if (rec.subtitle.isNotBlank()) {
-                                    Text(rec.subtitle, color = palette.textMuted, fontSize = 12.sp)
+                                    Text(rec.subtitle, color = palette.textMuted, fontSize = 14.sp)
                                 }
                             }
                         }
@@ -145,11 +154,11 @@ fun TvProfileAccountPane(
                             container.prefStore.clearWatchHistory()
                             TvToastBus.show("已清空本地观看记录")
                         },
-                        horizontalPadding = 14.dp,
-                        verticalPadding = 8.dp,
+                        horizontalPadding = 18.dp,
+                        verticalPadding = 10.dp,
                     ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.DeleteOutline, null, tint = fg, modifier = Modifier.size(16.dp))
-                        Text("清空本地记录", color = fg, fontSize = 13.sp)
+                        TvAnimatedIcon(Icons.Rounded.DeleteOutline, null, tint = fg, modifier = Modifier.size(19.dp))
+                        Text("清空本地记录", color = fg, fontSize = 16.sp)
                     }
                 }
             }
@@ -168,13 +177,13 @@ internal fun ProfileSectionCard(
         modifier = Modifier
             .fillMaxWidth()
             .tvFrostedGlass(shape = shape, level = TvGlassLevel.PANEL)
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(26.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(
             text = title,
             color = palette.textPrimary,
-            fontSize = 18.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.SemiBold,
         )
         content()
@@ -189,11 +198,11 @@ internal fun InfoLine(label: String, value: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = palette.textSecondary, fontSize = 14.sp)
+        Text(label, color = palette.textSecondary, fontSize = 16.sp)
         Text(
             text = value,
             color = palette.textPrimary,
-            fontSize = 14.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

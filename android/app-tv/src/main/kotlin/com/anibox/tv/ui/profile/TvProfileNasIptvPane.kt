@@ -2,6 +2,8 @@ package com.anibox.tv.ui.profile
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -27,6 +29,7 @@ import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TvProfileNasIptvPane(
     libraries: List<FnLibrary>,
@@ -46,18 +49,18 @@ fun TvProfileNasIptvPane(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         ProfileSectionCard(title = "AniBox 手机扫码同步直播源 / NAS / 弹幕") {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TvQrCodeImage(
                     content = pairState?.qrContent.orEmpty(),
-                    modifier = Modifier.size(148.dp),
+                    modifier = Modifier.size(164.dp),
                     padding = 8.dp,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
                     InfoLine("AniBox NAS", nasPrefs.nasBaseUrl.ifBlank { "未配对" })
                     InfoLine("自定义 M3U", nasPrefs.customM3uUrl.ifBlank { "未配置" })
                     InfoLine("自建弹幕", danmakuPrefs.customApiUrl.ifBlank { "未配置" })
@@ -72,16 +75,19 @@ fun TvProfileNasIptvPane(
                         Text(
                             text = iptvState.error.orEmpty(),
                             color = palette.danger,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                         )
                     } else {
                         Text(
                             text = "打开 AniBox 手机端「我的」扫一扫同步配置",
                             color = palette.textSecondary,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         TvActionPill(
                             onClick = {
                                 scope.launch {
@@ -95,11 +101,11 @@ fun TvProfileNasIptvPane(
                                         }
                                 }
                             },
-                            horizontalPadding = 14.dp,
-                            verticalPadding = 8.dp,
+                            horizontalPadding = 18.dp,
+                            verticalPadding = 10.dp,
                         ) { _, fg ->
-                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(15.dp))
-                            Text("立即同步直播源", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(18.dp))
+                            Text("立即同步直播源", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                         }
                         TvActionPill(
                             onClick = {
@@ -110,10 +116,10 @@ fun TvProfileNasIptvPane(
                                     TvToastBus.show("已刷新动态配对码")
                                 }
                             },
-                            horizontalPadding = 14.dp,
-                            verticalPadding = 8.dp,
+                            horizontalPadding = 18.dp,
+                            verticalPadding = 10.dp,
                         ) { _, fg ->
-                            Text("刷新二维码", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text("刷新二维码", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
@@ -122,25 +128,24 @@ fun TvProfileNasIptvPane(
 
         if (libraries.isNotEmpty()) {
             ProfileSectionCard(title = "首页显示的媒体库") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    libraries.chunked(3).forEach { rowLibs ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            rowLibs.forEach { lib ->
-                                val visible = lib.guid !in nasPrefs.hiddenLibraryGuids
-                                TvActionPill(
-                                    onClick = { container.prefStore.toggleHiddenLibrary(lib.guid) },
-                                    selected = visible,
-                                    horizontalPadding = 16.dp,
-                                    verticalPadding = 9.dp,
-                                ) { _, fg ->
-                                    Text(
-                                        text = if (visible) "${lib.name} 显示" else "${lib.name} 隐藏",
-                                        color = fg,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                }
-                            }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    libraries.forEach { lib ->
+                        val visible = lib.guid !in nasPrefs.hiddenLibraryGuids
+                        TvActionPill(
+                            onClick = { container.prefStore.toggleHiddenLibrary(lib.guid) },
+                            selected = visible,
+                            horizontalPadding = 18.dp,
+                            verticalPadding = 10.dp,
+                        ) { _, fg ->
+                            Text(
+                                text = if (visible) "${lib.name} 显示" else "${lib.name} 隐藏",
+                                color = fg,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
                         }
                     }
                 }

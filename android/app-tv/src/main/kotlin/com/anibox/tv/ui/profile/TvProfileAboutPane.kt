@@ -65,13 +65,13 @@ fun TvProfileAboutPane() {
                 } else {
                     "当前已是最新版本（${rel.sourceLabel}）"
                 }
-                Text(summary, color = if (rel.hasUpdate) palette.accent else palette.success, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(summary, color = if (rel.hasUpdate) palette.accent else palette.success, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 if (rel.notes.isNotBlank()) {
-                    Text(rel.notes.take(260), color = palette.textSecondary, fontSize = 13.sp)
+                    Text(rel.notes.take(260), color = palette.textSecondary, fontSize = 15.sp)
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 TvActionPill(
                     onClick = {
                         if (checking) return@TvActionPill
@@ -90,15 +90,15 @@ fun TvProfileAboutPane() {
                     },
                     primary = true,
                     enabled = !checking,
-                    horizontalPadding = 18.dp,
-                    verticalPadding = 10.dp,
+                    horizontalPadding = 22.dp,
+                    verticalPadding = 12.dp,
                 ) { _, fg ->
                     if (checking) {
-                        CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(19.dp))
                     } else {
-                        TvAnimatedIcon(Icons.Rounded.SystemUpdate, null, tint = fg, modifier = Modifier.size(17.dp))
+                        TvAnimatedIcon(Icons.Rounded.SystemUpdate, null, tint = fg, modifier = Modifier.size(20.dp))
                     }
-                    Text(if (checking) "检测中" else "检查更新", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(if (checking) "检测中" else "检查更新", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
 
                 val downloadable = releaseInfo?.takeIf { it.hasUpdate && it.downloadUrl.isNotBlank() }
@@ -118,11 +118,11 @@ fun TvProfileAboutPane() {
                             }
                         },
                         enabled = !downloading,
-                        horizontalPadding = 18.dp,
-                        verticalPadding = 10.dp,
+                        horizontalPadding = 22.dp,
+                        verticalPadding = 12.dp,
                     ) { _, fg ->
                         val label = if (downloading) "下载中 ${(downloadProgress * 100).toInt()}%" else "立即下载安装"
-                        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -139,11 +139,11 @@ fun TvProfileAboutPane() {
                     TvImageCache.clearAll()
                     TvToastBus.show("已清理海报内存缓存")
                 },
-                horizontalPadding = 16.dp,
-                verticalPadding = 9.dp,
+                horizontalPadding = 20.dp,
+                verticalPadding = 11.dp,
             ) { _, fg ->
-                TvAnimatedIcon(Icons.Rounded.CleaningServices, null, tint = fg, modifier = Modifier.size(16.dp))
-                Text("清理海报内存缓存", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                TvAnimatedIcon(Icons.Rounded.CleaningServices, null, tint = fg, modifier = Modifier.size(19.dp))
+                Text("清理海报内存缓存", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             }
         }
     }

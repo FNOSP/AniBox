@@ -468,7 +468,7 @@ internal fun TvPlayerGlassDialog(
         ) {
             Surface(
                 modifier = Modifier
-                    .widthIn(min = 380.dp, max = maxWidth)
+                    .widthIn(min = 420.dp, max = maxWidth)
                     .fillMaxWidth(widthFraction)
                     .heightIn(max = 580.dp),
                 shape = RoundedCornerShape(TvPlayerMetrics.GlassPanelCorner),
@@ -477,14 +477,14 @@ internal fun TvPlayerGlassDialog(
                 border = BorderStroke(0.5.dp, TvPlayerMetrics.GlassPanelBorder),
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(horizontal = 26.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = title,
                             color = Color.White,
-                            fontSize = 18.sp,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -492,8 +492,8 @@ internal fun TvPlayerGlassDialog(
                         if (subtitle.isNotBlank()) {
                             Text(
                                 text = subtitle,
-                                color = Color.White.copy(alpha = 0.62f),
-                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontSize = 14.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -526,12 +526,12 @@ internal fun TvGlassOptionRow(
         else -> TvPlayerMetrics.GlassItemColor
     }
     val primaryFg = if (focused) Color.Black else Color.White
-    val secondaryFg = if (focused) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.62f)
+    val secondaryFg = if (focused) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.68f)
 
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = bg,
         contentColor = primaryFg,
         interactionSource = interactionSource,
@@ -539,18 +539,18 @@ internal fun TvGlassOptionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = title,
                     color = primaryFg,
-                    fontSize = 14.sp,
+                    fontSize = 17.sp,
                     fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -559,7 +559,7 @@ internal fun TvGlassOptionRow(
                     Text(
                         text = subtitle,
                         color = secondaryFg,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -572,7 +572,7 @@ internal fun TvGlassOptionRow(
                     tint = primaryFg,
                     modifier = Modifier
                         .padding(start = 12.dp)
-                        .size(18.dp),
+                        .size(22.dp),
                 )
             }
         }
@@ -607,7 +607,7 @@ internal fun TvGlassChoiceChip(
     Surface(
         onClick = onClick,
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = bg,
         contentColor = fg,
         border = borderStroke,
@@ -616,13 +616,13 @@ internal fun TvGlassChoiceChip(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 13.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = label,
                 color = fg,
-                fontSize = 13.sp,
+                fontSize = 16.sp,
                 fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
@@ -639,9 +639,9 @@ internal fun TvGlassChoiceChip(
 internal fun TvGlassSectionTitle(text: String) {
     Text(
         text = text,
-        color = Color.White.copy(alpha = 0.56f),
-        fontSize = 12.sp,
+        color = Color.White.copy(alpha = 0.68f),
+        fontSize = 15.sp,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
     )
 }

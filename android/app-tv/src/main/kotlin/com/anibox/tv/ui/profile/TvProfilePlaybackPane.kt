@@ -2,7 +2,8 @@ package com.anibox.tv.ui.profile
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -19,16 +20,20 @@ import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.theme.TvThemeTokens
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TvProfilePlaybackPane() {
     val container = LocalTvContainer.current
     val palette = TvThemeTokens.palette
     val prefs by container.prefStore.playerPrefs.collectAsState()
 
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         ProfileSectionCard(title = "双引擎播放与音频直通") {
-            Text("默认内核（自动：杜比视界/HDR/直播走 ExoPlayer，番剧/ASS 走 libmpv）", color = palette.textSecondary, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("默认内核（自动：杜比视界/HDR/直播走 ExoPlayer，番剧/ASS 走 libmpv）", color = palette.textSecondary, fontSize = 15.sp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 PlaybackEngineMode.entries.forEach { mode ->
                     TvActionPill(
                         onClick = {
@@ -37,16 +42,19 @@ fun TvProfilePlaybackPane() {
                             TvToastBus.show("播放内核：${mode.displayName}")
                         },
                         selected = prefs.engineMode == mode,
-                        horizontalPadding = 16.dp,
-                        verticalPadding = 9.dp,
+                        horizontalPadding = 18.dp,
+                        verticalPadding = 10.dp,
                     ) { _, fg ->
-                        Text(mode.displayName, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(mode.displayName, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
-            Text("硬件解码模式（libmpv）", color = palette.textSecondary, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("硬件解码模式（libmpv）", color = palette.textSecondary, fontSize = 15.sp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 val modes = listOf(
                     "mediacodec-copy" to "硬解兼容",
                     "auto-copy" to "自动回退",
@@ -61,15 +69,18 @@ fun TvProfilePlaybackPane() {
                             TvToastBus.show("解码模式：$label")
                         },
                         selected = prefs.hwdecMode == value,
-                        horizontalPadding = 14.dp,
-                        verticalPadding = 9.dp,
+                        horizontalPadding = 18.dp,
+                        verticalPadding = 10.dp,
                     ) { _, fg ->
-                        Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 TvActionPill(
                     onClick = {
                         val next = !prefs.audioPassthrough
@@ -78,13 +89,13 @@ fun TvProfilePlaybackPane() {
                         TvToastBus.show(if (next) "已开启 HDMI 音频源码透传" else "已关闭音频源码透传")
                     },
                     selected = prefs.audioPassthrough,
-                    horizontalPadding = 16.dp,
-                    verticalPadding = 9.dp,
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
                 ) { _, fg ->
                     Text(
                         text = if (prefs.audioPassthrough) "HDMI 音频源码透传：开" else "HDMI 音频源码透传：关",
                         color = fg,
-                        fontSize = 13.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -92,8 +103,11 @@ fun TvProfilePlaybackPane() {
         }
 
         ProfileSectionCard(title = "自动帧率匹配（AFR）与低配盒子性能") {
-            Text("自动刷新率切换（23.976 / 24 / 25 / 50 / 60Hz 防电影卡顿）", color = palette.textSecondary, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("自动刷新率切换（23.976 / 24 / 25 / 50 / 60Hz 防电影卡顿）", color = palette.textSecondary, fontSize = 15.sp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 TvAfrMode.entries.forEach { mode ->
                     TvActionPill(
                         onClick = {
@@ -101,16 +115,19 @@ fun TvProfilePlaybackPane() {
                             TvToastBus.show("自动帧率匹配：${mode.label}")
                         },
                         selected = prefs.afrMode == mode,
-                        horizontalPadding = 16.dp,
-                        verticalPadding = 9.dp,
+                        horizontalPadding = 18.dp,
+                        verticalPadding = 10.dp,
                     ) { _, fg ->
-                        Text(mode.label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(mode.label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
-            Text("视觉性能档位（2GB 内存老电视盒推荐「流畅省内存」）", color = palette.textSecondary, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("视觉性能档位（2GB 内存老电视盒推荐「流畅省内存」）", color = palette.textSecondary, fontSize = 15.sp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 TvPerformanceMode.entries.forEach { mode ->
                     TvActionPill(
                         onClick = {
@@ -118,17 +135,20 @@ fun TvProfilePlaybackPane() {
                             TvToastBus.show("性能档位：${mode.label}")
                         },
                         selected = prefs.performanceMode == mode,
-                        horizontalPadding = 16.dp,
-                        verticalPadding = 9.dp,
+                        horizontalPadding = 18.dp,
+                        verticalPadding = 10.dp,
                     ) { _, fg ->
-                        Text(mode.label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(mode.label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
 
         ProfileSectionCard(title = "画质与 Anime4K 超分") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 ShaderPreset.entries.filter { it.tvRecommended }.take(4).forEach { preset ->
                     TvActionPill(
                         onClick = {
@@ -137,27 +157,30 @@ fun TvProfilePlaybackPane() {
                             TvToastBus.show("默认超分：${preset.displayName}")
                         },
                         selected = prefs.defaultShader == preset,
-                        horizontalPadding = 14.dp,
-                        verticalPadding = 9.dp,
+                        horizontalPadding = 16.dp,
+                        verticalPadding = 10.dp,
                     ) { _, fg ->
-                        Text(preset.displayName, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(preset.displayName, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 TvActionPill(
                     onClick = {
                         val next = !prefs.autoAnimeShader
                         container.prefStore.updatePlayerPrefs { it.copy(autoAnimeShader = next) }
                     },
                     selected = prefs.autoAnimeShader,
-                    horizontalPadding = 16.dp,
-                    verticalPadding = 9.dp,
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
                 ) { _, fg ->
                     Text(
                         text = if (prefs.autoAnimeShader) "番剧自动开启 Anime4K：开" else "番剧自动开启 Anime4K：关",
                         color = fg,
-                        fontSize = 13.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -167,13 +190,13 @@ fun TvProfilePlaybackPane() {
                         container.prefStore.updatePlayerPrefs { it.copy(autoPlayNext = next) }
                     },
                     selected = prefs.autoPlayNext,
-                    horizontalPadding = 16.dp,
-                    verticalPadding = 9.dp,
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
                 ) { _, fg ->
                     Text(
                         text = if (prefs.autoPlayNext) "自动连播下一集：开" else "自动连播下一集：关",
                         color = fg,
-                        fontSize = 13.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -181,20 +204,23 @@ fun TvProfilePlaybackPane() {
         }
 
         ProfileSectionCard(title = "快进步进与智能跳过片头片尾") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 TvActionPill(
                     onClick = {
                         val next = !prefs.useNasSmartSkip
                         container.prefStore.updatePlayerPrefs { it.copy(useNasSmartSkip = next) }
                     },
                     selected = prefs.useNasSmartSkip,
-                    horizontalPadding = 16.dp,
-                    verticalPadding = 9.dp,
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
                 ) { _, fg ->
                     Text(
                         text = if (prefs.useNasSmartSkip) "NAS 智能片头片尾：开" else "NAS 智能片头片尾：关",
                         color = fg,
-                        fontSize = 13.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -205,13 +231,13 @@ fun TvProfilePlaybackPane() {
                         TvToastBus.show(if (next) "片头已设为自动跳过" else "片头已设为按 OK 键跳过")
                     },
                     selected = prefs.autoSkipIntro,
-                    horizontalPadding = 16.dp,
-                    verticalPadding = 9.dp,
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
                 ) { _, fg ->
                     Text(
                         text = if (prefs.autoSkipIntro) "片头：自动跳过" else "片头：按 OK 键跳过",
                         color = fg,
-                        fontSize = 13.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -222,56 +248,65 @@ fun TvProfilePlaybackPane() {
                         TvToastBus.show(if (next) "片尾已设为自动跳过" else "片尾已设为按 OK 键跳过")
                     },
                     selected = prefs.autoSkipOutro,
-                    horizontalPadding = 16.dp,
-                    verticalPadding = 9.dp,
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
                 ) { _, fg ->
                     Text(
                         text = if (prefs.autoSkipOutro) "片尾：自动跳过" else "片尾：按 OK 键跳过",
                         color = fg,
-                        fontSize = 13.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
 
-            Text("方向键左右快进退步进（长按右键 2.0x 临时倍速）", color = palette.textSecondary, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("方向键左右快进退步进（长按右键 2.0x 临时倍速）", color = palette.textSecondary, fontSize = 15.sp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 listOf(5, 10, 15, 30).forEach { sec ->
                     TvActionPill(
                         onClick = { container.prefStore.updatePlayerPrefs { it.copy(seekStepSec = sec) } },
                         selected = prefs.seekStepSec == sec,
-                        horizontalPadding = 16.dp,
-                        verticalPadding = 8.dp,
+                        horizontalPadding = 18.dp,
+                        verticalPadding = 10.dp,
                     ) { _, fg ->
-                        Text("${sec}秒", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("${sec}秒", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
 
-            Text("手动兜底跳过片头（无 NAS 智能分析时生效）", color = palette.textSecondary, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("手动兜底跳过片头（无 NAS 智能分析时生效）", color = palette.textSecondary, fontSize = 15.sp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 listOf(0 to "关闭", 60 to "60秒", 85 to "85秒", 90 to "90秒", 120 to "120秒").forEach { (sec, label) ->
                     TvActionPill(
                         onClick = { container.prefStore.updatePlayerPrefs { it.copy(skipIntroSec = sec) } },
                         selected = prefs.skipIntroSec == sec,
-                        horizontalPadding = 14.dp,
-                        verticalPadding = 8.dp,
+                        horizontalPadding = 16.dp,
+                        verticalPadding = 10.dp,
                     ) { _, fg ->
-                        Text(label, color = fg, fontSize = 13.sp)
+                        Text(label, color = fg, fontSize = 16.sp)
                     }
                 }
             }
 
-            Text("手动兜底片尾提前连播", color = palette.textSecondary, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("手动兜底片尾提前连播", color = palette.textSecondary, fontSize = 15.sp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 listOf(0 to "关闭", 60 to "60秒", 90 to "90秒", 120 to "120秒").forEach { (sec, label) ->
                     TvActionPill(
                         onClick = { container.prefStore.updatePlayerPrefs { it.copy(skipOutroSec = sec) } },
                         selected = prefs.skipOutroSec == sec,
-                        horizontalPadding = 14.dp,
-                        verticalPadding = 8.dp,
+                        horizontalPadding = 16.dp,
+                        verticalPadding = 10.dp,
                     ) { _, fg ->
-                        Text(label, color = fg, fontSize = 13.sp)
+                        Text(label, color = fg, fontSize = 16.sp)
                     }
                 }
             }

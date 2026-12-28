@@ -112,7 +112,7 @@ fun TvProfileScreen(
         // 左侧 Apple TV 浅灰半透玻璃设置侧栏（独立保留顶/底安全距，不裁切右侧滚动视口）
         Column(
             modifier = Modifier
-                .width(276.dp)
+                .width(308.dp)
                 .fillMaxHeight()
                 .padding(top = TvMetrics.TopBarClearance + 10.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -125,13 +125,13 @@ fun TvProfileScreen(
                         shape = RoundedCornerShape(TvMetrics.RadiusLg),
                         level = TvGlassLevel.PANEL,
                     )
-                    .padding(18.dp),
+                    .padding(20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(54.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
@@ -140,14 +140,14 @@ fun TvProfileScreen(
                         imageVector = Icons.Rounded.AccountCircle,
                         contentDescription = null,
                         tint = palette.textPrimary,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(34.dp),
                     )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
                     Text(
                         text = session?.username?.ifBlank { "飞牛用户" } ?: "游客模式",
                         color = palette.textPrimary,
-                        fontSize = 16.sp,
+                        fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -155,7 +155,7 @@ fun TvProfileScreen(
                     Text(
                         text = session?.server?.substringAfter("://") ?: "点击右侧连接飞牛",
                         color = palette.textSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -321,21 +321,21 @@ private fun TvProfileNavItem(
                 }
             }
             .tvClickable(onClick = onEnterRightPane)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         TvAnimatedIcon(
             imageVector = section.icon,
             contentDescription = section.label,
             tint = fg,
             triggerKey = if (focused || selected) "${section.name}_${focused}_$selected" else null,
-            modifier = Modifier.size(19.dp),
+            modifier = Modifier.size(23.dp),
         )
         Text(
             text = section.label,
             color = fg,
-            fontSize = 15.sp,
+            fontSize = 18.sp,
             fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
         )
     }

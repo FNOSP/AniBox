@@ -2045,17 +2045,27 @@ class FnMediaRepository(
      * 拉取用户飞牛所有媒体库下的全量条目（用于发现页「已在库」标注与库内关键词搜索）。
      */
     suspend fun fetchAllLibraryItems(session: FnSession, force: Boolean = false): List<FnMediaItem> = coroutineScope {
-        val cacheKey = "fn_lib_${session.accountCacheKey}"
+        val cacheKey = "fn_lib_v2_${session.accountCacheKey}"
         if (!force) {
             dataDiskCache?.read<List<FnMediaItem>>(cacheKey)?.takeIf { it.isNotEmpty() }
                 ?.let { return@coroutineScope it }
         }
         val fetched = runCatching {
             val libs = fetchLibraries(session)
-            libs.take(8).map { lib ->
+            libs.take(10).map { lib ->
                 async {
-                    runCatching { fetchLibraryItems(session, lib.guid, page = 1, pageSize = 120) }
-                        .getOrDefault(emptyList())
+                    val acc = mutableListOf<FnMediaItem>()
+                    var page = 1
+                    while (page <= 6) {
+                        val res = runCatching {
+                            fetchLibraryPage(session, lib.guid, page = page, pageSize = 120)
+                        }.getOrNull() ?: break
+                        if (res.items.isEmpty()) break
+                        acc += res.items
+                        if (!res.hasMore) break
+                        page++
+                    }
+                    acc
                 }
             }.awaitAll()
                 .flatten()

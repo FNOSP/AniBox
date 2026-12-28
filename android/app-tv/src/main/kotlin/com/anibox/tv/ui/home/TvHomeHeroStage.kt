@@ -305,7 +305,14 @@ fun TvHomeHeroStage(
                 }
 
                 TvActionPill(
-                    onClick = { onOpenDetail(item) },
+                    onClick = {
+                        onOpenDetail(
+                            item.copy(
+                                logoPath = item.logoPath?.takeIf { it.isNotBlank() } ?: enrich?.logoUrl,
+                                tmdbId = if (item.tmdbId > 0) item.tmdbId else (enrich?.tmdbId ?: 0),
+                            ),
+                        )
+                    },
                     horizontalPadding = 20.dp,
                     verticalPadding = 12.dp,
                     onFocusChange = { userFocusedHero = it },

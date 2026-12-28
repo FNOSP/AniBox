@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -43,6 +43,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,9 +55,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnEpisode
 import com.anibox.core.model.FnMediaItem
+import com.anibox.core.model.FnSeason
 import com.anibox.core.model.FnSession
+import com.anibox.core.model.FnStreamInfo
+import com.anibox.core.model.TmdbDetailExtras
+import com.anibox.core.network.BgmWorkSummary
+import com.anibox.core.network.MultiRatingItem
 import com.anibox.tv.app.LocalTvContainer
-import com.anibox.tv.data.TvDetailBundle
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvPosterImage
@@ -63,7 +72,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * Apple TV 电影级详情页：
+ * Apple TV 电影级详情页（0ms 种子秒开 + 飞牛局域网/外网元数据渐进流式富化）：
  * - 全屏沉浸横幅背景 + 透明片名 Logo + 多源评分 + 规格徽章 + 剧情简介；
  * - 立即播放 / 从头播放 / 收藏 / 已看胶囊操作；
  * - 下方无缝衔接选季与 16:9 分集横排、多版本规格卡、演职员横排。
@@ -92,41 +101,110 @@ fun TvDetailScreen(
     val scope = rememberCoroutineScope()
     val playFocus = remember { FocusRequester() }
 
-    var bundle by remember(itemGuid) { mutableStateOf<TvDetailBundle?>(null) }
-    var loading by remember(itemGuid) { mutableStateOf(true) }
-    var selectedSeasonGuid by remember(itemGuid) { mutableStateOf("") }
-    var episodes by remember(itemGuid) { mutableStateOf<List<FnEpisode>>(emptyList()) }
-    var selectedMediaGuid by remember(itemGuid) { mutableStateOf<String?>(null) }
-    var isFavorite by remember(itemGuid) { mutableStateOf(seedItem?.isFavorite == true) }
-    var isWatched by remember(itemGuid) { mutableStateOf(seedItem?.watched == true) }
+    val cachedBundle = remember(itemGuid, session?.accountCacheKey) {
+        container.detailRepository.peek(session, itemGuid)
+    }
+
+    var currentItem by remember(itemGuid) { mutableStateOf(cachedBundle?.item ?: seedItem) }
+    var logoUrl by remember(itemGuid) {
+        mutableStateOf(
+            cachedBundle?.logoUrl
+                ?: seedItem?.let { container.detailRepository.resolveCachedLogo(it) },
+        )
+    }
+    var seasons by remember(itemGuid) { mutableStateOf(cachedBundle?.seasons.orEmpty()) }
+    var selectedSeasonGuid by remember(itemGuid) {
+        mutableStateOf(cachedBundle?.seasons?.firstOrNull()?.guid.orEmpty())
+    }
+    var episodes by remember(itemGuid) { mutableStateOf(cachedBundle?.initialEpisodes.orEmpty()) }
+    var episodesLoading by remember(itemGuid) { mutableStateOf(false) }
+    var streamInfo by remember(itemGuid) { mutableStateOf<FnStreamInfo?>(cachedBundle?.streamInfo) }
+    var selectedMediaGuid by remember(itemGuid) {
+        mutableStateOf(cachedBundle?.streamInfo?.mediaVersions?.firstOrNull()?.mediaGuid)
+    }
+    var tmdbExtras by remember(itemGuid) { mutableStateOf<TmdbDetailExtras?>(cachedBundle?.tmdbExtras) }
+    var bgmSummary by remember(itemGuid) { mutableStateOf<BgmWorkSummary?>(cachedBundle?.bgmSummary) }
+    var multiRatings by remember(itemGuid) { mutableStateOf(cachedBundle?.multiRatings.orEmpty()) }
+
+    var loadingBase by remember(itemGuid) { mutableStateOf(currentItem == null) }
+    var isFavorite by remember(itemGuid) { mutableStateOf((cachedBundle?.item ?: seedItem)?.isFavorite == true) }
+    var isWatched by remember(itemGuid) { mutableStateOf((cachedBundle?.item ?: seedItem)?.watched == true) }
 
     BackHandler(onBack = onBack)
 
     LaunchedEffect(itemGuid, session?.accountCacheKey) {
-        loading = true
-        val loaded = container.detailRepository.loadDetail(session, itemGuid, seedItem, discoverOnly)
-        bundle = loaded
-        if (loaded != null) {
-            selectedSeasonGuid = loaded.seasons.firstOrNull()?.guid.orEmpty()
-            episodes = loaded.initialEpisodes
-            selectedMediaGuid = loaded.streamInfo?.mediaVersions?.firstOrNull()?.mediaGuid
-            isFavorite = loaded.item.isFavorite
-            isWatched = loaded.item.watched
-        }
-        loading = false
+        if (currentItem == null) loadingBase = true
+        container.detailRepository.loadProgressive(
+            session = session,
+            itemGuid = itemGuid,
+            seedItem = seedItem,
+            discoverOnly = discoverOnly,
+            onBaseReady = { base, cachedLogo ->
+                currentItem = base
+                if (!cachedLogo.isNullOrBlank()) logoUrl = cachedLogo
+                isFavorite = base.isFavorite
+                isWatched = base.watched
+                loadingBase = false
+            },
+            onItemUpdated = { updated ->
+                currentItem = updated
+                isFavorite = updated.isFavorite
+                isWatched = updated.watched
+                if (!updated.logoPath.isNullOrBlank() && logoUrl.isNullOrBlank()) {
+                    logoUrl = updated.logoPath
+                }
+            },
+            onEpisodesLoading = { loading ->
+                episodesLoading = loading
+            },
+            onSeasonsAndEpisodesReady = { loadedSeasons, loadedEpisodes ->
+                seasons = loadedSeasons
+                if (selectedSeasonGuid.isBlank() || loadedSeasons.none { it.guid == selectedSeasonGuid }) {
+                    selectedSeasonGuid = loadedSeasons.firstOrNull()?.guid.orEmpty()
+                }
+                episodes = loadedEpisodes
+            },
+            onStreamInfoReady = { info ->
+                streamInfo = info
+                if (selectedMediaGuid == null) {
+                    selectedMediaGuid = info?.mediaVersions?.firstOrNull()?.mediaGuid
+                }
+            },
+            onTmdbExtrasReady = { extras, extraLogo ->
+                tmdbExtras = extras
+                if (!extraLogo.isNullOrBlank()) {
+                    logoUrl = extraLogo
+                }
+            },
+            onBgmSummaryReady = { summary ->
+                bgmSummary = summary
+            },
+            onMultiRatingsReady = { ratings ->
+                multiRatings = ratings
+            },
+        )
+        loadingBase = false
     }
 
-    LaunchedEffect(bundle != null) {
-        if (bundle != null) {
+    LaunchedEffect(currentItem != null) {
+        if (currentItem != null) {
             runCatching { playFocus.requestFocus() }
         }
     }
 
-    if (loading && bundle == null) {
+    if (loadingBase && currentItem == null) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(palette.canvas),
+                .background(palette.canvas)
+                .onPreviewKeyEvent { ev ->
+                    if (ev.key == Key.Back || ev.key == Key.Escape) {
+                        if (ev.type == KeyEventType.KeyUp) onBack()
+                        true
+                    } else {
+                        false
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
             CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
@@ -134,7 +212,7 @@ fun TvDetailScreen(
         return
     }
 
-    val detail = bundle ?: run {
+    val item = currentItem ?: run {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -151,11 +229,20 @@ fun TvDetailScreen(
         return
     }
 
-    val item = detail.item
+    val isMovie = item.type.equals("Movie", ignoreCase = true)
     val resumeEpisode = remember(episodes) {
         episodes.firstOrNull { !it.watched && it.watchedSec > 10.0 }
             ?: episodes.firstOrNull { !it.watched }
             ?: episodes.firstOrNull()
+    }
+    // 优先使用 TMDB 中文题材名，并过滤飞牛原始数字题材 ID（避免出现“3 / 30 / 4”等无意义数字标签）
+    val displayGenres = remember(tmdbExtras?.genres, item.genres) {
+        val fromTmdb = tmdbExtras?.genres.orEmpty().filter { it.isNotBlank() }
+        if (fromTmdb.isNotEmpty()) {
+            fromTmdb.take(3)
+        } else {
+            item.genres.filter { g -> g.isNotBlank() && !g.all(Char::isDigit) }.take(3)
+        }
     }
 
     fun triggerPlay(fromStart: Boolean) {
@@ -174,7 +261,7 @@ fun TvDetailScreen(
             episodes,
             selectedMediaGuid,
             fromStart,
-            detail.logoUrl,
+            logoUrl,
             item.backdropPath ?: item.posterPath,
         )
     }
@@ -182,7 +269,15 @@ fun TvDetailScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.canvas),
+            .background(palette.canvas)
+            .onPreviewKeyEvent { ev ->
+                if (ev.key == Key.Back || ev.key == Key.Escape) {
+                    if (ev.type == KeyEventType.KeyUp) onBack()
+                    true
+                } else {
+                    false
+                }
+            },
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -242,7 +337,7 @@ fun TvDetailScreen(
                             .align(Alignment.TopStart)
                             .padding(start = TvMetrics.OverscanHorizontal, top = 26.dp),
                     ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(18.dp))
+                        TvAnimatedIcon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(18.dp))
                         Text("返回", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }
 
@@ -254,11 +349,11 @@ fun TvDetailScreen(
                             .padding(start = TvMetrics.OverscanHorizontal, bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (!detail.logoUrl.isNullOrBlank()) {
+                        if (!logoUrl.isNullOrBlank()) {
                             TvPosterImage(
                                 repository = container.mediaRepository,
                                 session = session,
-                                path = detail.logoUrl,
+                                path = logoUrl,
                                 width = 960,
                                 contentScale = ContentScale.Fit,
                                 alignment = Alignment.CenterStart,
@@ -298,10 +393,10 @@ fun TvDetailScreen(
                                     )
                                 }
                             }
-                            detail.bgmSummary?.takeIf { it.score > 0.0 }?.let { bgm ->
+                            bgmSummary?.takeIf { it.score > 0.0 }?.let { bgm ->
                                 DetailBadge("Bangumi ${String.format(Locale.US, "%.1f", bgm.score)}")
                             }
-                            detail.multiRatings.take(2).forEach { r ->
+                            multiRatings.take(2).forEach { r ->
                                 val scoreText = if (r.score != null && r.source.lowercase() in setOf("tomatoes", "rotten_tomatoes", "metacritic", "popcorn")) {
                                     "${r.score}%"
                                 } else {
@@ -310,12 +405,12 @@ fun TvDetailScreen(
                                 DetailBadge("${r.source.uppercase()} $scoreText")
                             }
                             if (item.releaseYear.isNotBlank()) DetailBadge(item.releaseYear)
-                            val specRes = detail.streamInfo?.resolutionPx?.takeIf { it.isNotBlank() } ?: item.resolution
+                            val specRes = streamInfo?.resolutionPx?.takeIf { it.isNotBlank() } ?: item.resolution
                             if (specRes.isNotBlank()) DetailBadge(specRes)
-                            item.genres.take(3).forEach { g -> DetailBadge(g) }
+                            displayGenres.forEach { g -> DetailBadge(g) }
                         }
 
-                        val synopsis = item.overview.ifBlank { detail.tmdbExtras?.status.orEmpty() }
+                        val synopsis = item.overview.ifBlank { tmdbExtras?.status.orEmpty() }
                         if (synopsis.isNotBlank()) {
                             Text(
                                 text = synopsis,
@@ -415,11 +510,11 @@ fun TvDetailScreen(
                 }
             }
 
-            // 选季与分集横排
-            if (detail.seasons.isNotEmpty() || episodes.isNotEmpty()) {
+            // 选季与分集横排（加载中仅局部提示，绝不阻塞整页显示）
+            if (seasons.isNotEmpty() || episodes.isNotEmpty()) {
                 item(key = "detail_episodes") {
                     TvDetailEpisodeRail(
-                        seasons = detail.seasons,
+                        seasons = seasons,
                         selectedSeasonGuid = selectedSeasonGuid,
                         episodes = episodes,
                         fallbackBackdrop = item.backdropPath ?: item.posterPath,
@@ -429,7 +524,9 @@ fun TvDetailScreen(
                             selectedSeasonGuid = season.guid
                             if (session != null) {
                                 scope.launch {
+                                    episodesLoading = true
                                     episodes = container.detailRepository.loadEpisodes(session, season.guid)
+                                    episodesLoading = false
                                 }
                             }
                         },
@@ -447,16 +544,37 @@ fun TvDetailScreen(
                                 episodes,
                                 selectedMediaGuid,
                                 false,
-                                detail.logoUrl,
+                                logoUrl,
                                 item.backdropPath ?: item.posterPath,
                             )
                         },
                     )
                 }
+            } else if (!discoverOnly && session != null && !isMovie && episodesLoading) {
+                item(key = "detail_episodes_loading") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = TvMetrics.OverscanHorizontal, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            color = palette.textSecondary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "正在加载剧集列表",
+                            color = palette.textSecondary,
+                            fontSize = 14.sp,
+                        )
+                    }
+                }
             }
 
             // 多版本选择
-            val versions = detail.streamInfo?.mediaVersions.orEmpty()
+            val versions = streamInfo?.mediaVersions.orEmpty()
             if (versions.size > 1) {
                 item(key = "detail_versions") {
                     TvDetailVersionsRail(
@@ -471,7 +589,7 @@ fun TvDetailScreen(
             }
 
             // 演职员横排
-            val cast = detail.tmdbExtras?.cast.orEmpty()
+            val cast = tmdbExtras?.cast.orEmpty()
             if (cast.isNotEmpty()) {
                 item(key = "detail_cast") {
                     TvDetailCastRail(

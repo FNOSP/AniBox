@@ -1,46 +1,30 @@
 package com.anibox.tv.ui.player
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.anibox.core.model.FnEpisode
 import com.anibox.core.model.FnTrackItem
 import com.anibox.core.model.MpvMediaStats
 import com.anibox.core.model.ShaderPreset
@@ -48,256 +32,363 @@ import com.anibox.core.model.VideoAspectMode
 import com.anibox.core.player.PlaybackEngineMode
 import com.anibox.core.player.PlayerUiState
 import com.anibox.tv.data.TvDanmakuPrefs
-import com.anibox.tv.ui.components.TvActionPill
-import com.anibox.tv.ui.components.TvFocusCard
-import com.anibox.tv.ui.theme.TvThemeTokens
+import com.anibox.tv.data.TvPlayerPrefs
+import com.anibox.tv.player.TvAfrMode
 import java.util.Locale
-
-enum class TvPlayerDrawerTab(val label: String) {
-    EPISODES("选集"),
-    TRACKS("音轨与字幕"),
-    PLAYBACK("画面与内核"),
-    DANMAKU("弹幕"),
-    STATS("参数"),
-}
+import kotlin.math.abs
 
 /**
- * 大屏右侧半透明毛玻璃播放器抽屉（选集 / 音轨与外挂字幕 / 画面倍速与双引擎 / 弹幕样式 / 实时媒体参数）。
+ * 播放器轻透玻璃居中弹窗体系（对标 izuko-tv AniCenteredPanelDialog + PlayerStatsOverlay）：
+ * 彻底取代原本远离视线中心的 440dp 侧栏黑柱，将字幕、音轨、倍速、画面比例、内核超分、弹幕设置
+ * 拆分为独立轻透居中弹窗（圆角 24dp、中性深灰 88%、细白描边、下层视频隐约透出，返回精准还焦）。
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun TvPlayerSideDrawer(
-    visible: Boolean,
-    initialTab: TvPlayerDrawerTab,
-    episodes: List<FnEpisode>,
-    currentEpisodeGuid: String,
+internal fun TvPlayerCenterDialogHost(
+    activeDialog: TvPlayerDialog?,
     nasSubtitles: List<FnTrackItem>,
     playerState: PlayerUiState,
+    playerPrefs: TvPlayerPrefs,
     danmakuPrefs: TvDanmakuPrefs,
-    mediaStats: MpvMediaStats,
-    onSelectEpisode: (FnEpisode) -> Unit,
+    onDismiss: () -> Unit,
+    onTogglePlayPause: () -> Unit,
     onSelectAudio: (Int) -> Unit,
+    onTogglePassthrough: (Boolean) -> Unit,
     onSelectSubtitle: (Int?) -> Unit,
     onLoadNasSubtitle: (FnTrackItem) -> Unit,
+    onSelectSubtitleScale: (Float) -> Unit,
+    onSelectSubtitleDelay: (Double) -> Unit,
     onSelectSpeed: (Double) -> Unit,
     onSelectAspect: (VideoAspectMode) -> Unit,
     onSelectEngine: (PlaybackEngineMode) -> Unit,
+    onSelectHwdec: (String) -> Unit,
     onSelectShader: (ShaderPreset) -> Unit,
+    onSelectAfr: (TvAfrMode) -> Unit,
     onUpdateDanmaku: ((TvDanmakuPrefs) -> TvDanmakuPrefs) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    val palette = TvThemeTokens.palette
-    var tab by remember(initialTab, visible) { mutableStateOf(initialTab) }
-    val tabFocus = remember { FocusRequester() }
+    val dialog = activeDialog ?: return
+    val entryFocus = remember(dialog) { FocusRequester() }
 
-    LaunchedEffect(visible) {
-        if (visible) {
-            runCatching { tabFocus.requestFocus() }
-        }
+    LaunchedEffect(dialog) {
+        runCatching { entryFocus.requestFocus() }
     }
 
-    val availableTabs = remember(episodes.isNotEmpty()) {
-        if (episodes.isNotEmpty()) TvPlayerDrawerTab.entries else TvPlayerDrawerTab.entries.filter { it != TvPlayerDrawerTab.EPISODES }
-    }
-    if (tab == TvPlayerDrawerTab.EPISODES && episodes.isEmpty()) {
-        tab = TvPlayerDrawerTab.TRACKS
-    }
-
-    Box(modifier = modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInHorizontally { it } + fadeIn(),
-            exit = slideOutHorizontally { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.CenterEnd),
-        ) {
-            Column(
-                modifier = Modifier
-                    .width(440.dp)
-                    .fillMaxHeight()
-                    .background(Color(0xF00B0F1A))
-                    .border(1.dp, palette.glassBorder)
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+    when (dialog) {
+        TvPlayerDialog.SUBTITLE -> {
+            TvPlayerGlassDialog(
+                title = "字幕",
+                widthFraction = 0.56f,
+                maxWidth = 580.dp,
+                onDismiss = onDismiss,
+                onTogglePlayPause = onTogglePlayPause,
             ) {
-                // 顶部抽屉分类切换
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(tabFocus)
-                        .focusRestorer()
-                        .focusGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    availableTabs.forEach { t ->
-                        TvActionPill(
-                            onClick = { tab = t },
-                            selected = tab == t,
-                            horizontalPadding = 11.dp,
-                            verticalPadding = 7.dp,
-                        ) { _, fg ->
-                            Text(t.label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    item {
+                        TvGlassOptionRow(
+                            title = "关闭字幕",
+                            selected = playerState.currentSid <= 0,
+                            onClick = {
+                                onSelectSubtitle(null)
+                                onDismiss()
+                            },
+                            modifier = Modifier.focusRequester(entryFocus),
+                        )
+                    }
+                    items(playerState.subtitleTracks, key = { "sub_${it.id}" }) { tr ->
+                        TvGlassOptionRow(
+                            title = tr.displayLabel,
+                            subtitle = tr.codec.uppercase(),
+                            selected = tr.id == playerState.currentSid,
+                            onClick = {
+                                onSelectSubtitle(tr.id)
+                                onDismiss()
+                            },
+                        )
+                    }
+                    if (nasSubtitles.isNotEmpty()) {
+                        item { TvGlassSectionTitle("飞牛 NAS 外挂字幕") }
+                        items(nasSubtitles, key = { "nas_sub_${it.guid}" }) { sub ->
+                            TvGlassOptionRow(
+                                title = sub.title,
+                                subtitle = listOf(sub.language, sub.codec.uppercase())
+                                    .filter { it.isNotBlank() }
+                                    .joinToString("  "),
+                                selected = false,
+                                onClick = {
+                                    onLoadNasSubtitle(sub)
+                                    onDismiss()
+                                },
+                            )
                         }
                     }
+                    item { TvGlassSectionTitle("字号缩放") }
+                    item {
+                        GlassChoiceRow(
+                            options = listOf(0.85f, 1.0f, 1.15f, 1.35f, 1.6f),
+                            labelOf = { "${(it * 100).toInt()}%" },
+                            selected = { abs(it - playerState.subtitleScale) < 0.06f },
+                            onSelect = onSelectSubtitleScale,
+                        )
+                    }
+                    item { TvGlassSectionTitle("时间偏移") }
+                    item {
+                        GlassChoiceRow(
+                            options = listOf(-1.0, -0.5, 0.0, 0.5, 1.0),
+                            labelOf = {
+                                when {
+                                    it > 0 -> "+${String.format(Locale.US, "%.1fs", it)}"
+                                    it < 0 -> String.format(Locale.US, "%.1fs", it)
+                                    else -> "0.0s"
+                                }
+                            },
+                            selected = { abs(it - playerState.subtitleDelaySec) < 0.15 },
+                            onSelect = onSelectSubtitleDelay,
+                        )
+                    }
                 }
+            }
+        }
 
+        TvPlayerDialog.AUDIO -> {
+            TvPlayerGlassDialog(
+                title = "音轨与音频输出",
+                onDismiss = onDismiss,
+                onTogglePlayPause = onTogglePlayPause,
+            ) {
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (playerState.audioTracks.isEmpty()) {
+                        item {
+                            Text(
+                                text = "当前媒体仅有默认音轨",
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        }
+                    } else {
+                        items(playerState.audioTracks, key = { "aid_${it.id}" }) { tr ->
+                            val isFirst = tr == playerState.audioTracks.firstOrNull()
+                            TvGlassOptionRow(
+                                title = tr.displayLabel,
+                                subtitle = tr.codec.uppercase(),
+                                selected = tr.id == playerState.currentAid,
+                                onClick = {
+                                    onSelectAudio(tr.id)
+                                    onDismiss()
+                                },
+                                modifier = if (isFirst) Modifier.focusRequester(entryFocus) else Modifier,
+                            )
+                        }
+                    }
+                    item { TvGlassSectionTitle("音频输出") }
+                    item {
+                        TvGlassOptionRow(
+                            title = "HDMI 音频源码透传",
+                            subtitle = if (playerPrefs.audioPassthrough) "已开启  直通功放解码" else "已关闭  本机解码输出",
+                            selected = playerPrefs.audioPassthrough,
+                            onClick = { onTogglePassthrough(!playerPrefs.audioPassthrough) },
+                            modifier = if (playerState.audioTracks.isEmpty()) Modifier.focusRequester(entryFocus) else Modifier,
+                        )
+                    }
+                }
+            }
+        }
+
+        TvPlayerDialog.SPEED -> {
+            val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0)
+            TvPlayerGlassDialog(
+                title = "播放倍速",
+                maxWidth = 420.dp,
+                onDismiss = onDismiss,
+                onTogglePlayPause = onTogglePlayPause,
+            ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(speeds, key = { "spd_$it" }) { spd ->
+                        val active = abs(spd - playerState.speed) < 0.04
+                        TvGlassOptionRow(
+                            title = if (spd == 1.0) "1.0x  正常速度" else String.format(Locale.US, "%.2gx", spd),
+                            selected = active,
+                            onClick = {
+                                onSelectSpeed(spd)
+                                onDismiss()
+                            },
+                            modifier = if (active || (spd == 1.0 && speeds.none { abs(it - playerState.speed) < 0.04 })) {
+                                Modifier.focusRequester(entryFocus)
+                            } else {
+                                Modifier
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        TvPlayerDialog.ASPECT -> {
+            TvPlayerGlassDialog(
+                title = "画面比例",
+                maxWidth = 420.dp,
+                onDismiss = onDismiss,
+                onTogglePlayPause = onTogglePlayPause,
+            ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(VideoAspectMode.entries, key = { "asp_${it.name}" }) { mode ->
+                        val active = mode == playerState.aspectMode
+                        TvGlassOptionRow(
+                            title = mode.label,
+                            selected = active,
+                            onClick = {
+                                onSelectAspect(mode)
+                                onDismiss()
+                            },
+                            modifier = if (active) Modifier.focusRequester(entryFocus) else Modifier,
+                        )
+                    }
+                }
+            }
+        }
+
+        TvPlayerDialog.ENGINE_SHADER -> {
+            TvPlayerGlassDialog(
+                title = "内核与画质",
+                widthFraction = 0.68f,
+                maxWidth = 680.dp,
+                onDismiss = onDismiss,
+                onTogglePlayPause = onTogglePlayPause,
+            ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    when (tab) {
-                        TvPlayerDrawerTab.EPISODES -> {
-                            itemsIndexed(episodes, key = { _, ep -> "dep_${ep.guid}" }) { idx, ep ->
-                                val active = ep.guid == currentEpisodeGuid
-                                DrawerOptionCard(
-                                    title = if (ep.episodeNumber > 0) "第 ${ep.episodeNumber} 集  ${ep.title}" else "${idx + 1}  ${ep.title}",
-                                    subtitle = if (ep.watched) "已看完" else if (ep.watchedSec > 10.0) "已观看 ${formatClock(ep.watchedSec)}" else "",
-                                    selected = active,
-                                    onClick = { onSelectEpisode(ep) },
-                                )
-                            }
-                        }
-
-                        TvPlayerDrawerTab.TRACKS -> {
-                            item { DrawerSectionTitle("音轨") }
-                            if (playerState.audioTracks.isEmpty()) {
-                                item { Text("暂无可选音轨", color = palette.textMuted, fontSize = 13.sp) }
-                            } else {
-                                items(playerState.audioTracks, key = { "aid_${it.id}" }) { tr ->
-                                    DrawerOptionCard(
-                                        title = tr.displayLabel,
-                                        subtitle = tr.codec.uppercase(),
-                                        selected = tr.id == playerState.currentAid,
-                                        onClick = { onSelectAudio(tr.id) },
-                                    )
+                    item { TvGlassSectionTitle("播放内核") }
+                    item {
+                        GlassChoiceRow(
+                            options = PlaybackEngineMode.entries,
+                            labelOf = { mode ->
+                                when (mode) {
+                                    PlaybackEngineMode.AUTO -> "自动推荐"
+                                    PlaybackEngineMode.MPV -> "libmpv"
+                                    PlaybackEngineMode.EXOPLAYER -> "ExoPlayer 直通"
                                 }
-                            }
+                            },
+                            selected = { it == playerState.preferredEngineMode },
+                            onSelect = onSelectEngine,
+                            firstItemModifier = Modifier.focusRequester(entryFocus),
+                        )
+                    }
 
-                            item { DrawerSectionTitle("内嵌与当前字幕") }
-                            item {
-                                DrawerOptionCard(
-                                    title = "关闭字幕",
-                                    selected = playerState.currentSid <= 0,
-                                    onClick = { onSelectSubtitle(null) },
-                                )
-                            }
-                            items(playerState.subtitleTracks, key = { "sid_${it.id}" }) { tr ->
-                                DrawerOptionCard(
-                                    title = tr.displayLabel,
-                                    subtitle = tr.codec.uppercase(),
-                                    selected = tr.id == playerState.currentSid,
-                                    onClick = { onSelectSubtitle(tr.id) },
-                                )
-                            }
+                    item { TvGlassSectionTitle("硬件解码") }
+                    item {
+                        GlassChoiceRow(
+                            options = listOf(
+                                "mediacodec-copy" to "MediaCodec 拷贝",
+                                "mediacodec" to "MediaCodec 直通",
+                                "no" to "软件解码",
+                            ),
+                            labelOf = { it.second },
+                            selected = { it.first == playerPrefs.hwdecMode },
+                            onSelect = { onSelectHwdec(it.first) },
+                        )
+                    }
 
-                            if (nasSubtitles.isNotEmpty()) {
-                                item { DrawerSectionTitle("飞牛 NAS 外挂字幕（点击下载挂载）") }
-                                items(nasSubtitles, key = { "nas_sub_${it.guid}" }) { sub ->
-                                    DrawerOptionCard(
-                                        title = sub.title,
-                                        subtitle = listOf(sub.language, sub.codec).filter { it.isNotBlank() }.joinToString("  "),
-                                        selected = false,
-                                        onClick = { onLoadNasSubtitle(sub) },
-                                    )
-                                }
-                            }
-                        }
-
-                        TvPlayerDrawerTab.PLAYBACK -> {
-                            item { DrawerSectionTitle("播放倍速") }
-                            item {
-                                OptionPillGrid(
-                                    options = listOf(0.75, 1.0, 1.25, 1.5, 2.0, 3.0),
-                                    labelOf = { String.format(Locale.US, "%.2gx", it) },
-                                    selected = { kotlin.math.abs(it - playerState.speed) < 0.05 },
-                                    onSelect = onSelectSpeed,
-                                )
-                            }
-
-                            item { DrawerSectionTitle("画面比例") }
-                            item {
-                                OptionPillGrid(
-                                    options = VideoAspectMode.entries,
-                                    labelOf = { it.label },
-                                    selected = { it == playerState.aspectMode },
-                                    onSelect = onSelectAspect,
-                                )
-                            }
-
-                            item { DrawerSectionTitle("播放内核") }
-                            item {
-                                OptionPillGrid(
-                                    options = PlaybackEngineMode.entries,
-                                    labelOf = { it.displayName },
-                                    selected = { it == playerState.preferredEngineMode },
-                                    onSelect = onSelectEngine,
-                                )
-                            }
-
-                            item { DrawerSectionTitle("Anime4K 实时超分（仅 libmpv）") }
-                            item {
-                                OptionPillGrid(
-                                    options = ShaderPreset.entries.filter { it.tvRecommended },
-                                    labelOf = { it.displayName },
+                    item { TvGlassSectionTitle("Anime4K 实时超分（libmpv）") }
+                    item {
+                        val presets = remember { ShaderPreset.entries.filter { it.tvRecommended } }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            presets.chunked(3).forEach { chunk ->
+                                GlassChoiceRow(
+                                    options = chunk,
+                                    labelOf = { it.displayName.substringBefore("（").trim() },
                                     selected = { it == playerState.shaderPreset },
                                     onSelect = onSelectShader,
                                 )
                             }
                         }
+                    }
 
-                        TvPlayerDrawerTab.DANMAKU -> {
-                            item {
-                                DrawerOptionCard(
-                                    title = if (danmakuPrefs.enabled) "弹幕显示：已开启" else "弹幕显示：已关闭",
-                                    selected = danmakuPrefs.enabled,
-                                    onClick = { onUpdateDanmaku { it.copy(enabled = !it.enabled) } },
-                                )
-                            }
-                            item { DrawerSectionTitle("不透明度") }
-                            item {
-                                OptionPillGrid(
-                                    options = listOf(0.45f, 0.70f, 0.88f, 1.0f),
-                                    labelOf = { "${(it * 100).toInt()}%" },
-                                    selected = { kotlin.math.abs(it - danmakuPrefs.opacity) < 0.05f },
-                                    onSelect = { v -> onUpdateDanmaku { it.copy(opacity = v) } },
-                                )
-                            }
-                            item { DrawerSectionTitle("大屏字号") }
-                            item {
-                                OptionPillGrid(
-                                    options = listOf(16f, 20f, 24f, 28f),
-                                    labelOf = { "${it.toInt()}sp" },
-                                    selected = { kotlin.math.abs(it - danmakuPrefs.fontSizeSp) < 1f },
-                                    onSelect = { v -> onUpdateDanmaku { it.copy(fontSizeSp = v) } },
-                                )
-                            }
-                            item { DrawerSectionTitle("显示区域") }
-                            item {
-                                OptionPillGrid(
-                                    options = listOf(0.35f to "顶部 1/3", 0.50f to "半屏", 0.70f to "3/4 屏", 1.0f to "全屏"),
-                                    labelOf = { it.second },
-                                    selected = { kotlin.math.abs(it.first - danmakuPrefs.areaRatio) < 0.08f },
-                                    onSelect = { v -> onUpdateDanmaku { it.copy(areaRatio = v.first) } },
-                                )
-                            }
-                        }
+                    item { TvGlassSectionTitle("AFR 自动刷新率匹配") }
+                    item {
+                        GlassChoiceRow(
+                            options = TvAfrMode.entries,
+                            labelOf = { it.label },
+                            selected = { it == playerPrefs.afrMode },
+                            onSelect = onSelectAfr,
+                        )
+                    }
+                }
+            }
+        }
 
-                        TvPlayerDrawerTab.STATS -> {
-                            item {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    StatRow("当前内核", playerState.activeEngine.displayName)
-                                    StatRow("解码方式", mediaStats.hwdec.ifBlank { playerState.hwdecCurrent.ifBlank { "未知" } })
-                                    StatRow("分辨率", if (mediaStats.width > 0) "${mediaStats.width}×${mediaStats.height}" else "探测中")
-                                    StatRow("视频编码", mediaStats.videoCodec.uppercase().ifBlank { "-" })
-                                    val effFps = mediaStats.fps.takeIf { it > 0.1 } ?: playerState.videoFps.toDouble()
-                                    StatRow("帧率", if (effFps > 0.1) String.format(Locale.US, "%.2f fps", effFps) else "-")
-                                    StatRow("音频编码", listOf(mediaStats.audioCodec.uppercase(), if (mediaStats.audioChannels > 0) "${mediaStats.audioChannels}ch" else "").filter { it.isNotBlank() }.joinToString("  ").ifBlank { "-" })
-                                    StatRow("音频透传", if (playerState.audioPassthroughEnabled) "开启" else "关闭")
-                                    StatRow("动态范围", if (mediaStats.isDolbyVision) "Dolby Vision" else mediaStats.colorGamma.ifBlank { "SDR" })
-                                    StatRow("丢帧数", "${mediaStats.droppedFrames}")
-                                }
-                            }
-                        }
+        TvPlayerDialog.DANMAKU_SETTINGS -> {
+            TvPlayerGlassDialog(
+                title = "弹幕设置",
+                widthFraction = 0.58f,
+                maxWidth = 580.dp,
+                onDismiss = onDismiss,
+                onTogglePlayPause = onTogglePlayPause,
+            ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item {
+                        TvGlassOptionRow(
+                            title = if (danmakuPrefs.enabled) "弹幕显示  已开启" else "弹幕显示  已关闭",
+                            selected = danmakuPrefs.enabled,
+                            onClick = { onUpdateDanmaku { it.copy(enabled = !it.enabled) } },
+                            modifier = Modifier.focusRequester(entryFocus),
+                        )
+                    }
+                    item { TvGlassSectionTitle("不透明度") }
+                    item {
+                        GlassChoiceRow(
+                            options = listOf(0.45f, 0.70f, 0.88f, 1.0f),
+                            labelOf = { "${(it * 100).toInt()}%" },
+                            selected = { abs(it - danmakuPrefs.opacity) < 0.05f },
+                            onSelect = { v -> onUpdateDanmaku { it.copy(opacity = v) } },
+                        )
+                    }
+                    item { TvGlassSectionTitle("大屏字号") }
+                    item {
+                        GlassChoiceRow(
+                            options = listOf(16f, 20f, 24f, 28f),
+                            labelOf = { "${it.toInt()}sp" },
+                            selected = { abs(it - danmakuPrefs.fontSizeSp) < 1f },
+                            onSelect = { v -> onUpdateDanmaku { it.copy(fontSizeSp = v) } },
+                        )
+                    }
+                    item { TvGlassSectionTitle("显示区域") }
+                    item {
+                        GlassChoiceRow(
+                            options = listOf(
+                                0.35f to "顶部 1/3",
+                                0.50f to "半屏",
+                                0.70f to "3/4 屏",
+                                1.0f to "全屏",
+                            ),
+                            labelOf = { it.second },
+                            selected = { abs(it.first - danmakuPrefs.areaRatio) < 0.08f },
+                            onSelect = { v -> onUpdateDanmaku { it.copy(areaRatio = v.first) } },
+                        )
+                    }
+                    item { TvGlassSectionTitle("滚动速度") }
+                    item {
+                        GlassChoiceRow(
+                            options = listOf(0.75f to "较慢", 1.0f to "标准", 1.25f to "较快", 1.5f to "极速"),
+                            labelOf = { it.second },
+                            selected = { abs(it.first - danmakuPrefs.speedFactor) < 0.08f },
+                            onSelect = { v -> onUpdateDanmaku { it.copy(speedFactor = v.first) } },
+                        )
                     }
                 }
             }
@@ -306,97 +397,111 @@ fun TvPlayerSideDrawer(
 }
 
 @Composable
-private fun DrawerSectionTitle(text: String) {
-    Text(
-        text = text,
-        color = TvThemeTokens.palette.textSecondary,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = 6.dp),
-    )
-}
-
-@Composable
-private fun DrawerOptionCard(
-    title: String,
-    subtitle: String = "",
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val palette = TvThemeTokens.palette
-    TvFocusCard(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        focusedScale = 1.025f,
-        unfocusedBg = if (selected) palette.accentSoft else palette.surface1,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                color = if (selected) palette.accent else palette.textPrimary,
-                fontSize = 14.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle.isNotBlank()) {
-                Text(
-                    text = subtitle,
-                    color = palette.textMuted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun <T> OptionPillGrid(
+private fun <T> GlassChoiceRow(
     options: List<T>,
     labelOf: (T) -> String,
     selected: (T) -> Boolean,
     onSelect: (T) -> Unit,
+    firstItemModifier: Modifier = Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.chunked(3).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                rowItems.forEach { opt ->
-                    TvActionPill(
-                        onClick = { onSelect(opt) },
-                        selected = selected(opt),
-                        horizontalPadding = 12.dp,
-                        verticalPadding = 9.dp,
-                        modifier = Modifier.weight(1f),
-                    ) { _, fg ->
-                        Text(labelOf(opt), color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                    }
-                }
-            }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEachIndexed { idx, opt ->
+            TvGlassChoiceChip(
+                label = labelOf(opt),
+                selected = selected(opt),
+                onClick = { onSelect(opt) },
+                modifier = (if (idx == 0) firstItemModifier else Modifier).weight(1f),
+            )
         }
     }
 }
 
+/**
+ * 左上角紧凑实时媒体统计悬浮层（对标 izuko-tv PlayerStatsOverlay）：
+ * 仅占据左上小块黑透玻璃区域，等宽字体对齐，打开时可边观影边实时观察解码与丢帧，不抢遥控焦点。
+ */
 @Composable
-private fun StatRow(label: String, value: String) {
-    val palette = TvThemeTokens.palette
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.surface1, RoundedCornerShape(10.dp))
+internal fun TvPlayerStatsOverlay(
+    visible: Boolean,
+    playerState: PlayerUiState,
+    mediaStats: MpvMediaStats,
+    positionSec: Double,
+    modifier: Modifier = Modifier,
+) {
+    if (!visible) return
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(Color(0xCC0D1017))
+            .border(0.6.dp, Color.White.copy(alpha = 0.16f), shape)
             .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(label, color = palette.textSecondary, fontSize = 13.sp)
-        Text(value, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = "播放统计",
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace,
+        )
+        StatsMonoRow("内核", playerState.activeEngine.displayName)
+        StatsMonoRow("解码", mediaStats.hwdec.ifBlank { playerState.hwdecCurrent.ifBlank { "探测中" } })
+        StatsMonoRow(
+            "进度",
+            "${formatClock(positionSec)} / ${formatClock(playerState.durationSec)}",
+        )
+        val res = if (mediaStats.width > 0) {
+            "${mediaStats.width}×${mediaStats.height}"
+        } else if (playerState.videoWidth > 0) {
+            "${playerState.videoWidth}×${playerState.videoHeight}"
+        } else {
+            "探测中"
+        }
+        StatsMonoRow("画面", res)
+        val fps = mediaStats.fps.takeIf { it > 0.1 } ?: playerState.videoFps.toDouble()
+        if (fps > 0.1) {
+            StatsMonoRow("帧率", String.format(Locale.US, "%.2f fps", fps))
+        }
+        if (mediaStats.videoCodec.isNotBlank()) {
+            StatsMonoRow("视频", mediaStats.videoCodec.uppercase())
+        }
+        val audioSummary = listOf(
+            mediaStats.audioCodec.uppercase(),
+            if (mediaStats.audioChannels > 0) "${mediaStats.audioChannels}ch" else "",
+            if (playerState.audioPassthroughEnabled) "透传" else "",
+        ).filter { it.isNotBlank() }.joinToString("  ")
+        if (audioSummary.isNotBlank()) {
+            StatsMonoRow("音频", audioSummary)
+        }
+        StatsMonoRow(
+            "动态",
+            if (mediaStats.isDolbyVision || playerState.isDolbyVision) "Dolby Vision" else mediaStats.colorGamma.ifBlank { "SDR" },
+        )
+        StatsMonoRow("丢帧", "${mediaStats.droppedFrames}")
+    }
+}
+
+@Composable
+private fun StatsMonoRow(label: String, value: String) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = Color.White.copy(alpha = 0.62f),
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+        )
+        Text(
+            text = value,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+        )
     }
 }

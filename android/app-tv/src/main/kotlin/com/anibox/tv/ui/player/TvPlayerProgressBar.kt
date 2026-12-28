@@ -180,8 +180,8 @@ internal fun TvPlayerProgressRow(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xE614161B))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+                            .background(Color(0xC2525967))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,

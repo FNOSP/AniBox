@@ -286,19 +286,19 @@ fun TvHomeHeroStage(
                         Box(modifier = Modifier.fillMaxSize().background(TvSpotlightMetrics.CinemaCanvas))
                     }
                 }
-                // 桌面端同款 7 段柔和可读性暗纱（54-spotlight-home.css:163-177）
+                // 7 段柔和可读性冷雾暗纱（末端无缝融进全站浅冷灰画布 #1C1F26）
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0.00f to Color(0x470A0C12),
-                                0.45f to Color(0x4D0A0C12),
-                                0.58f to Color(0x6B0A0B10),
-                                0.72f to Color(0x990A0B10),
-                                0.86f to Color(0xCC0A0A0E),
-                                0.96f to Color(0xEB0A0A0E),
-                                1.00f to Color(0xF50A0A0E),
+                                0.00f to Color(0x3D1C1F26),
+                                0.45f to Color(0x451C1F26),
+                                0.58f to Color(0x631C1F26),
+                                0.72f to Color(0x8F1C1F26),
+                                0.86f to Color(0xC21C1F26),
+                                0.96f to Color(0xE61C1F26),
+                                1.00f to Color(0xF51C1F26),
                             ),
                         ),
                 )
@@ -348,14 +348,14 @@ fun TvHomeHeroStage(
             }
         }
 
-        // ── 2. 顶部极柔暗角 + 底部 9 段轻暗雾（对齐 54-spotlight-home.css:446-472） ──
+        // ── 2. 顶部极柔暗角 + 底部 9 段轻雾（末端无缝衔接下方浅冷灰画布 #1C1F26） ──
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.00f to Color(0x8008090D),
-                        0.11f to Color(0x2908090D),
+                        0.00f to Color(0x521C1F26),
+                        0.12f to Color(0x1A1C1F26),
                         0.24f to Color.Transparent,
                         1.00f to Color.Transparent,
                     ),
@@ -369,13 +369,13 @@ fun TvHomeHeroStage(
                     Brush.verticalGradient(
                         0.00f to Color.Transparent,
                         0.42f to Color.Transparent,
-                        0.52f to Color(0x140A0A0E),
-                        0.62f to Color(0x300A0A0E),
-                        0.72f to Color(0x570A0A0E),
-                        0.81f to Color(0x850A0A0E),
-                        0.90f to Color(0xB80A0A0E),
-                        0.96f to Color(0xE00A0A0E),
-                        1.00f to Color(0xF50A0A0E),
+                        0.52f to Color(0x141C1F26),
+                        0.62f to Color(0x301C1F26),
+                        0.72f to Color(0x571C1F26),
+                        0.81f to Color(0x851C1F26),
+                        0.90f to Color(0xB81C1F26),
+                        0.96f to Color(0xE01C1F26),
+                        1.00f to Color(0xF51C1F26),
                     ),
                 ),
         )

@@ -84,10 +84,10 @@ internal fun TvSpotlightRailDock(
     Column(
         modifier = modifier
             .clip(railShape)
-            .background(if (railFocused) Color(0x52101218) else Color.Transparent)
+            .background(if (railFocused) Color(0x6E6C7382) else Color.Transparent)
             .border(
                 width = if (railFocused) 1.2.dp else 0.dp,
-                color = if (railFocused) Color.White.copy(alpha = 0.65f) else Color.Transparent,
+                color = if (railFocused) Color.White.copy(alpha = 0.72f) else Color.Transparent,
                 shape = railShape,
             )
             .padding(horizontal = 6.dp, vertical = 8.dp)

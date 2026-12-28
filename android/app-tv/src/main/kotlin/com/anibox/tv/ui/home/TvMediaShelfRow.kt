@@ -168,7 +168,7 @@ fun TvMediaPosterTile(
                             .align(Alignment.TopEnd)
                             .padding(8.dp)
                             .clip(RoundedCornerShape(7.dp))
-                            .background(Color(0xB8090C12))
+                            .background(Color(0x855D6574))
                             .padding(horizontal = 6.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp),

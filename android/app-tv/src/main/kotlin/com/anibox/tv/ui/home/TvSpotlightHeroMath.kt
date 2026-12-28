@@ -27,8 +27,8 @@ internal object TvSpotlightMetrics {
     /** 弹簧刚度，对齐桌面端 useHeroImmersiveWheel.ts SPRING_STIFFNESS = 250 */
     const val DockSpringStiffness: Float = 250f
 
-    /** 首屏画布影院底色，对齐 54-spotlight-home.css:109 `#0a0a0e` */
-    val CinemaCanvas: Color = Color(0xFF0A0A0E)
+    /** 首屏画布底色，与全站浅冷石墨氛围画布 `#1C1F26` 无缝衔接，告别实心死黑 */
+    val CinemaCanvas: Color = Color(0xFF1C1F26)
 }
 
 /**

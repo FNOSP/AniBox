@@ -89,8 +89,8 @@ fun TvLibraryShortcutsRow(
                                 .background(
                                     Brush.linearGradient(
                                         listOf(
-                                            Color(0xD80A0E17),
-                                            Color(0x8A101624),
+                                            Color(0x88353B47),
+                                            Color(0x3D525A6B),
                                         ),
                                     ),
                                 ),

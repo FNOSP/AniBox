@@ -85,11 +85,11 @@ internal object TvPlayerMetrics {
 
     val ProgressRowGap = 4.dp
     val GlassPanelCorner = 24.dp
-    val GlassPanelColor = Color(0xE019191A)
-    val GlassPanelBorder = Color.White.copy(alpha = 0.14f)
-    val GlassItemColor = Color.White.copy(alpha = 0.07f)
-    val GlassItemSelectedColor = Color.White.copy(alpha = 0.16f)
-    const val DialogWindowDimAlpha = 0.35f
+    val GlassPanelColor = Color(0xCC484E5C)
+    val GlassPanelBorder = Color.White.copy(alpha = 0.28f)
+    val GlassItemColor = Color.White.copy(alpha = 0.14f)
+    val GlassItemSelectedColor = Color.White.copy(alpha = 0.28f)
+    const val DialogWindowDimAlpha = 0.30f
 
     const val AutoHideMillis = 5_000L
     const val LongPressHoldMillis = 480L
@@ -393,8 +393,8 @@ internal fun TvFastForwardPill(
     if (!visible) return
     Row(
         modifier = modifier
-            .background(Color.Black.copy(alpha = 0.58f), CircleShape)
-            .border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+            .background(Color(0x885A6170), CircleShape)
+            .border(0.8.dp, Color.White.copy(alpha = 0.32f), CircleShape)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,

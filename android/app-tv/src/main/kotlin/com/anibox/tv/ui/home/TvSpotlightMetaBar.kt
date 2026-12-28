@@ -181,10 +181,10 @@ internal fun TvSpotlightMetaBar(
         }
 
         if (meta.statusText.isNotEmpty()) {
-            val pillBg = if (meta.isLiveStatus) Color(0x2E34C778) else Color(0x57101218)
-            val pillBorder = if (meta.isLiveStatus) Color(0x5234C778) else Color(0x29FFFFFF)
-            val pillText = if (meta.isLiveStatus) Color(0xFF7EE0A8) else Color(0xCCF0F4FC)
-            val dotColor = if (meta.isLiveStatus) Color(0xFF5CE696) else Color(0xA6FFFFFF)
+            val pillBg = if (meta.isLiveStatus) Color(0x3834C778) else Color(0x5C788090)
+            val pillBorder = if (meta.isLiveStatus) Color(0x5E34C778) else Color(0x45FFFFFF)
+            val pillText = if (meta.isLiveStatus) Color(0xFF7EE0A8) else Color(0xF0F5F8FC)
+            val dotColor = if (meta.isLiveStatus) Color(0xFF5CE696) else Color(0xC2FFFFFF)
 
             Row(
                 modifier = Modifier
@@ -372,10 +372,10 @@ internal fun TvSpotlightDetailPill(
             },
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color(0x6B101218),
+            containerColor = Color(0x66788090),
             focusedContainerColor = Color.White,
             pressedContainerColor = Color.White,
-            contentColor = Color(0xF2FFFFFF),
+            contentColor = Color(0xFAFFFFFF),
             focusedContentColor = palette.primaryActionOn,
         ),
         scale = ClickableSurfaceDefaults.scale(
@@ -383,7 +383,7 @@ internal fun TvSpotlightDetailPill(
             pressedScale = 0.97f,
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)), shape = shape),
+            border = Border(border = BorderStroke(1.dp, Color.White.copy(alpha = 0.36f)), shape = shape),
             focusedBorder = Border(border = BorderStroke(2.dp, Color.White), shape = shape),
             pressedBorder = Border(border = BorderStroke(2.dp, Color.White), shape = shape),
         ),

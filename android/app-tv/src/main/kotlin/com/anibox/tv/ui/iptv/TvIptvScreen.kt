@@ -56,8 +56,10 @@ import com.anibox.tv.data.TvIptvChannel
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
+import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.TvPosterImage
 import com.anibox.tv.ui.components.TvQrCodeImage
+import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.launch
@@ -108,9 +110,7 @@ fun TvIptvScreen(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(TvMetrics.RadiusXl))
-                    .background(palette.glassBg)
-                    .border(1.dp, palette.glassBorder, RoundedCornerShape(TvMetrics.RadiusXl))
+                    .tvFrostedGlass(shape = RoundedCornerShape(TvMetrics.RadiusXl), level = TvGlassLevel.PANEL)
                     .padding(32.dp),
                 horizontalArrangement = Arrangement.spacedBy(32.dp),
                 verticalAlignment = Alignment.CenterVertically,

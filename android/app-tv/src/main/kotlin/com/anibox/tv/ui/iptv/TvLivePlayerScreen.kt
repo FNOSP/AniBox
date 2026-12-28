@@ -306,7 +306,7 @@ fun TvLivePlayerScreen(
                 modifier = Modifier
                     .width(360.dp)
                     .fillMaxHeight()
-                    .background(Color(0xEB0B0F19))
+                    .background(Color(0xCC484E5C))
                     .border(1.dp, palette.glassBorder)
                     .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),

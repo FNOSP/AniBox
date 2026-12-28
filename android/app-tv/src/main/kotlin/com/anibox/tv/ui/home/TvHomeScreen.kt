@@ -53,6 +53,8 @@ import com.anibox.core.model.FnSession
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
+import com.anibox.tv.ui.components.TvGlassLevel
+import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 
@@ -328,21 +330,13 @@ private fun TvHomeGuestStage(
 ) {
     val palette = TvThemeTokens.palette
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF1A2542), palette.canvas),
-                    radius = 1200f,
-                ),
-            ),
+        modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
                 .padding(horizontal = 64.dp)
-                .clip(RoundedCornerShape(TvMetrics.RadiusXl))
-                .background(palette.glassBg)
+                .tvFrostedGlass(shape = RoundedCornerShape(TvMetrics.RadiusXl), level = TvGlassLevel.PANEL)
                 .padding(horizontal = 56.dp, vertical = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp),

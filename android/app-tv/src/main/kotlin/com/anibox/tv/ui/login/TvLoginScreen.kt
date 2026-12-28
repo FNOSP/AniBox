@@ -64,8 +64,11 @@ import com.anibox.tv.data.TvLanPushEvent
 import com.anibox.tv.data.TvPairStage
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
+import com.anibox.tv.ui.components.TvGlassAmbientCanvas
+import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.TvQrCodeImage
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.delay
@@ -199,15 +202,9 @@ fun TvLoginScreen(
     BackHandler(onBack = onBack)
 
     BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF18223C), palette.canvas),
-                    radius = 1200f,
-                ),
-            ),
+        modifier = Modifier.fillMaxSize(),
     ) {
+        TvGlassAmbientCanvas()
         val compact = maxHeight <= 510.dp
         val outerVerticalPad = if (compact) 16.dp else 26.dp
         val outerHorizontalPad = if (compact) 32.dp else TvMetrics.OverscanHorizontal
@@ -254,9 +251,7 @@ fun TvLoginScreen(
                     modifier = Modifier
                         .weight(0.92f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(TvMetrics.RadiusXl))
-                        .background(palette.glassBg)
-                        .border(1.dp, palette.glassBorder, RoundedCornerShape(TvMetrics.RadiusXl))
+                        .tvFrostedGlass(shape = RoundedCornerShape(TvMetrics.RadiusXl), level = TvGlassLevel.PANEL)
                         .padding(horizontal = cardPad, vertical = if (compact) 16.dp else 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
@@ -300,7 +295,7 @@ fun TvLoginScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xEB0D121C)),
+                                        .background(Color(0xD9383E4A)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Column(
@@ -326,7 +321,7 @@ fun TvLoginScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xF00D121C))
+                                        .background(Color(0xE0383E4A))
                                         .padding(12.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -360,7 +355,7 @@ fun TvLoginScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xE60D121C))
+                                        .background(Color(0xD9383E4A))
                                         .padding(14.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -397,7 +392,7 @@ fun TvLoginScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xE60D121C)),
+                                        .background(Color(0xD9383E4A)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Column(
@@ -498,14 +493,12 @@ fun TvLoginScreen(
                     }
                 }
 
-                // 右栏：遥控器手动直连输入（紧凑高级深槽，480dp 下整屏完整不截断）
+                // 右栏：遥控器手动直连输入（紧凑浅灰半透玻璃，480dp 下整屏完整不截断）
                 Column(
                     modifier = Modifier
                         .weight(1.12f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(TvMetrics.RadiusXl))
-                        .background(palette.surface1)
-                        .border(1.dp, palette.glassBorder, RoundedCornerShape(TvMetrics.RadiusXl))
+                        .tvFrostedGlass(shape = RoundedCornerShape(TvMetrics.RadiusXl), level = TvGlassLevel.PANEL)
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = cardPad, vertical = if (compact) 16.dp else 24.dp),
                     verticalArrangement = Arrangement.spacedBy(formSpacing),
@@ -657,7 +650,7 @@ private fun TvCompactTextField(
                 .fillMaxWidth()
                 .height(fieldHeight)
                 .clip(shape)
-                .background(if (focused) palette.surface2 else palette.canvas)
+                .background(if (focused) palette.surface2 else palette.surface1)
                 .border(
                     width = if (focused) 1.5.dp else 1.dp,
                     color = if (focused) palette.focusRing else palette.glassBorder,

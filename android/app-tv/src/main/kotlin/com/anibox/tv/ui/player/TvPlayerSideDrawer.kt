@@ -436,8 +436,8 @@ internal fun TvPlayerStatsOverlay(
     Column(
         modifier = modifier
             .clip(shape)
-            .background(Color(0xCC0D1017))
-            .border(0.6.dp, Color.White.copy(alpha = 0.16f), shape)
+            .background(Color(0xB84D5462))
+            .border(0.8.dp, Color.White.copy(alpha = 0.28f), shape)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {

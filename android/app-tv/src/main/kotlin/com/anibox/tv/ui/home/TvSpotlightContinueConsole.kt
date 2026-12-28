@@ -89,11 +89,11 @@ internal fun TvSpotlightContinueConsole(
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    0.00f to Color(0x000A0A0E),
-                    0.12f to Color(0x1F0A0A0E),
-                    0.30f to Color(0x520A0A0E),
-                    0.58f to Color(0x8F0A0A0E),
-                    1.00f to Color(0xB80A0A0E),
+                    0.00f to Color(0x001C1F26),
+                    0.12f to Color(0x1F1C1F26),
+                    0.30f to Color(0x521C1F26),
+                    0.58f to Color(0x8F1C1F26),
+                    1.00f to Color(0xC21C1F26),
                 ),
             )
             .padding(top = 18.dp, bottom = 18.dp)
@@ -242,9 +242,9 @@ private fun TvSpotlightContinueCard(
                 .onFocusChanged { focused = it.isFocused },
             shape = ClickableSurfaceDefaults.shape(shape = posterShape),
             colors = ClickableSurfaceDefaults.colors(
-                containerColor = Color(0xFF14161C),
-                focusedContainerColor = Color(0xFF14161C),
-                pressedContainerColor = Color(0xFF14161C),
+                containerColor = Color(0x33DCE3EE),
+                focusedContainerColor = Color(0x45E6ECF5),
+                pressedContainerColor = Color(0x45E6ECF5),
             ),
             scale = ClickableSurfaceDefaults.scale(
                 focusedScale = if (reduced || lite) 1.02f else 1.055f,
@@ -280,8 +280,8 @@ private fun TvSpotlightContinueCard(
                             .align(Alignment.TopEnd)
                             .padding(top = 7.dp, end = 7.dp)
                             .clip(badgeShape)
-                            .background(Color(0x940C0E14))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.16f), badgeShape)
+                            .background(Color(0x785D6574))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.34f), badgeShape)
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }

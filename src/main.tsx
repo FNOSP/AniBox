@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { MotionConfig } from "motion/react";
 import { Root } from "./App";
+import { markAppBootMounted } from "./lib/crashReport";
 import { applyThemeToDocument, readStoredTheme } from "./lib/theme";
 import "./components/icons/pqo.css";
 
@@ -16,3 +17,5 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     </MotionConfig>
   </React.StrictMode>,
 );
+
+markAppBootMounted();

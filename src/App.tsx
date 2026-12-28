@@ -19,6 +19,7 @@ import { useAutoUpdateCheck, useCloseAsk, usePlaybackBridge } from "./app/useApp
 import { useAppNavigation } from "./app/useAppNavigation";
 import { useAppSettings } from "./app/useAppSettings";
 import { useHomeData } from "./app/useHomeData";
+import { AppErrorBoundary } from "./components/common/AppErrorBoundary";
 import { AppToastHost } from "./components/common/AppToastHost";
 import { DISCLAIMER_ACK_KEY } from "./components/disclaimer/DisclaimerText";
 import { HomeSkeleton } from "./components/home/HomeSkeleton";
@@ -1084,5 +1085,9 @@ function DiscoverMountGate({ active, children }: { active: boolean; children: Re
 export default App;
 
 export function Root() {
-  return <App />;
+  return (
+    <AppErrorBoundary>
+      <App />
+    </AppErrorBoundary>
+  );
 }

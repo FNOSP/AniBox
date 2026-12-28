@@ -317,12 +317,16 @@ class DandanplayClient(
             .replace(Regex("[【\\[（(][^】\\]）)]*[】\\]）)]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-        val shortHead = stripped.split(Regex("[:：\\-—]")).firstOrNull()?.trim().orEmpty()
+        val shortHead = stripped.split(Regex("[:：\\-—，,~～]")).firstOrNull()?.trim().orEmpty()
+        // 长日轻番名容错：去除开头虚词或截取前段核心词，提升官方/自建库检索命中率
+        val trimmedPrefix = stripped.replaceFirst(Regex("^(?:关于|和|与|我在|我|一)"), "").trim()
         return buildList {
             if (seasonNumber > 1) add("$base 第${seasonNumber}季")
             add(base)
             if (stripped.isNotBlank() && stripped != base) add(stripped)
             if (shortHead.length >= 2 && shortHead != stripped && shortHead != base) add(shortHead)
+            if (trimmedPrefix.length >= 4 && trimmedPrefix != stripped) add(trimmedPrefix)
+            if (stripped.length >= 12) add(stripped.take(8))
         }.distinct()
     }
 

@@ -49,6 +49,8 @@ internal fun TvPlayerCenterDialogHost(
     playerState: PlayerUiState,
     playerPrefs: TvPlayerPrefs,
     danmakuPrefs: TvDanmakuPrefs,
+    danmakuStatus: String = "",
+    onReloadDanmaku: () -> Unit = {},
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSelectAudio: (Int) -> Unit,
@@ -344,9 +346,21 @@ internal fun TvPlayerCenterDialogHost(
                     item {
                         TvGlassOptionRow(
                             title = if (danmakuPrefs.enabled) "弹幕显示  已开启" else "弹幕显示  已关闭",
+                            subtitle = danmakuStatus.ifBlank { "自动多源并发匹配（官方 + NAS + 自建）" },
                             selected = danmakuPrefs.enabled,
                             onClick = { onUpdateDanmaku { it.copy(enabled = !it.enabled) } },
                             modifier = Modifier.focusRequester(entryFocus),
+                        )
+                    }
+                    item {
+                        TvGlassOptionRow(
+                            title = "重新匹配弹幕",
+                            subtitle = "并发检索官方弹弹play、NAS 与自建弹幕源",
+                            selected = false,
+                            onClick = {
+                                onReloadDanmaku()
+                                onDismiss()
+                            },
                         )
                     }
                     item { TvGlassSectionTitle("不透明度") }

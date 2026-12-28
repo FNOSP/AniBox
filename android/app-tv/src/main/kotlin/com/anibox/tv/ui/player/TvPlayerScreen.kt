@@ -59,10 +59,10 @@ import com.anibox.core.model.MpvMediaStats
 import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.model.VideoAspectMode
-import com.anibox.core.network.DandanplayClient
 import com.anibox.core.player.PlaybackEngineMode
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.app.TvImageCache
+import com.anibox.tv.data.TvDanmakuAutoMatcher
 import com.anibox.tv.data.TvPerformanceMode
 import com.anibox.tv.data.TvSmartSkipSegment
 import com.anibox.tv.data.TvWatchRecord
@@ -119,6 +119,10 @@ fun TvPlayerScreen(
 
     var currentGuid by remember(initialTargetGuid) { mutableStateOf(initialTargetGuid) }
     var currentTitle by remember(initialTargetGuid) { mutableStateOf(initialTitle) }
+    var resolvedSeriesTitle by remember(initialTargetGuid, seriesTitle) { mutableStateOf(seriesTitle) }
+    var resolvedSeasonNum by remember(initialTargetGuid) { mutableIntStateOf(1) }
+    var resolvedEpisodeNum by remember(initialTargetGuid) { mutableIntStateOf(0) }
+    var danmakuReloadTick by remember { mutableIntStateOf(0) }
     var resolvedEpisodes by remember(initialTargetGuid, episodes) { mutableStateOf(episodes) }
     var resolvedLogoUrl by remember(initialTargetGuid, logoUrl) { mutableStateOf(logoUrl) }
     var resolvedFallbackBackdrop by remember(initialTargetGuid, fallbackBackdrop) { mutableStateOf(fallbackBackdrop) }
@@ -236,6 +240,8 @@ fun TvPlayerScreen(
         overlay.resetForNewEpisode()
         overlay.hideAll()
         currentGuid = ep.guid
+        resolvedSeasonNum = ep.seasonNumber.coerceAtLeast(1)
+        resolvedEpisodeNum = ep.episodeNumber.coerceAtLeast(1)
         currentTitle = if (ep.episodeNumber > 0 && seriesTitle.isNotBlank()) {
             "$seriesTitle 第 ${ep.episodeNumber} 集"
         } else {
@@ -304,11 +310,29 @@ fun TvPlayerScreen(
                 }
             }
 
-            // 并发补全分集列表与透明 Logo（从首页续播直接进入播放时也能拥有完整 16:9 选集条与顶栏 Logo）
-            if (resolvedEpisodes.isEmpty() || resolvedLogoUrl.isNullOrBlank()) {
-                launch {
+            // 并发补全分集列表、真实剧名/季集号与透明 Logo（从首页续播直接进入播放时也能拥有完整 16:9 选集条与精准弹幕集号）
+            launch {
+                val existingEp = resolvedEpisodes.firstOrNull { it.guid == info.itemGuid || it.guid == currentGuid }
+                if (existingEp != null && existingEp.episodeNumber > 0) {
+                    resolvedSeasonNum = existingEp.seasonNumber.coerceAtLeast(1)
+                    resolvedEpisodeNum = existingEp.episodeNumber
+                }
+                val needDetail = resolvedEpisodes.isEmpty() ||
+                    resolvedLogoUrl.isNullOrBlank() ||
+                    resolvedEpisodeNum <= 0 ||
+                    resolvedSeriesTitle.isBlank()
+                if (needDetail) {
                     val detail = runCatching { container.mediaRepository.fetchItemDetail(session, info.itemGuid) }.getOrNull()
                     if (detail != null) {
+                        if (detail.title.isNotBlank() && !Regex("^第\\s*\\d+\\s*[集话話]").matches(detail.title.trim())) {
+                            resolvedSeriesTitle = detail.title
+                        }
+                        if (detail.episodeNumber > 0) {
+                            resolvedSeasonNum = detail.seasonNumber.coerceAtLeast(1)
+                            resolvedEpisodeNum = detail.episodeNumber
+                        } else if (resolvedEpisodeNum <= 0) {
+                            resolvedEpisodeNum = 1
+                        }
                         if (resolvedFallbackBackdrop.isNullOrBlank()) {
                             resolvedFallbackBackdrop = detail.backdropPath ?: detail.posterPath
                         }
@@ -318,7 +342,7 @@ fun TvPlayerScreen(
                                 ?: TvImageCache.getCachedLogo(
                                     context,
                                     detail.guid,
-                                    seriesTitle.ifBlank { detail.title },
+                                    resolvedSeriesTitle.ifBlank { detail.title },
                                     isMovie,
                                     detail.releaseYear,
                                 )
@@ -346,46 +370,57 @@ fun TvPlayerScreen(
                             }
                             if (fetchedEps.isNotEmpty()) {
                                 resolvedEpisodes = fetchedEps
+                                fetchedEps.firstOrNull { it.guid == info.itemGuid || it.guid == currentGuid }?.let { hit ->
+                                    if (hit.episodeNumber > 0) {
+                                        resolvedSeasonNum = hit.seasonNumber.coerceAtLeast(1)
+                                        resolvedEpisodeNum = hit.episodeNumber
+                                    }
+                                }
                             }
                         }
+                    } else if (resolvedEpisodeNum <= 0) {
+                        resolvedEpisodeNum = 1
                     }
                 }
             }
-
-            // 并发匹配弹幕
-            launch {
-                val epObj = resolvedEpisodes.getOrNull(currentEpIdx)
-                val qTitle = seriesTitle.ifBlank { info.title }
-                val epNum = epObj?.episodeNumber?.takeIf { it > 0 } ?: 1
-                val seasonNum = epObj?.seasonNumber?.takeIf { it > 0 } ?: 1
-                danmakuStatus = "正在匹配弹幕"
-                val customUrl = danmakuPrefs.customApiUrl.trim()
-                val client = if (customUrl.isNotBlank()) {
-                    DandanplayClient(
-                        appId = "",
-                        appSecret = "",
-                        baseUrl = customUrl,
-                        token = danmakuPrefs.customApiToken,
-                        sourceName = "自建弹幕源",
-                    )
-                } else {
-                    container.dandanplayClient
-                }
-                val match = runCatching {
-                    client.fetchDanmakuForEpisode(
-                        seriesTitle = qTitle,
-                        episodeNumber = epNum,
-                        seasonNumber = seasonNum,
-                    )
-                }.getOrNull()
-                if (match != null && match.items.isNotEmpty()) {
-                    danmakuItems = match.items
-                    danmakuStatus = match.statusNote
-                } else {
-                    danmakuStatus = match?.statusNote.orEmpty()
-                }
-            }
         }
+    }
+
+    // 1.5 多源并发弹幕匹配（等待真实剧名与集号就绪后触发：官方弹弹play + NAS /danmu-api + 自定义源并发去重合并）
+    LaunchedEffect(
+        activePlayInfo?.itemGuid,
+        activePlayInfo?.isLive,
+        resolvedSeriesTitle,
+        resolvedSeasonNum,
+        resolvedEpisodeNum,
+        danmakuReloadTick,
+    ) {
+        val info = activePlayInfo ?: return@LaunchedEffect
+        if (info.isLive) {
+            danmakuItems = emptyList()
+            danmakuStatus = ""
+            return@LaunchedEffect
+        }
+        // 等真实集号解析就绪（不再按默认 1 集抢跑误匹配）
+        if (resolvedEpisodeNum <= 0) return@LaunchedEffect
+        val qTitle = resolvedSeriesTitle.ifBlank { seriesTitle }.ifBlank { info.title }
+        if (qTitle.isBlank()) return@LaunchedEffect
+
+        danmakuStatus = "正在匹配弹幕"
+        val outcome = TvDanmakuAutoMatcher.match(
+            rawTitle = qTitle,
+            episodeNumber = resolvedEpisodeNum,
+            seasonNumber = resolvedSeasonNum,
+            officialClient = container.dandanplayClient,
+            nasPrefs = nasPrefs,
+            danmakuPrefs = danmakuPrefs,
+            onPartial = { partial ->
+                danmakuItems = partial.items
+                danmakuStatus = partial.statusText
+            },
+        )
+        danmakuItems = outcome.items
+        danmakuStatus = outcome.statusText
     }
 
     // 2. AFR 自动帧率匹配
@@ -1077,6 +1112,12 @@ fun TvPlayerScreen(
             playerState = playerState,
             playerPrefs = playerPrefs,
             danmakuPrefs = danmakuPrefs,
+            danmakuStatus = danmakuStatus,
+            onReloadDanmaku = {
+                danmakuItems = emptyList()
+                danmakuReloadTick++
+                TvToastBus.show("正在重新匹配多源弹幕")
+            },
             onDismiss = { overlay.dismissDialog() },
             onTogglePlayPause = { controller.togglePause() },
             onSelectAudio = { aid ->

@@ -9,14 +9,23 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,7 +39,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -40,13 +52,18 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
+import com.anibox.core.model.VideoAspectMode
+import com.anibox.core.player.PlaybackEngineMode
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.data.TvIptvChannel
+import com.anibox.tv.ui.components.TvActionPill
+import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -55,12 +72,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 全屏电视直播播放器（专攻遥控器盲操 + 左侧双栏分组频道抽屉）：
+ * 全屏电视直播播放器（专攻遥控器盲操 + 左侧双栏分组频道抽屉 + 智能线路容灾）：
  * - 上 / 下键：直接切换当前频道池的上一台 / 下一台；
  * - OK / 左键 / 菜单键：呼出左侧半透毛玻璃分组频道抽屉（自动定位正在播放的频道）；
- * - 右键（抽屉关闭时）：在当前频道的多条备用线路间秒切；
- * - 抽屉打开时：彻底放行方向键给抽屉内的顶部「收藏 / 切线」栏、左侧分组栏与右侧频道列；
- * - 返回键：收起抽屉或退出直播。
+ * - 右键（抽屉关闭时）：在当前频道的多条备用线路（含跨分组同名备用源）间秒切；
+ * - 央视频 `/iptv/relay/ysp-*` 缺失前缀或投屏 503 时自动无感切原方案高清流；
+ * - 单条线路失败自动容灾尝试下一条线路，全部失败呈现可操作毛玻璃恢复卡，绝不静默黑屏。
  */
 @Composable
 fun TvLivePlayerScreen(
@@ -108,15 +125,26 @@ fun TvLivePlayerScreen(
     var currentIndex by remember { mutableIntStateOf(initialIndex.coerceIn(0, channels.lastIndex)) }
     var selectedDrawerGroup by remember { mutableStateOf(initialGroupName) }
     var lineIndex by remember(activePlaylist, currentIndex) { mutableIntStateOf(0) }
+    var retryTick by remember(activePlaylist, currentIndex) { mutableIntStateOf(0) }
+    var autoTriedLines by remember(activePlaylist, currentIndex) { mutableStateOf(setOf<Int>()) }
     var drawerOpen by remember { mutableStateOf(false) }
     var bannerVisible by remember { mutableStateOf(true) }
     val rootFocus = remember { FocusRequester() }
+    val errorRetryFocus = remember { FocusRequester() }
+    val errorSwitchLineFocus = remember { FocusRequester() }
+    val errorSwitchEngineFocus = remember { FocusRequester() }
+    val errorOpenDrawerFocus = remember { FocusRequester() }
     val ownedGenRef = remember { AtomicLong(-1L) }
     val stoppedRef = remember { AtomicBoolean(false) }
 
     val safeIndex = currentIndex.coerceIn(0, activePlaylist.lastIndex)
     val channel = activePlaylist[safeIndex]
-    val activeLine = channel.sources.getOrNull(lineIndex) ?: channel.sources.firstOrNull()
+    val effectiveLines = remember(channel, allAvailableChannels) {
+        TvLiveStreamResolver.buildEffectiveLines(channel, allAvailableChannels)
+    }
+    val safeLineIndex = lineIndex.coerceIn(0, (effectiveLines.size - 1).coerceAtLeast(0))
+    val activeLine = effectiveLines.getOrNull(safeLineIndex)
+    val activeError = playerState.error?.takeIf { it.isNotBlank() && !playerState.isLoading && !playerState.isBuffering }
 
     fun stopAndReleasePlayback() {
         val owned = ownedGenRef.get()
@@ -143,24 +171,27 @@ fun TvLivePlayerScreen(
     }
 
     fun switchLine() {
-        if (channel.sources.size <= 1) {
+        if (effectiveLines.size <= 1) {
             TvToastBus.show("当前频道仅有一条线路")
             return
         }
-        lineIndex = (lineIndex + 1) % channel.sources.size
+        lineIndex = (safeLineIndex + 1) % effectiveLines.size
         bannerVisible = true
-        TvToastBus.show("已切换至 ${channel.sources[lineIndex].label}")
+        TvToastBus.show("已切换至 ${effectiveLines[lineIndex].label}")
     }
 
-    LaunchedEffect(channel.id, lineIndex) {
+    LaunchedEffect(channel.id, safeLineIndex, retryTick) {
         if (stoppedRef.get()) return@LaunchedEffect
         val line = activeLine ?: return@LaunchedEffect
         container.iptvRepository.markWatched(channel.id)
         controller.prepareForSwitch()
+        val resolvedUrl = TvLiveStreamResolver.resolvePlayableUrl(line.url)
+        if (stoppedRef.get()) return@LaunchedEffect
         controller.load(
             PlaybackRequest(
-                url = line.url,
+                url = resolvedUrl,
                 title = channel.name,
+                userAgent = "AniBox/1.0",
                 isLive = true,
                 preferDirectEngine = true,
                 initialShader = ShaderPreset.OFF,
@@ -169,15 +200,34 @@ fun TvLivePlayerScreen(
         ownedGenRef.set(controller.currentGeneration())
     }
 
-    LaunchedEffect(bannerVisible, channel.id, lineIndex) {
+    // 单线路失败自动容灾：依次尝试本频道其他线路及同名跨分组备用源，避免一挂即黑屏
+    LaunchedEffect(activeError, channel.id, safeLineIndex, effectiveLines.size) {
+        if (activeError == null || effectiveLines.size <= 1) return@LaunchedEffect
+        val updatedTried = autoTriedLines + safeLineIndex
+        autoTriedLines = updatedTried
+        val nextUntried = (1 until effectiveLines.size)
+            .map { (safeLineIndex + it) % effectiveLines.size }
+            .firstOrNull { it !in updatedTried }
+        if (nextUntried != null) {
+            val nextLabel = effectiveLines[nextUntried].label
+            TvToastBus.show("当前线路异常，自动切换至 $nextLabel")
+            delay(280L)
+            lineIndex = nextUntried
+            bannerVisible = true
+        }
+    }
+
+    LaunchedEffect(bannerVisible, channel.id, safeLineIndex) {
         if (!bannerVisible) return@LaunchedEffect
         delay(3800L)
         bannerVisible = false
     }
 
-    LaunchedEffect(drawerOpen) {
-        if (!drawerOpen) {
-            runCatching { rootFocus.requestFocus() }
+    LaunchedEffect(drawerOpen, activeError != null) {
+        when {
+            drawerOpen -> Unit
+            activeError != null -> runCatching { errorRetryFocus.requestFocus() }
+            else -> runCatching { rootFocus.requestFocus() }
         }
     }
 
@@ -219,6 +269,24 @@ fun TvLivePlayerScreen(
                 if (drawerOpen) {
                     return@onPreviewKeyEvent false
                 }
+                // 错误恢复卡显示时，放行左右键与确认键给恢复按钮，仅保留上下换台与菜单键开抽屉
+                if (activeError != null) {
+                    return@onPreviewKeyEvent when (ev.key) {
+                        Key.DirectionUp, Key.ChannelUp -> {
+                            switchChannel(-1)
+                            true
+                        }
+                        Key.DirectionDown, Key.ChannelDown -> {
+                            switchChannel(1)
+                            true
+                        }
+                        Key.Menu -> {
+                            drawerOpen = true
+                            true
+                        }
+                        else -> false
+                    }
+                }
                 when (ev.key) {
                     Key.DirectionUp, Key.ChannelUp -> {
                         switchChannel(-1)
@@ -240,27 +308,12 @@ fun TvLivePlayerScreen(
                 }
             },
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                SurfaceView(ctx).apply {
-                    isFocusable = false
-                    isClickable = false
-                    holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(holder: SurfaceHolder) {
-                            controller.attachSurface(holder.surface, width, height)
-                        }
-
-                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                            controller.setSurfaceSize(width, height)
-                        }
-
-                        override fun surfaceDestroyed(holder: SurfaceHolder) {
-                            controller.detachSurface()
-                        }
-                    })
-                }
-            },
+        TvLiveVideoSurface(
+            controller = controller,
+            activeEngine = playerState.activeEngine,
+            aspectMode = playerState.aspectMode,
+            videoWidth = playerState.videoWidth,
+            videoHeight = playerState.videoHeight,
         )
 
         if (playerState.isLoading || playerState.isBuffering) {
@@ -269,11 +322,116 @@ fun TvLivePlayerScreen(
                 strokeWidth = 2.5.dp,
                 modifier = Modifier.align(Alignment.Center),
             )
+        } else if (activeError != null && !drawerOpen) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xDE2C323E))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 36.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    text = "${channel.name} 暂时无法播放",
+                    color = palette.textPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = activeError,
+                    color = palette.textSecondary,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvActionPill(
+                        onClick = {
+                            autoTriedLines = emptySet()
+                            retryTick++
+                            TvToastBus.show("正在重新连接 ${channel.name}")
+                        },
+                        primary = true,
+                        horizontalPadding = 20.dp,
+                        verticalPadding = 11.dp,
+                        modifier = Modifier
+                            .focusRequester(errorRetryFocus)
+                            .focusProperties {
+                                right = if (effectiveLines.size > 1) errorSwitchLineFocus else errorSwitchEngineFocus
+                                left = FocusRequester.Cancel
+                            },
+                    ) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(18.dp))
+                        Text("重试", color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    if (effectiveLines.size > 1) {
+                        TvActionPill(
+                            onClick = ::switchLine,
+                            horizontalPadding = 20.dp,
+                            verticalPadding = 11.dp,
+                            modifier = Modifier
+                                .focusRequester(errorSwitchLineFocus)
+                                .focusProperties {
+                                    left = errorRetryFocus
+                                    right = errorSwitchEngineFocus
+                                },
+                        ) { _, fg ->
+                            TvAnimatedIcon(Icons.Rounded.SwapHoriz, null, tint = fg, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "切换线路 (${safeLineIndex + 1}/${effectiveLines.size})",
+                                color = fg,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+
+                    val altEngine = if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER) {
+                        PlaybackEngineMode.MPV
+                    } else {
+                        PlaybackEngineMode.EXOPLAYER
+                    }
+                    TvActionPill(
+                        onClick = {
+                            controller.switchEngine(altEngine)
+                            ownedGenRef.set(controller.currentGeneration())
+                            TvToastBus.show("已切换至 ${altEngine.displayName} 重试")
+                        },
+                        horizontalPadding = 20.dp,
+                        verticalPadding = 11.dp,
+                        modifier = Modifier
+                            .focusRequester(errorSwitchEngineFocus)
+                            .focusProperties {
+                                left = if (effectiveLines.size > 1) errorSwitchLineFocus else errorRetryFocus
+                                right = errorOpenDrawerFocus
+                            },
+                    ) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.Tune, null, tint = fg, modifier = Modifier.size(18.dp))
+                        Text("切内核重试", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+
+                    TvActionPill(
+                        onClick = { drawerOpen = true },
+                        horizontalPadding = 20.dp,
+                        verticalPadding = 11.dp,
+                        modifier = Modifier
+                            .focusRequester(errorOpenDrawerFocus)
+                            .focusProperties {
+                                left = errorSwitchEngineFocus
+                                right = FocusRequester.Cancel
+                            },
+                    ) { _, fg ->
+                        Text("频道列表", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
         }
 
         // 底部极简台标信息条
         AnimatedVisibility(
-            visible = bannerVisible && !drawerOpen,
+            visible = bannerVisible && !drawerOpen && activeError == null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -319,7 +477,8 @@ fun TvLivePlayerScreen(
                 groupNames = drawerGroups,
                 favoriteIds = iptvState.favoriteIds,
                 currentChannel = channel,
-                currentLineIndex = lineIndex,
+                currentLineIndex = safeLineIndex,
+                totalLineCount = effectiveLines.size,
                 selectedGroup = selectedDrawerGroup,
                 onSelectGroup = { selectedDrawerGroup = it },
                 onPickChannel = { groupChannels, picked ->
@@ -338,5 +497,72 @@ fun TvLivePlayerScreen(
                 onDismiss = { drawerOpen = false },
             )
         }
+    }
+}
+
+@Composable
+private fun TvLiveVideoSurface(
+    controller: com.anibox.core.player.MpvPlayerController,
+    activeEngine: PlaybackEngineMode,
+    aspectMode: VideoAspectMode,
+    videoWidth: Int,
+    videoHeight: Int,
+) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val surfaceModifier = if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            val cW = maxWidth.value.coerceAtLeast(1f)
+            val cH = maxHeight.value.coerceAtLeast(1f)
+            val containerRatio = cW / cH
+            val videoRatio = if (videoWidth > 0 && videoHeight > 0) {
+                videoWidth.toFloat() / videoHeight.toFloat()
+            } else {
+                16f / 9f
+            }
+            when (aspectMode) {
+                VideoAspectMode.STRETCH -> Modifier.fillMaxSize()
+                VideoAspectMode.FIT -> if (videoRatio > containerRatio) {
+                    Modifier.requiredSize(maxWidth, (cW / videoRatio).dp)
+                } else {
+                    Modifier.requiredSize((cH * videoRatio).dp, maxHeight)
+                }
+                VideoAspectMode.FILL -> if (videoRatio > containerRatio) {
+                    Modifier.requiredSize((cH * videoRatio).dp, maxHeight)
+                } else {
+                    Modifier.requiredSize(maxWidth, (cW / videoRatio).dp)
+                }
+                VideoAspectMode.RATIO_16_9 -> Modifier.requiredSize(maxWidth, (cW / (16f / 9f)).dp)
+                VideoAspectMode.RATIO_4_3 -> Modifier.requiredSize((cH * (4f / 3f)).dp, maxHeight)
+            }
+        } else {
+            Modifier.fillMaxSize()
+        }
+
+        AndroidView(
+            modifier = surfaceModifier,
+            factory = { ctx ->
+                SurfaceView(ctx).apply {
+                    isFocusable = false
+                    isClickable = false
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            controller.attachSurface(holder.surface, width, height)
+                        }
+
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                            controller.setSurfaceSize(width, height)
+                        }
+
+                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            controller.detachSurface()
+                        }
+                    })
+                }
+            },
+        )
     }
 }

@@ -242,8 +242,14 @@ class ExoPlayerEngine(
     }
 
     private fun ensurePlayer(request: PlaybackRequest): ExoPlayer {
-        // 每次根据当前请求的 headers 重建 httpDataSourceFactory，防止不同源的鉴权头互相污染
-        val ua = request.userAgent?.takeIf { it.isNotBlank() } ?: "AniBox-Mobile/1.0"
+        // 每次根据当前请求的 headers 重建 httpDataSourceFactory，防止不同源的鉴权头互相污染；
+        // 外链无自定义 UA 时改用标准浏览器 UA，避免采集站 HLS CDN 拦截非浏览器客户端。
+        val defaultUa = if (request.headers.isEmpty()) {
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        } else {
+            "AniBox-Mobile/1.0"
+        }
+        val ua = request.userAgent?.takeIf { it.isNotBlank() } ?: defaultUa
         val httpProps = buildMap {
             request.headers.forEach { (k, v) ->
                 if (k.isNotBlank() && v.isNotBlank()) put(k, v)

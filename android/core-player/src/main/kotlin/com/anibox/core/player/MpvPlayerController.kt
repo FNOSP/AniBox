@@ -125,6 +125,8 @@ class MpvPlayerController(
     @Volatile
     private var skipExoForCurrentLoad: Boolean = false
     @Volatile
+    private var mpvAutoFallbackToExoTried: Boolean = false
+    @Volatile
     private var preferredSubtitleScale: Float = 1.18f
     @Volatile
     private var audioPassthroughEnabled: Boolean = false
@@ -373,6 +375,30 @@ class MpvPlayerController(
                         }
                         pendingRetryRunnable = runnable
                         mainHandler.postDelayed(runnable, 350L)
+                        return
+                    }
+                    // 自动模式下若 libmpv 首帧打开外链流失败（例如采集站 HLS m3u8 握手或协议限制），
+                    // 自动无感切至 ExoPlayer 直通重试一次，避免用户卡在报错框手动切换内核。
+                    if (failedBeforeLoad &&
+                        preferredEngineMode == PlaybackEngineMode.AUTO &&
+                        !skipExoForCurrentLoad &&
+                        !mpvAutoFallbackToExoTried &&
+                        retryReq != null &&
+                        playerActive &&
+                        !stopRequested
+                    ) {
+                        mpvAutoFallbackToExoTried = true
+                        val fallbackGen = playbackGen.get()
+                        Log.w(TAG, "libmpv failed before load ($effectiveErr), auto-falling back to ExoPlayer...")
+                        emitFallbackNotice("libmpv 打开失败，已自动切换 ExoPlayer 直通重试")
+                        pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+                        val runnable = Runnable {
+                            if (playbackGen.get() == fallbackGen && playerActive && !stopRequested) {
+                                loadWithExoDirect(retryReq, deferStartSeek = true, allowFallbackToMpv = false)
+                            }
+                        }
+                        pendingRetryRunnable = runnable
+                        mainHandler.post(runnable)
                         return
                     }
                     val errMsg = if (failedBeforeLoad) {
@@ -718,6 +744,47 @@ class MpvPlayerController(
         loadInternal(request, deferStartSeek = deferStartSeek, isRetry = false)
     }
 
+    private fun loadWithExoDirect(
+        request: PlaybackRequest,
+        deferStartSeek: Boolean,
+        allowFallbackToMpv: Boolean,
+        preHint: ColorSpacePreHint = inspectRequestColorHints(request),
+        tvHdrDirect: Boolean = false,
+        tvPassthroughDirect: Boolean = false,
+    ) {
+        activeEngine = PlaybackEngineMode.EXOPLAYER
+        mpv?.let {
+            runCatching {
+                it.setPropertyBoolean("pause", true)
+                it.command(arrayOf("stop"))
+                it.setPropertyString("vo", "null")
+                it.setPropertyString("force-window", "no")
+                it.detachSurface()
+            }
+        }
+        currentSurface?.let { exoEngine.attachSurface(it) }
+        _state.value = _state.value.copy(
+            activeEngine = PlaybackEngineMode.EXOPLAYER,
+            preferredEngineMode = preferredEngineMode,
+            isDolbyVision = preHint.isDolbyVision,
+            audioPassthroughEnabled = audioPassthroughEnabled,
+            isLoading = true,
+            error = null,
+        )
+        if (preferredEngineMode == PlaybackEngineMode.AUTO && allowFallbackToMpv) {
+            when {
+                preHint.isDolbyVision -> emitFallbackNotice("杜比视界已启用 ExoPlayer 直通硬解")
+                tvHdrDirect -> emitFallbackNotice("HDR 视频已自动启用 ExoPlayer 硬件直通")
+                tvPassthroughDirect && !request.isLive -> emitFallbackNotice("音频源码透传已启用 ExoPlayer 直通")
+            }
+        }
+        exoEngine.load(
+            request = request,
+            allowFallback = allowFallbackToMpv,
+            deferStartSeek = deferStartSeek,
+        )
+    }
+
     private fun loadInternal(
         request: PlaybackRequest,
         deferStartSeek: Boolean,
@@ -732,6 +799,7 @@ class MpvPlayerController(
         if (!isRetry) {
             tlsRetryAttempted = false
             skipExoForCurrentLoad = false
+            mpvAutoFallbackToExoTried = false
         }
         val preHint = inspectRequestColorHints(request)
         val hasAssExternal = request.subtitlePaths.any {
@@ -753,36 +821,13 @@ class MpvPlayerController(
         updatePlaybackPosition(startPos, forceEmit = true)
         _state.value = _state.value.copy(videoFps = 0f)
         if (shouldUseExo) {
-            activeEngine = PlaybackEngineMode.EXOPLAYER
-            mpv?.let {
-                runCatching {
-                    it.setPropertyBoolean("pause", true)
-                    it.command(arrayOf("stop"))
-                    it.setPropertyString("vo", "null")
-                    it.setPropertyString("force-window", "no")
-                    it.detachSurface()
-                }
-            }
-            currentSurface?.let { exoEngine.attachSurface(it) }
-            _state.value = _state.value.copy(
-                activeEngine = PlaybackEngineMode.EXOPLAYER,
-                preferredEngineMode = preferredEngineMode,
-                isDolbyVision = preHint.isDolbyVision,
-                audioPassthroughEnabled = audioPassthroughEnabled,
-                isLoading = true,
-                error = null,
-            )
-            if (preferredEngineMode == PlaybackEngineMode.AUTO) {
-                when {
-                    preHint.isDolbyVision -> emitFallbackNotice("杜比视界已启用 ExoPlayer 直通硬解")
-                    tvHdrDirect -> emitFallbackNotice("HDR 视频已自动启用 ExoPlayer 硬件直通")
-                    tvPassthroughDirect && !request.isLive -> emitFallbackNotice("音频源码透传已启用 ExoPlayer 直通")
-                }
-            }
-            exoEngine.load(
+            loadWithExoDirect(
                 request = request,
-                allowFallback = preferredEngineMode == PlaybackEngineMode.AUTO,
                 deferStartSeek = deferStartSeek,
+                allowFallbackToMpv = preferredEngineMode == PlaybackEngineMode.AUTO,
+                preHint = preHint,
+                tvHdrDirect = tvHdrDirect,
+                tvPassthroughDirect = tvPassthroughDirect,
             )
             return
         }
@@ -808,8 +853,13 @@ class MpvPlayerController(
         }
 
         // 每次加载前重置 HTTP 头，防止上次飞牛内网鉴权头污染 STRM / 外部 CDN 直链；
-        // mpv http-header-fields 以英文逗号分隔字段：对 Cookie 仅剔除含逗号的无关子段，避免整条夸克/网盘 Cookie 被误丢。
-        instance.setPropertyString("user-agent", request.userAgent?.takeIf { it.isNotBlank() } ?: "AniBox-Mobile/1.0")
+        // 对未显式指定 UA 的外链（特别是第三方 HLS m3u8 在线源），采用标准桌面浏览器 UA 降低 CDN 拦截概率。
+        val defaultUa = if (request.headers.isEmpty()) {
+            DEFAULT_BROWSER_USER_AGENT
+        } else {
+            "AniBox-Mobile/1.0"
+        }
+        instance.setPropertyString("user-agent", request.userAgent?.takeIf { it.isNotBlank() } ?: defaultUa)
         instance.setPropertyString("referrer", request.referer.orEmpty())
         val safeHeaders = request.headers.entries.mapNotNull { (rawKey, rawVal) ->
             val k = rawKey.trim()
@@ -1811,6 +1861,8 @@ class MpvPlayerController(
     private companion object {
         const val TAG = "AniBoxPlayer"
         const val SPDIF_CODECS = "ac3,eac3,dts,dts-hd,truehd"
+        const val DEFAULT_BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
         val DV_TOKEN_REGEX = Regex("""(?:^|[^a-z0-9])dv(?:[^a-z0-9]|$)""")
         val HDR_TOKEN_REGEX = Regex("""(?:^|[^a-z0-9])(hdr|hlg|10bit|10-bit)(?:[^a-z0-9]|$)""")
     }

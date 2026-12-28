@@ -39,7 +39,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -100,8 +100,16 @@ fun TvHomeHeroStage(
     autoPlayActive: Boolean,
     isDocked: Boolean,
     onDockedChange: (Boolean) -> Unit,
+    onHeroControlFocusChanged: (Boolean) -> Unit = {},
     onContinueFocusChanged: (Boolean) -> Unit = {},
     playButtonFocusRequester: FocusRequester,
+    continueRowFocusRequester: FocusRequester,
+    continueInitialFocusIndex: Int = 0,
+    onRememberContinueFocusIndex: (Int) -> Unit = {},
+    onMoveUpToTopNav: () -> Boolean = { false },
+    onMoveDownFromHeroWithoutContinue: () -> Boolean = { false },
+    onMoveDownFromContinue: () -> Boolean = { false },
+    onMoveUpFromContinueToHero: () -> Boolean = { false },
     onPlay: (FnMediaItem) -> Unit,
     onOpenDetail: (FnMediaItem) -> Unit,
     modifier: Modifier = Modifier,
@@ -117,8 +125,7 @@ fun TvHomeHeroStage(
     var slideDir by remember { mutableIntStateOf(1) }
     var heroControlFocused by remember { mutableStateOf(false) }
     var continueFocused by remember { mutableStateOf(false) }
-    var focusContinueTick by remember { mutableIntStateOf(0) }
-    var focusHeroTick by remember { mutableIntStateOf(0) }
+    var pendingFocusContinue by remember { mutableStateOf(false) }
 
     val detailFocusRequester = remember { FocusRequester() }
     val continueFirstFocusRequester = remember { FocusRequester() }
@@ -177,17 +184,29 @@ fun TvHomeHeroStage(
         if (loaded != null) blurredBitmap = loaded
     }
 
-    // 展开态聚焦「继续观看」首卡 / 返回全屏态聚焦播放药丸（在状态重组后一帧执行）
-    LaunchedEffect(focusContinueTick) {
-        if (focusContinueTick > 0 && isDocked && hasContinue) {
-            delay(40L)
-            runCatching { continueFirstFocusRequester.requestFocus() }
+    // 展开态一步精准落焦「继续观看」方框：同时监听 pendingFocusContinue 与 isDocked，
+    // 彻底消除首次按 Down 时 isDocked 尚未翻转为 true 导致必须按两次 Down 才能进继续观看的竞态！
+    LaunchedEffect(pendingFocusContinue, isDocked, hasContinue) {
+        if (!pendingFocusContinue) return@LaunchedEffect
+        if (!hasContinue) {
+            pendingFocusContinue = false
+            return@LaunchedEffect
         }
-    }
-    LaunchedEffect(focusHeroTick) {
-        if (focusHeroTick > 0) {
-            runCatching { playButtonFocusRequester.requestFocus() }
+        if (!isDocked) return@LaunchedEffect
+        // 等待一帧让 TvSpotlightContinueCard 的 focusProperties { canFocus = true } 生效，以真实 continueFocused 回执为准
+        for (attempt in 0 until 8) {
+            delay(if (attempt == 0) 20L else 34L)
+            runCatching { continueRowFocusRequester.requestFocus() }
+            delay(16L)
+            if (continueFocused) {
+                pendingFocusContinue = false
+                return@LaunchedEffect
+            }
+            if (attempt >= 3) {
+                runCatching { continueFirstFocusRequester.requestFocus() }
+            }
         }
+        pendingFocusContinue = false
     }
 
     // 临界阻尼物理弹簧 dockProgress（0 = 全屏沉浸，1 = 右上羽化小图 + 左侧信息 + 底部继续观看）
@@ -432,21 +451,36 @@ fun TvHomeHeroStage(
                     }
                 }
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown && hasContinue) {
-                        if (!isDocked) {
-                            onDockedChange(true)
+                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (ev.key) {
+                        Key.DirectionUp -> {
+                            onMoveUpToTopNav()
                         }
-                        focusContinueTick++
-                        true
-                    } else {
-                        false
+                        Key.DirectionDown -> {
+                            if (hasContinue) {
+                                pendingFocusContinue = true
+                                if (!isDocked) {
+                                    onDockedChange(true)
+                                }
+                                true
+                            } else {
+                                onMoveDownFromHeroWithoutContinue()
+                            }
+                        }
+                        else -> false
                     }
                 },
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRestorer()
+                    .onFocusChanged { state ->
+                        val has = state.hasFocus
+                        if (heroControlFocused != has) {
+                            heroControlFocused = has
+                            onHeroControlFocusChanged(has)
+                        }
+                    }
                     .focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(28.dp),
                 verticalAlignment = Alignment.Bottom,
@@ -457,8 +491,11 @@ fun TvHomeHeroStage(
                         repository = repository,
                         session = session,
                         onClick = openCurrentDetail,
-                        onFocusChange = { heroControlFocused = it },
+                        onFocusChange = {},
                         posterWidth = posterWidth,
+                        modifier = Modifier.focusProperties {
+                            left = FocusRequester.Cancel
+                        },
                     )
                 }
 
@@ -540,13 +577,13 @@ fun TvHomeHeroStage(
                         TvSpotlightPlayPill(
                             spec = playSpec,
                             onClick = playCurrentHero,
-                            onFocusChange = { heroControlFocused = it },
+                            onFocusChange = {},
                             modifier = Modifier.focusRequester(playButtonFocusRequester),
                         )
 
                         TvSpotlightDetailPill(
                             onClick = openCurrentDetail,
-                            onFocusChange = { heroControlFocused = it },
+                            onFocusChange = {},
                             modifier = Modifier
                                 .focusRequester(detailFocusRequester)
                                 .focusProperties {
@@ -581,12 +618,16 @@ fun TvHomeHeroStage(
                 repository = repository,
                 session = session,
                 interactive = isDocked,
+                rowFocusRequester = continueRowFocusRequester,
                 firstCardFocusRequester = continueFirstFocusRequester,
+                initialFocusIndex = continueInitialFocusIndex,
+                onRememberFocusIndex = onRememberContinueFocusIndex,
                 onResume = onPlay,
                 onMoveUpToHero = {
-                    onDockedChange(false)
-                    focusHeroTick++
+                    pendingFocusContinue = false
+                    onMoveUpFromContinueToHero()
                 },
+                onMoveDownToBelow = onMoveDownFromContinue,
                 onFocusWithinRow = { focused ->
                     continueFocused = focused
                     onContinueFocusChanged(focused)

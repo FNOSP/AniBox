@@ -3,6 +3,7 @@ package com.anibox.tv.ui.home
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,19 +16,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -66,15 +71,20 @@ import kotlin.math.roundToInt
  * - 一屏精确铺排 5 张纯净 16:9 剧照卡（圆角 12dp、细白内描边、右上角 `S1E12` 胶囊、无进度条遮挡画面）；
  * - 图外无底透明双行文字：片名（白字粗体）+ 左集数集名 / 右剩余分钟。
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun TvSpotlightContinueConsole(
     items: List<FnMediaItem>,
     repository: FnMediaRepository,
     session: FnSession,
     interactive: Boolean,
+    rowFocusRequester: FocusRequester,
     firstCardFocusRequester: FocusRequester,
+    initialFocusIndex: Int = 0,
+    onRememberFocusIndex: (Int) -> Unit = {},
     onResume: (FnMediaItem) -> Unit,
-    onMoveUpToHero: () -> Unit,
+    onMoveUpToHero: () -> Boolean,
+    onMoveDownToBelow: () -> Boolean,
     onFocusWithinRow: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -83,6 +93,18 @@ internal fun TvSpotlightContinueConsole(
     val lite = LocalTvLitePerformance.current
     val horizontalPad = TvMetrics.OverscanHorizontal
     val cardGap = 16.dp
+    val clampedInitial = initialFocusIndex.coerceIn(0, items.lastIndex)
+    val rowListState = rememberLazyListState(initialFirstVisibleItemIndex = clampedInitial)
+    var lastFocusedIndex by remember(items.size) { mutableIntStateOf(clampedInitial) }
+    val safeTargetIdx = remember(lastFocusedIndex, items.size, rowListState.firstVisibleItemIndex) {
+        val visible = rowListState.layoutInfo.visibleItemsInfo
+        val clamped = lastFocusedIndex.coerceIn(0, items.lastIndex)
+        if (visible.isEmpty() || visible.any { it.index == clamped }) {
+            clamped
+        } else {
+            rowListState.firstVisibleItemIndex.coerceIn(0, items.lastIndex)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -99,11 +121,11 @@ internal fun TvSpotlightContinueConsole(
             .padding(top = 14.dp, bottom = 14.dp)
             .onFocusChanged { onFocusWithinRow(it.hasFocus) }
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
-                    onMoveUpToHero()
-                    true
-                } else {
-                    false
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.DirectionUp -> onMoveUpToHero()
+                    Key.DirectionDown -> onMoveDownToBelow()
+                    else -> false
                 }
             },
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -149,25 +171,34 @@ internal fun TvSpotlightContinueConsole(
             val cardWidth = ((usableWidth - cardGap * 3) / 4f).coerceIn(176.dp, 280.dp)
 
             TvPivotRow(
-                contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 6.dp),
+                state = rowListState,
+                modifier = Modifier
+                    .focusRestorer(fallback = firstCardFocusRequester)
+                    .focusGroup(),
+                contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(cardGap),
                 pivotFraction = 0.04f,
             ) {
                 itemsIndexed(items, key = { _, it -> "sphot_cont_${it.guid}" }) { index, item ->
+                    val attachRowReq = index == safeTargetIdx
+                    val attachFirstReq = index == 0
                     TvSpotlightContinueCard(
                         item = item,
                         cardWidth = cardWidth,
                         repository = repository,
                         session = session,
                         interactive = interactive,
+                        isFirst = index == 0,
+                        isLast = index == items.lastIndex,
                         reduced = reduced,
                         lite = lite,
                         onClick = { onResume(item) },
-                        modifier = if (index == 0) {
-                            Modifier.focusRequester(firstCardFocusRequester)
-                        } else {
-                            Modifier
+                        onCardFocused = {
+                            lastFocusedIndex = index
+                            onRememberFocusIndex(index)
                         },
+                        rowFocusRequester = if (attachRowReq) rowFocusRequester else null,
+                        cardFocusRequester = if (attachFirstReq) firstCardFocusRequester else null,
                     )
                 }
             }
@@ -182,9 +213,14 @@ private fun TvSpotlightContinueCard(
     repository: FnMediaRepository,
     session: FnSession,
     interactive: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
     reduced: Boolean,
     lite: Boolean,
     onClick: () -> Unit,
+    onCardFocused: () -> Unit = {},
+    rowFocusRequester: FocusRequester? = null,
+    cardFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -238,8 +274,17 @@ private fun TvSpotlightContinueCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .focusProperties { canFocus = interactive }
-                .onFocusChanged { focused = it.isFocused },
+                .then(if (rowFocusRequester != null) Modifier.focusRequester(rowFocusRequester) else Modifier)
+                .then(if (cardFocusRequester != null) Modifier.focusRequester(cardFocusRequester) else Modifier)
+                .focusProperties {
+                    canFocus = interactive
+                    if (isFirst) left = FocusRequester.Cancel
+                    if (isLast) right = FocusRequester.Cancel
+                }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.isFocused) onCardFocused()
+                },
             shape = ClickableSurfaceDefaults.shape(shape = posterShape),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = Color(0x33DCE3EE),

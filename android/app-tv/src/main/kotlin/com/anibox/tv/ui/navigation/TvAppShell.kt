@@ -80,6 +80,9 @@ fun TvAppShell(
     var topNavHasFocus by remember { mutableStateOf(false) }
     var switchFromTopNav by remember { mutableStateOf(false) }
     var focusTopNavTick by remember { mutableIntStateOf(0) }
+    var homeEnterFromTopNav by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var homeRecoverUpFromTopNav by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var homeCommitTab by remember { mutableStateOf<(() -> Boolean)?>(null) }
 
     val topNavFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
@@ -207,6 +210,11 @@ fun TvAppShell(
                                 session = session,
                                 refreshSignal = homeRefreshTick,
                                 contentFocusRequester = contentFocus,
+                                topNavFocusRequester = topNavFocus,
+                                topNavHasFocus = topNavHasFocus,
+                                onRegisterEnterFromTopNav = { handler -> homeEnterFromTopNav = handler },
+                                onRegisterRecoverUpFromTopNav = { handler -> homeRecoverUpFromTopNav = handler },
+                                onRegisterCommitHomeTab = { handler -> homeCommitTab = handler },
                                 onOpenLogin = { route = TvRoute.Login(backTo = TvRoute.Main) },
                                 onJumpDiscover = { currentTab = TvMainTab.DISCOVER },
                                 onJumpIptv = { currentTab = TvMainTab.IPTV },
@@ -374,11 +382,34 @@ fun TvAppShell(
                             }
                             currentTab = next
                         },
-                        onCommitTab = {
-                            runCatching { contentFocus.requestFocus() }
+                        onCommitTab = { tab ->
+                            val handled = if (tab == TvMainTab.HOME) {
+                                homeCommitTab?.invoke() == true || homeEnterFromTopNav?.invoke() == true
+                            } else {
+                                false
+                            }
+                            if (!handled) {
+                                runCatching { contentFocus.requestFocus() }
+                            }
+                        },
+                        onMoveUp = {
+                            if (currentTab == TvMainTab.HOME) {
+                                homeRecoverUpFromTopNav?.invoke() == true
+                            } else {
+                                false
+                            }
                         },
                         onMoveDown = {
-                            runCatching { contentFocus.requestFocus(); true }.getOrDefault(false)
+                            val handled = if (currentTab == TvMainTab.HOME) {
+                                homeEnterFromTopNav?.invoke() == true
+                            } else {
+                                false
+                            }
+                            if (handled) {
+                                true
+                            } else {
+                                runCatching { contentFocus.requestFocus(); true }.getOrDefault(false)
+                            }
                         },
                         onNavFocusChanged = { topNavHasFocus = it },
                         modifier = Modifier.align(Alignment.TopCenter),

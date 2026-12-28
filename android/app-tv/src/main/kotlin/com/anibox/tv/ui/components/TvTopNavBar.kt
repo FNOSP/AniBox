@@ -88,6 +88,7 @@ fun TvTopNavBar(
     navFocusRequester: FocusRequester,
     onSelectTab: (TvMainTab) -> Unit,
     onCommitTab: (TvMainTab) -> Unit = {},
+    onMoveUp: () -> Boolean = { false },
     onMoveDown: () -> Boolean = { false },
     onNavFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -159,6 +160,7 @@ fun TvTopNavBar(
                             onCommitTab(tab)
                         }
                     },
+                    onMoveUp = onMoveUp,
                     onMoveDown = onMoveDown,
                 )
             }
@@ -210,6 +212,7 @@ private fun TvNavTabItem(
     navFocusRequester: FocusRequester?,
     onFocusSelect: () -> Unit,
     onClick: () -> Unit,
+    onMoveUp: () -> Boolean,
     onMoveDown: () -> Boolean,
 ) {
     val palette = TvThemeTokens.palette
@@ -273,10 +276,11 @@ private fun TvNavTabItem(
                 }
             }
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
-                    onMoveDown()
-                } else {
-                    false
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.DirectionUp -> onMoveUp()
+                    Key.DirectionDown -> onMoveDown()
+                    else -> false
                 }
             }
             .tvClickable(onClick = onClick)

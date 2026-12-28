@@ -16,7 +16,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 enum class TvPairPurpose(val wire: String, val displayName: String) {
     LOGIN("login", "扫码授权登录"),
-    CONFIG("config", "同步直播与服务配置"),
+    CONFIG("config", "同步直播、短剧与服务配置"),
     SEARCH("search", "远程推送搜片词"),
     ;
 

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnLibrary
 import com.anibox.core.network.TvPairPurpose
 import com.anibox.tv.app.LocalTvContainer
+import com.anibox.tv.data.TvDuanjuAccessState
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvQrCodeImage
@@ -42,6 +43,7 @@ fun TvProfileNasIptvPane(
     val danmakuPrefs by container.prefStore.danmakuPrefs.collectAsState()
     val onlineState by container.onlineSourceStore.state.collectAsState()
     val iptvState by container.iptvRepository.state.collectAsState()
+    val duanjuStatus by container.duanjuRepository.status.collectAsState()
     val pairState by container.lanPushServer.sessionState.collectAsState()
 
     val sessionOwner = remember { Any() }
@@ -53,7 +55,7 @@ fun TvProfileNasIptvPane(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        ProfileSectionCard(title = "AniBox 手机扫码同步直播源 / 在线源 / NAS / 弹幕") {
+        ProfileSectionCard(title = "AniBox 手机扫码同步直播 / 短剧 / 在线源 / NAS") {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -80,6 +82,19 @@ fun TvProfileNasIptvPane(
                         when {
                             iptvState.loading -> "同步中"
                             else -> "${iptvState.channels.size} 个"
+                        },
+                    )
+                    InfoLine(
+                        "短剧服务端",
+                        when (duanjuStatus?.state) {
+                            TvDuanjuAccessState.READY -> {
+                                val v = duanjuStatus?.version.orEmpty()
+                                if (v.isNotBlank()) "已连接（v$v）" else "已连接"
+                            }
+                            TvDuanjuAccessState.INITIALIZING -> "启动中"
+                            TvDuanjuAccessState.DISABLED -> "Web 端未开启"
+                            TvDuanjuAccessState.ERROR -> "连接异常"
+                            else -> if (nasPrefs.nasBaseUrl.isNotBlank() && nasPrefs.nasAuthCode.isNotBlank()) "已配置，进入短剧页自动连接" else "未同步"
                         },
                     )
                     if (!iptvState.error.isNullOrBlank()) {

@@ -15,6 +15,7 @@ import com.anibox.core.player.MpvPlayerController
 import com.anibox.core.tvbox.TvboxRuntimeEngine
 import com.anibox.tv.BuildConfig
 import com.anibox.tv.data.TvDetailRepository
+import com.anibox.tv.data.TvDuanjuRepository
 import com.anibox.tv.data.TvHomeRepository
 import com.anibox.tv.data.TvIptvRepository
 import com.anibox.tv.data.TvLanPushServer
@@ -94,6 +95,7 @@ class TvAppContainer(context: Context) {
 
     val nasServiceClient by lazy { TvNasServiceClient(appContext) }
     val iptvRepository by lazy { TvIptvRepository(appContext, nasServiceClient) }
+    val duanjuRepository by lazy { TvDuanjuRepository(appContext, nasServiceClient) }
     val lanPushServer by lazy { TvLanPushServer() }
 
     fun release() {

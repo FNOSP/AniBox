@@ -58,7 +58,7 @@ object TvConfigSyncApplier {
                 onlineSummary?.let { s ->
                     add("在线源 ${s.totalVod} 个（启用 ${s.enabledVod} 个）")
                 }
-                if (bundle.nasBaseUrl.isNotBlank()) add("NAS 服务")
+                if (bundle.nasBaseUrl.isNotBlank()) add("NAS 服务（直播与短剧）")
                 if (fallbackM3u.isNotBlank()) add("直播订阅")
                 if (bundle.customDanmuUrl.isNotBlank()) add("自建弹幕")
             }
@@ -67,8 +67,8 @@ object TvConfigSyncApplier {
             }
         }
 
+        val latest = container.prefStore.nasIptvPrefs.value
         if (hasIptvSource) {
-            val latest = container.prefStore.nasIptvPrefs.value
             scope.launch {
                 container.iptvRepository.sync(latest, force = true)
                     .onSuccess { count ->
@@ -81,6 +81,12 @@ object TvConfigSyncApplier {
                             TvToastBus.show(err.message.orEmpty().ifBlank { "拉取直播频道失败" })
                         }
                     }
+            }
+        }
+
+        if (latest.nasBaseUrl.isNotBlank() && latest.nasAuthCode.isNotBlank()) {
+            scope.launch {
+                container.duanjuRepository.probeStatus(latest)
             }
         }
     }

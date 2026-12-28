@@ -22,6 +22,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -36,8 +38,10 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
+import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.TvPivotRow
 import com.anibox.tv.ui.components.TvPosterImage
+import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 import java.util.Locale
@@ -104,6 +108,66 @@ fun TvMediaShelfRow(
                     onClick = { onOpenItem(item) },
                 )
             }
+            if (library.itemCount > items.size) {
+                item(key = "${library.guid}_view_all_more") {
+                    Column(
+                        modifier = Modifier.width(184.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TvFocusCard(
+                            onClick = { onOpenLibrary(library) },
+                            shape = RoundedCornerShape(TvMetrics.RadiusMd),
+                            focusedScale = 1.06f,
+                            modifier = Modifier
+                                .width(184.dp)
+                                .height(272.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .tvFrostedGlass(
+                                        level = TvGlassLevel.CARD,
+                                        shape = RoundedCornerShape(TvMetrics.RadiusMd),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                ) {
+                                    TvAnimatedIcon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = "查看全部",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(40.dp),
+                                    )
+                                    Text(
+                                        text = "查看全部",
+                                        color = palette.textPrimary,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "共 ${library.itemCount} 部作品",
+                                        color = palette.textSecondary,
+                                        fontSize = 15.sp,
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "全部${library.name}",
+                            color = palette.textSecondary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -115,6 +179,7 @@ fun TvMediaPosterTile(
     session: FnSession?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    cardFocusRequester: FocusRequester? = null,
 ) {
     val palette = TvThemeTokens.palette
     val isFolder = item.type == "Directory" || item.type == "Folder"
@@ -128,6 +193,7 @@ fun TvMediaPosterTile(
             shape = RoundedCornerShape(TvMetrics.RadiusMd),
             focusedScale = 1.06f,
             modifier = Modifier
+                .then(if (cardFocusRequester != null) Modifier.focusRequester(cardFocusRequester) else Modifier)
                 .width(184.dp)
                 .height(272.dp),
         ) {

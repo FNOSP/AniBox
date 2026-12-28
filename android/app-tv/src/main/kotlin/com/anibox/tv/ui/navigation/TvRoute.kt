@@ -34,6 +34,13 @@ sealed interface TvRoute {
         val backTo: TvRoute = Main,
     ) : TvRoute
 
+    data class Person(
+        val personId: Int,
+        val personName: String,
+        val initialProfileUrl: String? = null,
+        val backTo: TvRoute = Main,
+    ) : TvRoute
+
     data class Player(
         val targetGuid: String,
         val displayTitle: String = "",

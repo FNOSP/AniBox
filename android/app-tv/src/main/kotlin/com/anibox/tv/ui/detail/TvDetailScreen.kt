@@ -67,6 +67,7 @@ import com.anibox.core.model.FnSeason
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.FnStreamInfo
 import com.anibox.core.model.PlaybackRequest
+import com.anibox.core.model.TmdbCastMember
 import com.anibox.core.model.TmdbDetailExtras
 import com.anibox.core.network.BgmWorkSummary
 import com.anibox.core.network.MultiRatingItem
@@ -113,6 +114,7 @@ fun TvDetailScreen(
         logoUrl: String?,
         fallbackBackdrop: String?,
     ) -> Unit = { _, _, _, _ -> },
+    onOpenPerson: (TmdbCastMember) -> Unit = {},
 ) {
     val container = LocalTvContainer.current
     val palette = TvThemeTokens.palette
@@ -658,7 +660,7 @@ fun TvDetailScreen(
                 }
             }
 
-            // 演职员横排
+            // 演职员横排（点击直达演职人员详情页查看已入库与未入库作品）
             val cast = tmdbExtras?.cast.orEmpty()
             if (cast.isNotEmpty()) {
                 item(key = "detail_cast") {
@@ -666,6 +668,7 @@ fun TvDetailScreen(
                         cast = cast,
                         repository = container.mediaRepository,
                         session = session,
+                        onOpenPerson = onOpenPerson,
                     )
                 }
             }

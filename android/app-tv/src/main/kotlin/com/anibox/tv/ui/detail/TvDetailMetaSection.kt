@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -16,6 +17,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -103,9 +106,11 @@ fun TvDetailCastRail(
     cast: List<TmdbCastMember>,
     repository: FnMediaRepository,
     session: FnSession?,
+    onOpenPerson: (TmdbCastMember) -> Unit = {},
 ) {
     if (cast.isEmpty()) return
     val palette = TvThemeTokens.palette
+    val visibleCast = cast.take(18)
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
@@ -116,15 +121,19 @@ fun TvDetailCastRail(
             modifier = Modifier.padding(horizontal = TvMetrics.OverscanHorizontal),
         )
         TvPivotRow {
-            items(cast.take(18), key = { "cast_${it.id}_${it.name}" }) { person ->
+            itemsIndexed(visibleCast, key = { _, it -> "cast_${it.id}_${it.name}" }) { idx, person ->
                 TvFocusCard(
-                    onClick = {},
+                    onClick = { onOpenPerson(person) },
                     shape = RoundedCornerShape(TvMetrics.RadiusMd),
                     focusedScale = 1.05f,
                     unfocusedBg = palette.surface1,
                     modifier = Modifier
                         .width(154.dp)
-                        .height(198.dp),
+                        .height(198.dp)
+                        .focusProperties {
+                            if (idx == 0) left = FocusRequester.Cancel
+                            if (idx == visibleCast.lastIndex) right = FocusRequester.Cancel
+                        },
                 ) {
                     Column(
                         modifier = Modifier

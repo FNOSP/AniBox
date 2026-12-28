@@ -46,6 +46,7 @@ import com.anibox.tv.ui.iptv.TvIptvScreen
 import com.anibox.tv.ui.iptv.TvLivePlayerScreen
 import com.anibox.tv.ui.library.TvLibraryScreen
 import com.anibox.tv.ui.login.TvLoginScreen
+import com.anibox.tv.ui.person.TvPersonScreen
 import com.anibox.tv.ui.player.TvPlayerScreen
 import com.anibox.tv.ui.profile.TvProfileScreen
 import com.anibox.tv.ui.profile.TvProfileSection
@@ -476,6 +477,40 @@ fun TvAppShell(
                             logoUrl = logoUrl,
                             fallbackBackdrop = fallbackBackdrop,
                             onlinePlay = TvOnlinePlayRoute(initialRequest = req, context = ctx),
+                            backTo = activeRoute,
+                        )
+                    },
+                    onOpenPerson = { member ->
+                        route = TvRoute.Person(
+                            personId = member.id,
+                            personName = member.name,
+                            initialProfileUrl = member.profileUrl,
+                            backTo = activeRoute,
+                        )
+                    },
+                )
+            }
+
+            is TvRoute.Person -> {
+                TvPersonScreen(
+                    personId = activeRoute.personId,
+                    personName = activeRoute.personName,
+                    initialProfileUrl = activeRoute.initialProfileUrl,
+                    session = session,
+                    onBack = { route = activeRoute.backTo },
+                    onOpenLibraryItem = { item ->
+                        route = TvRoute.Detail(
+                            itemGuid = item.guid,
+                            seedItem = item,
+                            discoverOnly = false,
+                            backTo = activeRoute,
+                        )
+                    },
+                    onOpenDiscoverItem = { seed ->
+                        route = TvRoute.Detail(
+                            itemGuid = seed.guid,
+                            seedItem = seed,
+                            discoverOnly = true,
                             backTo = activeRoute,
                         )
                     },

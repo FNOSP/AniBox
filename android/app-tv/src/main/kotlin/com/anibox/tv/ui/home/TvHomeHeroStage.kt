@@ -116,13 +116,11 @@ fun TvHomeHeroStage(
     var cycleKey by remember { mutableIntStateOf(0) }
     var slideDir by remember { mutableIntStateOf(1) }
     var heroControlFocused by remember { mutableStateOf(false) }
-    var railFocused by remember { mutableStateOf(false) }
     var continueFocused by remember { mutableStateOf(false) }
     var focusContinueTick by remember { mutableIntStateOf(0) }
     var focusHeroTick by remember { mutableIntStateOf(0) }
 
     val detailFocusRequester = remember { FocusRequester() }
-    val railFocusRequester = remember { FocusRequester() }
     val continueFirstFocusRequester = remember { FocusRequester() }
 
     val safeIndex = activeIndex.coerceIn(0, items.lastIndex)
@@ -149,8 +147,8 @@ fun TvHomeHeroStage(
 
     fun stepBy(delta: Int) = jumpTo(safeIndex + delta, if (delta >= 0) 1 else -1)
 
-    // 自动轮播时钟（与桌面端 AUTO_MS = 7000 严格同源；焦点停留操作区或进度点时暂停）
-    val autoPaused = !autoPlayActive || heroControlFocused || railFocused || continueFocused
+    // 自动轮播时钟（与桌面端 AUTO_MS = 7000 严格同源；焦点停留操作区或继续观看行时暂停）
+    val autoPaused = !autoPlayActive || heroControlFocused || continueFocused
     LaunchedEffect(items.size, cycleKey, autoPaused) {
         if (items.size <= 1 || autoPaused) return@LaunchedEffect
         delay(TvSpotlightMetrics.AutoCycleMs)
@@ -542,9 +540,7 @@ fun TvHomeHeroStage(
                             modifier = Modifier
                                 .focusRequester(detailFocusRequester)
                                 .focusProperties {
-                                    if (items.size > 1) {
-                                        right = railFocusRequester
-                                    }
+                                    right = FocusRequester.Cancel
                                 },
                         )
                     }
@@ -552,16 +548,12 @@ fun TvHomeHeroStage(
             }
         }
 
-        // ── 4. 右侧竖排进度点（激活态拉长 7×28dp 竖胶囊含 7s 进度填充，遥控器可右移切轮播）──
+        // ── 4. 右侧竖排进度点（纯视觉指示条，不抢占遥控器焦点）──
         TvSpotlightRailDock(
             count = items.size,
             activeIndex = safeIndex,
             cycleKey = cycleKey,
             paused = autoPaused,
-            onSelect = { targetIdx -> jumpTo(targetIdx) },
-            onStep = { delta -> stepBy(delta) },
-            onMoveLeft = { runCatching { detailFocusRequester.requestFocus() } },
-            onFocusChange = { railFocused = it },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 26.dp)
@@ -569,8 +561,7 @@ fun TvHomeHeroStage(
                     if (hasContinue) {
                         translationY = -dockProgress * (contHeightPx * 0.5f - railOffsetCompensationPx).coerceAtLeast(0f)
                     }
-                }
-                .focusRequester(railFocusRequester),
+                },
         )
 
         // ── 5. 首屏底部「继续观看控制台」（全屏态沉底透明禁用焦点，停泊态随弹簧平滑滑入展露）──

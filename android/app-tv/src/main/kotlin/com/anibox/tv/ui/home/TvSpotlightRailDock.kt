@@ -8,9 +8,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,28 +20,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.anibox.tv.ui.theme.rememberReducedMotion
 
 /**
- * 桌面端放映厅同款右侧竖排进度点（1:1 复刻 `SpotlightDock.tsx` + `54-spotlight-home.css:1182-1279`）：
- * - 默认 `7×7.dp` 圆点 `rgba(255,255,255,0.38)`；
- * - 激活项物理弹簧拉长为 `7×28.dp` 竖向胶囊，底 `rgba(255,255,255,0.24)` + 细白描边，
- *   内部自上而下 `7000ms` 线性填充纯白进度条 `rgba(255,255,255,0.96)`；
- * - TV 端遥控器向右进入进度点栏后，上下键直接步进切换上一部 / 下一部，左键回到操作按钮。
+ * 首页右侧竖排轮播进度指示条（纯视觉展示，彻底禁用遥控器聚焦，绝不抢占方向键焦点）：
+ * - 默认 `9×9.dp` 圆点 `rgba(255,255,255,0.38)`；
+ * - 激活项物理弹簧拉长为 `9×36.dp` 竖向胶囊，内部自上而下按自动轮播周期填充纯白进度条。
  */
 @Composable
 internal fun TvSpotlightRailDock(
@@ -52,15 +40,10 @@ internal fun TvSpotlightRailDock(
     activeIndex: Int,
     cycleKey: Int,
     paused: Boolean,
-    onSelect: (Int) -> Unit,
-    onStep: (Int) -> Unit,
-    onMoveLeft: () -> Unit,
-    onFocusChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (count <= 1) return
     val reduced = rememberReducedMotion()
-    var railFocused by remember { mutableStateOf(false) }
 
     val progressAnim = remember(cycleKey) { Animatable(0f) }
     LaunchedEffect(cycleKey, paused, reduced) {
@@ -80,46 +63,10 @@ internal fun TvSpotlightRailDock(
         }
     }
 
-    val railShape = RoundedCornerShape(999.dp)
     Column(
         modifier = modifier
-            .clip(railShape)
-            .background(if (railFocused) Color(0x6E6C7382) else Color.Transparent)
-            .border(
-                width = if (railFocused) 1.2.dp else 0.dp,
-                color = if (railFocused) Color.White.copy(alpha = 0.72f) else Color.Transparent,
-                shape = railShape,
-            )
-            .padding(horizontal = 6.dp, vertical = 8.dp)
-            .onFocusChanged {
-                if (railFocused != it.isFocused) {
-                    railFocused = it.isFocused
-                    onFocusChange(it.isFocused)
-                }
-            }
-            .onPreviewKeyEvent { ev ->
-                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (ev.key) {
-                    Key.DirectionUp -> {
-                        onStep(-1)
-                        true
-                    }
-                    Key.DirectionDown -> {
-                        onStep(1)
-                        true
-                    }
-                    Key.DirectionLeft -> {
-                        onMoveLeft()
-                        true
-                    }
-                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                        onStep(1)
-                        true
-                    }
-                    else -> false
-                }
-            }
-            .focusable(),
+            .focusProperties { canFocus = false }
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -149,11 +96,6 @@ internal fun TvSpotlightRailDock(
                         } else {
                             Modifier
                         },
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onSelect(i) },
                     ),
             ) {
                 if (active) {

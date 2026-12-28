@@ -13,6 +13,10 @@ export default defineConfig(() => ({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
+  optimizeDeps: {
+    // 仅以桌面端根入口扫描依赖，防止 Vite 默认按 **/*.html 扫描 tests/spikes、android、fpk 等无关子项目导致预构建崩溃跳过
+    entries: ["index.html"],
+  },
   build: {
     // 拆分公共供应商依赖与动态懒加载业务模块，缩减首屏主包解析体积并提升缓存命中率
     rolldownOptions: {
@@ -56,6 +60,8 @@ export default defineConfig(() => ({
         "**/docs/**",
         "**/tests/**",
         "**/secrets/**",
+        "**/third_party/**",
+        "**/本地commit/**",
       ],
     },
   },

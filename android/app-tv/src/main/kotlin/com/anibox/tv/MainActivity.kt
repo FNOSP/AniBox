@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.anibox.core.tvbox.SpiderDialogGuard
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.app.TvAppContainer
 import com.anibox.tv.app.TvImageCache
@@ -30,6 +31,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SpiderDialogGuard.installToastFilter()
         TvImageCache.initForDevice(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyCinemaFullscreen()

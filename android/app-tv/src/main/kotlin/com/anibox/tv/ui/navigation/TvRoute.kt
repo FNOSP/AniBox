@@ -3,7 +3,17 @@ package com.anibox.tv.ui.navigation
 import com.anibox.core.model.FnEpisode
 import com.anibox.core.model.FnLibrary
 import com.anibox.core.model.FnMediaItem
+import com.anibox.core.model.PlaybackRequest
+import com.anibox.core.tvbox.OnlinePlayContext
 import com.anibox.tv.data.TvIptvChannel
+
+/**
+ * TV 端在线源直链起播上下文（封装首集已解析直链 + 在线源选集切集信息）。
+ */
+data class TvOnlinePlayRoute(
+    val initialRequest: PlaybackRequest,
+    val context: OnlinePlayContext,
+)
 
 /**
  * TV 端全站导航路由定义。
@@ -32,6 +42,7 @@ sealed interface TvRoute {
         val fromStart: Boolean = false,
         val logoUrl: String? = null,
         val fallbackBackdrop: String? = null,
+        val onlinePlay: TvOnlinePlayRoute? = null,
         val backTo: TvRoute = Main,
     ) : TvRoute
 

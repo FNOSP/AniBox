@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,18 +40,20 @@ fun TvProfileNasIptvPane(
     val scope = rememberCoroutineScope()
     val nasPrefs by container.prefStore.nasIptvPrefs.collectAsState()
     val danmakuPrefs by container.prefStore.danmakuPrefs.collectAsState()
+    val onlineState by container.onlineSourceStore.state.collectAsState()
     val iptvState by container.iptvRepository.state.collectAsState()
     val pairState by container.lanPushServer.sessionState.collectAsState()
 
-    DisposableEffect(Unit) {
-        container.lanPushServer.createSession(TvPairPurpose.CONFIG)
+    val sessionOwner = remember { Any() }
+    DisposableEffect(sessionOwner) {
+        container.lanPushServer.createSession(TvPairPurpose.CONFIG, owner = sessionOwner)
         onDispose {
-            container.lanPushServer.clearSession()
+            container.lanPushServer.clearSession(owner = sessionOwner)
         }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        ProfileSectionCard(title = "AniBox 手机扫码同步直播源 / NAS / 弹幕") {
+        ProfileSectionCard(title = "AniBox 手机扫码同步直播源 / 在线源 / NAS / 弹幕") {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -64,6 +67,14 @@ fun TvProfileNasIptvPane(
                     InfoLine("AniBox NAS", nasPrefs.nasBaseUrl.ifBlank { "未配对" })
                     InfoLine("自定义 M3U", nasPrefs.customM3uUrl.ifBlank { "未配置" })
                     InfoLine("自建弹幕", danmakuPrefs.customApiUrl.ifBlank { "未配置" })
+                    InfoLine(
+                        "在线源",
+                        if (onlineState.panelEnabled) {
+                            "已开启（启用 ${onlineState.enabledCount} / ${onlineState.vodSources.size} 个）"
+                        } else {
+                            "已关闭（共 ${onlineState.vodSources.size} 个）"
+                        },
+                    )
                     InfoLine(
                         "已同步频道",
                         when {
@@ -109,7 +120,11 @@ fun TvProfileNasIptvPane(
                         }
                         TvActionPill(
                             onClick = {
-                                val wait = container.lanPushServer.createSession(TvPairPurpose.CONFIG, manual = true)
+                                val wait = container.lanPushServer.createSession(
+                                    TvPairPurpose.CONFIG,
+                                    manual = true,
+                                    owner = sessionOwner,
+                                )
                                 if (wait > 0) {
                                     TvToastBus.show("刷新太频繁，请 $wait 秒后再试")
                                 } else {

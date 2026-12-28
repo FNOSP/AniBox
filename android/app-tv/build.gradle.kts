@@ -62,6 +62,7 @@ dependencies {
     implementation(project(":core-network"))
     implementation(project(":core-danmaku"))
     implementation(project(":core-player"))
+    implementation(project(":core-tvbox"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

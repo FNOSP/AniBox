@@ -111,7 +111,7 @@ internal fun TvPlayerOsdOverlay(
     playerState: PlayerUiState,
     positionSec: Double,
     repository: FnMediaRepository,
-    session: FnSession,
+    session: FnSession?,
     progressFocus: FocusRequester,
     bottomRowFirstFocus: FocusRequester,
     skipTipFocus: FocusRequester,

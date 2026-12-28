@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -73,6 +74,7 @@ enum class TvProfileSection(
     ACCOUNT("账号与连接", Icons.Rounded.AccountCircle),
     PLAYBACK("播放与画质", Icons.Rounded.Tune),
     DANMAKU("弹幕体验", Icons.Rounded.ChatBubbleOutline),
+    ONLINE_SOURCES("在线源", Icons.Rounded.Public),
     NAS_IPTV("直播与媒体库", Icons.Rounded.LiveTv),
     ABOUT("系统与更新", Icons.Rounded.Info),
 }
@@ -109,13 +111,13 @@ fun TvProfileScreen(
             .padding(horizontal = TvMetrics.OverscanHorizontal),
         horizontalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        // 左侧 Apple TV 浅灰半透玻璃设置侧栏（独立保留顶/底安全距，不裁切右侧滚动视口）
+        // 左侧 Apple TV 浅灰半透玻璃设置侧栏（独立保留顶/底安全距，确保 6 项在 540dp 一屏全显无裁切）
         Column(
             modifier = Modifier
                 .width(308.dp)
                 .fillMaxHeight()
-                .padding(top = TvMetrics.TopBarClearance + 10.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(top = TvMetrics.TopBarClearance + 6.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // 顶部极简个人名片卡（浅灰半透玻璃）
             Row(
@@ -125,13 +127,13 @@ fun TvProfileScreen(
                         shape = RoundedCornerShape(TvMetrics.RadiusLg),
                         level = TvGlassLevel.PANEL,
                     )
-                    .padding(20.dp),
+                    .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(54.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
@@ -140,14 +142,14 @@ fun TvProfileScreen(
                         imageVector = Icons.Rounded.AccountCircle,
                         contentDescription = null,
                         tint = palette.textPrimary,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(30.dp),
                     )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
                     Text(
                         text = session?.username?.ifBlank { "飞牛用户" } ?: "游客模式",
                         color = palette.textPrimary,
-                        fontSize = 19.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -162,8 +164,6 @@ fun TvProfileScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-
             val entries = TvProfileSection.entries
             Column(
                 modifier = Modifier
@@ -172,7 +172,7 @@ fun TvProfileScreen(
                         enter = { sectionRequesters[latestActiveSection] ?: FocusRequester.Default }
                     }
                     .focusGroup(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 entries.forEachIndexed { index, sec ->
                     val selected = sec == activeSection
@@ -237,6 +237,7 @@ fun TvProfileScreen(
 
                         TvProfileSection.PLAYBACK -> TvProfilePlaybackPane()
                         TvProfileSection.DANMAKU -> TvProfileDanmakuPane()
+                        TvProfileSection.ONLINE_SOURCES -> TvProfileOnlineSourcesPane()
                         TvProfileSection.NAS_IPTV -> TvProfileNasIptvPane(libraries = libraries)
                         TvProfileSection.ABOUT -> TvProfileAboutPane()
                     }
@@ -321,7 +322,7 @@ private fun TvProfileNavItem(
                 }
             }
             .tvClickable(onClick = onEnterRightPane)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {

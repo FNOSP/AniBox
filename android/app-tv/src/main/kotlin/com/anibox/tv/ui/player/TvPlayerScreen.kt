@@ -60,6 +60,7 @@ import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.model.VideoAspectMode
 import com.anibox.core.player.PlaybackEngineMode
+import com.anibox.core.tvbox.OnlineSourceSessionCache
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.app.TvImageCache
 import com.anibox.tv.data.TvDanmakuAutoMatcher
@@ -69,6 +70,7 @@ import com.anibox.tv.data.TvWatchRecord
 import com.anibox.tv.player.TvDisplayRefreshController
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.navigation.TvOnlinePlayRoute
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -97,10 +99,11 @@ fun TvPlayerScreen(
     episodes: List<FnEpisode>,
     preferredMediaGuid: String?,
     fromStart: Boolean,
-    session: FnSession,
+    session: FnSession?,
     onBack: () -> Unit,
     logoUrl: String? = null,
     fallbackBackdrop: String? = null,
+    onlinePlay: TvOnlinePlayRoute? = null,
 ) {
     val context = LocalContext.current
     val container = LocalTvContainer.current
@@ -117,16 +120,33 @@ fun TvPlayerScreen(
     val afrController = remember(context) { TvDisplayRefreshController(context as? Activity) }
     val overlay = remember { TvPlayerOverlayState() }
 
+    val initialMappedEpisodes = remember(onlinePlay, episodes) {
+        if (onlinePlay != null) {
+            onlinePlay.context.episodes.mapIndexed { idx, ep ->
+                val epNum = Regex("""(\d+)""").find(ep.name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: (idx + 1)
+                FnEpisode(
+                    guid = "online:$idx",
+                    title = ep.name,
+                    episodeNumber = epNum,
+                    seasonNumber = 1,
+                )
+            }
+        } else {
+            episodes
+        }
+    }
+
     var currentGuid by remember(initialTargetGuid) { mutableStateOf(initialTargetGuid) }
     var currentTitle by remember(initialTargetGuid) { mutableStateOf(initialTitle) }
     var resolvedSeriesTitle by remember(initialTargetGuid, seriesTitle) { mutableStateOf(seriesTitle) }
     var resolvedSeasonNum by remember(initialTargetGuid) { mutableIntStateOf(1) }
     var resolvedEpisodeNum by remember(initialTargetGuid) { mutableIntStateOf(0) }
     var danmakuReloadTick by remember { mutableIntStateOf(0) }
-    var resolvedEpisodes by remember(initialTargetGuid, episodes) { mutableStateOf(episodes) }
+    var resolvedEpisodes by remember(initialTargetGuid, initialMappedEpisodes) { mutableStateOf(initialMappedEpisodes) }
     var resolvedLogoUrl by remember(initialTargetGuid, logoUrl) { mutableStateOf(logoUrl) }
     var resolvedFallbackBackdrop by remember(initialTargetGuid, fallbackBackdrop) { mutableStateOf(fallbackBackdrop) }
     var activePlayInfo by remember { mutableStateOf<FnPlayInfo?>(null) }
+    var initialOnlineReqConsumed by remember(onlinePlay) { mutableStateOf(false) }
     var nasSubtitles by remember { mutableStateOf<List<FnTrackItem>>(emptyList()) }
     var danmakuItems by remember { mutableStateOf<List<DanmakuItem>>(emptyList()) }
     var danmakuStatus by remember { mutableStateOf("") }
@@ -307,8 +327,70 @@ fun TvPlayerScreen(
         controller.setSubtitleScale(playerPrefs.subtitleScale)
         controller.setAudioPassthrough(playerPrefs.audioPassthrough)
 
+        // 1A. 在线源直链播放模式（免飞牛登录直连播放，支持选集条无缝切集与多源弹幕自动匹配）
+        if (onlinePlay != null) {
+            val ctx = onlinePlay.context
+            val targetIdx = currentGuid.removePrefix("online:").toIntOrNull() ?: ctx.currentIndex
+            val targetEp = ctx.episodes.getOrNull(targetIdx)
+            if (targetEp == null) {
+                loadError = "无效的在线分集"
+                return@LaunchedEffect
+            }
+            val parsedEpNum = Regex("""(\d+)""").find(targetEp.name)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: (targetIdx + 1)
+            resolvedSeriesTitle = ctx.workTitle.ifBlank { seriesTitle }
+            resolvedSeasonNum = 1
+            resolvedEpisodeNum = parsedEpNum
+            currentTitle = "${ctx.workTitle} ${targetEp.name}".trim()
+            OnlineSourceSessionCache.updateLastPlayed(ctx.workTitle, targetEp.url)
+
+            val requestRes = if (!initialOnlineReqConsumed && targetIdx == ctx.currentIndex) {
+                initialOnlineReqConsumed = true
+                Result.success(onlinePlay.initialRequest)
+            } else {
+                container.tvboxEngine.resolvePlayUrl(ctx.source, targetEp.url).map { play ->
+                    PlaybackRequest(
+                        url = play.url,
+                        title = currentTitle,
+                        userAgent = play.userAgent.takeIf { it.isNotBlank() },
+                        referer = play.referer.takeIf { it.isNotBlank() },
+                    )
+                }
+            }
+            requestRes.onFailure { err ->
+                loadError = err.message.orEmpty().ifBlank { "解析在线播放地址失败" }
+            }.onSuccess { req ->
+                if (stoppedRef.get()) return@onSuccess
+                val shader = if (playerPrefs.autoAnimeShader && playerPrefs.defaultShader == ShaderPreset.OFF) {
+                    ShaderPreset.A4K_FAST_A
+                } else {
+                    playerPrefs.defaultShader
+                }
+                activePlayInfo = FnPlayInfo(
+                    itemGuid = currentGuid,
+                    mediaGuid = currentGuid,
+                    title = currentTitle,
+                    streamUrl = req.url,
+                    isLive = false,
+                )
+                controller.load(
+                    req.copy(
+                        title = currentTitle,
+                        initialShader = shader,
+                    ),
+                )
+                ownedGenRef.set(controller.currentGeneration())
+            }
+            return@LaunchedEffect
+        }
+
+        val activeSession = session ?: run {
+            loadError = "请先连接飞牛服务器"
+            return@LaunchedEffect
+        }
+
         val playRes = container.mediaRepository.fetchPlayInfo(
-            session = session,
+            session = activeSession,
             targetGuid = currentGuid,
             preferredMediaGuid = preferredMediaGuid,
         )
@@ -318,7 +400,7 @@ fun TvPlayerScreen(
             activePlayInfo = info
             if (currentTitle.isBlank()) currentTitle = info.title
             val startPos = if (fromStart && currentGuid == initialTargetGuid) 0.0 else info.resumeSec
-            val isAnime = runCatching { container.mediaRepository.detectIsAnimeItem(session, info.itemGuid) }
+            val isAnime = runCatching { container.mediaRepository.detectIsAnimeItem(activeSession, info.itemGuid) }
                 .getOrDefault(false)
             val shader = if (playerPrefs.autoAnimeShader && isAnime && playerPrefs.defaultShader == ShaderPreset.OFF) {
                 ShaderPreset.A4K_FAST_A
@@ -341,7 +423,7 @@ fun TvPlayerScreen(
             // 并发拉取飞牛外挂字幕
             launch {
                 val streamInfo = runCatching {
-                    container.mediaRepository.fetchStreamInfo(session, info.itemGuid)
+                    container.mediaRepository.fetchStreamInfo(activeSession, info.itemGuid)
                 }.getOrNull()
                 nasSubtitles = streamInfo?.subtitleTracks?.filter { it.isExternal }.orEmpty()
             }
@@ -365,7 +447,7 @@ fun TvPlayerScreen(
                     resolvedEpisodeNum <= 0 ||
                     resolvedSeriesTitle.isBlank()
                 if (needDetail) {
-                    val detail = runCatching { container.mediaRepository.fetchItemDetail(session, info.itemGuid) }.getOrNull()
+                    val detail = runCatching { container.mediaRepository.fetchItemDetail(activeSession, info.itemGuid) }.getOrNull()
                     if (detail != null) {
                         if (detail.title.isNotBlank() && !Regex("^第\\s*\\d+\\s*[集话話]").matches(detail.title.trim())) {
                             resolvedSeriesTitle = detail.title
@@ -393,17 +475,17 @@ fun TvPlayerScreen(
                         if (resolvedEpisodes.isEmpty()) {
                             val fetchedEps = when {
                                 detail.type.equals("Episode", ignoreCase = true) && detail.parentGuid.isNotBlank() ->
-                                    runCatching { container.mediaRepository.fetchEpisodes(session, detail.parentGuid) }
+                                    runCatching { container.mediaRepository.fetchEpisodes(activeSession, detail.parentGuid) }
                                         .getOrDefault(emptyList())
                                 detail.type.equals("Season", ignoreCase = true) ->
-                                    runCatching { container.mediaRepository.fetchEpisodes(session, detail.guid) }
+                                    runCatching { container.mediaRepository.fetchEpisodes(activeSession, detail.guid) }
                                         .getOrDefault(emptyList())
                                 detail.type.equals("TV", ignoreCase = true) || detail.type.equals("Series", ignoreCase = true) -> {
-                                    val seasons = runCatching { container.mediaRepository.fetchSeasons(session, detail.guid) }
+                                    val seasons = runCatching { container.mediaRepository.fetchSeasons(activeSession, detail.guid) }
                                         .getOrDefault(emptyList())
                                     val firstSeason = seasons.firstOrNull()
                                     if (firstSeason != null) {
-                                        runCatching { container.mediaRepository.fetchEpisodes(session, firstSeason.guid) }
+                                        runCatching { container.mediaRepository.fetchEpisodes(activeSession, firstSeason.guid) }
                                             .getOrDefault(emptyList())
                                     } else {
                                         emptyList()
@@ -483,7 +565,7 @@ fun TvPlayerScreen(
             delay(12_000L)
             val pos = controller.currentPositionSec
             val dur = controller.state.value.durationSec
-            if (pos > 3.0 && dur > 10.0) {
+            if (pos > 3.0 && dur > 10.0 && onlinePlay == null && session != null) {
                 runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
                 container.prefStore.recordWatch(
                     TvWatchRecord(
@@ -662,7 +744,7 @@ fun TvPlayerScreen(
             val info = activePlayInfo
             val pos = controller.currentPositionSec
             val dur = controller.state.value.durationSec
-            if (info != null && pos > 3.0 && dur > 10.0) {
+            if (info != null && pos > 3.0 && dur > 10.0 && onlinePlay == null && session != null) {
                 scope.launch {
                     runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
                 }
@@ -686,7 +768,7 @@ fun TvPlayerScreen(
             val info = activePlayInfo
             val pos = controller.currentPositionSec
             val dur = controller.state.value.durationSec
-            if (info != null && pos > 3.0 && dur > 10.0) {
+            if (info != null && pos > 3.0 && dur > 10.0 && onlinePlay == null && session != null) {
                 scope.launch {
                     runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
                 }
@@ -1206,11 +1288,12 @@ fun TvPlayerScreen(
                 TvToastBus.show(if (sid == null) "已关闭字幕" else "已切换字幕")
             },
             onLoadNasSubtitle = { sub ->
+                val activeSession = session ?: return@TvPlayerCenterDialogHost
                 scope.launch {
                     TvToastBus.show("正在下载字幕：${sub.title}")
                     val ext = sub.codec.lowercase().takeIf { it in setOf("ass", "ssa", "srt", "vtt") } ?: "ass"
                     val outFile = File(context.cacheDir, "subs/${sub.guid}.$ext")
-                    container.mediaRepository.downloadSubtitle(session, sub.guid, outFile)
+                    container.mediaRepository.downloadSubtitle(activeSession, sub.guid, outFile)
                         .onSuccess { file ->
                             controller.addAssSubtitle(file.absolutePath, select = true, title = sub.title)
                             TvToastBus.show("已挂载字幕：${sub.title}")

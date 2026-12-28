@@ -29,6 +29,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,9 +59,11 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSeason
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.FnStreamInfo
+import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.TmdbDetailExtras
 import com.anibox.core.network.BgmWorkSummary
 import com.anibox.core.network.MultiRatingItem
+import com.anibox.core.tvbox.OnlinePlayContext
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
@@ -95,6 +98,12 @@ fun TvDetailScreen(
         logoUrl: String?,
         fallbackBackdrop: String?,
     ) -> Unit,
+    onPlayOnline: (
+        request: PlaybackRequest,
+        context: OnlinePlayContext,
+        logoUrl: String?,
+        fallbackBackdrop: String?,
+    ) -> Unit = { _, _, _, _ -> },
 ) {
     val container = LocalTvContainer.current
     val palette = TvThemeTokens.palette
@@ -129,6 +138,8 @@ fun TvDetailScreen(
     var loadingBase by remember(itemGuid) { mutableStateOf(currentItem == null) }
     var isFavorite by remember(itemGuid) { mutableStateOf((cachedBundle?.item ?: seedItem)?.isFavorite == true) }
     var isWatched by remember(itemGuid) { mutableStateOf((cachedBundle?.item ?: seedItem)?.watched == true) }
+    val onlineState by container.onlineSourceStore.state.collectAsState()
+    var onlineQuickPlay by remember(itemGuid) { mutableStateOf(TvOnlineQuickPlayState()) }
 
     BackHandler(onBack = onBack)
 
@@ -247,7 +258,16 @@ fun TvDetailScreen(
 
     fun triggerPlay(fromStart: Boolean) {
         if (discoverOnly || session == null) {
-            TvToastBus.show("该作品暂未入库飞牛影视，入库后即可直连播放")
+            val action = onlineQuickPlay.playAction
+            if (action != null) {
+                action()
+            } else if (onlineQuickPlay.searching) {
+                TvToastBus.show("正在搜索在线源，请稍候")
+            } else if (onlineState.panelEnabled && onlineState.enabledCount > 0) {
+                TvToastBus.show("暂未搜索到可用在线源，可在下方点击重新搜索")
+            } else {
+                TvToastBus.show("该作品暂未入库，可在「我的 → 在线源」开启在线播放")
+            }
             return
         }
         val target = resumeEpisode?.guid ?: item.guid
@@ -431,6 +451,8 @@ fun TvDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             val playText = when {
+                                (discoverOnly || session == null) && onlineQuickPlay.available && onlineQuickPlay.label.isNotBlank() ->
+                                    onlineQuickPlay.label
                                 discoverOnly || session == null -> "暂未入库"
                                 resumeEpisode != null && resumeEpisode.watchedSec > 10.0 ->
                                     "继续播放 第 ${resumeEpisode.episodeNumber} 集"
@@ -446,7 +468,11 @@ fun TvDetailScreen(
                                 verticalPadding = 14.dp,
                                 modifier = Modifier.focusRequester(playFocus),
                             ) { _, fg ->
-                                TvAnimatedIcon(Icons.Rounded.PlayArrow, null, tint = fg, modifier = Modifier.size(24.dp))
+                                if ((discoverOnly || session == null) && onlineQuickPlay.searching) {
+                                    CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                } else {
+                                    TvAnimatedIcon(Icons.Rounded.PlayArrow, null, tint = fg, modifier = Modifier.size(24.dp))
+                                }
                                 Text(playText, color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             }
 
@@ -507,6 +533,25 @@ fun TvDetailScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // 未入库 / 发现页影片自动展示 TV 端在线源搜源与选集直链播放面板
+            if (discoverOnly || session == null) {
+                item(key = "detail_online_sources") {
+                    TvDetailOnlineSourcesSection(
+                        workTitle = item.title,
+                        autoSearch = true,
+                        onPlayDirect = { req, ctx ->
+                            onPlayOnline(
+                                req,
+                                ctx,
+                                logoUrl,
+                                item.backdropPath ?: item.posterPath,
+                            )
+                        },
+                        onQuickPlayStateChange = { onlineQuickPlay = it },
+                    )
                 }
             }
 

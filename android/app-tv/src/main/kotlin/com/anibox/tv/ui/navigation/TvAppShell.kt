@@ -27,6 +27,7 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.app.TvImageCache
+import com.anibox.tv.data.TvConfigSyncApplier
 import com.anibox.tv.data.TvLanPushEvent
 import com.anibox.tv.data.TvPerformanceMode
 import com.anibox.tv.ui.components.LocalTvLitePerformance
@@ -87,33 +88,17 @@ fun TvAppShell(
         TvImageCache.setLiteMode(isLitePerf)
     }
 
-    // 全局监听手机扫码推送配置（M3U / NAS / 弹幕源），立刻落盘并异步同步直播频道
+    // 全局监听手机扫码推送配置（在线源 / M3U / NAS / 弹幕源），立刻落盘并同步刷新
     LaunchedEffect(Unit) {
         container.lanPushServer.events.collect { ev ->
             if (ev is TvLanPushEvent.ConfigPush) {
-                container.prefStore.updateNasIptvPrefs { cur ->
-                    cur.copy(
-                        nasBaseUrl = ev.nasBaseUrl.ifBlank { cur.nasBaseUrl },
-                        nasAuthCode = ev.nasAuthCode.ifBlank { cur.nasAuthCode },
-                        customM3uUrl = ev.customM3uUrl.ifBlank { cur.customM3uUrl },
-                    )
-                }
-                if (ev.customDanmuUrl.isNotBlank()) {
-                    container.prefStore.updateDanmakuPrefs { it.copy(customApiUrl = ev.customDanmuUrl) }
-                }
-                TvToastBus.show("已收到手机同步配置，正在拉取直播频道")
-                val latest = container.prefStore.nasIptvPrefs.value
-                scope.launch {
-                    container.iptvRepository.sync(latest, force = true)
-                        .onSuccess { count ->
-                            if (count > 0) {
-                                TvToastBus.show("已同步 $count 个直播频道")
-                            }
-                        }
-                        .onFailure { err ->
-                            TvToastBus.show(err.message.orEmpty().ifBlank { "拉取直播频道失败" })
-                        }
-                }
+                TvConfigSyncApplier.apply(
+                    container = container,
+                    bundle = ev.bundle,
+                    scope = scope,
+                    fromDevice = ev.fromDevice,
+                    showToast = true,
+                )
             }
         }
     }
@@ -396,11 +381,22 @@ fun TvAppShell(
                             backTo = activeRoute,
                         )
                     },
+                    onPlayOnline = { req, ctx, logoUrl, fallbackBackdrop ->
+                        route = TvRoute.Player(
+                            targetGuid = "online:${ctx.currentIndex}",
+                            displayTitle = req.title.ifBlank { ctx.workTitle },
+                            seriesTitle = ctx.workTitle,
+                            logoUrl = logoUrl,
+                            fallbackBackdrop = fallbackBackdrop,
+                            onlinePlay = TvOnlinePlayRoute(initialRequest = req, context = ctx),
+                            backTo = activeRoute,
+                        )
+                    },
                 )
             }
 
             is TvRoute.Player -> {
-                if (session == null) {
+                if (session == null && activeRoute.onlinePlay == null) {
                     route = activeRoute.backTo
                 } else {
                     TvPlayerScreen(
@@ -412,6 +408,7 @@ fun TvAppShell(
                         fromStart = activeRoute.fromStart,
                         logoUrl = activeRoute.logoUrl,
                         fallbackBackdrop = activeRoute.fallbackBackdrop,
+                        onlinePlay = activeRoute.onlinePlay,
                         session = session,
                         onBack = {
                             homeRefreshTick++

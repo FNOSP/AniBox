@@ -12,12 +12,14 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.network.MdblistRatingsClient
 import com.anibox.core.network.TmdbLogoClient
 import com.anibox.core.player.MpvPlayerController
+import com.anibox.core.tvbox.TvboxRuntimeEngine
 import com.anibox.tv.BuildConfig
 import com.anibox.tv.data.TvDetailRepository
 import com.anibox.tv.data.TvHomeRepository
 import com.anibox.tv.data.TvIptvRepository
 import com.anibox.tv.data.TvLanPushServer
 import com.anibox.tv.data.TvNasServiceClient
+import com.anibox.tv.data.TvOnlineSourceStore
 import com.anibox.tv.data.TvPrefStore
 import com.anibox.tv.data.TvSessionStore
 
@@ -30,6 +32,8 @@ class TvAppContainer(context: Context) {
 
     val sessionStore = TvSessionStore(appContext)
     val prefStore = TvPrefStore(appContext)
+    val onlineSourceStore = TvOnlineSourceStore(appContext)
+    val tvboxEngine by lazy { TvboxRuntimeEngine.get(appContext) }
 
     val apiClient = FnApiClient(
         FnAuthxCredentials(

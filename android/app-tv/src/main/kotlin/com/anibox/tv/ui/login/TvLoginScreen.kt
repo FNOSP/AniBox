@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.TvPairPurpose
 import com.anibox.tv.app.LocalTvContainer
+import com.anibox.tv.data.TvConfigSyncApplier
 import com.anibox.tv.data.TvConfigSyncBundle
 import com.anibox.tv.data.TvLanPushEvent
 import com.anibox.tv.data.TvPairStage
@@ -100,28 +101,27 @@ fun TvLoginScreen(
     val pairState by container.lanPushServer.sessionState.collectAsState()
     var remainingSec by remember { mutableIntStateOf(600) }
 
+    val sessionOwner = remember { Any() }
+
     fun refreshQrCode(manual: Boolean = true) {
-        val cooldown = container.lanPushServer.createSession(TvPairPurpose.LOGIN, manual = manual)
+        val cooldown = container.lanPushServer.createSession(
+            TvPairPurpose.LOGIN,
+            manual = manual,
+            owner = sessionOwner,
+        )
         if (cooldown > 0) {
             TvToastBus.show("刷新太频繁，请 $cooldown 秒后再试")
         }
     }
 
-    fun applyOptionalConfigSync(bundle: TvConfigSyncBundle?) {
-        if (bundle == null || !bundle.hasAny) return
-        container.prefStore.updateNasIptvPrefs { cur ->
-            cur.copy(
-                nasBaseUrl = bundle.nasBaseUrl.ifBlank { cur.nasBaseUrl },
-                nasAuthCode = bundle.nasAuthCode.ifBlank { cur.nasAuthCode },
-                customM3uUrl = bundle.customM3uUrl.ifBlank { cur.customM3uUrl },
-            )
-        }
-        if (bundle.customDanmuUrl.isNotBlank()) {
-            container.prefStore.updateDanmakuPrefs { it.copy(customApiUrl = bundle.customDanmuUrl) }
-        }
-        scope.launch {
-            container.iptvRepository.sync(container.prefStore.nasIptvPrefs.value, force = true)
-        }
+    fun applyOptionalConfigSync(bundle: TvConfigSyncBundle?, fromDevice: String = "") {
+        TvConfigSyncApplier.apply(
+            container = container,
+            bundle = bundle,
+            scope = scope,
+            fromDevice = fromDevice,
+            showToast = false,
+        )
     }
 
     fun submitLogin(srv: String, usr: String, pwd: String, syncBundle: TvConfigSyncBundle? = null) {
@@ -158,10 +158,10 @@ fun TvLoginScreen(
     }
 
     // 进入登录页时联网生成 10 分钟动态一次性二维码，离开时立刻销毁并停止轮询
-    DisposableEffect(Unit) {
-        container.lanPushServer.createSession(TvPairPurpose.LOGIN, manual = false)
+    DisposableEffect(sessionOwner) {
+        container.lanPushServer.createSession(TvPairPurpose.LOGIN, manual = false, owner = sessionOwner)
         onDispose {
-            container.lanPushServer.clearSession()
+            container.lanPushServer.clearSession(owner = sessionOwner)
         }
     }
 
@@ -182,8 +182,13 @@ fun TvLoginScreen(
             when (ev) {
                 is TvLanPushEvent.FnSessionTransfer -> {
                     val saved = container.sessionStore.save(ev.session)
-                    applyOptionalConfigSync(ev.configSync)
-                    val tip = if (ev.fromDevice.isNotBlank()) "已接收 ${ev.fromDevice} 扫码授权" else "手机扫码授权成功"
+                    applyOptionalConfigSync(ev.configSync, ev.fromDevice)
+                    val onlineTip = if (ev.configSync?.tvboxSyncProvided == true) "并同步在线源" else ""
+                    val tip = if (ev.fromDevice.isNotBlank()) {
+                        "已接收 ${ev.fromDevice} 扫码授权$onlineTip"
+                    } else {
+                        "手机扫码授权成功$onlineTip"
+                    }
                     TvToastBus.show(tip)
                     onLoginSuccess(saved)
                 }

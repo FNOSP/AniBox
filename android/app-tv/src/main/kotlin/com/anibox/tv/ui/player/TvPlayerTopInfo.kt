@@ -58,7 +58,7 @@ internal fun TvPlayerTopInfo(
     playerState: PlayerUiState,
     titleHidden: Boolean,
     repository: FnMediaRepository,
-    session: FnSession,
+    session: FnSession?,
     modifier: Modifier = Modifier,
 ) {
     val titleAlpha by animateFloatAsState(

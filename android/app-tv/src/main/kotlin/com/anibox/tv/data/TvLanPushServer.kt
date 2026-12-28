@@ -10,6 +10,8 @@ import com.anibox.core.network.TvPairingProtocol
 import com.anibox.core.network.TvRelayCreateRequest
 import com.anibox.core.network.TvRelayCreateResponse
 import com.anibox.core.network.TvRelayPollResponse
+import com.anibox.core.network.TvboxLiveSource
+import com.anibox.core.network.TvboxVodSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,10 +60,17 @@ data class TvConfigSyncBundle(
     val nasAuthCode: String = "",
     val customM3uUrl: String = "",
     val customDanmuUrl: String = "",
+    val tvboxSyncProvided: Boolean = false,
+    val tvboxPanelEnabled: Boolean = false,
+    val tvboxLastConfigUrl: String = "",
+    val tvboxVodSources: List<TvboxVodSource> = emptyList(),
+    val tvboxLiveSources: List<TvboxLiveSource> = emptyList(),
 ) {
+    val hasNasOrIptv: Boolean
+        get() = nasBaseUrl.isNotBlank() || nasAuthCode.isNotBlank() || customM3uUrl.isNotBlank()
+
     val hasAny: Boolean
-        get() = nasBaseUrl.isNotBlank() || nasAuthCode.isNotBlank() ||
-            customM3uUrl.isNotBlank() || customDanmuUrl.isNotBlank()
+        get() = hasNasOrIptv || customDanmuUrl.isNotBlank() || tvboxSyncProvided
 }
 
 sealed interface TvLanPushEvent {
@@ -80,10 +89,7 @@ sealed interface TvLanPushEvent {
     ) : TvLanPushEvent
 
     data class ConfigPush(
-        val nasBaseUrl: String,
-        val nasAuthCode: String,
-        val customM3uUrl: String,
-        val customDanmuUrl: String,
+        val bundle: TvConfigSyncBundle,
         val fromDevice: String = "",
     ) : TvLanPushEvent
 
@@ -111,6 +117,9 @@ class TvLanPushServer {
     private var sessionJob: Job? = null
 
     @Volatile
+    private var activeOwner: Any? = null
+
+    @Volatile
     private var lastCreateRequestMs: Long = 0L
 
     private val _events = MutableSharedFlow<TvLanPushEvent>(extraBufferCapacity = 16)
@@ -124,7 +133,10 @@ class TvLanPushServer {
      * @param manual 是否由用户手动点击刷新触发；手动刷新受 10 秒冷却限制，防止频繁刷码。
      * @return 若处于冷却中则返回剩余冷却秒数（> 0），否则返回 0 表示已发起创建。
      */
-    fun createSession(purpose: TvPairPurpose, manual: Boolean = false): Int {
+    fun createSession(purpose: TvPairPurpose, manual: Boolean = false, owner: Any? = null): Int {
+        if (owner != null) {
+            activeOwner = owner
+        }
         val now = System.currentTimeMillis()
         if (manual && lastCreateRequestMs > 0L) {
             val elapsed = now - lastCreateRequestMs
@@ -216,7 +228,11 @@ class TvLanPushServer {
         }
     }
 
-    fun clearSession() {
+    fun clearSession(owner: Any? = null) {
+        if (owner != null && activeOwner != null && activeOwner !== owner) {
+            return
+        }
+        activeOwner = null
         sessionJob?.cancel()
         sessionJob = null
         _sessionState.value = null
@@ -315,6 +331,11 @@ class TvLanPushServer {
             nasAuthCode = req.nasAuthCode.trim(),
             customM3uUrl = req.customM3uUrl.trim(),
             customDanmuUrl = req.customDanmuUrl.trim(),
+            tvboxSyncProvided = req.tvboxSyncProvided,
+            tvboxPanelEnabled = req.tvboxPanelEnabled,
+            tvboxLastConfigUrl = req.tvboxLastConfigUrl.trim(),
+            tvboxVodSources = req.tvboxVodSources,
+            tvboxLiveSources = req.tvboxLiveSources,
         ).takeIf { it.hasAny }
 
         when (req.mode.lowercase()) {
@@ -349,10 +370,7 @@ class TvLanPushServer {
                 if (cfgBundle != null) {
                     _events.tryEmit(
                         TvLanPushEvent.ConfigPush(
-                            nasBaseUrl = cfgBundle.nasBaseUrl,
-                            nasAuthCode = cfgBundle.nasAuthCode,
-                            customM3uUrl = cfgBundle.customM3uUrl,
-                            customDanmuUrl = cfgBundle.customDanmuUrl,
+                            bundle = cfgBundle,
                             fromDevice = device,
                         ),
                     )

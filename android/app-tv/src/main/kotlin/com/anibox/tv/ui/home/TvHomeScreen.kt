@@ -162,15 +162,30 @@ fun TvHomeScreen(
     val validContinue = remember(data.continueWatching) {
         data.continueWatching.filterNot { it.type == "LiveChannel" }
     }
+    val canDock = data.heroItems.isNotEmpty() && validContinue.isNotEmpty()
     val listState = rememberLazyListState()
     val heroVisible by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
-    // 桌面端同款默认全屏沉浸（isDocked = false），按下键缩右上小图展继续观看；滚入下方片库保持停泊态
+    // 桌面端同款默认全屏沉浸（isDocked = false），按下键/滚轮缩右上小图展继续观看；滚入下方片库保持停泊态
     var heroDocked by remember(session.accountCacheKey) { mutableStateOf(false) }
     var continueRowFocused by remember(session.accountCacheKey) { mutableStateOf(false) }
     var dockAnimGuard by remember(session.accountCacheKey) { mutableStateOf(false) }
+    var wasBelowTop by remember(session.accountCacheKey) { mutableStateOf(false) }
+
+    val scrollController = rememberTvHomeImmersiveScrollController(
+        listState = listState,
+        canDock = canDock,
+        isDocked = heroDocked,
+        onDockedChange = { target -> heroDocked = target },
+    )
+
+    val setHeroDocked: (Boolean) -> Unit = { target ->
+        scrollController.syncDockedState(target)
+        heroDocked = target
+    }
 
     LaunchedEffect(heroDocked) {
         if (heroDocked) {
+            scrollController.syncDockedState(true)
             dockAnimGuard = true
             if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
                 listState.animateScrollToItem(0, 0)
@@ -178,6 +193,7 @@ fun TvHomeScreen(
             kotlinx.coroutines.delay(520L)
             dockAnimGuard = false
         } else {
+            scrollController.syncDockedState(false)
             dockAnimGuard = false
             if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
                 listState.animateScrollToItem(0, 0)
@@ -186,7 +202,12 @@ fun TvHomeScreen(
     }
 
     LaunchedEffect(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
-        if ((listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 12) && !heroDocked) {
+        val belowTop = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 4
+        if (wasBelowTop && !belowTop) {
+            scrollController.markReachedTopNow()
+        }
+        wasBelowTop = belowTop
+        if (belowTop && !heroDocked && !scrollController.isInCollapseGuard()) {
             heroDocked = true
         }
     }
@@ -213,7 +234,11 @@ fun TvHomeScreen(
         }
     }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .tvHomeImmersiveScroll(scrollController),
+    ) {
         val viewportHeight = maxHeight
         CompositionLocalProvider(LocalBringIntoViewSpec provides homeVerticalBringSpec) {
             LazyColumn(
@@ -234,7 +259,7 @@ fun TvHomeScreen(
                             viewportHeight = viewportHeight,
                             autoPlayActive = heroVisible,
                             isDocked = heroDocked,
-                            onDockedChange = { heroDocked = it },
+                            onDockedChange = setHeroDocked,
                             onContinueFocusChanged = { continueRowFocused = it },
                             playButtonFocusRequester = contentFocusRequester,
                             onPlay = onPlayMedia,

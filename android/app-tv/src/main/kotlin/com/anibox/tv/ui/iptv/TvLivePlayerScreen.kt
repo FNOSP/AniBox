@@ -9,26 +9,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -53,7 +40,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -61,9 +47,6 @@ import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.data.TvIptvChannel
-import com.anibox.tv.ui.components.TvActionPill
-import com.anibox.tv.ui.components.TvAnimatedIcon
-import com.anibox.tv.ui.components.TvFocusCard
 import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -72,10 +55,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 全屏电视直播播放器（专攻遥控器盲操）：
- * - 上 / 下键：直接切换上一台 / 下一台；
- * - OK / 左键：呼出左侧半透明频道列表抽屉；
- * - 右键：在当前频道的多条备用线路间秒切；
+ * 全屏电视直播播放器（专攻遥控器盲操 + 左侧双栏分组频道抽屉）：
+ * - 上 / 下键：直接切换当前频道池的上一台 / 下一台；
+ * - OK / 左键 / 菜单键：呼出左侧半透毛玻璃分组频道抽屉（自动定位正在播放的频道）；
+ * - 右键（抽屉关闭时）：在当前频道的多条备用线路间秒切；
+ * - 抽屉打开时：彻底放行方向键给抽屉内的顶部「收藏 / 切线」栏、左侧分组栏与右侧频道列；
  * - 返回键：收起抽屉或退出直播。
  */
 @Composable
@@ -94,15 +78,44 @@ fun TvLivePlayerScreen(
     val playerState by controller.state.collectAsState()
     val iptvState by container.iptvRepository.state.collectAsState()
 
+    val initialChannel = channels[initialIndex.coerceIn(0, channels.lastIndex)]
+    // 抽屉全量频道池：优先复用仓库完整频道表，确保从任一分组进入后依然可在抽屉内直达全部分组与收藏
+    val allAvailableChannels = remember(iptvState.channels, channels) {
+        if (iptvState.channels.any { it.id == initialChannel.id }) {
+            iptvState.channels
+        } else {
+            channels
+        }
+    }
+    val drawerGroups = remember(allAvailableChannels, iptvState.groups) {
+        val rawGroups = iptvState.groups.ifEmpty { allAvailableChannels.map { it.group }.distinct() }
+        if (rawGroups.size > 1) {
+            listOf("全部", "收藏") + rawGroups
+        } else {
+            rawGroups.ifEmpty { listOf("全部") }
+        }
+    }
+    val initialGroupName = remember(channels, initialChannel, drawerGroups) {
+        val uniqueGroups = channels.map { it.group }.distinct()
+        when {
+            uniqueGroups.size == 1 && uniqueGroups.first() in drawerGroups -> uniqueGroups.first()
+            "全部" in drawerGroups -> "全部"
+            else -> drawerGroups.first()
+        }
+    }
+
+    var activePlaylist by remember { mutableStateOf(channels) }
     var currentIndex by remember { mutableIntStateOf(initialIndex.coerceIn(0, channels.lastIndex)) }
-    var lineIndex by remember(currentIndex) { mutableIntStateOf(0) }
+    var selectedDrawerGroup by remember { mutableStateOf(initialGroupName) }
+    var lineIndex by remember(activePlaylist, currentIndex) { mutableIntStateOf(0) }
     var drawerOpen by remember { mutableStateOf(false) }
     var bannerVisible by remember { mutableStateOf(true) }
     val rootFocus = remember { FocusRequester() }
     val ownedGenRef = remember { AtomicLong(-1L) }
     val stoppedRef = remember { AtomicBoolean(false) }
 
-    val channel = channels[currentIndex]
+    val safeIndex = currentIndex.coerceIn(0, activePlaylist.lastIndex)
+    val channel = activePlaylist[safeIndex]
     val activeLine = channel.sources.getOrNull(lineIndex) ?: channel.sources.firstOrNull()
 
     fun stopAndReleasePlayback() {
@@ -124,7 +137,8 @@ fun TvLivePlayerScreen(
     }
 
     fun switchChannel(delta: Int) {
-        currentIndex = (currentIndex + delta + channels.size) % channels.size
+        if (activePlaylist.isEmpty()) return
+        currentIndex = (safeIndex + delta + activePlaylist.size) % activePlaylist.size
         bannerVisible = true
     }
 
@@ -138,7 +152,7 @@ fun TvLivePlayerScreen(
         TvToastBus.show("已切换至 ${channel.sources[lineIndex].label}")
     }
 
-    LaunchedEffect(currentIndex, lineIndex) {
+    LaunchedEffect(channel.id, lineIndex) {
         if (stoppedRef.get()) return@LaunchedEffect
         val line = activeLine ?: return@LaunchedEffect
         container.iptvRepository.markWatched(channel.id)
@@ -155,7 +169,7 @@ fun TvLivePlayerScreen(
         ownedGenRef.set(controller.currentGeneration())
     }
 
-    LaunchedEffect(bannerVisible, currentIndex, lineIndex) {
+    LaunchedEffect(bannerVisible, channel.id, lineIndex) {
         if (!bannerVisible) return@LaunchedEffect
         delay(3800L)
         bannerVisible = false
@@ -200,11 +214,9 @@ fun TvLivePlayerScreen(
                     return@onPreviewKeyEvent true
                 }
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // 抽屉打开时将所有方向键与确认键完全交由 TvLiveChannelDrawer 处理，
+                // 彻底避免根层抢先拦截右键而导致顶部收藏/切线钮及分组栏无法右移。
                 if (drawerOpen) {
-                    if (ev.key == Key.DirectionRight) {
-                        drawerOpen = false
-                        return@onPreviewKeyEvent true
-                    }
                     return@onPreviewKeyEvent false
                 }
                 when (ev.key) {
@@ -216,7 +228,7 @@ fun TvLivePlayerScreen(
                         switchChannel(1)
                         true
                     }
-                    Key.DirectionCenter, Key.Enter, Key.DirectionLeft -> {
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.DirectionLeft, Key.Menu -> {
                         drawerOpen = true
                         true
                     }
@@ -281,13 +293,13 @@ fun TvLivePlayerScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "${currentIndex + 1}  ${channel.name}",
+                        text = "${safeIndex + 1}  ${channel.name}",
                         color = Color.White,
                         fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "${channel.group}  ${activeLine?.label.orEmpty()}  上下键换台  右键换源  确认键选台",
+                        text = "${channel.group}  ${activeLine?.label.orEmpty()}  上下键换台  右键换源  确认键打开频道菜单",
                         color = palette.textSecondary,
                         fontSize = 16.sp,
                     )
@@ -295,99 +307,36 @@ fun TvLivePlayerScreen(
             }
         }
 
-        // 左侧半透明毛玻璃频道抽屉
+        // 左侧双栏浅灰半透毛玻璃频道抽屉
         AnimatedVisibility(
             visible = drawerOpen,
             enter = slideInHorizontally { -it } + fadeIn(),
             exit = slideOutHorizontally { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.CenterStart),
         ) {
-            Column(
-                modifier = Modifier
-                    .width(410.dp)
-                    .fillMaxHeight()
-                    .background(Color(0xCC484E5C))
-                    .border(1.dp, palette.glassBorder)
-                    .padding(26.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("频道列表", color = palette.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val isFav = channel.id in iptvState.favoriteIds
-                        TvActionPill(
-                            onClick = {
-                                val added = container.iptvRepository.toggleFavorite(channel.id)
-                                TvToastBus.show(if (added) "已收藏 ${channel.name}" else "已取消收藏")
-                            },
-                            horizontalPadding = 12.dp,
-                            verticalPadding = 9.dp,
-                        ) { _, fg ->
-                            TvAnimatedIcon(
-                                if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                "收藏",
-                                tint = if (isFav) palette.danger else fg,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        TvActionPill(
-                            onClick = { switchLine() },
-                            horizontalPadding = 12.dp,
-                            verticalPadding = 9.dp,
-                        ) { _, fg ->
-                            TvAnimatedIcon(Icons.Rounded.SwapHoriz, "切线", tint = fg, modifier = Modifier.size(20.dp))
-                        }
+            TvLiveChannelDrawer(
+                allChannels = allAvailableChannels,
+                groupNames = drawerGroups,
+                favoriteIds = iptvState.favoriteIds,
+                currentChannel = channel,
+                currentLineIndex = lineIndex,
+                selectedGroup = selectedDrawerGroup,
+                onSelectGroup = { selectedDrawerGroup = it },
+                onPickChannel = { groupChannels, picked ->
+                    if (groupChannels.isNotEmpty()) {
+                        activePlaylist = groupChannels
+                        currentIndex = groupChannels.indexOfFirst { it.id == picked.id }.coerceAtLeast(0)
                     }
-                }
-
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    itemsIndexed(channels, key = { _, ch -> "dr_${ch.id}" }) { idx, ch ->
-                        val active = idx == currentIndex
-                        TvFocusCard(
-                            onClick = {
-                                currentIndex = idx
-                                drawerOpen = false
-                                bannerVisible = true
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            focusedScale = 1.03f,
-                            unfocusedBg = if (active) palette.accentSoft else Color.Transparent,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "${idx + 1}  ${ch.name}",
-                                    color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 18.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = ch.group,
-                                    color = palette.textMuted,
-                                    fontSize = 14.sp,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+                    drawerOpen = false
+                    bannerVisible = true
+                },
+                onToggleFavorite = { targetCh ->
+                    val added = container.iptvRepository.toggleFavorite(targetCh.id)
+                    TvToastBus.show(if (added) "已收藏 ${targetCh.name}" else "已取消收藏 ${targetCh.name}")
+                },
+                onSwitchLine = ::switchLine,
+                onDismiss = { drawerOpen = false },
+            )
         }
     }
 }

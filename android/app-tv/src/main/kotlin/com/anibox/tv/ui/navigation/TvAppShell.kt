@@ -72,6 +72,8 @@ fun TvAppShell(
     var route by remember { mutableStateOf<TvRoute>(TvRoute.Main) }
     var homeRefreshTick by remember { mutableIntStateOf(0) }
     var lastExitBackMs by remember { mutableLongStateOf(0L) }
+    var topNavHasFocus by remember { mutableStateOf(false) }
+    var focusTopNavTick by remember { mutableIntStateOf(0) }
 
     val topNavFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
@@ -114,10 +116,26 @@ fun TvAppShell(
         }
     }
 
-    // 首次进入或切回主页时把默认焦点交给内容舞台
-    LaunchedEffect(route, currentTab) {
+    // 首次进入或从二级页切回主页时把默认焦点交给内容舞台
+    LaunchedEffect(route) {
         if (route is TvRoute.Main) {
+            topNavHasFocus = false
             runCatching { contentFocus.requestFocus() }
+        }
+    }
+
+    // 非顶栏焦点触发的切页（如首页“浏览发现页”、直播“前往设置”等）才自动聚焦到新页面内容区；
+    // 用户在顶部标签栏左右按键切换时保留顶栏焦点，确保可以一路连续顺滑直切所有页面。
+    LaunchedEffect(currentTab) {
+        if (route is TvRoute.Main && !topNavHasFocus) {
+            runCatching { contentFocus.requestFocus() }
+        }
+    }
+
+    // 返回键切回首页时，等待 currentTab = HOME 重组完成后再把焦点落至「首页」标签，防止命中旧标签触发反弹
+    LaunchedEffect(focusTopNavTick) {
+        if (focusTopNavTick > 0 && route is TvRoute.Main) {
+            runCatching { topNavFocus.requestFocus() }
         }
     }
 
@@ -163,8 +181,9 @@ fun TvAppShell(
     if (route is TvRoute.Main) {
         BackHandler {
             if (currentTab != TvMainTab.HOME) {
+                topNavHasFocus = true
                 currentTab = TvMainTab.HOME
-                runCatching { topNavFocus.requestFocus() }
+                focusTopNavTick++
             } else {
                 val now = System.currentTimeMillis()
                 if (now - lastExitBackMs < 2000L) {
@@ -309,6 +328,13 @@ fun TvAppShell(
                             }
                             currentTab = next
                         },
+                        onCommitTab = {
+                            runCatching { contentFocus.requestFocus() }
+                        },
+                        onMoveDown = {
+                            runCatching { contentFocus.requestFocus(); true }.getOrDefault(false)
+                        },
+                        onNavFocusChanged = { topNavHasFocus = it },
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
                 }

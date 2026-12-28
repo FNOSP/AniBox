@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -28,19 +27,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,9 +82,14 @@ fun TvTopNavBar(
     username: String,
     navFocusRequester: FocusRequester,
     onSelectTab: (TvMainTab) -> Unit,
+    onCommitTab: (TvMainTab) -> Unit = {},
+    onMoveDown: () -> Boolean = { false },
+    onNavFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = TvThemeTokens.palette
+    val tabFocusRequesters = remember { TvMainTab.entries.associateWith { FocusRequester() } }
+    val latestCurrentTab by rememberUpdatedState(currentTab)
     var clockText by remember { mutableStateOf(formatCurrentTime()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -131,8 +141,9 @@ fun TvTopNavBar(
             )
         }
 
-        // 中央液态玻璃悬浮导航胶囊
+        // 中央液态玻璃悬浮导航胶囊（方向键/按键移焦即刻整体切页，从内容区按上键返回时稳落当前选中项）
         val capsuleShape = RoundedCornerShape(TvMetrics.RadiusPill)
+        val tabEntries = TvMainTab.entries
         Row(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -140,17 +151,38 @@ fun TvTopNavBar(
                 .background(palette.glassBg)
                 .border(1.dp, palette.glassBorder, capsuleShape)
                 .padding(horizontal = 6.dp, vertical = 5.dp)
-                .focusRequester(navFocusRequester)
-                .focusRestorer()
+                .onFocusChanged { onNavFocusChanged(it.hasFocus) }
+                .focusProperties {
+                    @Suppress("DEPRECATION")
+                    enter = { tabFocusRequesters[latestCurrentTab] ?: FocusRequester.Default }
+                }
                 .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TvMainTab.entries.forEach { tab ->
+            tabEntries.forEachIndexed { index, tab ->
+                val requester = tabFocusRequesters.getValue(tab)
+                val isSelected = currentTab == tab
                 TvNavTabItem(
                     tab = tab,
-                    selected = currentTab == tab,
-                    onClick = { onSelectTab(tab) },
+                    selected = isSelected,
+                    isFirst = index == 0,
+                    isLast = index == tabEntries.lastIndex,
+                    focusRequester = requester,
+                    navFocusRequester = if (isSelected) navFocusRequester else null,
+                    onFocusSelect = {
+                        if (latestCurrentTab != tab) {
+                            onSelectTab(tab)
+                        }
+                    },
+                    onClick = {
+                        if (latestCurrentTab != tab) {
+                            onSelectTab(tab)
+                        } else {
+                            onCommitTab(tab)
+                        }
+                    },
+                    onMoveDown = onMoveDown,
                 )
             }
         }
@@ -179,11 +211,18 @@ fun TvTopNavBar(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TvNavTabItem(
     tab: TvMainTab,
     selected: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
+    focusRequester: FocusRequester,
+    navFocusRequester: FocusRequester?,
+    onFocusSelect: () -> Unit,
     onClick: () -> Unit,
+    onMoveDown: () -> Boolean,
 ) {
     val palette = TvThemeTokens.palette
     val reduced = rememberReducedMotion()
@@ -222,8 +261,27 @@ private fun TvNavTabItem(
             }
             .clip(shape)
             .background(bg)
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
+            .then(if (navFocusRequester != null) Modifier.focusRequester(navFocusRequester) else Modifier)
+            .focusRequester(focusRequester)
+            .focusProperties {
+                up = FocusRequester.Cancel
+                if (isFirst) left = FocusRequester.Cancel
+                if (isLast) right = FocusRequester.Cancel
+            }
+            .onFocusChanged { state ->
+                val nowFocused = state.isFocused
+                focused = nowFocused
+                if (nowFocused && !selected) {
+                    onFocusSelect()
+                }
+            }
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                    onMoveDown()
+                } else {
+                    false
+                }
+            }
             .tvClickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,

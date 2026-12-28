@@ -202,13 +202,31 @@ fun TvProfilePlaybackPane() {
                     onClick = {
                         val next = !prefs.autoSkipIntro
                         container.prefStore.updatePlayerPrefs { it.copy(autoSkipIntro = next) }
+                        TvToastBus.show(if (next) "片头已设为自动跳过" else "片头已设为按 OK 键跳过")
                     },
                     selected = prefs.autoSkipIntro,
                     horizontalPadding = 16.dp,
                     verticalPadding = 9.dp,
                 ) { _, fg ->
                     Text(
-                        text = if (prefs.autoSkipIntro) "片头自动跳：开" else "片头按确认键跳",
+                        text = if (prefs.autoSkipIntro) "片头：自动跳过" else "片头：按 OK 键跳过",
+                        color = fg,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                TvActionPill(
+                    onClick = {
+                        val next = !prefs.autoSkipOutro
+                        container.prefStore.updatePlayerPrefs { it.copy(autoSkipOutro = next) }
+                        TvToastBus.show(if (next) "片尾已设为自动跳过" else "片尾已设为按 OK 键跳过")
+                    },
+                    selected = prefs.autoSkipOutro,
+                    horizontalPadding = 16.dp,
+                    verticalPadding = 9.dp,
+                ) { _, fg ->
+                    Text(
+                        text = if (prefs.autoSkipOutro) "片尾：自动跳过" else "片尾：按 OK 键跳过",
                         color = fg,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,

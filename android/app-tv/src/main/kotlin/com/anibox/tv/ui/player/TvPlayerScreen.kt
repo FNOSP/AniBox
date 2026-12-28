@@ -136,6 +136,8 @@ fun TvPlayerScreen(
 
     var introSkippedForGuid by remember { mutableStateOf("") }
     var introPromptDismissedForGuid by remember { mutableStateOf("") }
+    var outroSkippedForGuid by remember { mutableStateOf("") }
+    var outroPromptDismissedForGuid by remember { mutableStateOf("") }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var skipTipFocused by remember { mutableStateOf(false) }
 
@@ -197,6 +199,32 @@ fun TvPlayerScreen(
         positionSec < effectiveIntroEnd - 1.5 &&
         !overlay.upNextCountdown
 
+    // 片尾跳过区间（优先 NAS 音频指纹片尾起点，其次手动设定片尾秒数，需存在下一集）
+    val explicitOutroStart = remember(smartSkipSegment, playerState.durationSec, playerPrefs.skipOutroSec) {
+        val dur = playerState.durationSec
+        if (dur <= 30.0) return@remember 0.0
+        val nasCredits = smartSkipSegment?.takeIf { it.hasCredits }?.creditsStart ?: 0.0
+        val manualOutro = playerPrefs.skipOutroSec.toDouble()
+        when {
+            nasCredits > 30.0 && dur - nasCredits <= 210.0 -> nasCredits
+            manualOutro > 5.0 && dur > manualOutro + 30.0 -> dur - manualOutro
+            else -> 0.0
+        }
+    }
+    val inOutroWindow = nextEpisode != null &&
+        explicitOutroStart > 30.0 &&
+        outroSkippedForGuid != currentGuid &&
+        outroPromptDismissedForGuid != currentGuid &&
+        positionSec >= explicitOutroStart &&
+        !playerState.eofReached
+
+    val showAnySkipTip = (inIntroWindow || inOutroWindow) && overlay.activeDialog == null
+    val activeSkipLabel = when {
+        inIntroWindow -> "按 OK 跳过片头"
+        inOutroWindow -> "按 OK 跳过片尾"
+        else -> "跳过片头"
+    }
+
     // 进度条章节圆点比例（智能片头/片尾分段起止点）
     val chapterRatios = remember(smartSkipSegment, playerState.durationSec, playerPrefs.skipIntroSec, playerPrefs.skipOutroSec) {
         val dur = playerState.durationSec
@@ -246,6 +274,21 @@ fun TvPlayerScreen(
             "$seriesTitle 第 ${ep.episodeNumber} 集"
         } else {
             ep.title
+        }
+    }
+
+    fun triggerSkipOutro() {
+        val next = nextEpisode ?: return
+        outroSkippedForGuid = currentGuid
+        val label = if (smartSkipSegment?.hasCredits == true) "已智能跳过片尾，连播下一集" else "已跳过片尾，连播下一集"
+        TvToastBus.show(label)
+        switchToEpisode(next)
+    }
+
+    fun triggerActiveSkip() {
+        when {
+            inIntroWindow -> triggerSkipIntro()
+            inOutroWindow -> triggerSkipOutro()
         }
     }
 
@@ -466,7 +509,7 @@ fun TvPlayerScreen(
         }
     }
 
-    // 5. 智能跳过片头（自动模式）与片尾 Prime「接下来播放」顺时针倒计时环联动
+    // 5. 智能跳过片头片尾（自动跳过 / 按 OK 键跳过）与片尾 Prime「接下来播放」顺时针倒计时环联动
     LaunchedEffect(
         positionSec,
         playerState.durationSec,
@@ -475,27 +518,39 @@ fun TvPlayerScreen(
         playerPrefs.skipIntroSec,
         playerPrefs.skipOutroSec,
         playerPrefs.autoSkipIntro,
+        playerPrefs.autoSkipOutro,
         playerPrefs.autoPlayNext,
         nextEpisode?.guid,
     ) {
-        if (inIntroWindow && playerPrefs.autoSkipIntro && positionSec >= effectiveIntroStart + 0.8) {
+        // 5.1 片头自动跳过（进入片头 0.4s 即精准跳至片头结尾）
+        if (inIntroWindow && playerPrefs.autoSkipIntro && positionSec >= effectiveIntroStart + 0.4) {
             triggerSkipIntro()
+            return@LaunchedEffect
         }
+
         val next = nextEpisode ?: return@LaunchedEffect
         val dur = playerState.durationSec
         if (dur <= 30.0) return@LaunchedEffect
 
-        val creditsStart = smartSkipSegment?.takeIf { it.hasCredits }?.creditsStart ?: 0.0
-        val manualOutro = playerPrefs.skipOutroSec.toDouble()
+        // 5.2 片尾自动跳过（NAS 智能识别到片尾起点或用户设置了手动片尾秒数，进入 1.0s 自动无缝切播下一集）
+        if (inOutroWindow && playerPrefs.autoSkipOutro && playerPrefs.autoPlayNext &&
+            positionSec >= explicitOutroStart + 1.0 &&
+            overlay.activeDialog == null &&
+            !overlay.isScrubbing
+        ) {
+            triggerSkipOutro()
+            return@LaunchedEffect
+        }
+
         val triggerStart = when {
-            creditsStart > 30.0 && dur - creditsStart <= 180.0 -> creditsStart
-            manualOutro > 5.0 && dur > manualOutro + 30.0 -> dur - manualOutro
+            explicitOutroStart > 30.0 -> explicitOutroStart
             else -> dur - UP_NEXT_LEAD_SEC
         }
         val inUpNextWindow = positionSec >= triggerStart || playerState.eofReached
         if (!inUpNextWindow) {
-            // 拖回片尾前重新武装，允许再放过来时照常提示
+            // 拖回片尾前重新武装，允许再放过来时照常提示或自动跳过
             if (overlay.upNextDismissed) overlay.upNextDismissed = false
+            if (outroSkippedForGuid == currentGuid) outroSkippedForGuid = ""
             if (overlay.upNextCountdown) overlay.exitUpNextCountdown()
             return@LaunchedEffect
         }
@@ -505,7 +560,8 @@ fun TvPlayerScreen(
             return@LaunchedEffect
         }
 
-        if (!overlay.upNextDismissed) {
+        // 未开启自动跳过片尾时，在片尾倒计时阶段展开「接下来播放」并支持按 OK 直接切下一集
+        if (!overlay.upNextDismissed && (!inOutroWindow || !playerPrefs.autoSkipOutro)) {
             val windowLen = (dur - triggerStart).coerceAtLeast(1.0)
             val remaining = (dur - positionSec).coerceAtLeast(0.0)
             val secsLeft = if (playerPrefs.autoPlayNext) kotlin.math.ceil(remaining).toInt().coerceAtLeast(1) else 0
@@ -558,12 +614,12 @@ fun TvPlayerScreen(
         }
     }
 
-    // 8. 统一焦点调度器（弹窗关闭归还、层切换落点、纯视频态跳过片头焦点改派）
-    LaunchedEffect(overlay.layer, overlay.focusRequestTick, overlay.dialogDismissTick, inIntroWindow) {
+    // 8. 统一焦点调度器（弹窗关闭归还、层切换落点、纯视频态跳过片头/片尾焦点改派）
+    LaunchedEffect(overlay.layer, overlay.focusRequestTick, overlay.dialogDismissTick, showAnySkipTip) {
         if (overlay.activeDialog != null) return@LaunchedEffect
         when (overlay.layer) {
             TvPlayerLayer.HIDDEN -> {
-                if (inIntroWindow) {
+                if (showAnySkipTip) {
                     runCatching { skipTipFocus.requestFocus() }
                 } else {
                     runCatching { rootFocus.requestFocus() }
@@ -664,6 +720,10 @@ fun TvPlayerScreen(
                 introPromptDismissedForGuid = currentGuid
                 runCatching { rootFocus.requestFocus() }
             }
+            inOutroWindow -> {
+                outroPromptDismissedForGuid = currentGuid
+                runCatching { rootFocus.requestFocus() }
+            }
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressMs < 2000L) {
@@ -761,8 +821,8 @@ fun TvPlayerScreen(
                     overlay.exitUpNextCountdown()
                 }
 
-                // 跳过片头胶囊持焦时的确认键归属保护
-                if (inIntroWindow && skipTipFocused && isConfirm) {
+                // 跳过片头/片尾胶囊持焦时的确认键归属保护
+                if (showAnySkipTip && skipTipFocused && isConfirm) {
                     if (isDown && repeat == 0) confirmDownOnSkipTip = true
                     if (confirmDownOnSkipTip) {
                         if (isUp) confirmDownOnSkipTip = false
@@ -772,7 +832,9 @@ fun TvPlayerScreen(
 
                 when (overlay.layer) {
                     TvPlayerLayer.HIDDEN -> {
-                        // 确认键：短按切播放（暂停唤出控制层，恢复不唤出）；长按 480ms 临时 2.0x 倍速
+                        // 确认键（OK）：
+                        // · 处于片头/片尾跳过窗口内短按 OK → 直接一键跳过片头/片尾（即使焦点不在胶囊上也直跳，绝不误暂停）；
+                        // · 普通观影短按 OK → 切播放/暂停（暂停唤出控制层，恢复不唤出）；长按 480ms 临时 2.0x 倍速。
                         if (isConfirm) {
                             if (isDown) {
                                 if (!confirmKeyHeld && repeat == 0) {
@@ -783,9 +845,15 @@ fun TvPlayerScreen(
                                 val pressedHere = confirmKeyHeld
                                 confirmKeyHeld = false
                                 if (pressedHere && !overlay.fastForwarding) {
-                                    val resuming = !controller.state.value.isPlaying
-                                    controller.togglePause()
-                                    if (!resuming) overlay.showControls()
+                                    if (inIntroWindow) {
+                                        triggerSkipIntro()
+                                    } else if (inOutroWindow) {
+                                        triggerSkipOutro()
+                                    } else {
+                                        val resuming = !controller.state.value.isPlaying
+                                        controller.togglePause()
+                                        if (!resuming) overlay.showControls()
+                                    }
                                 }
                             }
                             return@onPreviewKeyEvent true
@@ -958,8 +1026,8 @@ fun TvPlayerScreen(
             )
         }
 
-        // 3. 纯视频态贴底 2dp 极细进度条（无任何叠层且无跳过提示时才显示）
-        if (overlay.layer == TvPlayerLayer.HIDDEN && !inIntroWindow && overlay.activeDialog == null && playerState.durationSec > 1.0) {
+        // 3. 纯视频态贴底 3dp 极细进度条（无任何叠层且无跳过提示时才显示）
+        if (overlay.layer == TvPlayerLayer.HIDDEN && !showAnySkipTip && overlay.activeDialog == null && playerState.durationSec > 1.0) {
             TvIdleProgressBar(
                 positionSec = positionSec,
                 durationSec = playerState.durationSec,
@@ -1048,8 +1116,8 @@ fun TvPlayerScreen(
             danmakuItems = danmakuItems,
             danmakuStatus = danmakuStatus,
             danmakuEnabled = danmakuPrefs.enabled,
-            showSkipIntroTip = inIntroWindow && overlay.activeDialog == null,
-            skipIntroLabel = if (smartSkipSegment?.hasIntro == true) "跳过片头" else "跳过片头",
+            showSkipIntroTip = showAnySkipTip,
+            skipIntroLabel = activeSkipLabel,
             skipOpStepSec = 85,
             chapterRatios = chapterRatios,
             playerState = playerState,
@@ -1063,12 +1131,16 @@ fun TvPlayerScreen(
                 skipTipFocused = focused
                 if (focused) overlay.markInteraction()
             },
-            onTriggerSkipIntro = ::triggerSkipIntro,
+            onTriggerSkipIntro = ::triggerActiveSkip,
             onSeekTo = { sec ->
                 controller.seekTo(sec)
                 overlay.markInteraction()
             },
             onRestart = {
+                introSkippedForGuid = ""
+                introPromptDismissedForGuid = ""
+                outroSkippedForGuid = ""
+                outroPromptDismissedForGuid = ""
                 controller.seekTo(0.0)
                 TvToastBus.show("已从头开始播放")
                 overlay.markInteraction()

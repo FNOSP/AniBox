@@ -38,7 +38,8 @@ data class TvPlayerPrefs(
     val skipIntroSec: Int = 0,
     val skipOutroSec: Int = 0,
     val useNasSmartSkip: Boolean = true,
-    val autoSkipIntro: Boolean = false,
+    val autoSkipIntro: Boolean = true,
+    val autoSkipOutro: Boolean = true,
     val afrMode: TvAfrMode = TvAfrMode.OFF,
     val audioPassthrough: Boolean = false,
     val performanceMode: TvPerformanceMode = TvPerformanceMode.CINEMA,
@@ -104,7 +105,8 @@ class TvPrefStore(context: Context) {
             .putInt("skip_intro_sec", next.skipIntroSec.coerceIn(0, 600))
             .putInt("skip_outro_sec", next.skipOutroSec.coerceIn(0, 600))
             .putBoolean("use_nas_smart_skip", next.useNasSmartSkip)
-            .putBoolean("auto_skip_intro", next.autoSkipIntro)
+            .putBoolean("auto_skip_intro_v2", next.autoSkipIntro)
+            .putBoolean("auto_skip_outro_v2", next.autoSkipOutro)
             .putString("afr_mode", next.afrMode.key)
             .putBoolean("audio_passthrough", next.audioPassthrough)
             .putString("perf_mode", next.performanceMode.key)
@@ -197,7 +199,8 @@ class TvPrefStore(context: Context) {
             skipIntroSec = prefs.getInt("skip_intro_sec", 0).coerceIn(0, 600),
             skipOutroSec = prefs.getInt("skip_outro_sec", 0).coerceIn(0, 600),
             useNasSmartSkip = prefs.getBoolean("use_nas_smart_skip", true),
-            autoSkipIntro = prefs.getBoolean("auto_skip_intro", false),
+            autoSkipIntro = prefs.getBoolean("auto_skip_intro_v2", true),
+            autoSkipOutro = prefs.getBoolean("auto_skip_outro_v2", true),
             afrMode = TvAfrMode.fromKey(prefs.getString("afr_mode", TvAfrMode.OFF.key)),
             audioPassthrough = prefs.getBoolean("audio_passthrough", false),
             performanceMode = savedPerf ?: detectDefaultPerformanceMode(),

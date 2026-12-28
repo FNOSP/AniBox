@@ -253,7 +253,7 @@ private fun TvEpisodeStripHeaderSlot(
             Text(
                 text = "剧集",
                 color = Color.White,
-                fontSize = 18.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
@@ -264,21 +264,21 @@ private fun TvEpisodeStripHeaderSlot(
             exit = fadeOut(tween(180)),
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 Text(
                     text = "接下来播放",
                     color = Color.White,
-                    fontSize = 18.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
                 if (countdownSeconds > 0) {
                     Text(
                         text = "${countdownSeconds}s 后自动播放",
-                        color = Color.White.copy(alpha = 0.75f),
-                        fontSize = 14.sp,
+                        color = Color.White.copy(alpha = 0.80f),
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                     )
@@ -410,12 +410,12 @@ private fun TvEpisodeStripCard(
                     imageVector = Icons.Rounded.GraphicEq,
                     contentDescription = null,
                     tint = Color.Black,
-                    modifier = Modifier.size(13.dp),
+                    modifier = Modifier.size(15.dp),
                 )
                 Text(
                     text = "正在播放",
                     color = Color.Black,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
@@ -442,8 +442,8 @@ private fun TvEpisodeStripCard(
         Text(
             text = displayLine,
             color = Color.White,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
+            fontSize = 16.sp,
+            lineHeight = 20.sp,
             fontWeight = if (focused || isPlaying) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -451,27 +451,27 @@ private fun TvEpisodeStripCard(
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .padding(
-                    start = 10.dp,
-                    end = 10.dp,
-                    bottom = if (hasProgress) 14.dp else 10.dp,
+                    start = 12.dp,
+                    end = 12.dp,
+                    bottom = if (hasProgress) 16.dp else 12.dp,
                 ),
         )
 
-        // 底部 3dp 观看进度条（左右内缩与圆角对齐）
+        // 底部 4dp 观看进度条（左右内缩与圆角对齐）
         if (hasProgress) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 5.dp)
-                    .height(3.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .height(4.dp)
                     .clip(RoundedCornerShape(99.dp))
                     .background(Color.White.copy(alpha = 0.28f)),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(episode.progress.coerceIn(0.04f, 1f))
-                        .height(3.dp)
+                        .height(4.dp)
                         .clip(RoundedCornerShape(99.dp))
                         .background(Color.White),
                 )

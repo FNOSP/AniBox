@@ -74,23 +74,23 @@ internal fun TvPlayerProgressRow(
         Text(
             text = formatClock(positionSec),
             color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
         )
 
         // 中间全宽自绘轨道 + 圆点上方预览气泡
         Box(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 14.dp)
-                .height(24.dp),
+                .padding(horizontal = 18.dp)
+                .height(34.dp),
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val trackH = 6.dp.toPx()
+                val trackH = 8.dp.toPx()
                 val inset = 2.dp.toPx()
-                val thumbSlot = 12.dp.toPx()
-                val thumbRadius = 8.dp.toPx()
-                val chapterRadius = 2.2.dp.toPx()
+                val thumbSlot = 16.dp.toPx()
+                val thumbRadius = 11.dp.toPx()
+                val chapterRadius = 3.dp.toPx()
                 val top = (size.height - trackH) / 2f
                 val trackW = (size.width - inset * 2f).coerceAtLeast(1f)
                 val corner = CornerRadius(trackH / 2f, trackH / 2f)
@@ -167,8 +167,8 @@ internal fun TvPlayerProgressRow(
                         .matchParentSize()
                         .layout { measurable, constraints ->
                             val bubble = measurable.measure(Constraints())
-                            val gap = 10.dp.roundToPx()
-                            val thumbSlot = 12.dp.toPx()
+                            val gap = 12.dp.roundToPx()
+                            val thumbSlot = 16.dp.toPx()
                             layout(constraints.maxWidth, constraints.maxHeight) {
                                 val cx = thumbSlot / 2f + (constraints.maxWidth - thumbSlot) * thumbRatio
                                 val maxX = (constraints.maxWidth - bubble.width).coerceAtLeast(0)
@@ -179,24 +179,24 @@ internal fun TvPlayerProgressRow(
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xC2525967))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .border(0.8.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = formatClock(scrubTargetSec),
                             color = Color.White,
-                            fontSize = 14.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         if (deltaText.isNotEmpty()) {
                             Text(
                                 text = deltaText,
-                                color = Color.White.copy(alpha = 0.68f),
-                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                             )
                         }
@@ -216,14 +216,14 @@ internal fun TvPlayerProgressRow(
             Text(
                 text = widthPlaceholder,
                 color = Color.Transparent,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
             )
             Text(
                 text = trailingText,
-                color = Color.White.copy(alpha = 0.86f),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.90f),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }
@@ -243,7 +243,7 @@ internal fun TvIdleProgressBar(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(2.dp),
+            .height(3.dp),
     ) {
         drawRect(color = Color.White.copy(alpha = 0.24f))
         val w = (size.width * ratio).coerceIn(0f, size.width)

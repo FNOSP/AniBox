@@ -301,8 +301,8 @@ internal fun TvPlayerOsdOverlay(
                                 )
                                 Text(
                                     text = if (danmakuItems.isNotEmpty()) "弹幕 ${danmakuItems.size}" else "弹幕",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                 )
                             }
@@ -340,8 +340,8 @@ internal fun TvPlayerOsdOverlay(
                                     )
                                     Text(
                                         text = if (hasEpisodes) "本集与剧集" else "本集简介",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                     )
                                 }
@@ -370,8 +370,8 @@ internal fun TvPlayerOsdOverlay(
                                 )
                                 Text(
                                     text = skipIntroLabel,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                 )
                             }
@@ -502,7 +502,7 @@ private fun TvPlayerBottomIconRow(
             .focusGroup()
             .focusProperties { up = upFocus },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // 播放组：从头开始 / 下一集 / 快进 85s（首项左对齐防左侧文字越界裁切）
         TvPlayerIconButton(

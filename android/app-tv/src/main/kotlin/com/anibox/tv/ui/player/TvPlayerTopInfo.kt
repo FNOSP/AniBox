@@ -88,14 +88,14 @@ internal fun TvPlayerTopInfo(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = TvPlayerMetrics.HorizontalPad, vertical = 28.dp),
+                .padding(horizontal = TvPlayerMetrics.HorizontalPad, vertical = 32.dp),
             verticalAlignment = Alignment.Top,
         ) {
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .graphicsLayer { alpha = titleAlpha },
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val mainTitle = seriesTitle.ifBlank { episodeSubtitle }.ifBlank { "AniBox 播放" }
                 if (!logoUrl.isNullOrBlank()) {
@@ -103,21 +103,21 @@ internal fun TvPlayerTopInfo(
                         repository = repository,
                         session = session,
                         path = logoUrl,
-                        width = 720,
+                        width = 880,
                         contentScale = ContentScale.Fit,
                         alignment = Alignment.CenterStart,
                         transparentFallback = true,
                         modifier = Modifier
-                            .fillMaxWidth(0.36f)
-                            .height(52.dp),
+                            .fillMaxWidth(0.42f)
+                            .height(70.dp),
                     )
                 } else {
                     Text(
                         text = mainTitle,
                         color = Color.White,
                         style = TextStyle(
-                            fontSize = 28.sp,
-                            lineHeight = 34.sp,
+                            fontSize = 34.sp,
+                            lineHeight = 42.sp,
                             fontWeight = FontWeight.Bold,
                             shadow = textShadow,
                         ),
@@ -129,11 +129,11 @@ internal fun TvPlayerTopInfo(
                 if (episodeSubtitle.isNotBlank() && episodeSubtitle != mainTitle) {
                     Text(
                         text = episodeSubtitle,
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = Color.White.copy(alpha = 0.86f),
                         style = TextStyle(
-                            fontSize = 16.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 20.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = FontWeight.SemiBold,
                             shadow = textShadow,
                         ),
                         maxLines = 1,
@@ -164,14 +164,14 @@ internal fun TvPlayerTopInfo(
                 }
                 if (metaParts.isNotEmpty()) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         metaParts.forEach { part ->
                             Text(
                                 text = part,
-                                color = Color.White.copy(alpha = 0.62f),
-                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                             )
@@ -204,9 +204,9 @@ private fun TvPlayerSystemClock(textShadow: Shadow) {
 
     Text(
         text = timeText,
-        color = Color.White.copy(alpha = 0.92f),
+        color = Color.White.copy(alpha = 0.94f),
         style = TextStyle(
-            fontSize = 18.sp,
+            fontSize = 24.sp,
             fontWeight = FontWeight.SemiBold,
             shadow = textShadow,
         ),

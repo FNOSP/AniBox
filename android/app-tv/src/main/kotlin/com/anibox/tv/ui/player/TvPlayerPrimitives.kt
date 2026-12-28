@@ -63,27 +63,27 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.anibox.tv.ui.components.TvAnimatedIcon
 
-/** 对标 izuko-tv Prime Video 风格播放器的视觉尺度与色彩常量。 */
+/** 对标客厅 3 米 10-Foot 观影尺度的 TV 播放器视觉度量与色彩常量。 */
 internal object TvPlayerMetrics {
-    val HorizontalPad = 48.dp
-    val TopScrimHeight = 180.dp
-    const val TopScrimAlpha = 0.64f
-    val BottomScrimHeight = 380.dp
-    const val BottomScrimAlpha = 0.72f
+    val HorizontalPad = 52.dp
+    val TopScrimHeight = 224.dp
+    const val TopScrimAlpha = 0.68f
+    val BottomScrimHeight = 440.dp
+    const val BottomScrimAlpha = 0.76f
 
-    val PillIconSize = 15.dp
-    val PillPadH = 14.dp
-    val PillPadV = 8.dp
-    const val PillIdleAlpha = 0.14f
+    val PillIconSize = 19.dp
+    val PillPadH = 20.dp
+    val PillPadV = 11.dp
+    const val PillIdleAlpha = 0.22f
 
-    val IconButtonSize = 38.dp
-    val IconSize = 20.dp
-    val IconSizeCompensated = 18.dp
-    val BottomRowLabelHeight = 26.dp
-    val DividerHeight = 16.dp
+    val IconButtonSize = 48.dp
+    val IconSize = 26.dp
+    val IconSizeCompensated = 24.dp
+    val BottomRowLabelHeight = 30.dp
+    val DividerHeight = 22.dp
     const val DividerAlpha = 0.35f
 
-    val ProgressRowGap = 4.dp
+    val ProgressRowGap = 10.dp
     val GlassPanelCorner = 24.dp
     val GlassPanelColor = Color(0xCC484E5C)
     val GlassPanelBorder = Color.White.copy(alpha = 0.28f)
@@ -183,12 +183,12 @@ internal fun TvPlayerLabeledSlot(
                 Text(
                     text = label,
                     modifier = Modifier
-                        .padding(top = 4.dp)
+                        .padding(top = 6.dp)
                         .wrapContentWidth(align = horizontalAlign, unbounded = true),
                     color = Color.White,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -238,8 +238,8 @@ internal fun TvPlayerIconButton(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 4.dp)
-                            .size(4.dp)
+                            .padding(bottom = 5.dp)
+                            .size(5.dp)
                             .background(Color.White, CircleShape),
                     )
                 }
@@ -276,13 +276,13 @@ internal fun TvPlayerTextOptionButton(
             interactionSource = interactionSource,
         ) {
             Box(
-                modifier = Modifier.padding(horizontal = 13.dp),
+                modifier = Modifier.padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = text,
                     color = if (focused) Color.Black else Color.White,
-                    fontSize = 13.sp,
+                    fontSize = 17.sp,
                     fontWeight = if (focused || highlighted) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                 )
@@ -361,12 +361,12 @@ private fun CenterFlashGlyph(
 ) {
     when (kind) {
         TvCenterFlashKind.PAUSE -> {
-            // Prime 实测双竖杠胶囊比例：4.5dp × 28dp，间距 7.5dp
-            Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(7.5.dp)) {
+            // 客厅大屏双竖杠暂停反馈
+            Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 repeat(2) {
                     Box(
                         modifier = Modifier
-                            .size(width = 4.5.dp, height = 28.dp)
+                            .size(width = 6.dp, height = 36.dp)
                             .background(color, CircleShape),
                     )
                 }
@@ -378,7 +378,7 @@ private fun CenterFlashGlyph(
                 imageVector = icon,
                 contentDescription = null,
                 tint = color,
-                modifier = modifier.size(40.dp),
+                modifier = modifier.size(52.dp),
             )
         }
         TvCenterFlashKind.SEEK_BACKWARD -> {
@@ -387,7 +387,7 @@ private fun CenterFlashGlyph(
                 imageVector = icon,
                 contentDescription = null,
                 tint = color,
-                modifier = modifier.size(40.dp),
+                modifier = modifier.size(52.dp),
             )
         }
     }
@@ -407,20 +407,20 @@ internal fun TvFastForwardPill(
         modifier = modifier
             .background(Color(0x885A6170), CircleShape)
             .border(0.8.dp, Color.White.copy(alpha = 0.32f), CircleShape)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TvAnimatedIcon(
             imageVector = Icons.Rounded.FastForward,
             contentDescription = null,
             tint = Color.White,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(26.dp),
         )
         Text(
             text = speedText,
             color = Color.White,
-            fontSize = 16.sp,
+            fontSize = 19.sp,
             fontWeight = FontWeight.SemiBold,
         )
     }

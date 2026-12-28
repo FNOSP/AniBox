@@ -83,6 +83,8 @@ fun TvDetailScreen(
         episodes: List<FnEpisode>,
         preferredMediaGuid: String?,
         fromStart: Boolean,
+        logoUrl: String?,
+        fallbackBackdrop: String?,
     ) -> Unit,
 ) {
     val container = LocalTvContainer.current
@@ -165,7 +167,16 @@ fun TvDetailScreen(
         val epLabel = resumeEpisode?.let {
             if (it.episodeNumber > 0) "${item.title} 第 ${it.episodeNumber} 集" else "${item.title} ${it.title}"
         } ?: item.title
-        onPlay(target, epLabel, item.title, episodes, selectedMediaGuid, fromStart)
+        onPlay(
+            target,
+            epLabel,
+            item.title,
+            episodes,
+            selectedMediaGuid,
+            fromStart,
+            detail.logoUrl,
+            item.backdropPath ?: item.posterPath,
+        )
     }
 
     Box(
@@ -429,7 +440,16 @@ fun TvDetailScreen(
                             } else {
                                 "${item.title} ${ep.title}"
                             }
-                            onPlay(ep.guid, label, item.title, episodes, selectedMediaGuid, false)
+                            onPlay(
+                                ep.guid,
+                                label,
+                                item.title,
+                                episodes,
+                                selectedMediaGuid,
+                                false,
+                                detail.logoUrl,
+                                item.backdropPath ?: item.posterPath,
+                            )
                         },
                     )
                 }

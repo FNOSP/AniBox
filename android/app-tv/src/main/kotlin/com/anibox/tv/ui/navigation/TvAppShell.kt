@@ -207,6 +207,8 @@ fun TvAppShell(
                                             targetGuid = item.guid,
                                             displayTitle = item.title,
                                             seriesTitle = item.title,
+                                            logoUrl = item.logoPath,
+                                            fallbackBackdrop = item.backdropPath ?: item.posterPath,
                                             backTo = TvRoute.Main,
                                         )
                                     }
@@ -334,6 +336,8 @@ fun TvAppShell(
                                 targetGuid = item.guid,
                                 displayTitle = item.title,
                                 seriesTitle = item.title,
+                                logoUrl = item.logoPath,
+                                fallbackBackdrop = item.backdropPath ?: item.posterPath,
                                 backTo = activeRoute,
                             )
                         },
@@ -348,7 +352,7 @@ fun TvAppShell(
                     discoverOnly = activeRoute.discoverOnly,
                     session = session,
                     onBack = { route = activeRoute.backTo },
-                    onPlay = { targetGuid, displayTitle, seriesTitle, eps, mediaGuid, fromStart ->
+                    onPlay = { targetGuid, displayTitle, seriesTitle, eps, mediaGuid, fromStart, logoUrl, fallbackBackdrop ->
                         route = TvRoute.Player(
                             targetGuid = targetGuid,
                             displayTitle = displayTitle,
@@ -356,6 +360,8 @@ fun TvAppShell(
                             episodes = eps,
                             preferredMediaGuid = mediaGuid,
                             fromStart = fromStart,
+                            logoUrl = logoUrl,
+                            fallbackBackdrop = fallbackBackdrop,
                             backTo = activeRoute,
                         )
                     },
@@ -373,6 +379,8 @@ fun TvAppShell(
                         episodes = activeRoute.episodes,
                         preferredMediaGuid = activeRoute.preferredMediaGuid,
                         fromStart = activeRoute.fromStart,
+                        logoUrl = activeRoute.logoUrl,
+                        fallbackBackdrop = activeRoute.fallbackBackdrop,
                         session = session,
                         onBack = {
                             homeRefreshTick++

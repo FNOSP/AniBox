@@ -30,6 +30,8 @@ sealed interface TvRoute {
         val episodes: List<FnEpisode> = emptyList(),
         val preferredMediaGuid: String? = null,
         val fromStart: Boolean = false,
+        val logoUrl: String? = null,
+        val fallbackBackdrop: String? = null,
         val backTo: TvRoute = Main,
     ) : TvRoute
 

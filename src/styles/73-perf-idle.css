@@ -47,6 +47,7 @@ html[data-win-inactive="1"] :where(*::before, *::after) {
    （否则整屏蒙一层灰白纱或信息区隐身）。内层 .sphot-bg-media 的无限 Ken Burns 仍正常休眠。 */
 html[data-win-inactive="1"] .app-shell,
 html[data-win-inactive="1"] .sphot-bg,
+html[data-win-inactive="1"] .sphot-bg-media.is-crossfade-in,
 html[data-win-inactive="1"] .sphot-blur-backdrop-img,
 html[data-win-inactive="1"] .sphot-stage-card,
 html[data-win-inactive="1"] .sphot-stage-card *,

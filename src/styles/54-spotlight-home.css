@@ -110,15 +110,13 @@
   isolation: isolate;
 }
 
-/* ── 0. 全屏沉浸 ⇄ 下滚右上小图物理联动层（1:1 复刻 izuko-tv TvWallPadHero + FeatherMask） ──
-   图层结构（彻底修正：模糊底板在底层，清晰剧照在顶层自身双轴 Smoothstep 透明羽化）：
-     · .sphot-blur-backdrop (z: 1)：全屏同源柔和模糊底板（双槽 600ms 柔滑交叉淡入），
-       全屏态隐藏零蒙灰，下滚展开时承接清晰图左缘与下缘羽化出的透明像素；
-     · .sphot-backdrop-shell (z: 2)：顶层原版高清剧照（含 WebGL 水波纹），以右上角为轴按
-       --sphot-dock-p 缩放至 --sphot-dock-scale（0.66~0.73），同时对自身施加 15 段精确
-       Smoothstep（3t²-2t³）双轴正交透明羽化遮罩（mask-composite: intersect / source-in）：
-       左缘 0%..4% 全透安全带 + 4%..42% 丝绸羽化，下缘 54%..95% 丝绸羽化 + 95%..100% 全透安全带，
-       物理边缘彻底隐形、零竖线/横线/亚像素缝。 */
+/* ── 0. 全屏沉浸 ⇄ 下滚右上小图物理联动层（零频闪三态架构 + izuko-tv 双轴 Smoothstep 羽化） ──
+   三态分离（data-dock-state = full | moving | docked）：
+     · full  （p=0）：无遮罩、底层模糊隐藏，100% 保持原版 WebGL 水波纹 + Ken Burns；
+     · moving（0<p<1）：底层预模糊小图（0% 实时 blur）托底，顶层清晰图挂 9 段 Smoothstep 动态宽度
+       双轴遮罩（1 - (1-p)^2.6 有限斜率，物理边恒定 alpha=0，起止 0 跳变、途中 0 方框）；
+     · docked（p=1）：切入零 calc() 纯静态常量遮罩供 GPU 永久缓存，原地暂停 Ken Burns 停止每帧重合成，
+       轮播切页走双槽 600ms 柔滑淡入，彻底根治 Windows WebView2 离屏纹理互咬频闪抽鬼畜。 */
 .sphot-blur-backdrop {
   position: absolute;
   inset: 0;
@@ -127,7 +125,6 @@
   pointer-events: none;
   opacity: 0;
   visibility: hidden;
-  will-change: opacity;
 }
 
 .home-spotlight .hero-stage[data-docking="1"] .sphot-blur-backdrop {
@@ -135,14 +132,19 @@
   opacity: 1;
 }
 
+/* 默认承接 160×90 预模糊小图（GPU 双线性拉伸零滤镜开销）；仅跨域回退时附加 .is-css-blur 轻模糊 */
 .sphot-blur-backdrop-img {
   position: absolute;
-  inset: -48px;
+  inset: 0;
   background-size: cover;
   background-position: center 22%;
-  filter: blur(52px) saturate(1.22) brightness(0.74);
-  transform: translate3d(0, 0, 0) scale(1.14);
-  will-change: opacity, transform;
+  transform: translate3d(0, 0, 0);
+}
+
+.sphot-blur-backdrop-img.is-css-blur {
+  inset: -32px;
+  filter: blur(26px) saturate(1.2) brightness(0.76);
+  transform: translate3d(0, 0, 0) scale(1.08);
 }
 
 .sphot-blur-backdrop-img.is-back {
@@ -189,33 +191,37 @@
   transform-origin: 100% 0%;
   transform: translate3d(0, 0, 0)
     scale(calc(1 - var(--sphot-dock-p, 0) * (1 - var(--sphot-dock-scale, 0.70))));
+}
+
+/* 仅在弹簧过渡中提升 transform/opacity 合成提示，静止态释放全部冗余离屏 GPU 纹理防显存瓦片抖动 */
+.home-spotlight .hero-stage[data-dock-state="moving"] .sphot-backdrop-shell,
+.home-spotlight .hero-stage[data-dock-state="moving"] .sphot-deck,
+.home-spotlight .hero-stage[data-dock-state="moving"] .sphot-rail-zone {
   will-change: transform;
 }
 
-/* 下滚过渡与停泊态：清晰剧照自身双轴正交 15 段 Smoothstep 透明羽化（左 0%→4%..44%，下 100%-48%..5%→100%），
-   对照 izuko-tv FeatherMask.kt（DstIn × DstIn）与 TvPadHeroGeometry.kt（羽化宽度随进度连续收放）：
-   · 物理最左缘（0%）与物理最底缘（100%）在任意中间帧均恒定 alpha = 0，彻底杜绝上下滚动途中暴露方正矩形边缘；
-   · 羽化带宽度由 --sphot-feather-p（p^0.45）实时驱动，刚离开屏幕 1px 即无缝融进底层同源柔糊氛围图；
-   · 纯标准 rgba() + 停点位置 calc()，100% 原生兼容全版本 WebView2（109+）。 */
-.home-spotlight .hero-stage[data-docking="1"] .sphot-backdrop-shell {
+.home-spotlight .hero-stage[data-dock-state="moving"] .home-sec-hero {
+  will-change: transform, opacity;
+}
+
+/* 过渡态（0 < p < 1）：9 段高精度 Smoothstep 动态宽度双轴透明羽化（边缘 0% / 100% 恒为 alpha = 0） */
+.home-spotlight .hero-stage[data-dock-state="moving"] .sphot-backdrop-shell {
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
   -webkit-mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
       rgba(0, 0, 0, 0) calc(var(--sphot-feather-p, 0) * 4%),
-      rgba(0, 0, 0, 0.015) calc(var(--sphot-feather-p, 0) * 6.86%),
-      rgba(0, 0, 0, 0.055) calc(var(--sphot-feather-p, 0) * 9.71%),
-      rgba(0, 0, 0, 0.118) calc(var(--sphot-feather-p, 0) * 12.57%),
-      rgba(0, 0, 0, 0.198) calc(var(--sphot-feather-p, 0) * 15.43%),
-      rgba(0, 0, 0, 0.292) calc(var(--sphot-feather-p, 0) * 18.29%),
-      rgba(0, 0, 0, 0.394) calc(var(--sphot-feather-p, 0) * 21.14%),
+      rgba(0, 0, 0, 0.043) calc(var(--sphot-feather-p, 0) * 9%),
+      rgba(0, 0, 0, 0.156) calc(var(--sphot-feather-p, 0) * 14%),
+      rgba(0, 0, 0, 0.316) calc(var(--sphot-feather-p, 0) * 19%),
       rgba(0, 0, 0, 0.5) calc(var(--sphot-feather-p, 0) * 24%),
-      rgba(0, 0, 0, 0.606) calc(var(--sphot-feather-p, 0) * 26.86%),
-      rgba(0, 0, 0, 0.708) calc(var(--sphot-feather-p, 0) * 29.71%),
-      rgba(0, 0, 0, 0.802) calc(var(--sphot-feather-p, 0) * 32.57%),
-      rgba(0, 0, 0, 0.882) calc(var(--sphot-feather-p, 0) * 35.43%),
-      rgba(0, 0, 0, 0.945) calc(var(--sphot-feather-p, 0) * 38.29%),
-      rgba(0, 0, 0, 0.985) calc(var(--sphot-feather-p, 0) * 41.14%),
+      rgba(0, 0, 0, 0.684) calc(var(--sphot-feather-p, 0) * 29%),
+      rgba(0, 0, 0, 0.844) calc(var(--sphot-feather-p, 0) * 34%),
+      rgba(0, 0, 0, 0.957) calc(var(--sphot-feather-p, 0) * 39%),
       rgba(0, 0, 0, 1) calc(var(--sphot-feather-p, 0) * 44%),
       rgba(0, 0, 0, 1) 100%
     ),
@@ -223,19 +229,13 @@
       to bottom,
       rgba(0, 0, 0, 1) 0%,
       rgba(0, 0, 0, 1) calc(100% - var(--sphot-feather-p, 0) * 48%),
-      rgba(0, 0, 0, 0.985) calc(100% - var(--sphot-feather-p, 0) * 44.93%),
-      rgba(0, 0, 0, 0.945) calc(100% - var(--sphot-feather-p, 0) * 41.86%),
-      rgba(0, 0, 0, 0.882) calc(100% - var(--sphot-feather-p, 0) * 38.79%),
-      rgba(0, 0, 0, 0.802) calc(100% - var(--sphot-feather-p, 0) * 35.71%),
-      rgba(0, 0, 0, 0.708) calc(100% - var(--sphot-feather-p, 0) * 32.64%),
-      rgba(0, 0, 0, 0.606) calc(100% - var(--sphot-feather-p, 0) * 29.57%),
+      rgba(0, 0, 0, 0.957) calc(100% - var(--sphot-feather-p, 0) * 42.6%),
+      rgba(0, 0, 0, 0.844) calc(100% - var(--sphot-feather-p, 0) * 37.2%),
+      rgba(0, 0, 0, 0.684) calc(100% - var(--sphot-feather-p, 0) * 31.9%),
       rgba(0, 0, 0, 0.5) calc(100% - var(--sphot-feather-p, 0) * 26.5%),
-      rgba(0, 0, 0, 0.394) calc(100% - var(--sphot-feather-p, 0) * 23.43%),
-      rgba(0, 0, 0, 0.292) calc(100% - var(--sphot-feather-p, 0) * 20.36%),
-      rgba(0, 0, 0, 0.198) calc(100% - var(--sphot-feather-p, 0) * 17.29%),
-      rgba(0, 0, 0, 0.118) calc(100% - var(--sphot-feather-p, 0) * 14.21%),
-      rgba(0, 0, 0, 0.055) calc(100% - var(--sphot-feather-p, 0) * 11.14%),
-      rgba(0, 0, 0, 0.015) calc(100% - var(--sphot-feather-p, 0) * 8.07%),
+      rgba(0, 0, 0, 0.316) calc(100% - var(--sphot-feather-p, 0) * 21.1%),
+      rgba(0, 0, 0, 0.156) calc(100% - var(--sphot-feather-p, 0) * 15.8%),
+      rgba(0, 0, 0, 0.043) calc(100% - var(--sphot-feather-p, 0) * 10.4%),
       rgba(0, 0, 0, 0) calc(100% - var(--sphot-feather-p, 0) * 5%),
       rgba(0, 0, 0, 0) 100%
     );
@@ -245,19 +245,13 @@
       to right,
       rgba(0, 0, 0, 0) 0%,
       rgba(0, 0, 0, 0) calc(var(--sphot-feather-p, 0) * 4%),
-      rgba(0, 0, 0, 0.015) calc(var(--sphot-feather-p, 0) * 6.86%),
-      rgba(0, 0, 0, 0.055) calc(var(--sphot-feather-p, 0) * 9.71%),
-      rgba(0, 0, 0, 0.118) calc(var(--sphot-feather-p, 0) * 12.57%),
-      rgba(0, 0, 0, 0.198) calc(var(--sphot-feather-p, 0) * 15.43%),
-      rgba(0, 0, 0, 0.292) calc(var(--sphot-feather-p, 0) * 18.29%),
-      rgba(0, 0, 0, 0.394) calc(var(--sphot-feather-p, 0) * 21.14%),
+      rgba(0, 0, 0, 0.043) calc(var(--sphot-feather-p, 0) * 9%),
+      rgba(0, 0, 0, 0.156) calc(var(--sphot-feather-p, 0) * 14%),
+      rgba(0, 0, 0, 0.316) calc(var(--sphot-feather-p, 0) * 19%),
       rgba(0, 0, 0, 0.5) calc(var(--sphot-feather-p, 0) * 24%),
-      rgba(0, 0, 0, 0.606) calc(var(--sphot-feather-p, 0) * 26.86%),
-      rgba(0, 0, 0, 0.708) calc(var(--sphot-feather-p, 0) * 29.71%),
-      rgba(0, 0, 0, 0.802) calc(var(--sphot-feather-p, 0) * 32.57%),
-      rgba(0, 0, 0, 0.882) calc(var(--sphot-feather-p, 0) * 35.43%),
-      rgba(0, 0, 0, 0.945) calc(var(--sphot-feather-p, 0) * 38.29%),
-      rgba(0, 0, 0, 0.985) calc(var(--sphot-feather-p, 0) * 41.14%),
+      rgba(0, 0, 0, 0.684) calc(var(--sphot-feather-p, 0) * 29%),
+      rgba(0, 0, 0, 0.844) calc(var(--sphot-feather-p, 0) * 34%),
+      rgba(0, 0, 0, 0.957) calc(var(--sphot-feather-p, 0) * 39%),
       rgba(0, 0, 0, 1) calc(var(--sphot-feather-p, 0) * 44%),
       rgba(0, 0, 0, 1) 100%
     ),
@@ -265,23 +259,111 @@
       to bottom,
       rgba(0, 0, 0, 1) 0%,
       rgba(0, 0, 0, 1) calc(100% - var(--sphot-feather-p, 0) * 48%),
-      rgba(0, 0, 0, 0.985) calc(100% - var(--sphot-feather-p, 0) * 44.93%),
-      rgba(0, 0, 0, 0.945) calc(100% - var(--sphot-feather-p, 0) * 41.86%),
-      rgba(0, 0, 0, 0.882) calc(100% - var(--sphot-feather-p, 0) * 38.79%),
-      rgba(0, 0, 0, 0.802) calc(100% - var(--sphot-feather-p, 0) * 35.71%),
-      rgba(0, 0, 0, 0.708) calc(100% - var(--sphot-feather-p, 0) * 32.64%),
-      rgba(0, 0, 0, 0.606) calc(100% - var(--sphot-feather-p, 0) * 29.57%),
+      rgba(0, 0, 0, 0.957) calc(100% - var(--sphot-feather-p, 0) * 42.6%),
+      rgba(0, 0, 0, 0.844) calc(100% - var(--sphot-feather-p, 0) * 37.2%),
+      rgba(0, 0, 0, 0.684) calc(100% - var(--sphot-feather-p, 0) * 31.9%),
       rgba(0, 0, 0, 0.5) calc(100% - var(--sphot-feather-p, 0) * 26.5%),
-      rgba(0, 0, 0, 0.394) calc(100% - var(--sphot-feather-p, 0) * 23.43%),
-      rgba(0, 0, 0, 0.292) calc(100% - var(--sphot-feather-p, 0) * 20.36%),
-      rgba(0, 0, 0, 0.198) calc(100% - var(--sphot-feather-p, 0) * 17.29%),
-      rgba(0, 0, 0, 0.118) calc(100% - var(--sphot-feather-p, 0) * 14.21%),
-      rgba(0, 0, 0, 0.055) calc(100% - var(--sphot-feather-p, 0) * 11.14%),
-      rgba(0, 0, 0, 0.015) calc(100% - var(--sphot-feather-p, 0) * 8.07%),
+      rgba(0, 0, 0, 0.316) calc(100% - var(--sphot-feather-p, 0) * 21.1%),
+      rgba(0, 0, 0, 0.156) calc(100% - var(--sphot-feather-p, 0) * 15.8%),
+      rgba(0, 0, 0, 0.043) calc(100% - var(--sphot-feather-p, 0) * 10.4%),
       rgba(0, 0, 0, 0) calc(100% - var(--sphot-feather-p, 0) * 5%),
       rgba(0, 0, 0, 0) 100%
     );
   mask-composite: intersect;
+}
+
+/* 停泊终态（p = 1）：零 calc() 纯静态常量 9 段 Smoothstep 双轴遮罩，由 GPU 永久固化缓存零重绘 */
+.home-spotlight .hero-stage[data-dock-state="docked"] .sphot-backdrop-shell {
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
+  -webkit-mask-image:
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0) 4%,
+      rgba(0, 0, 0, 0.043) 9%,
+      rgba(0, 0, 0, 0.156) 14%,
+      rgba(0, 0, 0, 0.316) 19%,
+      rgba(0, 0, 0, 0.5) 24%,
+      rgba(0, 0, 0, 0.684) 29%,
+      rgba(0, 0, 0, 0.844) 34%,
+      rgba(0, 0, 0, 0.957) 39%,
+      rgba(0, 0, 0, 1) 44%,
+      rgba(0, 0, 0, 1) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 1) 52%,
+      rgba(0, 0, 0, 0.957) 57.4%,
+      rgba(0, 0, 0, 0.844) 62.8%,
+      rgba(0, 0, 0, 0.684) 68.1%,
+      rgba(0, 0, 0, 0.5) 73.5%,
+      rgba(0, 0, 0, 0.316) 78.9%,
+      rgba(0, 0, 0, 0.156) 84.2%,
+      rgba(0, 0, 0, 0.043) 89.6%,
+      rgba(0, 0, 0, 0) 95%,
+      rgba(0, 0, 0, 0) 100%
+    );
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0) 4%,
+      rgba(0, 0, 0, 0.043) 9%,
+      rgba(0, 0, 0, 0.156) 14%,
+      rgba(0, 0, 0, 0.316) 19%,
+      rgba(0, 0, 0, 0.5) 24%,
+      rgba(0, 0, 0, 0.684) 29%,
+      rgba(0, 0, 0, 0.844) 34%,
+      rgba(0, 0, 0, 0.957) 39%,
+      rgba(0, 0, 0, 1) 44%,
+      rgba(0, 0, 0, 1) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 1) 52%,
+      rgba(0, 0, 0, 0.957) 57.4%,
+      rgba(0, 0, 0, 0.844) 62.8%,
+      rgba(0, 0, 0, 0.684) 68.1%,
+      rgba(0, 0, 0, 0.5) 73.5%,
+      rgba(0, 0, 0, 0.316) 78.9%,
+      rgba(0, 0, 0, 0.156) 84.2%,
+      rgba(0, 0, 0, 0.043) 89.6%,
+      rgba(0, 0, 0, 0) 95%,
+      rgba(0, 0, 0, 0) 100%
+    );
+  mask-composite: intersect;
+}
+
+/* 过渡与停泊态原地暂停 Ken Burns（animation-play-state: paused，0px 跳变），
+   避免子层每帧 120Hz 微移强迫父级 mask-composite 离屏合成层反复重栅格化引发频闪。 */
+.home-spotlight .hero-stage[data-docking="1"] .sphot-bg-media:not(.is-crossfade-in) {
+  animation-play-state: paused;
+}
+
+/* 停泊态轮播双槽纯 CSS 交叉淡入（替代 WebGL，彻底消除 DirectComposition 离屏冲突抽鬼畜） */
+.sphot-bg-media.sphot-bg-media-back {
+  z-index: 0;
+  animation: none !important;
+}
+
+.sphot-bg-media.is-crossfade-in {
+  z-index: 1;
+  animation: sphotCrossfadeIn 600ms ease-out both !important;
+}
+
+@keyframes sphotCrossfadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @media (max-height: 720px) {
@@ -335,17 +417,11 @@
   opacity: 0;
 }
 
-/* 首屏首次加载：安静优雅渐显，不做整屏横扫 */
+/* 首屏首次加载：安静优雅渐显，统一终态不透明度为 1，杜绝全屏 ⇄ 缩小收尾切换时整屏亮度骤跳 8% */
 .sphot-bg[data-anim="init"] {
   z-index: 2;
-  opacity: 0.92;
-  animation: sphotBgInitFade 460ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-
-/* 清晰剧照在展开/羽化状态下保持 100% 纯净不透明，避免底层柔糊图透过主体微朦 */
-.home-spotlight .hero-stage[data-docking="1"] .sphot-backdrop-shell .sphot-bg[data-anim="init"],
-.home-spotlight .hero-stage[data-docking="1"] .sphot-backdrop-shell .sphot-bg[data-anim="enter"] {
   opacity: 1;
+  animation: sphotBgInitFade 460ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .sphot-bg[data-anim="init"] .sphot-bg-media {
@@ -396,7 +472,7 @@
     opacity: 0;
   }
   to {
-    opacity: 0.92;
+    opacity: 1;
   }
 }
 
@@ -502,7 +578,6 @@ html[data-ambient="on"] .sphot-ambient-glow {
   display: flex;
   align-items: flex-end;
   pointer-events: none;
-  will-change: transform;
 }
 
 /* 存在「继续观看」时，按其完整贴底实测高度实时让位，并由临界阻尼物理弹簧 --sphot-dock-p
@@ -1160,7 +1235,6 @@ html[data-ambient="on"] .sphot-ambient-glow {
   transform: translate3d(0, -50%, 0);
   z-index: 16;
   pointer-events: none;
-  will-change: transform;
 }
 
 .sphot-hero.has-continue .sphot-rail-zone {
@@ -1541,7 +1615,6 @@ button.sphot-dot.is-active .sphot-dot-core {
     0
   );
   opacity: clamp(0, (var(--sphot-dock-p, 0) - 0.1) / 0.8, 1);
-  will-change: transform, opacity;
 }
 
 /* 全屏沉浸默认态：锁住首屏并禁用继续观看交互，底缘羽化裙边平滑淡出 */
@@ -1557,38 +1630,24 @@ button.sphot-dot.is-active .sphot-dot-core {
   pointer-events: none;
 }
 
-/* 顶部无缝渐入的渐进磨砂暗透玻璃台座（呼应新详情页玻璃控制台，绝无生硬横线） */
+/* 底部渐进暗透台座：底层已有同源 160×90 预模糊氛围底板时，移除二次 backdrop-filter 实时回读，
+   改用多段光滑暗透渐变自然承接卡片行，彻底切断 mask-composite + backdrop-filter 互咬频闪源。 */
 .home-spotlight .home-sec-hero::before {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
-  top: -18px;
+  top: -28px;
   bottom: 0;
   z-index: 0;
   pointer-events: none;
-  background: rgba(10, 10, 14, 0.44);
-  -webkit-backdrop-filter: blur(22px) saturate(155%);
-  backdrop-filter: blur(22px) saturate(155%);
-  -webkit-mask-image: linear-gradient(
+  background: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 0) 0px,
-    rgba(0, 0, 0, 0.14) 16px,
-    rgba(0, 0, 0, 0.48) 32px,
-    rgba(0, 0, 0, 0.86) 48px,
-    rgba(0, 0, 0, 1) 64px,
-    rgba(0, 0, 0, 1) calc(100% - 14px),
-    rgba(0, 0, 0, 0.86) 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0) 0px,
-    rgba(0, 0, 0, 0.14) 16px,
-    rgba(0, 0, 0, 0.48) 32px,
-    rgba(0, 0, 0, 0.86) 48px,
-    rgba(0, 0, 0, 1) 64px,
-    rgba(0, 0, 0, 1) calc(100% - 14px),
-    rgba(0, 0, 0, 0.86) 100%
+    rgba(10, 10, 14, 0) 0px,
+    rgba(10, 10, 14, 0.12) 18px,
+    rgba(10, 10, 14, 0.32) 38px,
+    rgba(10, 10, 14, 0.56) 62px,
+    rgba(10, 10, 14, 0.72) 100%
   );
 }
 

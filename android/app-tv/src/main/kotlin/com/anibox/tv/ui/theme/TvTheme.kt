@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.sp
 object TvMetrics {
     val OverscanHorizontal = 48.dp
     val OverscanVertical = 28.dp
-    val TopBarClearance = 82.dp
+    val TopBarClearance = 92.dp
 
     val RadiusSm = 10.dp
     val RadiusMd = 14.dp
@@ -72,45 +72,45 @@ object TvThemeTokens {
 }
 
 /**
- * 严格收敛为 3 个视觉字号层级（Display 28sp / Title 18sp / Body 14sp，最小不低于 12sp），
- * 通过字重与透明度区分信息主次。
+ * 严格收敛为 3 个客厅 3 米 10-Foot 视觉字号层级（Display 38sp / Title 24sp / Body 16-18sp，
+ * 次级辅助文本不低于 14sp），通过字重与透明度区分信息主次。
  */
 private val TvTypography = Typography(
     displaySmall = TextStyle(
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
+        fontSize = 38.sp,
+        lineHeight = 44.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = (-0.4).sp,
     ),
     titleLarge = TextStyle(
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = (-0.2).sp,
     ),
     titleMedium = TextStyle(
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
         fontWeight = FontWeight.SemiBold,
     ),
     bodyLarge = TextStyle(
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
+        fontSize = 17.sp,
+        lineHeight = 25.sp,
         fontWeight = FontWeight.Normal,
     ),
     bodyMedium = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
+        fontSize = 16.sp,
+        lineHeight = 23.sp,
         fontWeight = FontWeight.Normal,
     ),
     labelLarge = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
+        fontSize = 16.sp,
+        lineHeight = 21.sp,
         fontWeight = FontWeight.SemiBold,
     ),
     labelMedium = TextStyle(
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
         fontWeight = FontWeight.Medium,
     ),
 )

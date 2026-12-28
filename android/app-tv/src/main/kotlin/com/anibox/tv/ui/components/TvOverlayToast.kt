@@ -72,11 +72,11 @@ fun TvOverlayToastHost(modifier: Modifier = Modifier) {
             Text(
                 text = toast?.text.orEmpty(),
                 color = palette.textPrimary,
-                fontSize = 14.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .tvFrostedGlass(shape = shape, level = TvGlassLevel.BAR)
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                    .padding(horizontal = 28.dp, vertical = 14.dp),
             )
         }
     }

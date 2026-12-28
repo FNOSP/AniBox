@@ -111,7 +111,7 @@ fun TvTopNavBar(
                     1f to Color.Transparent,
                 ),
             )
-            .padding(horizontal = TvMetrics.OverscanHorizontal, vertical = 20.dp),
+            .padding(horizontal = TvMetrics.OverscanHorizontal, vertical = 18.dp),
     ) {
         // 左侧品牌字标
         Row(
@@ -121,25 +121,25 @@ fun TvTopNavBar(
         ) {
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(10.dp)
                     .clip(CircleShape)
                     .background(if (isLoggedIn) palette.success else palette.textMuted),
             )
             Text(
                 text = "AniBox",
                 color = palette.textPrimary,
-                fontSize = 20.sp,
+                fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.4).sp,
             )
             Text(
                 text = "TV",
                 color = Color.White.copy(alpha = 0.94f),
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
-                    .tvFrostedGlass(shape = RoundedCornerShape(7.dp), level = TvGlassLevel.PILL, borderWidth = 0.8.dp)
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                    .tvFrostedGlass(shape = RoundedCornerShape(8.dp), level = TvGlassLevel.PILL, borderWidth = 0.8.dp)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
 
@@ -150,7 +150,7 @@ fun TvTopNavBar(
             modifier = Modifier
                 .align(Alignment.Center)
                 .tvFrostedGlass(shape = capsuleShape, level = TvGlassLevel.BAR)
-                .padding(horizontal = 6.dp, vertical = 5.dp)
+                .padding(horizontal = 7.dp, vertical = 6.dp)
                 .onFocusChanged { onNavFocusChanged(it.hasFocus) }
                 .focusProperties {
                     @Suppress("DEPRECATION")
@@ -191,20 +191,20 @@ fun TvTopNavBar(
         Row(
             modifier = Modifier.align(Alignment.CenterEnd),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (isLoggedIn && username.isNotBlank()) {
                 Text(
                     text = username,
                     color = palette.textSecondary,
-                    fontSize = 13.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                 )
             }
             Text(
                 text = clockText,
-                color = palette.textPrimary.copy(alpha = 0.88f),
-                fontSize = 15.sp,
+                color = palette.textPrimary.copy(alpha = 0.90f),
+                fontSize = 19.sp,
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -292,7 +292,7 @@ private fun TvNavTabItem(
                 }
             }
             .tvClickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TvAnimatedIcon(
@@ -300,13 +300,13 @@ private fun TvNavTabItem(
             contentDescription = tab.label,
             tint = fg,
             triggerKey = if (focused || selected) "${tab.name}_${focused}_$selected" else null,
-            modifier = Modifier.size(17.dp),
+            modifier = Modifier.size(20.dp),
         )
-        Spacer(modifier = Modifier.width(7.dp))
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = tab.label,
             color = fg,
-            fontSize = 14.sp,
+            fontSize = 17.sp,
             fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
             style = if (labelShadow != null) TextStyle(shadow = labelShadow) else TextStyle.Default,
         )

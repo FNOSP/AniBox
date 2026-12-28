@@ -170,8 +170,8 @@ fun TvActionPill(
     primary: Boolean = false,
     selected: Boolean = false,
     enabled: Boolean = true,
-    horizontalPadding: Dp = 20.dp,
-    verticalPadding: Dp = 11.dp,
+    horizontalPadding: Dp = 24.dp,
+    verticalPadding: Dp = 13.dp,
     onFocusChange: (Boolean) -> Unit = {},
     content: @Composable RowScope.(focused: Boolean, contentColor: Color) -> Unit,
 ) {

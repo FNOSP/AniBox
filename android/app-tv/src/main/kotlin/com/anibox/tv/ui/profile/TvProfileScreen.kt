@@ -60,6 +60,7 @@ import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.tvClickable
 import com.anibox.tv.ui.components.tvFrostedGlass
+import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvMotion
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -105,19 +106,15 @@ fun TvProfileScreen(
     Row(
         modifier = modifier
             .fillMaxSize()
-            .padding(
-                top = TvMetrics.TopBarClearance + 10.dp,
-                start = TvMetrics.OverscanHorizontal,
-                end = TvMetrics.OverscanHorizontal,
-                bottom = 28.dp,
-            ),
+            .padding(horizontal = TvMetrics.OverscanHorizontal),
         horizontalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        // 左侧 Apple TV 浅灰半透玻璃设置侧栏
+        // 左侧 Apple TV 浅灰半透玻璃设置侧栏（独立保留顶/底安全距，不裁切右侧滚动视口）
         Column(
             modifier = Modifier
                 .width(276.dp)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .padding(top = TvMetrics.TopBarClearance + 10.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 顶部极简个人名片卡（浅灰半透玻璃）
@@ -201,32 +198,48 @@ fun TvProfileScreen(
             }
         }
 
-        // 右侧浅灰半透玻璃内容舞台
+        // 右侧浅灰半透玻璃内容舞台（撑满全屏高度 + 顶部顶栏下柔化消融 + 底部渐隐羽化，彻底告别硬切截断）
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .focusGroup()
-                .verticalScroll(rememberScrollState()),
+                .focusGroup(),
         ) {
             AnimatedContent(
                 targetState = activeSection,
                 transitionSpec = { TvMotion.pageTransition(reduced) },
                 label = "tv_profile_section",
             ) { sec ->
-                when (sec) {
-                    TvProfileSection.ACCOUNT -> TvProfileAccountPane(
-                        session = session,
-                        onOpenLogin = onOpenLogin,
-                        onUpdateSession = onUpdateSession,
-                        onSignOut = onSignOut,
-                        onPlayWatchRecord = onPlayWatchRecord,
-                    )
+                val paneScrollState = rememberScrollState()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvVerticalFadingEdge(
+                            scrollState = paneScrollState,
+                            topFadeHeight = 46.dp,
+                            bottomFadeHeight = 60.dp,
+                            topClearance = TvMetrics.TopBarClearance - 14.dp,
+                        )
+                        .verticalScroll(paneScrollState)
+                        .padding(
+                            top = TvMetrics.TopBarClearance + 10.dp,
+                            bottom = 44.dp,
+                        ),
+                ) {
+                    when (sec) {
+                        TvProfileSection.ACCOUNT -> TvProfileAccountPane(
+                            session = session,
+                            onOpenLogin = onOpenLogin,
+                            onUpdateSession = onUpdateSession,
+                            onSignOut = onSignOut,
+                            onPlayWatchRecord = onPlayWatchRecord,
+                        )
 
-                    TvProfileSection.PLAYBACK -> TvProfilePlaybackPane()
-                    TvProfileSection.DANMAKU -> TvProfileDanmakuPane()
-                    TvProfileSection.NAS_IPTV -> TvProfileNasIptvPane(libraries = libraries)
-                    TvProfileSection.ABOUT -> TvProfileAboutPane()
+                        TvProfileSection.PLAYBACK -> TvProfilePlaybackPane()
+                        TvProfileSection.DANMAKU -> TvProfileDanmakuPane()
+                        TvProfileSection.NAS_IPTV -> TvProfileNasIptvPane(libraries = libraries)
+                        TvProfileSection.ABOUT -> TvProfileAboutPane()
+                    }
                 }
             }
         }

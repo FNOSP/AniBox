@@ -1,8 +1,12 @@
 package com.anibox.tv.ui.home
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,6 +28,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -54,6 +59,7 @@ import com.anibox.tv.ui.theme.TvThemeTokens
 /**
  * TV 端首页（结构对齐桌面端：全宽沉浸电影 Hero + 继续观看 + 媒体库快捷入口 + 各库海报墙）。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TvHomeScreen(
     session: FnSession?,
@@ -153,76 +159,136 @@ fun TvHomeScreen(
     val visibleLibs = remember(data.libraries, nasIptvPrefs.hiddenLibraryGuids) {
         data.libraries.filterNot { it.guid in nasIptvPrefs.hiddenLibraryGuids }
     }
+    val validContinue = remember(data.continueWatching) {
+        data.continueWatching.filterNot { it.type == "LiveChannel" }
+    }
     val listState = rememberLazyListState()
     val heroVisible by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    // 桌面端同款默认全屏沉浸（isDocked = false），按下键缩右上小图展继续观看；滚入下方片库保持停泊态
+    var heroDocked by remember(session.accountCacheKey) { mutableStateOf(false) }
+    var continueRowFocused by remember(session.accountCacheKey) { mutableStateOf(false) }
+    var dockAnimGuard by remember(session.accountCacheKey) { mutableStateOf(false) }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 56.dp),
-        verticalArrangement = Arrangement.spacedBy(26.dp),
-    ) {
-        if (data.heroItems.isNotEmpty()) {
-            item(key = "home_hero_stage") {
-                TvHomeHeroStage(
-                    items = data.heroItems,
-                    heroRatings = currentSnap.heroRatings,
-                    heroEnrich = currentSnap.heroEnrich,
-                    repository = container.mediaRepository,
-                    session = session,
-                    autoPlayActive = heroVisible,
-                    playButtonFocusRequester = contentFocusRequester,
-                    onPlay = onPlayMedia,
-                    onOpenDetail = onOpenDetail,
-                )
+    LaunchedEffect(heroDocked) {
+        if (heroDocked) {
+            dockAnimGuard = true
+            if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
+                listState.animateScrollToItem(0, 0)
             }
+            kotlinx.coroutines.delay(520L)
+            dockAnimGuard = false
         } else {
-            item(key = "home_top_spacer") {
-                Spacer(modifier = Modifier.height(TvMetrics.TopBarClearance))
+            dockAnimGuard = false
+            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                listState.animateScrollToItem(0, 0)
             }
         }
+    }
 
-        if (data.continueWatching.isNotEmpty()) {
-            item(key = "home_continue_row") {
-                TvContinueRow(
-                    items = data.continueWatching,
-                    repository = container.mediaRepository,
-                    session = session,
-                    onResume = onPlayMedia,
-                )
+    LaunchedEffect(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
+        if ((listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 12) && !heroDocked) {
+            heroDocked = true
+        }
+    }
+
+    // 首屏防乱推 BringIntoView 规范：
+    // 1) 在首屏展开弹簧动画期（dockAnimGuard）或焦点停留在首屏底部「继续观看」行时，返回 0 阻止 LazyColumn
+    //    因卡片尚在 translationY 滑入途中而错误把首屏往上顶撞顶栏；
+    // 2) 聚焦下方「媒体库 / 海报墙」时正常平滑滚入视口。
+    val homeVerticalBringSpec = remember {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(
+                offset: Float,
+                size: Float,
+                containerSize: Float,
+            ): Float {
+                if (dockAnimGuard || continueRowFocused) return 0f
+                val trailingEdge = offset + size
+                return when {
+                    offset >= -2f && trailingEdge <= containerSize + 2f -> 0f
+                    offset < 0f -> offset
+                    else -> trailingEdge - containerSize
+                }
             }
         }
+    }
 
-        if (visibleLibs.isNotEmpty()) {
-            item(key = "home_lib_shortcuts") {
-                TvLibraryShortcutsRow(
-                    libraries = visibleLibs,
-                    itemsByLibrary = data.itemsByLibrary,
-                    repository = container.mediaRepository,
-                    session = session,
-                    onOpenLibrary = { lib -> onOpenLibrary(lib, null) },
-                )
-            }
-        }
-
-        items(visibleLibs, key = { "shelf_${it.guid}" }) { lib ->
-            val shelfItems = data.itemsByLibrary[lib.guid].orEmpty()
-            TvMediaShelfRow(
-                library = lib,
-                items = shelfItems,
-                repository = container.mediaRepository,
-                session = session,
-                onOpenItem = { item ->
-                    if (item.type == "Directory" || item.type == "Folder") {
-                        onOpenLibrary(lib, item)
-                    } else if (item.type == "LiveChannel") {
-                        onPlayMedia(item)
-                    } else {
-                        onOpenDetail(item)
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val viewportHeight = maxHeight
+        CompositionLocalProvider(LocalBringIntoViewSpec provides homeVerticalBringSpec) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 56.dp),
+                verticalArrangement = Arrangement.spacedBy(26.dp),
+            ) {
+                if (data.heroItems.isNotEmpty()) {
+                    item(key = "home_hero_stage") {
+                        TvHomeHeroStage(
+                            items = data.heroItems,
+                            continueWatching = validContinue,
+                            heroRatings = currentSnap.heroRatings,
+                            heroEnrich = currentSnap.heroEnrich,
+                            repository = container.mediaRepository,
+                            session = session,
+                            viewportHeight = viewportHeight,
+                            autoPlayActive = heroVisible,
+                            isDocked = heroDocked,
+                            onDockedChange = { heroDocked = it },
+                            onContinueFocusChanged = { continueRowFocused = it },
+                            playButtonFocusRequester = contentFocusRequester,
+                            onPlay = onPlayMedia,
+                            onOpenDetail = onOpenDetail,
+                        )
                     }
-                },
-                onOpenLibrary = { target -> onOpenLibrary(target, null) },
-            )
+                } else {
+                    item(key = "home_top_spacer") {
+                        Spacer(modifier = Modifier.height(TvMetrics.TopBarClearance))
+                    }
+                    if (validContinue.isNotEmpty()) {
+                        item(key = "home_continue_row") {
+                            TvContinueRow(
+                                items = validContinue,
+                                repository = container.mediaRepository,
+                                session = session,
+                                onResume = onPlayMedia,
+                            )
+                        }
+                    }
+                }
+
+                if (visibleLibs.isNotEmpty()) {
+                    item(key = "home_lib_shortcuts") {
+                        TvLibraryShortcutsRow(
+                            libraries = visibleLibs,
+                            itemsByLibrary = data.itemsByLibrary,
+                            repository = container.mediaRepository,
+                            session = session,
+                            onOpenLibrary = { lib -> onOpenLibrary(lib, null) },
+                        )
+                    }
+                }
+
+                items(visibleLibs, key = { "shelf_${it.guid}" }) { lib ->
+                    val shelfItems = data.itemsByLibrary[lib.guid].orEmpty()
+                    TvMediaShelfRow(
+                        library = lib,
+                        items = shelfItems,
+                        repository = container.mediaRepository,
+                        session = session,
+                        onOpenItem = { item ->
+                            if (item.type == "Directory" || item.type == "Folder") {
+                                onOpenLibrary(lib, item)
+                            } else if (item.type == "LiveChannel") {
+                                onPlayMedia(item)
+                            } else {
+                                onOpenDetail(item)
+                            }
+                        },
+                        onOpenLibrary = { target -> onOpenLibrary(target, null) },
+                    )
+                }
+            }
         }
     }
 }

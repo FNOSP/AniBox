@@ -340,6 +340,24 @@
   mask-composite: intersect;
 }
 
+/* 根治 Skia/WebView2 非整数 scale() + mask-image 边缘 1px 亚像素灰线（对照 izuko-tv FeatherMask overhang）：
+   .sphot-bg 原本外扩 left/right -7%（宽 114%）与 top/bottom -4%（高 108%），左/下缘与外层 shell
+   物理边界重合时会在小数坐标处漏出 1px 抗锯齿灰线。
+   这里将内层 .sphot-bg 向里精确裁进外层 mask 的纯透明保护带正中央（左 0%..4% 中点 +2.1%，下 95%..100% 中点 97.5%），
+   使 shell 物理边上零像素、裁切边四周均有 20~40px 纯透明遮罩包裹，100% 杜绝竖直/水平 1px 灰线。 */
+.home-spotlight .hero-stage[data-dock-state="moving"] .sphot-backdrop-shell .sphot-bg {
+  clip-path: inset(
+    0
+    0
+    calc(3.7% + var(--sphot-feather-p, 0) * 2.3%)
+    calc(6.14% + var(--sphot-feather-p, 0) * 1.86%)
+  );
+}
+
+.home-spotlight .hero-stage[data-dock-state="docked"] .sphot-backdrop-shell .sphot-bg {
+  clip-path: inset(0 0 6% 8%);
+}
+
 /* 过渡与停泊态原地暂停 Ken Burns（animation-play-state: paused，0px 跳变），
    避免子层每帧 120Hz 微移强迫父级 mask-composite 离屏合成层反复重栅格化引发频闪。 */
 .home-spotlight .hero-stage[data-docking="1"] .sphot-bg-media:not(.is-crossfade-in) {

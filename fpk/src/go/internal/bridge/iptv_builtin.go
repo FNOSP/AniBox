@@ -504,6 +504,30 @@ func (b *Bridge) BuiltinIptvProxyHandler(stripPrefix string) http.HandlerFunc {
 	}
 }
 
+// rewriteYspCastPrefixInM3U8 为 M3U8 清单中裸 /ysp-cast/... 根相对路径补齐反代前缀（如 /iptv）。
+func rewriteYspCastPrefixInM3U8(raw []byte, pubPrefix string) []byte {
+	prefix := strings.TrimRight(strings.TrimSpace(pubPrefix), "/")
+	if prefix == "" || !bytes.Contains(raw, []byte("/ysp-cast/")) {
+		return raw
+	}
+	lines := strings.Split(string(raw), "\n")
+	changed := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "/ysp-cast/") {
+			lines[i] = prefix + trimmed
+			changed = true
+		} else if strings.Contains(line, `URI="/ysp-cast/`) {
+			lines[i] = strings.ReplaceAll(line, `URI="/ysp-cast/`, `URI="`+prefix+`/ysp-cast/`)
+			changed = true
+		}
+	}
+	if !changed {
+		return raw
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
 func (b *Bridge) proxyToBuiltinIptvPublic(w http.ResponseWriter, r *http.Request, stripPrefix string) {
 	base := b.BuiltinIptvLocalBase()
 	if base == "" {
@@ -589,6 +613,19 @@ func (b *Bridge) proxyToBuiltinIptvPublic(w http.ResponseWriter, r *http.Request
 			resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
 			resp.Body = io.NopCloser(bytes.NewReader(body))
 			return nil
+		}
+		// 央视频投屏网关（gateway.js）下发的单行主清单可能缺失 /iptv 代理前缀（直接输出 /ysp-cast/...），
+		// 补全 pubPrefix 保证所有端 HLS 播放器沿正确反代路径续拉子清单与分片，避免掉入飞牛 HTML 反代导致黑屏。
+		if resp.StatusCode == http.StatusOK && pubPrefix != "" &&
+			(strings.Contains(ct, "mpegurl") || strings.HasSuffix(strings.ToLower(rest), ".m3u8")) {
+			raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+			_ = resp.Body.Close()
+			if rerr == nil {
+				rewritten := rewriteYspCastPrefixInM3U8(raw, pubPrefix)
+				resp.Header.Del("Content-Encoding")
+				resp.Header.Set("Content-Length", strconv.Itoa(len(rewritten)))
+				resp.Body = io.NopCloser(bytes.NewReader(rewritten))
+			}
 		}
 		return nil
 	}

@@ -88,9 +88,11 @@ func NewServer(d Deps) *Server {
 	// 内置 huangxd-/danmu_api 反代入口（供 Web 端与局域网客户端直接调用）
 	mux.HandleFunc("/app/anibox/danmu-api/", br.BuiltinDanmuProxyHandler("/app/anibox/danmu-api"))
 	mux.HandleFunc("/danmu-api/", br.BuiltinDanmuProxyHandler("/danmu-api"))
-	// 内置 akiralereal/iptv 统一订阅与播放反代入口（M3U / TXT / EPG / Relay / Proxy）
+	// 内置 akiralereal/iptv 统一订阅与播放反代入口（M3U / TXT / EPG / Relay / Proxy / 央视频 ysp-cast）
 	mux.HandleFunc("/app/anibox/iptv/", br.BuiltinIptvProxyHandler("/app/anibox/iptv"))
 	mux.HandleFunc("/iptv/", br.BuiltinIptvProxyHandler("/iptv"))
+	mux.HandleFunc("/app/anibox/ysp-cast/", br.BuiltinIptvProxyHandler("/app/anibox"))
+	mux.HandleFunc("/ysp-cast/", br.BuiltinIptvProxyHandler(""))
 	// 内置 sunnysky123/hongguo-web 红果短剧反代入口（供 Web 端直接调用，内部自动注入 x-api-key）
 	mux.HandleFunc("/app/anibox/duanju-api/", br.BuiltinDuanjuProxyHandler("/app/anibox/duanju-api"))
 	mux.HandleFunc("/duanju-api/", br.BuiltinDuanjuProxyHandler("/duanju-api"))
@@ -201,9 +203,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.externalAPI.ServeHTTP(w, r)
 		return
 	}
-	// 标准外部 IPTV 订阅出口（/iptv/**）由引擎内置可选 token 保护，确保电视/手机播放器免受 Web 登录门禁阻断
+	// 标准外部 IPTV 订阅出口（/iptv/** 与央视频 /ysp-cast/**）由引擎内置可选 token 保护，确保电视/手机播放器免受 Web 登录门禁阻断
 	if s.iptvPublic != nil && (strings.HasPrefix(r.URL.Path, "/iptv/") || r.URL.Path == "/iptv") {
 		s.iptvPublic.ServeHTTP(w, r)
+		return
+	}
+	if s.bridge != nil && strings.HasPrefix(r.URL.Path, "/ysp-cast/") {
+		s.bridge.BuiltinIptvProxyHandler("").ServeHTTP(w, r)
 		return
 	}
 	s.root.ServeHTTP(w, r)

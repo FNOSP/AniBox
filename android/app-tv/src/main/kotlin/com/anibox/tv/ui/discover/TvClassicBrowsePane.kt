@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -130,6 +131,7 @@ fun TvClassicBrowsePane(
             }
         } else {
             val gridState = rememberLazyGridState()
+            var focusedGridIndex by remember(mediaType, subTab, sortByRating) { mutableIntStateOf(-1) }
             val gridBringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 48.dp, bottomMargin = 96.dp)
             CompositionLocalProvider(LocalBringIntoViewSpec provides gridBringSpec) {
                 LazyVerticalGrid(
@@ -145,7 +147,10 @@ fun TvClassicBrowsePane(
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .tvDpadEdgeScroll(gridState)
+                        .tvDpadEdgeScroll(
+                            gridState = gridState,
+                            focusedItemIndexProvider = { focusedGridIndex },
+                        )
                         .tvVerticalFadingEdge(
                             gridState = gridState,
                             topFadeHeight = 24.dp,
@@ -165,6 +170,7 @@ fun TvClassicBrowsePane(
                             rankNumber = null,
                             session = session,
                             onClick = { onClickTmdb(item) },
+                            modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGridIndex = idx },
                         )
                     }
                 }

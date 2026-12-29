@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -101,6 +102,7 @@ fun TvBgmCalendarPane(
             }
         } else {
             val gridState = rememberLazyGridState()
+            var focusedGridIndex by remember(selectedWeekday) { mutableIntStateOf(-1) }
             val gridBringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 48.dp, bottomMargin = 96.dp)
             CompositionLocalProvider(LocalBringIntoViewSpec provides gridBringSpec) {
                 LazyVerticalGrid(
@@ -116,14 +118,17 @@ fun TvBgmCalendarPane(
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .tvDpadEdgeScroll(gridState)
+                        .tvDpadEdgeScroll(
+                            gridState = gridState,
+                            focusedItemIndexProvider = { focusedGridIndex },
+                        )
                         .tvVerticalFadingEdge(
                             gridState = gridState,
                             topFadeHeight = 24.dp,
                             bottomFadeHeight = 44.dp,
                         ),
                 ) {
-                    items(activeItems, key = { "cal_${selectedWeekday}_${it.id}" }) { bgm ->
+                    itemsIndexed(activeItems, key = { _, it -> "cal_${selectedWeekday}_${it.id}" }) { idx, bgm ->
                         TvDiscoverPosterCard(
                             title = bgm.displayTitle,
                             imageUrl = bgm.imageUrl,
@@ -136,6 +141,7 @@ fun TvBgmCalendarPane(
                             rankNumber = null,
                             session = session,
                             onClick = { onClickBgm(bgm) },
+                            modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGridIndex = idx },
                         )
                     }
                 }

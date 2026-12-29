@@ -49,6 +49,7 @@ import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
 import com.anibox.tv.ui.components.TvGlassLevel
+import com.anibox.tv.ui.components.rememberTvVerticalFocusChain
 import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -455,9 +456,20 @@ fun TvDetailOnlineSourcesSection(
             }
         }
 
-        // 多线路切换 + 大屏 5 列遥控器选集网格
+        // 多线路切换 + 大屏 5 列显式焦点链选集网格（杜绝末行残缺集数不可达）
         if (roads.isNotEmpty() && selectedItem != null) {
             val activeRoad = roads.getOrNull(selectedRoadIdx) ?: roads.first()
+            val episodeRows = remember(activeRoad.name, activeRoad.episodes) {
+                activeRoad.episodes.chunked(5)
+            }
+            val roadAndEpChain = rememberTvVerticalFocusChain(
+                buildList {
+                    if (roads.size > 1) add("roads" to roads.size)
+                    episodeRows.forEachIndexed { rIdx, rEps ->
+                        add("ep_row_$rIdx" to rEps.size)
+                    }
+                },
+            )
             if (roads.size > 1) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -472,6 +484,7 @@ fun TvDetailOnlineSourcesSection(
                             selected = idx == selectedRoadIdx,
                             horizontalPadding = 16.dp,
                             verticalPadding = 9.dp,
+                            modifier = roadAndEpChain.itemModifier("roads", idx, blockLeftEdge = true),
                         ) { _, fg ->
                             Text(
                                 text = road.name,
@@ -484,37 +497,52 @@ fun TvDetailOnlineSourcesSection(
                 }
             }
 
-            FlowRow(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                activeRoad.episodes.forEachIndexed { epIdx, ep ->
-                    val resolving = resolvingEpUrl == ep.url
-                    val highlighted = lastPlayedEpUrl == ep.url
-                    TvActionPill(
-                        onClick = {
-                            val sel = selectedItem ?: return@TvActionPill
-                            playEpisode(sel, activeRoad, epIdx)
-                        },
-                        enabled = !resolving,
-                        selected = highlighted,
-                        horizontalPadding = 16.dp,
-                        verticalPadding = 11.dp,
-                        modifier = Modifier.defaultMinSize(minWidth = 116.dp),
-                    ) { _, fg ->
-                        if (resolving) {
-                            CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                        } else {
-                            TvAnimatedIcon(Icons.Rounded.PlayArrow, null, tint = fg, modifier = Modifier.size(17.dp))
-                            Text(
-                                text = ep.name,
-                                color = fg,
-                                fontSize = 15.sp,
-                                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                episodeRows.forEachIndexed { rowIdx, rowEps ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        rowEps.forEachIndexed { colIdx, ep ->
+                            val epIdx = rowIdx * 5 + colIdx
+                            val resolving = resolvingEpUrl == ep.url
+                            val highlighted = lastPlayedEpUrl == ep.url
+                            TvActionPill(
+                                onClick = {
+                                    val sel = selectedItem ?: return@TvActionPill
+                                    playEpisode(sel, activeRoad, epIdx)
+                                },
+                                enabled = !resolving,
+                                selected = highlighted,
+                                horizontalPadding = 16.dp,
+                                verticalPadding = 11.dp,
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 116.dp)
+                                    .then(
+                                        roadAndEpChain.itemModifier(
+                                            rowKey = "ep_row_$rowIdx",
+                                            itemIndex = colIdx,
+                                            blockLeftEdge = true,
+                                        ),
+                                    ),
+                            ) { _, fg ->
+                                if (resolving) {
+                                    CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                } else {
+                                    TvAnimatedIcon(Icons.Rounded.PlayArrow, null, tint = fg, modifier = Modifier.size(17.dp))
+                                    Text(
+                                        text = ep.name,
+                                        color = fg,
+                                        fontSize = 15.sp,
+                                        fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

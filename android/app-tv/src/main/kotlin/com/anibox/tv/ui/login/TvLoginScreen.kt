@@ -45,9 +45,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -71,6 +79,7 @@ import com.anibox.tv.ui.components.TvGlassAmbientCanvas
 import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.TvQrCodeImage
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.components.rememberTvVerticalFocusChain
 import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -105,6 +114,26 @@ fun TvLoginScreen(
     var remainingSec by remember { mutableIntStateOf(600) }
 
     val sessionOwner = remember { Any() }
+    val backFocus = remember { FocusRequester() }
+    val qrRefreshFocus = remember { FocusRequester() }
+    val extraHistory = remember(history) { history.drop(1).take(2) }
+    val formChain = rememberTvVerticalFocusChain(
+        buildList {
+            add("server" to 1)
+            add("username" to 1)
+            add("password" to 1)
+            add("primary_actions" to if (history.isNotEmpty()) 2 else 1)
+            if (extraHistory.isNotEmpty()) {
+                add("extra_history" to extraHistory.size)
+            }
+        },
+    )
+
+    // 进页后把初始焦点可靠落到左栏「换一码」（方便扫码或按右键进入表单），避免遥控器无焦点盲摸
+    LaunchedEffect(Unit) {
+        delay(80L)
+        runCatching { qrRefreshFocus.requestFocus() }
+    }
 
     fun refreshQrCode(manual: Boolean = true) {
         val cooldown = container.lanPushServer.createSession(
@@ -236,6 +265,12 @@ fun TvLoginScreen(
                     onClick = onBack,
                     horizontalPadding = 18.dp,
                     verticalPadding = if (compact) 8.dp else 10.dp,
+                    modifier = Modifier
+                        .focusRequester(backFocus)
+                        .focusProperties {
+                            down = qrRefreshFocus
+                            right = formChain.requesterOf("server", 0)
+                        },
                 ) { _, fg ->
                     TvAnimatedIcon(Icons.Rounded.ArrowBack, "返回", tint = fg, modifier = Modifier.size(20.dp))
                     Text("返回", color = fg, fontSize = 17.sp, fontWeight = FontWeight.Medium)
@@ -494,6 +529,14 @@ fun TvLoginScreen(
                             onClick = { refreshQrCode(manual = true) },
                             horizontalPadding = 14.dp,
                             verticalPadding = 7.dp,
+                            modifier = Modifier
+                                .focusRequester(qrRefreshFocus)
+                                .focusProperties {
+                                    up = backFocus
+                                    left = FocusRequester.Cancel
+                                    down = FocusRequester.Cancel
+                                    right = formChain.firstAvailableRequester()
+                                },
                         ) { _, fg ->
                             TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(16.dp))
                             Text("换一码", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -524,6 +567,16 @@ fun TvLoginScreen(
                         onValueChange = { server = it },
                         placeholder = "http://192.168.1.10:5666",
                         fieldHeight = fieldHeight,
+                        inputModifier = formChain.itemModifier(
+                            rowKey = "server",
+                            itemIndex = 0,
+                            upOverride = backFocus,
+                            leftOverride = qrRefreshFocus,
+                        ),
+                        onMoveUp = { runCatching { backFocus.requestFocus() } },
+                        onMoveDown = { runCatching { formChain.requesterOf("username", 0).requestFocus() } },
+                        onMoveLeft = { runCatching { qrRefreshFocus.requestFocus() } },
+                        onSubmitEnter = { runCatching { formChain.requesterOf("username", 0).requestFocus() } },
                     )
 
                     TvCompactTextField(
@@ -532,6 +585,15 @@ fun TvLoginScreen(
                         onValueChange = { username = it },
                         placeholder = "输入飞牛账号",
                         fieldHeight = fieldHeight,
+                        inputModifier = formChain.itemModifier(
+                            rowKey = "username",
+                            itemIndex = 0,
+                            leftOverride = qrRefreshFocus,
+                        ),
+                        onMoveUp = { runCatching { formChain.requesterOf("server", 0).requestFocus() } },
+                        onMoveDown = { runCatching { formChain.requesterOf("password", 0).requestFocus() } },
+                        onMoveLeft = { runCatching { qrRefreshFocus.requestFocus() } },
+                        onSubmitEnter = { runCatching { formChain.requesterOf("password", 0).requestFocus() } },
                     )
 
                     TvCompactTextField(
@@ -541,6 +603,15 @@ fun TvLoginScreen(
                         placeholder = "输入密码",
                         isPassword = true,
                         fieldHeight = fieldHeight,
+                        inputModifier = formChain.itemModifier(
+                            rowKey = "password",
+                            itemIndex = 0,
+                            leftOverride = qrRefreshFocus,
+                        ),
+                        onMoveUp = { runCatching { formChain.requesterOf("username", 0).requestFocus() } },
+                        onMoveDown = { runCatching { formChain.entryRequester("primary_actions", 0).requestFocus() } },
+                        onMoveLeft = { runCatching { qrRefreshFocus.requestFocus() } },
+                        onSubmitEnter = { submitLogin(server, username, password) },
                     )
 
                     if (!errorMsg.isNullOrBlank()) {
@@ -564,6 +635,11 @@ fun TvLoginScreen(
                             enabled = !busy,
                             horizontalPadding = 28.dp,
                             verticalPadding = if (compact) 10.dp else 13.dp,
+                            modifier = formChain.itemModifier(
+                                rowKey = "primary_actions",
+                                itemIndex = 0,
+                                leftOverride = qrRefreshFocus,
+                            ),
                         ) { _, fg ->
                             if (busy) {
                                 CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
@@ -587,6 +663,10 @@ fun TvLoginScreen(
                                 },
                                 horizontalPadding = 16.dp,
                                 verticalPadding = if (compact) 9.dp else 12.dp,
+                                modifier = formChain.itemModifier(
+                                    rowKey = "primary_actions",
+                                    itemIndex = 1,
+                                ),
                             ) { _, fg ->
                                 Text(
                                     text = "填入 ${latest.username.ifBlank { latest.server.substringAfter("://") }}",
@@ -600,12 +680,12 @@ fun TvLoginScreen(
                         }
                     }
 
-                    if (history.size > 1) {
+                    if (extraHistory.isNotEmpty()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            history.drop(1).take(2).forEach { rec ->
+                            extraHistory.forEachIndexed { idx, rec ->
                                 TvActionPill(
                                     onClick = {
                                         server = rec.server
@@ -613,6 +693,11 @@ fun TvLoginScreen(
                                     },
                                     horizontalPadding = 14.dp,
                                     verticalPadding = 7.dp,
+                                    modifier = formChain.itemModifier(
+                                        rowKey = "extra_history",
+                                        itemIndex = idx,
+                                        leftOverride = if (idx == 0) qrRefreshFocus else null,
+                                    ),
                                 ) { _, fg ->
                                     Text(
                                         text = "${rec.username} ${rec.server.substringAfter("://")}",
@@ -643,6 +728,11 @@ private fun TvCompactTextField(
     placeholder: String,
     fieldHeight: Dp,
     isPassword: Boolean = false,
+    inputModifier: Modifier = Modifier,
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {},
+    onMoveLeft: () -> Unit = {},
+    onSubmitEnter: () -> Unit = {},
 ) {
     val palette = TvThemeTokens.palette
     val interaction = remember { MutableInteractionSource() }
@@ -696,7 +786,35 @@ private fun TvCompactTextField(
                 } else {
                     KeyboardOptions.Default
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(inputModifier)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (ev.key) {
+                            Key.DirectionUp -> {
+                                onMoveUp()
+                                true
+                            }
+                            Key.DirectionDown -> {
+                                onMoveDown()
+                                true
+                            }
+                            Key.DirectionLeft -> {
+                                if (value.isEmpty()) {
+                                    onMoveLeft()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            Key.Enter, Key.NumPadEnter -> {
+                                onSubmitEnter()
+                                true
+                            }
+                            else -> false
+                        }
+                    },
             )
         }
     }

@@ -10,8 +10,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import com.anibox.tv.ui.components.tvClickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -364,9 +364,10 @@ private fun TvEpisodeStripCard(
                 color = if (focused) Color.Transparent else Color.White.copy(alpha = 0.14f),
                 shape = shape,
             )
-            .clickable(
+            .tvClickable(
                 interactionSource = interactionSource,
                 indication = null,
+                useExplicitIndication = true,
                 onClick = onClick,
             ),
     ) {

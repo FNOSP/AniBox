@@ -99,6 +99,7 @@ fun TvLibraryScreen(
 
     val gridState = rememberLazyGridState()
     val firstCardFocus = remember(levelKey) { FocusRequester() }
+    var focusedGridIndex by remember(levelKey) { mutableIntStateOf(-1) }
 
     BackHandler {
         if (folderStack.isNotEmpty()) {
@@ -301,7 +302,10 @@ fun TvLibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .tvDpadEdgeScroll(gridState)
+                        .tvDpadEdgeScroll(
+                            gridState = gridState,
+                            focusedItemIndexProvider = { focusedGridIndex },
+                        )
                         .tvVerticalFadingEdge(
                             gridState = gridState,
                             topFadeHeight = 26.dp,
@@ -310,13 +314,15 @@ fun TvLibraryScreen(
                 ) {
                     itemsIndexed(items, key = { _, it -> "grid_${it.guid}" }) { index, item ->
                         val itemModifier = Modifier.onFocusChanged { state ->
-                            if (state.hasFocus &&
-                                index >= (items.size - LIBRARY_PREFETCH_THRESHOLD).coerceAtLeast(0) &&
-                                hasMore &&
-                                !loading &&
-                                loadError == null
-                            ) {
-                                fetchNextPage(reset = false)
+                            if (state.hasFocus) {
+                                focusedGridIndex = index
+                                if (index >= (items.size - LIBRARY_PREFETCH_THRESHOLD).coerceAtLeast(0) &&
+                                    hasMore &&
+                                    !loading &&
+                                    loadError == null
+                                ) {
+                                    fetchNextPage(reset = false)
+                                }
                             }
                         }
                         TvMediaPosterTile(

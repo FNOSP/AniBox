@@ -13,8 +13,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import com.anibox.tv.ui.components.tvClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -680,9 +680,10 @@ private fun TvPlayerFloatingPanelHost(
                         .focusRequester(panelEntryFocus)
                         .focusProperties { down = downToPillFocus }
                         .onFocusChanged { if (it.hasFocus) onFocusedRegion() }
-                        .clickable(
+                        .tvClickable(
                             interactionSource = interactionSource,
                             indication = null,
+                            useExplicitIndication = true,
                             onClick = { if (hasEpisodes) onExpandEpisodes() },
                         )
                         .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -738,9 +739,10 @@ private fun FloatingDanmakuRow(
                 color = if (focused) Color.White else Color.Transparent,
                 shape = shape,
             )
-            .clickable(
+            .tvClickable(
                 interactionSource = interactionSource,
                 indication = null,
+                useExplicitIndication = true,
                 onClick = onClick,
             )
             .padding(horizontal = 12.dp, vertical = 8.dp),

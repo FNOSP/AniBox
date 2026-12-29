@@ -41,7 +41,8 @@ enum class PlayerSeekBarStyle(val key: String, val displayName: String) {
 
 enum class AppContentMode(val key: String, val displayName: String) {
     VIDEO("video", "影视"),
-    NOVEL("novel", "轻小说");
+    MUSIC("music", "音乐"),
+    NOVEL("novel", "小说");
 
     companion object {
         fun fromKey(key: String?): AppContentMode =

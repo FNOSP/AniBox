@@ -343,7 +343,7 @@ fun NovelShelfScreen(
                     ),
                 )
                 .statusBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 10.dp),
+                .padding(start = 62.dp, end = 20.dp, top = 8.dp, bottom = 10.dp),
         ) {
             Row(
                 modifier = Modifier

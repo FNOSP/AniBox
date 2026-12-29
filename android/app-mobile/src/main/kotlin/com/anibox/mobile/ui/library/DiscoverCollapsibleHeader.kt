@@ -157,14 +157,16 @@ internal fun DiscoverCollapsibleHeader(
     ) {
         val availWidth = maxWidth
         val titleFontSize = (22f + (18.5f - 22f) * p).sp
-        val titleSlotWidth = 42.dp
+        val hamburgerAvoidPad = 46.dp
+        val titleSlotWidth = 42.dp + hamburgerAvoidPad
         val refreshBtnSize = lerp(36.dp, 32.dp, p)
         val searchBtnSize = 36.dp
 
-        // 1. 左侧「发现」标题（稳稳锚定在顶部行左侧，收起时微缩字号与胶囊视觉平衡）
+        // 1. 左侧「发现」标题（避让全局左上角汉堡切换按钮，收起时微缩字号与胶囊视觉平衡）
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
+                .padding(start = hamburgerAvoidPad)
                 .height(topRowHeight),
             contentAlignment = Alignment.CenterStart,
         ) {

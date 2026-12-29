@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.anibox.mobile.device.AppContentMode
 import com.anibox.mobile.device.ModeSwitchAnimation
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
@@ -44,10 +45,14 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 class ModeTransitionController internal constructor(
-    private val onRequestSwitch: (origin: Offset?) -> Unit,
+    private val onRequestSwitch: (targetMode: AppContentMode?, origin: Offset?) -> Unit,
 ) {
     fun switchMode(origin: Offset? = null) {
-        onRequestSwitch(origin)
+        onRequestSwitch(null, origin)
+    }
+
+    fun switchToMode(targetMode: AppContentMode, origin: Offset? = null) {
+        onRequestSwitch(targetMode, origin)
     }
 }
 
@@ -66,7 +71,7 @@ private val ModeRevealEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 fun ModeTransitionHost(
     animationStyle: ModeSwitchAnimation,
     motionEnabled: Boolean = true,
-    onCommitModeToggle: () -> Unit,
+    onCommitModeChange: (AppContentMode?) -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -84,10 +89,10 @@ fun ModeTransitionHost(
 
     val latestStyle by rememberUpdatedState(animationStyle)
     val latestMotionEnabled by rememberUpdatedState(motionEnabled)
-    val latestCommit by rememberUpdatedState(onCommitModeToggle)
+    val latestCommit by rememberUpdatedState(onCommitModeChange)
 
     val controller = remember(context) {
-        ModeTransitionController { explicitOrigin ->
+        ModeTransitionController { targetMode, explicitOrigin ->
             if (isAnimating) return@ModeTransitionController
             val animatorScale = runCatching {
                 Settings.Global.getFloat(
@@ -98,15 +103,15 @@ fun ModeTransitionHost(
             }.getOrDefault(1f)
 
             if (!latestMotionEnabled || animatorScale <= 0f || containerSize.width <= 0 || containerSize.height <= 0) {
-                latestCommit()
+                latestCommit(targetMode)
                 return@ModeTransitionController
             }
 
             isAnimating = true
             activeStyle = latestStyle
             val anchor = explicitOrigin ?: Offset(
-                x = containerSize.width * 0.78f,
-                y = containerSize.height * 0.92f,
+                x = containerSize.width * 0.08f,
+                y = containerSize.height * 0.08f,
             )
             revealOrigin = Offset(
                 x = anchor.x.coerceIn(0f, containerSize.width.toFloat()),
@@ -120,14 +125,14 @@ fun ModeTransitionHost(
                 capturingSnapshot = false
                 if (snapshot == null) {
                     isAnimating = false
-                    latestCommit()
+                    latestCommit(targetMode)
                     return@launch
                 }
 
                 try {
                     progress.snapTo(0f)
                     overlayBitmap = snapshot
-                    latestCommit()
+                    latestCommit(targetMode)
                     withFrameNanos { }
                     val duration = when (activeStyle) {
                         ModeSwitchAnimation.CIRCULAR_REVEAL -> 380

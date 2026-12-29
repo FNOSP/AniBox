@@ -33,8 +33,9 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.mobile.device.AniBoxHaptics
+import com.anibox.mobile.device.AppContentMode
 import com.anibox.mobile.device.HapticEvent
 import com.anibox.mobile.ui.components.AniBoxAnimatedIcon
 import com.anibox.mobile.ui.components.IconMotionStyle
@@ -86,10 +88,9 @@ fun TabletTopCapsule(
     activeTab: MainTab,
     isDark: Boolean,
     onHeroBackdrop: Boolean,
-    novelMode: Boolean = false,
+    contentMode: AppContentMode = AppContentMode.VIDEO,
     immersiveEnabled: Boolean = false,
     onSelectTab: (MainTab) -> Unit,
-    onToggleMode: ((originInRoot: Offset) -> Unit)? = null,
     onToggleImmersive: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -127,7 +128,6 @@ fun TabletTopCapsule(
     )
 
     val activeIndex = TABLET_CAPSULE_ITEMS.indexOfFirst { it.tab == activeTab }.coerceAtLeast(0)
-    var modeOrbCenter by remember { mutableStateOf(Offset.Zero) }
 
     Row(
         modifier = modifier
@@ -175,15 +175,31 @@ fun TabletTopCapsule(
                         animationSpec = tween(160),
                         label = "tabletCapsuleTint_${item.tab.name}",
                     )
-                    val resolvedIcon = when {
-                        novelMode && item.tab == MainTab.HOME -> Icons.Rounded.Explore
-                        novelMode && item.tab == MainTab.DISCOVER -> Icons.Rounded.AutoStories
-                        else -> item.icon
+                    val resolvedIcon = when (contentMode) {
+                        AppContentMode.NOVEL -> when (item.tab) {
+                            MainTab.HOME -> Icons.Rounded.Explore
+                            MainTab.DISCOVER -> Icons.Rounded.AutoStories
+                            MainTab.PROFILE -> Icons.Rounded.Person
+                        }
+                        AppContentMode.MUSIC -> when (item.tab) {
+                            MainTab.HOME -> Icons.Rounded.Home
+                            MainTab.DISCOVER -> Icons.Rounded.Search
+                            MainTab.PROFILE -> Icons.Rounded.LibraryMusic
+                        }
+                        AppContentMode.VIDEO -> item.icon
                     }
-                    val resolvedLabel = when {
-                        novelMode && item.tab == MainTab.HOME -> "发现"
-                        novelMode && item.tab == MainTab.DISCOVER -> "书架"
-                        else -> item.label
+                    val resolvedLabel = when (contentMode) {
+                        AppContentMode.NOVEL -> when (item.tab) {
+                            MainTab.HOME -> "发现"
+                            MainTab.DISCOVER -> "书架"
+                            MainTab.PROFILE -> "我的"
+                        }
+                        AppContentMode.MUSIC -> when (item.tab) {
+                            MainTab.HOME -> "首页"
+                            MainTab.DISCOVER -> "搜索"
+                            MainTab.PROFILE -> "曲库"
+                        }
+                        AppContentMode.VIDEO -> item.label
                     }
                     Row(
                         modifier = Modifier
@@ -202,7 +218,7 @@ fun TabletTopCapsule(
                             imageVector = resolvedIcon,
                             contentDescription = resolvedLabel,
                             tint = tint,
-                            triggerKey = if (selected) "${item.tab.name}_$novelMode" else false,
+                            triggerKey = if (selected) "${item.tab.name}_${contentMode.name}" else false,
                             style = if (item.tab == MainTab.DISCOVER) IconMotionStyle.WIGGLE else IconMotionStyle.BOUNCE,
                             modifier = Modifier.size(16.dp),
                         )
@@ -214,56 +230,6 @@ fun TabletTopCapsule(
                             maxLines = 1,
                         )
                     }
-                }
-            }
-        }
-
-        if (onToggleMode != null) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .glasmioPressScale(pressedScale = 0.90f)
-                    .onGloballyPositioned { coords ->
-                        val pos = coords.positionInRoot()
-                        modeOrbCenter = Offset(
-                            x = pos.x + coords.size.width / 2f,
-                            y = pos.y + coords.size.height / 2f,
-                        )
-                    }
-                    .shadow(
-                        elevation = if (useDarkGlass) 12.dp else 8.dp,
-                        shape = CircleShape,
-                        ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.34f else 0.10f),
-                        spotColor = Color.Black.copy(alpha = if (useDarkGlass) 0.34f else 0.10f),
-                    )
-                    .clip(CircleShape)
-                    .background(shellBg)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {
-                            AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
-                            onToggleMode(modeOrbCenter)
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                AnimatedContent(
-                    targetState = novelMode,
-                    transitionSpec = {
-                        (fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.72f)) togetherWith
-                            (fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.72f))
-                    },
-                    label = "tabletCapsuleModeOrb",
-                ) { isNovel ->
-                    AniBoxAnimatedIcon(
-                        imageVector = if (isNovel) Icons.Rounded.Movie else Icons.Rounded.AutoStories,
-                        contentDescription = if (isNovel) "切换至影视模式" else "切换至轻小说模式",
-                        tint = activeFg,
-                        triggerKey = isNovel,
-                        style = IconMotionStyle.BOUNCE,
-                        modifier = Modifier.size(19.dp),
-                    )
                 }
             }
         }

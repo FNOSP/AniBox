@@ -42,7 +42,11 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
-import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.mobile.device.AniBoxHaptics
+import com.anibox.mobile.device.AppContentMode
 import com.anibox.mobile.device.HapticEvent
 import com.anibox.mobile.ui.components.AniBoxAnimatedIcon
 import com.anibox.mobile.ui.components.IconMotionStyle
@@ -82,10 +87,10 @@ import com.anibox.mobile.ui.theme.glasmioPressScale
 fun SideNavRail(
     activeTab: MainTab,
     isDark: Boolean,
-    novelMode: Boolean,
+    contentMode: AppContentMode,
     immersiveEnabled: Boolean,
     onSelectTab: (MainTab) -> Unit,
-    onToggleMode: (originInRoot: Offset) -> Unit,
+    onOpenModeMenu: (originInRoot: Offset) -> Unit,
     onToggleImmersive: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -182,15 +187,31 @@ fun SideNavRail(
                             animationSpec = tween(160),
                             label = "sideNavTint_${tab.name}",
                         )
-                        val resolvedIcon = when {
-                            novelMode && tab == MainTab.HOME -> Icons.Rounded.Explore
-                            novelMode && tab == MainTab.DISCOVER -> Icons.Rounded.AutoStories
-                            else -> tab.icon
+                        val resolvedIcon = when (contentMode) {
+                            AppContentMode.NOVEL -> when (tab) {
+                                MainTab.HOME -> Icons.Rounded.Explore
+                                MainTab.DISCOVER -> Icons.Rounded.AutoStories
+                                MainTab.PROFILE -> Icons.Rounded.Person
+                            }
+                            AppContentMode.MUSIC -> when (tab) {
+                                MainTab.HOME -> Icons.Rounded.Home
+                                MainTab.DISCOVER -> Icons.Rounded.Search
+                                MainTab.PROFILE -> Icons.Rounded.LibraryMusic
+                            }
+                            AppContentMode.VIDEO -> tab.icon
                         }
-                        val resolvedLabel = when {
-                            novelMode && tab == MainTab.HOME -> "发现"
-                            novelMode && tab == MainTab.DISCOVER -> "书架"
-                            else -> tab.label
+                        val resolvedLabel = when (contentMode) {
+                            AppContentMode.NOVEL -> when (tab) {
+                                MainTab.HOME -> "发现"
+                                MainTab.DISCOVER -> "书架"
+                                MainTab.PROFILE -> "我的"
+                            }
+                            AppContentMode.MUSIC -> when (tab) {
+                                MainTab.HOME -> "首页"
+                                MainTab.DISCOVER -> "搜索"
+                                MainTab.PROFILE -> "曲库"
+                            }
+                            AppContentMode.VIDEO -> tab.label
                         }
                         Column(
                             modifier = Modifier
@@ -212,7 +233,7 @@ fun SideNavRail(
                                 imageVector = resolvedIcon,
                                 contentDescription = resolvedLabel,
                                 tint = tint,
-                                triggerKey = if (selected) "${tab.name}_$novelMode" else false,
+                                triggerKey = if (selected) "${tab.name}_${contentMode.name}" else false,
                                 style = if (tab == MainTab.DISCOVER) IconMotionStyle.WIGGLE else IconMotionStyle.BOUNCE,
                                 modifier = Modifier.size(if (ultraCompactHeight) 19.dp else 21.dp),
                             )
@@ -261,28 +282,19 @@ fun SideNavRail(
                         indication = null,
                         onClick = {
                             AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
-                            onToggleMode(modeBtnCenterInRoot)
+                            onOpenModeMenu(modeBtnCenterInRoot)
                         },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                AnimatedContent(
-                    targetState = novelMode,
-                    transitionSpec = {
-                        (fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.72f)) togetherWith
-                            (fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.72f))
-                    },
-                    label = "sideNavModeIcon",
-                ) { isNovel ->
-                    AniBoxAnimatedIcon(
-                        imageVector = if (isNovel) Icons.Rounded.Movie else Icons.Rounded.AutoStories,
-                        contentDescription = if (isNovel) "切换至影视模式" else "切换至轻小说模式",
-                        tint = activeFg,
-                        triggerKey = isNovel,
-                        style = IconMotionStyle.BOUNCE,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                AniBoxAnimatedIcon(
+                    imageVector = Icons.Rounded.Menu,
+                    contentDescription = "切换影视、音乐、小说",
+                    tint = activeFg,
+                    triggerKey = contentMode,
+                    style = IconMotionStyle.BOUNCE,
+                    modifier = Modifier.size(20.dp),
+                )
             }
 
             Box(

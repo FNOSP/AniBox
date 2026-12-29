@@ -93,12 +93,14 @@ internal fun ProfileCollapsibleHeader(
         ) {
             val availWidth = maxWidth
             val titleFontSize = (22f + (19f - 22f) * p).sp
-            val collapsedStartX = 52.dp
+            val hamburgerAvoidPad = if (layout.useNavigationRail) 0.dp else 48.dp
+            val collapsedStartX = 52.dp + hamburgerAvoidPad
 
-            // 1. 左侧「我的」标题，稳居顶部行左侧
+            // 1. 左侧「我的」标题（避让全局左上角汉堡切换按钮）
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
+                    .padding(start = hamburgerAvoidPad)
                     .height(topRowHeight),
                 contentAlignment = Alignment.CenterStart,
             ) {

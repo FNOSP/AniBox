@@ -6,6 +6,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -38,12 +43,15 @@ import com.anibox.core.model.ShaderPreset
 import com.anibox.core.network.FnApiClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.player.MpvPlayerController
+import com.anibox.mobile.app.LocalAppContainer
 import com.anibox.mobile.auth.FnConnectionState
 import com.anibox.mobile.auth.LocalFnConnectionManager
 import com.anibox.mobile.device.AppContentMode
 import com.anibox.mobile.device.DeviceShellPrefStore
 import com.anibox.mobile.device.StatusBarTone
 import com.anibox.mobile.device.SystemBarsController
+import com.anibox.mobile.music.data.MusicRepository
+import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.BottomNavBar
@@ -56,8 +64,19 @@ import com.anibox.mobile.ui.duanju.DuanjuPlaySession
 import com.anibox.mobile.ui.home.HomeScreen
 import com.anibox.mobile.ui.iptv.IptvRepository
 import com.anibox.mobile.ui.library.LibraryScreen
+import com.anibox.mobile.ui.music.auth.FnMusicLoginDialog
+import com.anibox.mobile.ui.music.detail.CollectionKind
+import com.anibox.mobile.ui.music.detail.MusicDetailPage
+import com.anibox.mobile.ui.music.detail.YumaMusicDetailScreen
+import com.anibox.mobile.ui.music.home.YumaMusicHomeScreen
+import com.anibox.mobile.ui.music.library.YumaMusicLibraryScreen
+import com.anibox.mobile.ui.music.player.YumaFullPlayerSheet
+import com.anibox.mobile.ui.music.search.YumaMusicSearchScreen
+import com.anibox.mobile.ui.music.theme.rememberYumaMusicColors
 import com.anibox.mobile.ui.navigation.AppOverlayHost
 import com.anibox.mobile.ui.navigation.AppRoute
+import com.anibox.mobile.ui.navigation.GlobalHamburgerButton
+import com.anibox.mobile.ui.navigation.GlobalModeDrawerOverlay
 import com.anibox.mobile.ui.navigation.SideNavRail
 import com.anibox.mobile.ui.navigation.TabletTopCapsule
 import com.anibox.mobile.ui.navigation.buildDuanjuPlayerRoute
@@ -96,6 +115,27 @@ fun AppShell(
     onClearSession: () -> Unit,
 ) {
     val context = LocalContext.current
+    val appContainer = LocalAppContainer.current
+    val musicRepository = remember(appContainer, context) {
+        appContainer?.musicRepository ?: MusicRepository(context.applicationContext)
+    }
+    val musicEngine = remember(appContainer, musicRepository, context) {
+        appContainer?.musicPlaybackEngine ?: MusicPlaybackEngine(context.applicationContext, musicRepository)
+    }
+    val musicState by musicEngine.state.collectAsState()
+    val musicPositionMs by musicEngine.positionMs.collectAsState()
+    val musicProgressFraction = remember(musicPositionMs, musicState.durationMs, musicState.currentTrack) {
+        val dur = musicState.durationMs.takeIf { it > 0L } ?: musicState.currentTrack?.durationMs ?: 0L
+        if (dur > 0L) (musicPositionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+    }
+
+    var showModeDrawer by remember { mutableStateOf(false) }
+    var drawerAnchorOrigin by remember { mutableStateOf(Offset.Zero) }
+    var showMusicFullPlayer by remember { mutableStateOf(false) }
+    var showMusicLoginDialog by remember { mutableStateOf(false) }
+    var musicDetailStack by remember { mutableStateOf<List<MusicDetailPage>>(emptyList()) }
+    var musicRefreshSignal by remember { mutableIntStateOf(0) }
+
     val prefStore = remember(context) { PlayerPrefStore(context) }
     var playerPrefs by remember { mutableStateOf(prefStore.load()) }
     var crashRecoveryAlert by remember { mutableStateOf<PlaybackCrashRecovery?>(null) }
@@ -188,6 +228,9 @@ fun AppShell(
     BackHandler(
         enabled = r is AppRoute.Main &&
             !profileSubPageOpen &&
+            !showModeDrawer &&
+            !showMusicFullPlayer &&
+            musicDetailStack.isEmpty() &&
             pendingUpdatePrompt == null &&
             confirmDialogHost.activeRequest == null &&
             !showConnectionDialog &&
@@ -197,6 +240,10 @@ fun AppShell(
     }
     LaunchedEffect(r) {
         onPlayerActiveChanged(r is AppRoute.Player)
+        if (r is AppRoute.Player) {
+            // 打开视频播放器时暂停音乐，保证视听互斥
+            musicEngine.pause()
+        }
         if (r is AppRoute.Main) tabCollapsed = false
         if (r is AppRoute.Library) lastLibraryRoute = r
         if (r is AppRoute.Detail || r is AppRoute.Person) lastOverlayRoute = r
@@ -207,13 +254,19 @@ fun AppShell(
     }
 
     // 单一事实源：尊重用户的 StatusBarTone 偏好；AUTO 时按当前页面背景自动反色
-    val isNovelMode = deviceShellConfig.contentMode == AppContentMode.NOVEL
+    val contentMode = deviceShellConfig.contentMode
+    val isNovelMode = contentMode == AppContentMode.NOVEL
+    val isMusicMode = contentMode == AppContentMode.MUSIC
+    val yumaColors = rememberYumaMusicColors(
+        isDark = isDark,
+        accent = musicState.palette.vibrantColor,
+    )
     val useDarkStatusBarIcons = when {
-        r is AppRoute.Player -> false
+        r is AppRoute.Player || showMusicFullPlayer -> false
         deviceShellConfig.statusBarTone == StatusBarTone.DARK -> true
         deviceShellConfig.statusBarTone == StatusBarTone.LIGHT -> false
         r is AppRoute.Detail || r is AppRoute.Person -> false
-        r is AppRoute.Main && currentTab == MainTab.HOME && !isNovelMode -> false
+        r is AppRoute.Main && currentTab == MainTab.HOME && (contentMode == AppContentMode.VIDEO || isMusicMode) -> false
         else -> !isDark
     }
     val useDarkNavBarIcons = when {
@@ -268,8 +321,13 @@ fun AppShell(
         label = "mainParallax",
     )
 
-    val hideMainNav = (session == null && currentTab == MainTab.HOME && !isNovelMode) ||
-        (!useTabletTopCapsule && !useSideNavRail && currentTab == MainTab.PROFILE && profileSubPageOpen)
+    val hideMainNav = (session == null && currentTab == MainTab.HOME && contentMode == AppContentMode.VIDEO) ||
+        (!useTabletTopCapsule && !useSideNavRail && currentTab == MainTab.PROFILE && profileSubPageOpen && !isMusicMode)
+    val showTopLeftHamburger = r is AppRoute.Main &&
+        !showMusicFullPlayer &&
+        musicDetailStack.isEmpty() &&
+        !useSideNavRail &&
+        !(currentTab == MainTab.PROFILE && profileSubPageOpen && !isMusicMode)
     val allowBackdropBlur = when (uiPerfConfig.mode) {
         UiPerformanceMode.SMOOTH -> false
         UiPerformanceMode.QUALITY, UiPerformanceMode.AUTO -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -287,9 +345,15 @@ fun AppShell(
         ModeTransitionHost(
             animationStyle = deviceShellConfig.modeSwitchAnimation,
             motionEnabled = uiPerfConfig.motionEnabled,
-            onCommitModeToggle = {
-                val nextMode = if (isNovelMode) AppContentMode.VIDEO else AppContentMode.NOVEL
+            onCommitModeChange = { explicitTarget ->
+                val nextMode = explicitTarget ?: when (contentMode) {
+                    AppContentMode.VIDEO -> AppContentMode.MUSIC
+                    AppContentMode.MUSIC -> AppContentMode.NOVEL
+                    AppContentMode.NOVEL -> AppContentMode.VIDEO
+                }
                 DeviceShellPrefStore.update(context) { it.copy(contentMode = nextMode) }
+                musicDetailStack = emptyList()
+                currentTab = MainTab.HOME
                 tabCollapsed = false
             },
         ) {
@@ -301,15 +365,19 @@ fun AppShell(
                             MainTab.HOME -> {
                                 scrollToTopSignal++
                                 homeRefreshSignal++
+                                musicRefreshSignal++
                             }
                             MainTab.DISCOVER -> {
                                 discoverScrollToTopSignal++
                                 discoverRefreshSignal++
                             }
-                            MainTab.PROFILE -> Unit
+                            MainTab.PROFILE -> {
+                                if (isMusicMode) musicRefreshSignal++
+                            }
                         }
                     } else {
                         currentTab = clicked
+                        if (isMusicMode) musicDetailStack = emptyList()
                     }
                     tabCollapsed = false
                 }
@@ -331,10 +399,13 @@ fun AppShell(
                             SideNavRail(
                                 activeTab = currentTab,
                                 isDark = isDark,
-                                novelMode = isNovelMode,
+                                contentMode = contentMode,
                                 immersiveEnabled = deviceShellConfig.immersiveFullscreen,
                                 onSelectTab = selectOrRefreshTab,
-                                onToggleMode = { origin -> modeTransitionController?.switchMode(origin) },
+                                onOpenModeMenu = { origin ->
+                                    drawerAnchorOrigin = origin
+                                    showModeDrawer = true
+                                },
                                 onToggleImmersive = toggleImmersiveFullscreen,
                             )
                         }
@@ -363,12 +434,84 @@ fun AppShell(
                                 ),
                         ) {
                             AnimatedContent(
-                                targetState = currentTab,
+                                targetState = currentTab to contentMode,
                                 transitionSpec = { GlasmioMotion.tabSwitchTransition() },
                                 label = "mainTabSwitch",
-                            ) { tab ->
-                                when (tab) {
-                                    MainTab.HOME -> if (isNovelMode) {
+                            ) { (tab, activeMode) ->
+                                when {
+                                    activeMode == AppContentMode.MUSIC -> when (tab) {
+                                        MainTab.HOME -> YumaMusicHomeScreen(
+                                            repository = musicRepository,
+                                            engine = musicEngine,
+                                            colors = yumaColors,
+                                            scrollToTopSignal = scrollToTopSignal,
+                                            refreshSignal = musicRefreshSignal,
+                                            onOpenLogin = { showMusicLoginDialog = true },
+                                            onOpenAlbum = { musicDetailStack = musicDetailStack + MusicDetailPage.Album(it) },
+                                            onOpenArtist = { musicDetailStack = musicDetailStack + MusicDetailPage.Artist(it) },
+                                            onOpenPlaylist = { musicDetailStack = musicDetailStack + MusicDetailPage.Playlist(it) },
+                                            onOpenAllTracks = {
+                                                musicDetailStack = musicDetailStack + MusicDetailPage.Collection(
+                                                    CollectionKind.ALL_TRACKS,
+                                                    "全部歌曲",
+                                                )
+                                            },
+                                            onOpenNasSettings = {
+                                                DeviceShellPrefStore.update(context) { it.copy(contentMode = AppContentMode.VIDEO) }
+                                                currentTab = MainTab.PROFILE
+                                                openNasSettingsSignal++
+                                            },
+                                            onExpandPlayer = { showMusicFullPlayer = true },
+                                        )
+
+                                        MainTab.DISCOVER -> YumaMusicSearchScreen(
+                                            repository = musicRepository,
+                                            engine = musicEngine,
+                                            colors = yumaColors,
+                                            onOpenAlbum = { musicDetailStack = musicDetailStack + MusicDetailPage.Album(it) },
+                                            onOpenArtist = { musicDetailStack = musicDetailStack + MusicDetailPage.Artist(it) },
+                                            onOpenPlaylist = { musicDetailStack = musicDetailStack + MusicDetailPage.Playlist(it) },
+                                            onOpenNasSettings = {
+                                                DeviceShellPrefStore.update(context) { it.copy(contentMode = AppContentMode.VIDEO) }
+                                                currentTab = MainTab.PROFILE
+                                                openNasSettingsSignal++
+                                            },
+                                            onExpandPlayer = { showMusicFullPlayer = true },
+                                        )
+
+                                        MainTab.PROFILE -> YumaMusicLibraryScreen(
+                                            repository = musicRepository,
+                                            colors = yumaColors,
+                                            refreshSignal = musicRefreshSignal,
+                                            onOpenLogin = { showMusicLoginDialog = true },
+                                            onOpenFavorites = {
+                                                musicDetailStack = musicDetailStack + MusicDetailPage.Collection(
+                                                    CollectionKind.FAVORITES,
+                                                    "我喜欢",
+                                                )
+                                            },
+                                            onOpenHistory = {
+                                                musicDetailStack = musicDetailStack + MusicDetailPage.Collection(
+                                                    CollectionKind.HISTORY,
+                                                    "最近播放",
+                                                )
+                                            },
+                                            onOpenAllTracks = {
+                                                musicDetailStack = musicDetailStack + MusicDetailPage.Collection(
+                                                    CollectionKind.ALL_TRACKS,
+                                                    "全部歌曲",
+                                                )
+                                            },
+                                            onOpenFolders = {
+                                                musicDetailStack = musicDetailStack + MusicDetailPage.Folders
+                                            },
+                                            onOpenAlbum = { musicDetailStack = musicDetailStack + MusicDetailPage.Album(it) },
+                                            onOpenArtist = { musicDetailStack = musicDetailStack + MusicDetailPage.Artist(it) },
+                                            onOpenPlaylist = { musicDetailStack = musicDetailStack + MusicDetailPage.Playlist(it) },
+                                        )
+                                    }
+
+                                    tab == MainTab.HOME -> if (activeMode == AppContentMode.NOVEL) {
                                         NovelDiscoverScreen(
                                             onOpenBook = { book ->
                                                 route = AppRoute.NovelDetail(book = book, backTo = AppRoute.Main)
@@ -407,7 +550,7 @@ fun AppShell(
                                         )
                                     }
 
-                                    MainTab.DISCOVER -> if (isNovelMode) {
+                                    tab == MainTab.DISCOVER -> if (activeMode == AppContentMode.NOVEL) {
                                         NovelShelfScreen(
                                             onOpenDiscover = { currentTab = MainTab.HOME },
                                             onOpenBook = { book ->
@@ -456,7 +599,7 @@ fun AppShell(
                                         )
                                     }
 
-                                    MainTab.PROFILE -> ProfileScreen(
+                                    else -> ProfileScreen(
                                         session = session,
                                         repository = mediaRepository,
                                         isDark = isDark,
@@ -520,22 +663,64 @@ fun AppShell(
                             }
                         }
 
+                        // 音乐二级详情页覆盖层（专辑 / 歌手 / 歌单 / 合集 / 文件夹）
+                        val activeMusicDetail = musicDetailStack.lastOrNull()
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = isMusicMode && activeMusicDetail != null,
+                            enter = GlasmioMotion.pushEnter(),
+                            exit = GlasmioMotion.popExit(),
+                        ) {
+                            if (activeMusicDetail != null) {
+                                YumaMusicDetailScreen(
+                                    page = activeMusicDetail,
+                                    repository = musicRepository,
+                                    engine = musicEngine,
+                                    colors = yumaColors,
+                                    onBack = {
+                                        if (musicDetailStack.isNotEmpty()) {
+                                            musicDetailStack = musicDetailStack.dropLast(1)
+                                        }
+                                    },
+                                    onOpenAlbum = { album ->
+                                        musicDetailStack = musicDetailStack + MusicDetailPage.Album(album)
+                                    },
+                                    onExpandPlayer = { showMusicFullPlayer = true },
+                                )
+                            }
+                        }
+
+                        // 软件左上角统一汉堡栏切换按钮（影视 / 音乐 / 小说）
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showTopLeftHamburger,
+                            enter = fadeIn(tween(180)),
+                            exit = fadeOut(tween(140)),
+                            modifier = Modifier.align(Alignment.TopStart),
+                        ) {
+                            GlobalHamburgerButton(
+                                isDark = isDark,
+                                onDarkBackdrop = currentTab == MainTab.HOME && (contentMode == AppContentMode.VIDEO || isMusicMode),
+                                onClick = { origin ->
+                                    drawerAnchorOrigin = origin
+                                    showModeDrawer = true
+                                },
+                            )
+                        }
+
                         if (useTabletTopCapsule && !hideMainNav) {
                             TabletTopCapsule(
                                 activeTab = currentTab,
                                 isDark = isDark,
                                 onHeroBackdrop = currentTab == MainTab.HOME,
-                                novelMode = isNovelMode,
+                                contentMode = contentMode,
                                 immersiveEnabled = deviceShellConfig.immersiveFullscreen,
                                 onSelectTab = selectOrRefreshTab,
-                                onToggleMode = { origin -> modeTransitionController?.switchMode(origin) },
                                 onToggleImmersive = toggleImmersiveFullscreen,
                                 modifier = Modifier.align(Alignment.TopCenter),
                             )
                         }
 
                         androidx.compose.animation.AnimatedVisibility(
-                            visible = !hideMainNav && !useTabletTopCapsule && !useSideNavRail,
+                            visible = !hideMainNav && !useTabletTopCapsule && !useSideNavRail && !showMusicFullPlayer,
                             enter = GlasmioMotion.bottomBarEnter(),
                             exit = GlasmioMotion.bottomBarExit(),
                             modifier = Modifier.align(Alignment.BottomCenter),
@@ -543,8 +728,13 @@ fun AppShell(
                             BottomNavBar(
                                 currentTab = currentTab,
                                 collapsed = tabCollapsed,
-                                novelMode = isNovelMode,
-                                onToggleMode = { origin -> modeTransitionController?.switchMode(origin) },
+                                contentMode = contentMode,
+                                activeMusicTrack = musicState.currentTrack,
+                                musicRepository = musicRepository,
+                                musicIsPlaying = musicState.isPlaying,
+                                musicProgressFraction = musicProgressFraction,
+                                musicAccentColor = musicState.palette.vibrantColor,
+                                onOpenMusicPlayer = { showMusicFullPlayer = true },
                                 backdropLayer = if (shouldRecordBackdrop) backdropLayer else null,
                                 backdropOriginInRoot = contentOriginInRoot,
                                 onExpand = {
@@ -556,6 +746,55 @@ fun AppShell(
                         }
                         }
                     }
+                }
+
+                // 全局左上角汉堡栏抽屉（影视 / 音乐 / 小说一键切换）
+                GlobalModeDrawerOverlay(
+                    visible = showModeDrawer,
+                    currentMode = contentMode,
+                    isDark = isDark,
+                    activeMusicTrack = musicState.currentTrack,
+                    musicRepository = musicRepository,
+                    anchorOrigin = drawerAnchorOrigin,
+                    onSelectMode = { target, origin ->
+                        modeTransitionController?.switchToMode(target, origin)
+                    },
+                    onOpenSettings = {
+                        if (isMusicMode) {
+                            DeviceShellPrefStore.update(context) { it.copy(contentMode = AppContentMode.VIDEO) }
+                        }
+                        currentTab = MainTab.PROFILE
+                    },
+                    onOpenMusicPlayer = { showMusicFullPlayer = true },
+                    onDismiss = { showModeDrawer = false },
+                )
+
+                // YumaPlayer 全屏音乐播放详情页（点击底部圆形进度球即可随时展开）
+                AnimatedVisibility(
+                    visible = showMusicFullPlayer && musicState.hasActiveTrack,
+                    enter = slideInVertically(tween(280)) { it } + fadeIn(tween(200)),
+                    exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
+                ) {
+                    YumaFullPlayerSheet(
+                        repository = musicRepository,
+                        engine = musicEngine,
+                        onCollapse = { showMusicFullPlayer = false },
+                    )
+                }
+
+                // 飞牛音乐登录弹窗
+                if (showMusicLoginDialog) {
+                    FnMusicLoginDialog(
+                        repository = musicRepository,
+                        videoSession = session,
+                        colors = yumaColors,
+                        onLoggedIn = {
+                            showMusicLoginDialog = false
+                            musicRefreshSignal++
+                            AniBoxToast.show("已连接飞牛音乐：${it.username}")
+                        },
+                        onDismiss = { showMusicLoginDialog = false },
+                    )
                 }
 
                 AppOverlayHost(

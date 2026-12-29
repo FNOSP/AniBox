@@ -4,7 +4,7 @@
 use crate::iptv;
 use crate::{
     config, danmaku_shim, disk_cache, gamepad, libmpv, mpv_integrated, mpv_profile, player,
-    shader_config, store_edition, AppState,
+    shader_config, store_edition, subtitle_config, AppState,
 };
 use config::Config;
 use serde_json::{json, Value};
@@ -947,6 +947,63 @@ pub async fn shader_settings_set(
             .is_ok();
     }
     Ok(json!({ "applied": applied, "preset": preset, "chain": chain }))
+}
+
+// ───────────────────────── MPV 字幕样式与调节持久化 ─────────────────────────
+// 与 mpv 侧 scripts/anibox_subtitle.lua 共用 %APPDATA%\com.anibox.app\anibox-subtitle.json；
+// 保存后若 mpv 正在播放，通过 IPC 发送 reload-config 即时生效（含 ASS 每样式 Margin 重算）。
+
+fn subtitle_conf_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join(subtitle_config::SUBTITLE_CONFIG_FILE))
+}
+
+#[tauri::command]
+pub async fn subtitle_settings_get(app: AppHandle) -> Result<Value, String> {
+    let cfg = subtitle_conf_path(&app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|text| subtitle_config::SubtitleStyleConfig::from_json_str(&text))
+        .unwrap_or_default();
+    serde_json::to_value(cfg).map_err(|e| format!("读取字幕配置失败: {e}"))
+}
+
+#[tauri::command]
+pub async fn subtitle_settings_set(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    config: subtitle_config::SubtitleStyleConfig,
+) -> Result<Value, String> {
+    let clean = config.sanitized();
+    let body = clean.to_json_pretty()?;
+    let p = subtitle_conf_path(&app).ok_or("拿不到 app_data_dir")?;
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("建目录失败: {e}"))?;
+    }
+    std::fs::write(&p, body).map_err(|e| format!("写字幕配置失败: {e}"))?;
+    let mut applied = false;
+    let session = state.mpv.lock().await.clone();
+    if let Some(m) = session {
+        applied = m
+            .command(json!([
+                "script-message-to",
+                "anibox_subtitle",
+                "reload-config"
+            ]))
+            .await
+            .is_ok();
+    }
+    Ok(json!({ "config": clean, "applied": applied }))
+}
+
+#[tauri::command]
+pub async fn subtitle_settings_reset(
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<Value, String> {
+    subtitle_settings_set(state, app, subtitle_config::SubtitleStyleConfig::default()).await
 }
 
 // [lc-2015] set_picture_preset 已删除：设置页与播放器菜单两处「画面预设」入口均已移除，

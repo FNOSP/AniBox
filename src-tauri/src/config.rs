@@ -1006,6 +1006,7 @@ fn copy_dir_missing(src: &std::path::Path, dst: &std::path::Path) {
             || name_s == "recent.json"
             || name_s == "persistent_config.json"
             || name_s == "anibox-shaders.conf"
+            || name_s == "anibox-subtitle.json"
         {
             continue;
         }

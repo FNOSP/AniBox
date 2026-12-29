@@ -74,6 +74,8 @@ mod gpu_info;
 mod mpv_profile;
 // 着色器持久化配置文件解析、治愈与格式化
 mod shader_config;
+// 桌面端 MPV 字幕调节持久化配置模型与校验
+mod subtitle_config;
 // [bili-account] B 站账号（Cookie 读写/体检）+ Node 检测 + 一键自建弹幕源
 mod bili_account;
 // [bili-qr] B 站二维码扫码登录（generate/poll，Cookie 落盘复用 bili_account）
@@ -226,8 +228,9 @@ use commands::playback::{
 use commands::settings::{
     cache_clear, cache_set_limit, cache_stats, detect_mpv_local, detect_potplayer, get_config,
     get_launch_page, get_settings, open_path, save_config, set_autostart, set_settings,
-    shader_settings_get, shader_settings_set, shader_switch_toggle, test_danmu_api,
-    validate_mpv_local_path, validate_potplayer_path,
+    shader_settings_get, shader_settings_set, shader_switch_toggle, subtitle_settings_get,
+    subtitle_settings_reset, subtitle_settings_set, test_danmu_api, validate_mpv_local_path,
+    validate_potplayer_path,
 };
 use window_visual::{
     dev_log, get_window_visual_caps, install_tray, resolve_close, set_acrylic_tint,
@@ -347,6 +350,9 @@ pub fn run() {
                 shader_settings_get,
                 shader_settings_set,
                 shader_switch_toggle,
+                subtitle_settings_get,
+                subtitle_settings_set,
+                subtitle_settings_reset,
                 enhance::ai_enhance_set_tscale,
                 enhance::ai_enhance_check_update,
                 validate_mpv_local_path,

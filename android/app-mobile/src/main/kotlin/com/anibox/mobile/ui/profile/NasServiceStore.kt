@@ -80,6 +80,8 @@ data class NasActivateResult(
     val iptvEpgEndpoint: String = "/iptv/playback.xml",
     val duanju: Boolean = false,
     val duanjuVersion: String = "",
+    val musicOnline: Boolean = false,
+    val musicOnlineSource: String = "",
     val instanceId: String,
     val message: String,
 )
@@ -350,10 +352,40 @@ class NasServiceStore(context: Context) {
                 iptvEpgEndpoint = data.optString("iptvEpgEndpoint", "/iptv/playback.xml").ifBlank { "/iptv/playback.xml" },
                 duanju = data.optBoolean("duanju", false),
                 duanjuVersion = data.optString("duanjuVersion", ""),
+                musicOnline = data.optBoolean("musicOnline", false),
+                musicOnlineSource = data.optString("musicOnlineSource", ""),
                 instanceId = inst,
                 message = "连接并激活成功",
             )
         }
+
+    /**
+     * 通过 ABK1 签名请求 NAS 服务端在线音乐源接口（GET `/api/v1/music-online/...`）。
+     */
+    suspend fun musicOnlineSignedGet(
+        path: String,
+        query: Map<String, String>? = null,
+        timeoutMs: Int = 15_000,
+        cfg: NasServiceConfig = load(),
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureEnabled(cfg)
+            val (st, root) = signedRequest(
+                cfg = cfg,
+                method = "GET",
+                path = path,
+                query = query,
+                timeoutMs = timeoutMs,
+            )
+            if (st !in 200..299 || root.optInt("code", -1) != 0) {
+                val msg = root.optString("msg")
+                    .ifBlank { root.optString("error") }
+                    .ifBlank { "NAS 在线音乐源返回异常 (HTTP $st)" }
+                error(msg)
+            }
+            root.optJSONObject("data") ?: root
+        }
+    }
 
     /**
      * 通过 ABK1 签名请求 NAS 红果短剧接口（GET `/api/v1/duanju/...`）。

@@ -20,6 +20,8 @@ import com.anibox.mobile.auth.FnConnectionManager
 import com.anibox.mobile.auth.SessionStore
 import com.anibox.mobile.data.DetailContentLoader
 import com.anibox.mobile.data.HomeFeedRepository
+import com.anibox.mobile.music.data.MusicRepository
+import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.ui.library.TraktSessionPrefs
 import com.anibox.mobile.ui.theme.ThemePreferenceStore
 
@@ -125,9 +127,21 @@ class MobileAppContainer(
         )
     }
 
+    val musicRepository: MusicRepository by lazy {
+        MusicRepository(context = appContext)
+    }
+
+    val musicPlaybackEngine: MusicPlaybackEngine by lazy {
+        MusicPlaybackEngine(
+            context = appContext,
+            repository = musicRepository,
+        )
+    }
+
     fun release() {
         connectionManager.release()
         playerController.destroy()
+        musicPlaybackEngine.release()
     }
 }
 

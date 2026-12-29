@@ -125,6 +125,8 @@ fun NamidaMusicLibraryScreen(
     engine: MusicPlaybackEngine,
     colors: NamidaColorScheme,
     refreshSignal: Int = 0,
+    requestedTabIndex: Int = -1,
+    requestedTabNonce: Int = 0,
     onOpenLogin: () -> Unit,
     onOpenMusicOnlineSettings: () -> Unit,
     onOpenFavorites: () -> Unit,
@@ -146,6 +148,11 @@ fun NamidaMusicLibraryScreen(
     var snapshot by remember { mutableStateOf(MusicHomeSnapshot()) }
     val libListState = rememberLazyListState()
     var activeTab by remember { mutableStateOf(NamidaLibraryTab.PLAYLISTS) }
+    LaunchedEffect(requestedTabNonce, requestedTabIndex) {
+        if (requestedTabNonce > 0 && requestedTabIndex in NamidaLibraryTab.entries.indices) {
+            activeTab = NamidaLibraryTab.entries[requestedTabIndex]
+        }
+    }
     var searchQuery by remember { mutableStateOf("") }
     var submittedNonce by remember { mutableIntStateOf(0) }
     var activeScope by remember { mutableStateOf(MusicLibrarySearchScope.ALL) }

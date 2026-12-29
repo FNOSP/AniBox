@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -72,13 +73,16 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anibox.core.model.MusicTrack
+import com.anibox.core.model.MusicTrackSource
 import com.anibox.mobile.device.AniBoxHaptics
 import com.anibox.mobile.device.AppContentMode
 import com.anibox.mobile.device.HapticEvent
@@ -97,13 +101,22 @@ enum class MainTab(
     PROFILE("我的", Icons.Rounded.Person),
 }
 
+private val FnDockActivePinkBgLight = Color(0xFFFAE5EA)
+private val FnDockActivePinkBgDark = Color(0x42F62C55)
+private val FnDockBrandRed = Color(0xFFF62C55)
+private val FnDockIconInactiveLight = Color(0xFF3F3F3F)
+private val FnDockIconInactiveDark = Color(0xFFD6D8DE)
+private val FnDockDividerLight = Color(0xFFCACACA)
+private val FnDockDividerDark = Color(0x38FFFFFF)
+private val FnDockRingTrackLight = Color(0xFFC8CDD5)
+private val FnDockRingTrackDark = Color(0x47FFFFFF)
+
 /**
- * 悬浮液态玻璃底部导航栏：
- * - 影视/小说模式为 3 格胶囊：前 2 格为页面 Tab，第 3 格（原「我的」按钮位）为「影视 / 音乐 / 小说」模式切换按钮；
- * - 音乐模式为 4 格胶囊：首页 / 搜索 / 曲库 + 最右侧模式切换按钮；
- * - 「我的页面」已迁移至左上角透明悬浮汉堡按钮对应的缩放抽屉；
- * - 播放音乐时，右侧无缝显现与飞牛音乐一致的「圆形封面 + 外圈实时播放进度弧」控制球，
- *   点击该圆圈即展开 YumaPlayer 全屏音乐播放详情页；未播音乐时自动隐藏。
+ * 1:1 复刻飞牛音乐（`FN_Music_1.1.3` `tr-capsule-nav-indicator` / `tabBarExtended`）一体化悬浮液态玻璃底部导航栏：
+ * - 单一完整大胶囊（无右侧分离孤岛）：左侧 3 格导航图标（首页 / 曲库或发现 / 影视-音乐-小说三态切换器）；
+ * - 选中指示器采用与大胶囊同心圆的柔和正圆底（音乐模式还原飞牛原图柔粉圆底 `#FAE5EA` + 玫红高亮 `#F62C55`）；
+ * - 当有音乐播放时，同一个大胶囊右侧弹簧平滑延展：居中垂直细灰分隔线 `|` + 外圈实时进度环（带同心细白缝隙）+ 圆形旋转专辑封面；
+ *   点击封面即展开全屏音乐播放器，未播音乐时自动收合回标准三格导航胶囊。
  */
 @Composable
 fun BottomNavBar(
@@ -128,105 +141,121 @@ fun BottomNavBar(
     val context = LocalContext.current
     val view = LocalView.current
     val isDark = palette.isDark
+    val isMusicMode = contentMode == AppContentMode.MUSIC
     val hasRealtimeBlur = backdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val visibleTabs = remember(contentMode) {
         listOf(MainTab.HOME, MainTab.DISCOVER)
     }
     val totalSlots = visibleTabs.size + 1
-    val targetSlotWidth = if (totalSlots >= 4) 58.dp else 66.dp
-    val slotWidth by animateDpAsState(
-        targetValue = targetSlotWidth,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
-        label = "coolapk_slot_width",
-    )
-    val innerPadding = 5.dp
-    val barHeight = 54.dp
-    val collapsedSize = 46.dp
-    val expandedWidth = targetSlotWidth * totalSlots + innerPadding * 2
+    val showMusicOrb = activeMusicTrack != null && musicRepository != null && onOpenMusicPlayer != null
+
+    // 精确对齐飞牛原图比例：高 56dp，内衬 4dp，单槽宽 56dp，选中正圆 48dp，右侧分隔线区 13dp + 进度封面 46dp
+    val innerPadding = 4.dp
+    val barHeight = 56.dp
+    val collapsedHeight = 48.dp
+    val slotWidth = 56.dp
+    val indicatorDiameter = 48.dp
+    val musicExtensionWidth = 60.dp // 4dp 左隙 + 1dp 竖线 + 8dp 右隙 + 46dp 进度圈 + 1dp 呼吸边
+
+    val navOnlyExpandedWidth = slotWidth * totalSlots + innerPadding * 2
+    val targetExpandedWidth = if (showMusicOrb) {
+        navOnlyExpandedWidth + musicExtensionWidth
+    } else {
+        navOnlyExpandedWidth
+    }
+    val targetCollapsedWidth = if (showMusicOrb) 104.dp else collapsedHeight
 
     val containerWidth by animateDpAsState(
-        targetValue = if (collapsed) collapsedSize else expandedWidth,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 420f,
-        ),
-        label = "coolapk_tab_width",
+        targetValue = if (collapsed) targetCollapsedWidth else targetExpandedWidth,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 400f),
+        label = "fn_dock_width",
     )
     val containerHeight by animateDpAsState(
-        targetValue = if (collapsed) collapsedSize else barHeight,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 420f,
-        ),
-        label = "coolapk_tab_height",
+        targetValue = if (collapsed) collapsedHeight else barHeight,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 400f),
+        label = "fn_dock_height",
     )
 
     val expandedAlpha by animateFloatAsState(
         targetValue = if (collapsed) 0f else 1f,
-        animationSpec = tween(durationMillis = if (collapsed) 120 else 180),
-        label = "coolapk_tab_expanded_alpha",
+        animationSpec = tween(durationMillis = if (collapsed) 110 else 180),
+        label = "fn_dock_expanded_alpha",
     )
     val collapsedAlpha by animateFloatAsState(
         targetValue = if (collapsed) 1f else 0f,
         animationSpec = tween(durationMillis = if (collapsed) 180 else 100),
-        label = "coolapk_tab_collapsed_alpha",
+        label = "fn_dock_collapsed_alpha",
+    )
+
+    val musicExtAlpha by animateFloatAsState(
+        targetValue = if (showMusicOrb) 1f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "fn_dock_music_ext_alpha",
     )
 
     val activeTabIndex = visibleTabs.indexOf(currentTab).coerceAtLeast(0)
     val indicatorIndex = if (modePickerOpen) visibleTabs.size else activeTabIndex
     val indicatorOffsetX by animateDpAsState(
-        targetValue = targetSlotWidth * indicatorIndex,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 420f,
-        ),
-        label = "coolapk_tab_ind",
+        targetValue = slotWidth * indicatorIndex + (slotWidth - indicatorDiameter) / 2f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "fn_dock_indicator_x",
     )
 
     val targetBarFill = if (isDark) {
-        if (hasRealtimeBlur) {
-            if (collapsed) Color(0x9E232730) else Color(0x5E181B22)
+        if (isMusicMode) {
+            if (hasRealtimeBlur) Color(0xA61D1F25) else Color(0xE0202227)
         } else {
-            if (collapsed) Color(0xE0232730) else Color(0x8A1A1D24)
+            if (hasRealtimeBlur) {
+                if (collapsed) Color(0x9E232730) else Color(0x66181B22)
+            } else {
+                if (collapsed) Color(0xE0232730) else Color(0x901A1D24)
+            }
         }
     } else {
-        if (hasRealtimeBlur) {
-            if (collapsed) Color(0xA6F2F3F6) else Color(0x6EF7F8FA)
+        if (isMusicMode) {
+            if (hasRealtimeBlur) Color(0xCCFCFCFC) else Color(0xF2FCFCFC)
         } else {
-            if (collapsed) Color(0xEDF2F3F6) else Color(0xA6F4F5F7)
+            if (hasRealtimeBlur) {
+                if (collapsed) Color(0xB4F5F6F9) else Color(0x88FAFAFC)
+            } else {
+                if (collapsed) Color(0xEFF5F6F9) else Color(0xD8FAFAFC)
+            }
         }
     }
-    val barFill by animateColorAsState(targetBarFill, tween(180), label = "coolapk_bar_fill")
-    val barTopHighlight = if (isDark) Color.White.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.94f)
-    val barInnerStroke = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.07f)
+    val barFill by animateColorAsState(targetBarFill, tween(180), label = "fn_dock_bar_fill")
+    val barTopHighlight = if (isDark) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.96f)
+    val barInnerStroke = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
 
-    val pillFill = if (isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.08f)
-    val pillTopHighlight = if (isDark) Color.White.copy(alpha = 0.58f) else Color.White.copy(alpha = 0.92f)
-    val pillInnerStroke = if (isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.06f)
+    val targetPillFill = when {
+        isMusicMode && isDark -> FnDockActivePinkBgDark
+        isMusicMode -> FnDockActivePinkBgLight
+        isDark -> Color.White.copy(alpha = 0.18f)
+        else -> Color.Black.copy(alpha = 0.075f)
+    }
+    val pillFill by animateColorAsState(targetPillFill, tween(180), label = "fn_dock_pill_fill")
+    val pillStroke = if (isMusicMode) {
+        Color.Transparent
+    } else if (isDark) {
+        Color.White.copy(alpha = 0.16f)
+    } else {
+        Color.Black.copy(alpha = 0.05f)
+    }
 
-    val activeIconTint = if (isDark) Color(0xFFB5BFCF) else Color(0xFF9EA5B2)
+    val dividerColor = if (isDark) FnDockDividerDark else FnDockDividerLight
+    val ringTrackColor = if (isDark) FnDockRingTrackDark else FnDockRingTrackLight
+    val resolvedProgressColor = remember(musicAccentColor, isMusicMode, isDark) {
+        when {
+            isMusicMode -> FnDockBrandRed
+            !isDark && musicAccentColor.luminance() > 0.72f -> FnDockBrandRed
+            isDark && musicAccentColor.luminance() < 0.18f -> FnDockBrandRed
+            else -> musicAccentColor
+        }
+    }
+
+    val collapseChevronTint = if (isDark) FnDockIconInactiveDark else FnDockIconInactiveLight
     var barOriginInRoot by remember { mutableStateOf(Offset.Zero) }
-    var orbOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var modeSwitchCenterInRoot by remember { mutableStateOf(Offset.Zero) }
-
-    // 仅在播放音乐（有活跃曲目）时显现飞牛音乐同款圆形音乐进度球；未播音乐时彻底隐藏（无右下角圆点）
-    val showMusicOrb = activeMusicTrack != null && musicRepository != null && onOpenMusicPlayer != null
-    val orbSlotWidth by animateDpAsState(
-        targetValue = if (showMusicOrb) barHeight else 0.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-        label = "music_orb_width",
-    )
-    val orbGapWidth by animateDpAsState(
-        targetValue = if (showMusicOrb) 10.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-        label = "music_orb_gap",
-    )
-    val orbAlpha by animateFloatAsState(
-        targetValue = if (showMusicOrb) 1f else 0f,
-        animationSpec = tween(durationMillis = 200),
-        label = "music_orb_alpha",
-    )
 
     val discRotation = remember { Animatable(0f) }
     LaunchedEffect(musicIsPlaying, activeMusicTrack?.guid) {
@@ -240,6 +269,8 @@ fun BottomNavBar(
         }
     }
 
+    val pillShape = RoundedCornerShape(AniBoxRadius.pill)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -248,116 +279,123 @@ fun BottomNavBar(
             .padding(bottom = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+        Box(
+            modifier = Modifier
+                .width(containerWidth)
+                .height(containerHeight)
+                .shadow(
+                    elevation = if (isDark) 14.dp else 10.dp,
+                    shape = pillShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.12f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.14f),
+                )
+                .onGloballyPositioned { barOriginInRoot = it.positionInRoot() }
+                .clip(pillShape),
         ) {
-            Box(
-                modifier = Modifier
-                    .width(containerWidth)
-                    .height(containerHeight)
-                    .onGloballyPositioned { barOriginInRoot = it.positionInRoot() }
-                    .clip(RoundedCornerShape(AniBoxRadius.pill)),
-            ) {
-                if (hasRealtimeBlur) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                clip = true
-                                shape = RoundedCornerShape(AniBoxRadius.pill)
-                                renderEffect = BlurEffect(
-                                    radiusX = 28f,
-                                    radiusY = 28f,
-                                    edgeTreatment = TileMode.Clamp,
-                                )
-                            }
-                            .drawBehind {
-                                val dx = backdropOriginInRoot.x - barOriginInRoot.x
-                                val dy = backdropOriginInRoot.y - barOriginInRoot.y
-                                translate(left = dx, top = dy) {
-                                    drawLayer(backdropLayer)
-                                }
-                            },
-                    )
-                }
-
+            if (hasRealtimeBlur) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(barFill)
-                        .drawWithContent {
-                            drawContent()
-                            val r = size.height / 2f
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    0f to barTopHighlight,
-                                    0.40f to Color.Transparent,
-                                    0.85f to Color.Transparent,
-                                    1f to barTopHighlight.copy(alpha = if (isDark) 0.14f else 0.42f),
-                                ),
-                                topLeft = Offset(0.5f, 0.5f),
-                                size = Size(size.width - 1f, size.height - 1f),
-                                cornerRadius = CornerRadius(r, r),
-                                style = Stroke(width = 1.dp.toPx()),
+                        .graphicsLayer {
+                            clip = true
+                            shape = pillShape
+                            renderEffect = BlurEffect(
+                                radiusX = 28f,
+                                radiusY = 28f,
+                                edgeTreatment = TileMode.Clamp,
                             )
-                            drawRoundRect(
-                                color = barInnerStroke,
-                                topLeft = Offset(0.5f, 0.5f),
-                                size = Size(size.width - 1f, size.height - 1f),
-                                cornerRadius = CornerRadius(r, r),
-                                style = Stroke(width = 0.8.dp.toPx()),
-                            )
+                        }
+                        .drawBehind {
+                            val dx = backdropOriginInRoot.x - barOriginInRoot.x
+                            val dy = backdropOriginInRoot.y - barOriginInRoot.y
+                            translate(left = dx, top = dy) {
+                                drawLayer(backdropLayer)
+                            }
                         },
                 )
+            }
 
-                if (!collapsed || expandedAlpha > 0.01f) {
+            // 一体化液态玻璃大胶囊主体表面与顶部高光
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(barFill)
+                    .drawWithContent {
+                        drawContent()
+                        val r = size.height / 2f
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                0f to barTopHighlight,
+                                0.42f to Color.Transparent,
+                                0.85f to Color.Transparent,
+                                1f to barTopHighlight.copy(alpha = if (isDark) 0.12f else 0.36f),
+                            ),
+                            topLeft = Offset(0.5f, 0.5f),
+                            size = Size(size.width - 1f, size.height - 1f),
+                            cornerRadius = CornerRadius(r, r),
+                            style = Stroke(width = 1.dp.toPx()),
+                        )
+                        drawRoundRect(
+                            color = barInnerStroke,
+                            topLeft = Offset(0.5f, 0.5f),
+                            size = Size(size.width - 1f, size.height - 1f),
+                            cornerRadius = CornerRadius(r, r),
+                            style = Stroke(width = 0.8.dp.toPx()),
+                        )
+                    },
+            )
+
+            // 展开态内容：3 格导航图标 +（播歌时同一胶囊内延伸的竖细分隔线 + 圆形进度环封面）
+            if (!collapsed || expandedAlpha > 0.01f) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .alpha(expandedAlpha),
+                ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                            .alpha(expandedAlpha),
+                            .width(slotWidth * totalSlots)
+                            .fillMaxHeight(),
                     ) {
+                        // 同心圆选中底（飞牛原版正圆柔粉/中性玻璃底）
                         Box(
                             modifier = Modifier
+                                .align(Alignment.CenterStart)
                                 .offset(x = indicatorOffsetX)
-                                .width(slotWidth)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(AniBoxRadius.pill))
+                                .size(indicatorDiameter)
+                                .clip(CircleShape)
                                 .background(pillFill)
-                                .drawWithContent {
-                                    drawContent()
-                                    val r = size.height / 2f
-                                    drawRoundRect(
-                                        brush = Brush.verticalGradient(
-                                            0f to pillTopHighlight,
-                                            0.45f to Color.Transparent,
-                                        ),
-                                        topLeft = Offset(0.5f, 0.5f),
-                                        size = Size(size.width - 1f, size.height - 1f),
-                                        cornerRadius = CornerRadius(r, r),
-                                        style = Stroke(width = 1.dp.toPx()),
-                                    )
-                                }
-                                .border(0.8.dp, pillInnerStroke, RoundedCornerShape(AniBoxRadius.pill)),
+                                .then(
+                                    if (pillStroke != Color.Transparent) {
+                                        Modifier.border(0.8.dp, pillStroke, CircleShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         )
 
                         Row(modifier = Modifier.fillMaxSize()) {
                             visibleTabs.forEach { tab ->
                                 val selected = !modePickerOpen && tab == currentTab
-                                val targetTint = if (isDark) {
-                                    if (selected) Color.White else Color.White.copy(alpha = 0.82f)
-                                } else {
-                                    if (selected) Color.Black else Color.Black.copy(alpha = 0.68f)
+                                val targetTint = when {
+                                    isMusicMode && selected -> FnDockBrandRed
+                                    isMusicMode && isDark -> FnDockIconInactiveDark
+                                    isMusicMode -> FnDockIconInactiveLight
+                                    isDark && selected -> Color.White
+                                    isDark -> Color.White.copy(alpha = 0.80f)
+                                    selected -> Color.Black
+                                    else -> FnDockIconInactiveLight
                                 }
-                                val tint by animateColorAsState(targetTint, tween(160), label = "tab_tint")
+                                val tint by animateColorAsState(targetTint, tween(160), label = "fn_tab_tint")
                                 val scale by animateFloatAsState(
-                                    targetValue = if (selected) 1f else 0.92f,
+                                    targetValue = if (selected) 1.02f else 0.94f,
                                     animationSpec = spring(
                                         dampingRatio = Spring.DampingRatioMediumBouncy,
                                         stiffness = Spring.StiffnessMediumLow,
                                     ),
-                                    label = "tab_icon_pop",
+                                    label = "fn_tab_pop",
                                 )
 
                                 Box(
@@ -404,7 +442,7 @@ fun BottomNavBar(
                                             (fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
                                                 (fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 3 })
                                         },
-                                        label = "tab_mode_icon_${tab.name}",
+                                        label = "fn_tab_mode_icon_${tab.name}",
                                     ) { iconVec ->
                                         AniBoxAnimatedIcon(
                                             imageVector = iconVec,
@@ -416,7 +454,7 @@ fun BottomNavBar(
                                                 else -> IconMotionStyle.BOUNCE
                                             },
                                             modifier = Modifier
-                                                .size(25.dp)
+                                                .size(24.dp)
                                                 .graphicsLayer {
                                                     scaleX = scale
                                                     scaleY = scale
@@ -426,20 +464,24 @@ fun BottomNavBar(
                                 }
                             }
 
-                            // 最右侧切换按钮（原「我的」按钮位置）：点击在正上方弹出液态玻璃「影视 / 音乐 / 小说」三态切换器
-                            val switchTargetTint = if (isDark) {
-                                if (modePickerOpen) Color.White else Color.White.copy(alpha = 0.82f)
-                            } else {
-                                if (modePickerOpen) Color.Black else Color.Black.copy(alpha = 0.68f)
+                            // 第 3 槽：影视 / 音乐 / 小说三态模式切换按钮
+                            val switchTargetTint = when {
+                                isMusicMode && modePickerOpen -> FnDockBrandRed
+                                isMusicMode && isDark -> FnDockIconInactiveDark
+                                isMusicMode -> FnDockIconInactiveLight
+                                isDark && modePickerOpen -> Color.White
+                                isDark -> Color.White.copy(alpha = 0.80f)
+                                modePickerOpen -> Color.Black
+                                else -> FnDockIconInactiveLight
                             }
-                            val switchTint by animateColorAsState(switchTargetTint, tween(160), label = "mode_switch_tint")
+                            val switchTint by animateColorAsState(switchTargetTint, tween(160), label = "fn_mode_tint")
                             val switchScale by animateFloatAsState(
                                 targetValue = if (modePickerOpen) 1.04f else 0.94f,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
                                     stiffness = Spring.StiffnessMediumLow,
                                 ),
-                                label = "mode_switch_pop",
+                                label = "fn_mode_pop",
                             )
                             val modeIcon = when (contentMode) {
                                 AppContentMode.VIDEO -> Icons.Rounded.Movie
@@ -474,7 +516,7 @@ fun BottomNavBar(
                                         (fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
                                             (fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 3 })
                                     },
-                                    label = "bottom_mode_switch_icon",
+                                    label = "fn_mode_switch_icon",
                                 ) { iconVec ->
                                     AniBoxAnimatedIcon(
                                         imageVector = iconVec,
@@ -483,7 +525,7 @@ fun BottomNavBar(
                                         triggerKey = "${contentMode.name}_$modePickerOpen",
                                         style = IconMotionStyle.BOUNCE,
                                         modifier = Modifier
-                                            .size(24.dp)
+                                            .size(23.dp)
                                             .graphicsLayer {
                                                 scaleX = switchScale
                                                 scaleY = switchScale
@@ -493,13 +535,57 @@ fun BottomNavBar(
                             }
                         }
                     }
-                }
 
-                if (collapsed || collapsedAlpha > 0.01f) {
+                    // 同一大胶囊内部右侧延伸区：垂直细灰分隔线 | + 圆形外环进度条 + 留白缝隙 + 旋转封面
+                    if (showMusicOrb && musicExtAlpha > 0.01f) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .width(musicExtensionWidth)
+                                .fillMaxHeight()
+                                .alpha(musicExtAlpha),
+                        ) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(16.dp)
+                                    .background(dividerColor),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            FnDockIntegratedCoverRing(
+                                track = activeMusicTrack!!,
+                                repository = musicRepository!!,
+                                progressFraction = musicProgressFraction,
+                                trackBgColor = ringTrackColor,
+                                progressColor = resolvedProgressColor,
+                                discRotationDeg = discRotation.value,
+                                outerSize = 46.dp,
+                                coverSize = 37.dp,
+                                strokeWidth = 2.2.dp,
+                                onClick = {
+                                    AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
+                                    onOpenMusicPlayer?.invoke()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 折叠态内容：未播歌时单圆展开钮；播歌时同胶囊双格（左展开钮 | 右紧凑封面进度圈）
+            if (collapsed || collapsedAlpha > 0.01f) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = if (showMusicOrb) 4.dp else 0.dp)
+                        .alpha(collapsedAlpha),
+                ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(collapsedAlpha)
+                            .size(if (showMusicOrb) 42.dp else collapsedHeight)
                             .clickable(
                                 enabled = collapsed,
                                 interactionSource = remember { MutableInteractionSource() },
@@ -511,7 +597,7 @@ fun BottomNavBar(
                         Canvas(modifier = Modifier.size(16.dp)) {
                             val sw = 1.8.dp.toPx()
                             drawLine(
-                                color = activeIconTint,
+                                color = collapseChevronTint,
                                 start = Offset(size.width * 0.16f, size.height * 0.22f),
                                 end = Offset(size.width * 0.84f, size.height * 0.22f),
                                 strokeWidth = sw,
@@ -524,7 +610,7 @@ fun BottomNavBar(
                             }
                             drawPath(
                                 path = chevron,
-                                color = activeIconTint,
+                                color = collapseChevronTint,
                                 style = Stroke(
                                     width = sw,
                                     cap = StrokeCap.Round,
@@ -533,108 +619,105 @@ fun BottomNavBar(
                             )
                         }
                     }
-                }
-            }
-
-            // 飞牛音乐同款圆形播放进度球（仅在播放音乐时出现，外圈显示实时播放进度弧，点击展开音乐播放详情页）
-            if (showMusicOrb && (orbSlotWidth > 1.dp || orbAlpha > 0.01f)) {
-                Spacer(modifier = Modifier.width(orbGapWidth))
-                Box(
-                    modifier = Modifier
-                        .width(orbSlotWidth)
-                        .height(barHeight)
-                        .alpha(orbAlpha)
-                        .glasmioPressScale(pressedScale = 0.90f)
-                        .onGloballyPositioned { coords ->
-                            orbOriginInRoot = coords.positionInRoot()
-                        }
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
+                    if (showMusicOrb) {
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(14.dp)
+                                .background(dividerColor),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        FnDockIntegratedCoverRing(
+                            track = activeMusicTrack!!,
+                            repository = musicRepository!!,
+                            progressFraction = musicProgressFraction,
+                            trackBgColor = ringTrackColor,
+                            progressColor = resolvedProgressColor,
+                            discRotationDeg = discRotation.value,
+                            outerSize = 38.dp,
+                            coverSize = 30.dp,
+                            strokeWidth = 2.dp,
                             onClick = {
                                 AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
                                 onOpenMusicPlayer?.invoke()
                             },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (hasRealtimeBlur) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    clip = true
-                                    shape = CircleShape
-                                    renderEffect = BlurEffect(
-                                        radiusX = 28f,
-                                        radiusY = 28f,
-                                        edgeTreatment = TileMode.Clamp,
-                                    )
-                                }
-                                .drawBehind {
-                                    val dx = backdropOriginInRoot.x - orbOriginInRoot.x
-                                    val dy = backdropOriginInRoot.y - orbOriginInRoot.y
-                                    translate(left = dx, top = dy) {
-                                        drawLayer(backdropLayer)
-                                    }
-                                },
-                        )
-                    }
-
-                    // 液态玻璃底壳 + 飞牛音乐同款圆形进度轨道与高亮进度弧
-                    val trackBgColor = if (isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.14f)
-                    val progressSweep = (musicProgressFraction.coerceIn(0f, 1f)) * 360f
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(barFill)
-                            .drawWithContent {
-                                drawContent()
-                                val ringStroke = 2.6.dp.toPx()
-                                val inset = ringStroke / 2f + 1.5.dp.toPx()
-                                val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-                                val topLeft = Offset(inset, inset)
-                                drawArc(
-                                    color = trackBgColor,
-                                    startAngle = 0f,
-                                    sweepAngle = 360f,
-                                    useCenter = false,
-                                    topLeft = topLeft,
-                                    size = arcSize,
-                                    style = Stroke(width = ringStroke),
-                                )
-                                if (progressSweep > 0.5f) {
-                                    drawArc(
-                                        color = musicAccentColor,
-                                        startAngle = -90f,
-                                        sweepAngle = progressSweep,
-                                        useCenter = false,
-                                        topLeft = topLeft,
-                                        size = arcSize,
-                                        style = Stroke(width = ringStroke, cap = StrokeCap.Round),
-                                    )
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val track = activeMusicTrack!!
-                        YumaCoverImage(
-                            repository = musicRepository!!,
-                            coverIdOrUrl = if (track.source == com.anibox.core.model.MusicTrackSource.ONLINE_SERVER) {
-                                track.coverUrl.ifBlank { track.coverId }
-                            } else {
-                                track.coverId.ifBlank { track.coverUrl }
-                            },
-                            sizePx = 180,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .graphicsLayer { rotationZ = discRotation.value },
                         )
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * 1:1 复刻飞牛音乐底栏右侧内嵌圆形进度环封面（外圈灰轨 + 实时高亮进度弧 + 同心细白缝隙 + 旋转圆形专辑封面）。
+ */
+@Composable
+private fun FnDockIntegratedCoverRing(
+    track: MusicTrack,
+    repository: MusicRepository,
+    progressFraction: Float,
+    trackBgColor: Color,
+    progressColor: Color,
+    discRotationDeg: Float,
+    outerSize: Dp,
+    coverSize: Dp,
+    strokeWidth: Dp,
+    onClick: () -> Unit,
+) {
+    val progressSweep = progressFraction.coerceIn(0f, 1f) * 360f
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(outerSize)
+            .glasmioPressScale(pressedScale = 0.90f)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .drawWithContent {
+                drawContent()
+                val ringPx = strokeWidth.toPx()
+                val inset = ringPx / 2f + 0.6.dp.toPx()
+                val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                val topLeft = Offset(inset, inset)
+                drawArc(
+                    color = trackBgColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = ringPx),
+                )
+                if (progressSweep > 0.5f) {
+                    drawArc(
+                        color = progressColor,
+                        startAngle = -90f,
+                        sweepAngle = progressSweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = ringPx, cap = StrokeCap.Round),
+                    )
+                }
+            },
+    ) {
+        YumaCoverImage(
+            repository = repository,
+            coverIdOrUrl = if (track.source == MusicTrackSource.ONLINE_SERVER) {
+                track.coverUrl.ifBlank { track.coverId }
+            } else {
+                track.coverId.ifBlank { track.coverUrl }
+            },
+            sizePx = 180,
+            shape = CircleShape,
+            modifier = Modifier
+                .size(coverSize)
+                .graphicsLayer { rotationZ = discRotationDeg },
+        )
     }
 }

@@ -70,7 +70,7 @@ import com.anibox.mobile.ui.music.auth.FnMusicLoginDialog
 import com.anibox.mobile.ui.music.detail.CollectionKind
 import com.anibox.mobile.ui.music.detail.MusicDetailPage
 import com.anibox.mobile.ui.music.detail.NamidaMusicDetailScreen
-import com.anibox.mobile.ui.music.home.NamidaMusicHomeScreen
+import com.anibox.mobile.ui.music.home.MusicHomeHost
 import com.anibox.mobile.ui.music.library.NamidaMusicLibraryScreen
 import com.anibox.mobile.ui.music.player.MusicFullPlayerHost
 import com.anibox.mobile.ui.music.theme.MusicPlayerStyle
@@ -142,6 +142,8 @@ fun AppShell(
     var showMusicLoginDialog by remember { mutableStateOf(false) }
     var musicDetailStack by remember { mutableStateOf<List<MusicDetailPage>>(emptyList()) }
     var musicRefreshSignal by remember { mutableIntStateOf(0) }
+    var musicLibraryTabIndex by remember { mutableIntStateOf(0) }
+    var musicLibraryTabNonce by remember { mutableIntStateOf(0) }
 
     val prefStore = remember(context) { PlayerPrefStore(context) }
     var playerPrefs by remember { mutableStateOf(prefStore.load()) }
@@ -559,13 +561,19 @@ fun AppShell(
                             ) { (tab, activeMode) ->
                                 when {
                                     activeMode == AppContentMode.MUSIC -> when (tab) {
-                                        MainTab.HOME -> NamidaMusicHomeScreen(
+                                        MainTab.HOME -> MusicHomeHost(
                                             repository = musicRepository,
                                             engine = musicEngine,
                                             colors = namidaColors,
                                             scrollToTopSignal = scrollToTopSignal,
                                             refreshSignal = musicRefreshSignal,
                                             onOpenLogin = { showMusicLoginDialog = true },
+                                            onOpenFavorites = {
+                                                musicDetailStack = musicDetailStack + MusicDetailPage.Collection(
+                                                    CollectionKind.FAVORITES,
+                                                    "我喜欢",
+                                                )
+                                            },
                                             onOpenAlbum = { musicDetailStack = musicDetailStack + MusicDetailPage.Album(it) },
                                             onOpenArtist = { musicDetailStack = musicDetailStack + MusicDetailPage.Artist(it) },
                                             onOpenPlaylist = { musicDetailStack = musicDetailStack + MusicDetailPage.Playlist(it) },
@@ -581,6 +589,16 @@ fun AppShell(
                                                     "最近播放",
                                                 )
                                             },
+                                            onOpenLibraryAlbums = {
+                                                musicLibraryTabIndex = 1
+                                                musicLibraryTabNonce++
+                                                currentTab = MainTab.DISCOVER
+                                            },
+                                            onOpenLibraryPlaylists = {
+                                                musicLibraryTabIndex = 0
+                                                musicLibraryTabNonce++
+                                                currentTab = MainTab.DISCOVER
+                                            },
                                             onOpenNasSettings = openProfileMusicOnlineSettings,
                                             onExpandPlayer = { showMusicFullPlayer = true },
                                         )
@@ -590,6 +608,8 @@ fun AppShell(
                                             engine = musicEngine,
                                             colors = namidaColors,
                                             refreshSignal = musicRefreshSignal,
+                                            requestedTabIndex = musicLibraryTabIndex,
+                                            requestedTabNonce = musicLibraryTabNonce,
                                             onOpenLogin = { showMusicLoginDialog = true },
                                             onOpenMusicOnlineSettings = openProfileMusicOnlineSettings,
                                             onOpenFavorites = {

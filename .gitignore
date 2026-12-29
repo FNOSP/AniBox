@@ -143,6 +143,7 @@ src-tauri/resources/danmu-api/.cache/
 # 开发辅助脚本（仅本机调试用；构建必需脚本 build-installer.ps1 / build-setup-ui.mjs /
 # stage-bundle-resources.mjs 保留入库）
 /tools/dev-run.ps1
+/tools/dev-session.ps1
 /tools/dev-diag.ps1
 /tools/dev-console.ps1
 /tools/ensure-webview2.ps1

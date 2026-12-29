@@ -77,7 +77,7 @@ const SKIP_DIRS = new Set([
  * 便携兜底在 portable_config 根目录）。它绝不能进安装包，否则升级会覆盖用户选择。
  */
 const SKIP_FILE_RE =
-  /(\.bak($|[.\-_])|\.log$|^anibox-shaders\.conf$|^anibox-subtitle\.json$|^bili_cookie\.txt$|^bili_cookie_status\.json$|^danmaku_source_cache\.json$|^danmaku-history\.json$|^danmaku_blacklist\.txt$|^recent\.json$|^persistent_config\.json$)/i;
+  /(\.bak($|[.\-_])|\.log$|冲突副本|^anibox-shaders\.conf$|^anibox-subtitle\.json$|^bili_cookie\.txt$|^bili_cookie_status\.json$|^danmaku_source_cache\.json$|^danmaku-history\.json$|^danmaku_blacklist\.txt$|^recent\.json$|^persistent_config\.json$)/i;
 
 function fail(msg) {
   console.error(`[stage-resources] ${msg}`);
@@ -192,6 +192,7 @@ function collect() {
     for (const ent of fs.readdirSync(SRC_MPV, { withFileTypes: true })) {
       if (!ent.isFile()) continue;
       if (!/\.(dll|exe|com)$/i.test(ent.name)) continue;
+      if (SKIP_FILE_RE.test(ent.name)) continue;
       items.push({
         abs: path.join(SRC_MPV, ent.name),
         rel: `third_party/fntv-mpv/${ent.name}`,
@@ -286,7 +287,7 @@ function collect() {
     const duanjuDir = path.join(ROOT, 'third_party', 'duanju');
     if (fs.existsSync(duanjuDir)) {
       for (const ent of fs.readdirSync(duanjuDir, { withFileTypes: true })) {
-        if (ent.isFile() && /\.(dll|so|dylib)$/i.test(ent.name)) {
+        if (ent.isFile() && /\.(dll|so|dylib)$/i.test(ent.name) && !SKIP_FILE_RE.test(ent.name)) {
           items.push({ abs: path.join(duanjuDir, ent.name), rel: `third_party/duanju/${ent.name}` });
         }
       }
@@ -323,11 +324,56 @@ function signature(items) {
   return h.digest('hex');
 }
 
+/**
+ * [lc-3167] 开发态清空 bundle-resources/third_party/{fntv-mpv,duanju,proxy} 内的正式打包残留，
+ * 只保留空目录骨架并删除 `.stamp`：
+ *   - 根因：一旦跑过发布打包，`src-tauri/bundle-resources/third_party/` 会残留 1000+ 文件 (~277MB)，
+ *     之后每次 `tauri dev` / Rust 热重载，tauri_build 都会把 proxy.exe / mpv.exe / duanju_core.dll
+ *     覆写复制到 `C:/cargo-target/anibox/debug/third_party/`；只要其中任一文件被占用或并发访问，
+ *     build-script-build 直接炸 `os error 32` 导致构建失败，且白白拖慢开发构建；
+ *   - 安全：dev 构建（cfg!(debug_assertions)）在 config.rs::bundled_candidates 中已将仓库根
+ *     `third_party/` 排在第一顺位，完全不依赖 debug/third_party 副本；下次正式打包（不带 `--dev`）
+ *     因 `.stamp` 已删会自动重新完整 stage 全部最新资源。
+ */
+function pruneDevThirdParty() {
+  const dirs = [
+    path.join(OUT, 'third_party', 'fntv-mpv'),
+    path.join(OUT, 'third_party', 'proxy'),
+    path.join(OUT, 'third_party', 'duanju'),
+  ];
+  let removed = 0;
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const target = path.join(dir, ent.name);
+      try {
+        fs.rmSync(target, { recursive: true, force: true });
+        removed++;
+      } catch (e) {
+        console.warn(`[stage-resources] dev cleanup skipped locked entry ${target}: ${e.message}`);
+      }
+    }
+  }
+  if (fs.existsSync(STAMP)) {
+    try {
+      fs.rmSync(STAMP, { force: true });
+    } catch {
+      /* ignore */
+    }
+  }
+  return removed;
+}
+
 function main() {
-  // 开发态：只保证目录骨架存在，避免复制 280MB；运行时直接读仓库 third_party/。
+  // 开发态：保留空骨架目录并清掉上次正式打包留下的 third_party 残留，杜绝 tauri_build
+  // 在开发期向 target/debug 覆写 277MB 二进制引发 os error 32；运行时直接读仓库 third_party/。
   if (DEV) {
+    const removed = pruneDevThirdParty();
     ensureDirs();
-    console.log(`[stage-resources] dev mode: ensured ${OUT}`);
+    console.log(
+      `[stage-resources] dev mode: ensured empty skeleton at ${OUT}` +
+        (removed > 0 ? ` (pruned ${removed} stale release staging entries)` : ''),
+    );
     return;
   }
   const items = collect();

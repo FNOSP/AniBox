@@ -1,0 +1,1040 @@
+-- anibox_subtitle.lua
+-- AniBox · 桌面端 MPV 全功能字幕调节与持久化模块
+-- ─────────────────────────────────────────────────────────────────────────
+-- 职责：
+--   1. 全套字幕外观与排版调节：字号缩放、垂直位置、精细时间偏移、文字颜色、
+--      不透明度、描边粗细、阴影深度、背景底框、字体、加粗、ASS 渲染模式、
+--      次字幕（双语）与位置、黑边输出、PGS 图形字幕亮度与常用字幕工具入口；
+--   2. ASS/SSA 字幕等比缩放防双语叠字：
+--      在 sub-ass-override=scale 模式下解析 sub-ass-extradata 的 [V4+ Styles]/[V4 Styles]，
+--      将每个样式的非零 MarginL/MarginR/MarginV 按 sub-scale 同倍率写入
+--      sub-ass-style-overrides（既让字号生效且双语不叠字，又保留 \pos 歌词原位不跑偏）；
+--   3. 跨会话持久化：读写 %APPDATA%\com.anibox.app\anibox-subtitle.json（与桌面端
+--      主应用「设置 > 字幕」共源），升级不覆盖；支持 reload-config 热更新；
+--   4. 三皮肤统一实时刷新菜单：支持 ModernGlass（clear / glass）液态玻璃弹窗
+--      与 uosc 菜单协议，连续点击步进原地刷新数值不关闭弹窗。
+-- ─────────────────────────────────────────────────────────────────────────
+
+local mp = require 'mp'
+local msg = require 'mp.msg'
+local utils = require 'mp.utils'
+
+local SCRIPT = mp.get_script_name()
+local MENU_TYPE = 'anibox-subtitle-controls'
+local SECONDARY_MENU_TYPE = 'anibox-subtitle-secondary'
+local APP_ID = 'com.anibox.app'
+local PERSIST_NAME = 'anibox-subtitle.json'
+
+local DEFAULTS = {
+    scale = 1.0,
+    pos = 100,
+    secondaryPos = 0,
+    color = '#FFFFFF',
+    opacity = 1.0,
+    borderSize = 2.6,
+    shadowOffset = 1.5,
+    bgOpacity = 0.0,
+    bold = false,
+    font = '',
+    assOverride = 'scale',
+    useMargins = true,
+    assForceMargins = false,
+    stretchImageSubs = false,
+}
+
+local COLOR_PRESETS = {
+    { hex = '#FFFFFF', label = '纯白（默认）' },
+    { hex = '#FFF3D6', label = '暖白' },
+    { hex = '#FFD54F', label = '金黄' },
+    { hex = '#FFF59D', label = '浅黄' },
+    { hex = '#80DEEA', label = '天青' },
+    { hex = '#F48FB1', label = '淡粉' },
+    { hex = '#A5D6A7', label = '薄荷绿' },
+}
+
+local OPACITY_PRESETS = {
+    { val = 1.0, label = '100%（不透明）' },
+    { val = 0.9, label = '90%' },
+    { val = 0.8, label = '80%' },
+    { val = 0.7, label = '70%' },
+    { val = 0.6, label = '60%' },
+}
+
+local BORDER_PRESETS = {
+    { val = 0.0, label = '无描边' },
+    { val = 1.5, label = '细描边（1.5）' },
+    { val = 2.6, label = '标准（2.6）' },
+    { val = 3.5, label = '较粗（3.5）' },
+    { val = 4.5, label = '粗描边（4.5）' },
+}
+
+local SHADOW_PRESETS = {
+    { val = 0.0, label = '无阴影' },
+    { val = 1.0, label = '轻阴影（1.0）' },
+    { val = 1.5, label = '标准（1.5）' },
+    { val = 2.5, label = '重阴影（2.5）' },
+}
+
+local BG_PRESETS = {
+    { val = 0.0, label = '无底框（描边阴影）' },
+    { val = 0.35, label = '轻黑底框（35%）' },
+    { val = 0.60, label = '中黑底框（60%）' },
+    { val = 0.82, label = '深黑底框（82%）' },
+}
+
+local FONT_PRESETS = {
+    { val = '', label = '默认（随包思源黑体）' },
+    { val = 'Microsoft YaHei', label = '微软雅黑' },
+    { val = 'Noto Sans CJK SC', label = 'Noto Sans CJK SC' },
+    { val = 'SimHei', label = '黑体' },
+    { val = 'KaiTi', label = '楷体' },
+    { val = 'SimSun', label = '宋体' },
+    { val = 'FangSong', label = '仿宋' },
+}
+
+local SCALE_PRESETS = {
+    { val = 0.75, label = '75%（小）' },
+    { val = 0.90, label = '90%（较小）' },
+    { val = 1.00, label = '100%（标准）' },
+    { val = 1.15, label = '115%（稍大）' },
+    { val = 1.30, label = '130%（大）' },
+    { val = 1.50, label = '150%（较大）' },
+    { val = 1.80, label = '180%（特大）' },
+    { val = 2.00, label = '200%（超大）' },
+}
+
+local POS_PRESETS = {
+    { val = 100, label = '100（默认底部）' },
+    { val = 95, label = '95（微抬）' },
+    { val = 90, label = '90（偏下）' },
+    { val = 85, label = '85（适中）' },
+    { val = 75, label = '75（中下）' },
+    { val = 10, label = '10（顶部）' },
+}
+
+local SECONDARY_POS_PRESETS = {
+    { val = 0, label = '0（顶部默认）' },
+    { val = 8, label = '8（偏上）' },
+    { val = 15, label = '15（中上）' },
+    { val = 25, label = '25（靠中）' },
+}
+
+local ASS_MODE_PRESETS = {
+    { val = 'scale', label = '智能缩放（推荐）', hint = '保留特效与歌词位置，字号与双语间距等比缩放' },
+    { val = 'no', label = '原样特效', hint = '严格按 ASS 脚本原始大小与样式渲染' },
+    { val = 'force', label = '强制自定义样式', hint = '用文字颜色、描边、底框与字体覆盖 ASS' },
+    { val = 'strip', label = '纯文本剥离', hint = '移除 ASS 特效标签按纯文本渲染' },
+}
+
+local NON_ASS_CODECS = {
+    subrip = true, srt = true, webvtt = true, vtt = true,
+    mov_text = true, text = true, ttml = true, eia_608 = true,
+    hdmv_pgs_subtitle = true, pgs = true, pgssub = true,
+    dvd_subtitle = true, dvdsub = true, dvb_subtitle = true,
+    xsub = true, arib_caption = true,
+}
+
+local cfg = {}
+local INITIAL_SUB_FONT = mp.get_property('sub-font') or 'sans-serif'
+local last_ass_overrides = ''
+local applying_internal = false
+local recheck_timers = {}
+local persist_timer = nil
+
+-- ─────────────────────── 工具函数 ───────────────────────
+
+local function clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+local function round_step(v, step)
+    return math.floor((v / step) + 0.5) * step
+end
+
+local function trim(s)
+    return (tostring(s or ''):gsub('^%s+', ''):gsub('%s+$', ''))
+end
+
+local function norm_hex(hex)
+    local s = trim(hex):upper()
+    if s:match('^#%x%x%x%x%x%x$') then return s end
+    return DEFAULTS.color
+end
+
+local function norm_ass_mode(m)
+    if m == 'no' or m == 'yes' or m == 'scale' or m == 'force' or m == 'strip' then
+        return m
+    end
+    return DEFAULTS.assOverride
+end
+
+local function sanitize(raw)
+    raw = type(raw) == 'table' and raw or {}
+    local function num(k, lo, hi, step)
+        local n = tonumber(raw[k])
+        if not n or n ~= n then n = DEFAULTS[k] end
+        n = clamp(n, lo, hi)
+        if step then n = round_step(n, step) end
+        return n
+    end
+    local function flag(k)
+        if raw[k] == nil then return DEFAULTS[k] end
+        return raw[k] == true or raw[k] == 'yes' or raw[k] == 1
+    end
+    return {
+        scale = num('scale', 0.5, 2.5, 0.05),
+        pos = math.floor(num('pos', 0, 100, 1) + 0.5),
+        secondaryPos = math.floor(num('secondaryPos', 0, 100, 1) + 0.5),
+        color = norm_hex(raw.color),
+        opacity = num('opacity', 0.4, 1.0, 0.05),
+        borderSize = num('borderSize', 0.0, 6.0, 0.1),
+        shadowOffset = num('shadowOffset', 0.0, 5.0, 0.1),
+        bgOpacity = num('bgOpacity', 0.0, 1.0, 0.01),
+        bold = flag('bold'),
+        font = trim(raw.font or ''):gsub('[\r\n]', ''),
+        assOverride = norm_ass_mode(raw.assOverride),
+        useMargins = flag('useMargins'),
+        assForceMargins = flag('assForceMargins'),
+        stretchImageSubs = flag('stretchImageSubs'),
+    }
+end
+
+local function expand_path(p)
+    local ok, r = pcall(function() return mp.command_native({ 'expand-path', p }) end)
+    return ok and r or p
+end
+
+local function persist_paths()
+    local out = {}
+    local appdata = os.getenv('APPDATA')
+    if appdata and appdata ~= '' then
+        out[#out + 1] = appdata:gsub('\\', '/') .. '/' .. APP_ID .. '/' .. PERSIST_NAME
+    else
+        local xdg = os.getenv('XDG_CONFIG_HOME')
+        local home = os.getenv('HOME')
+        if xdg and xdg ~= '' then
+            out[#out + 1] = xdg:gsub('\\', '/') .. '/' .. APP_ID .. '/' .. PERSIST_NAME
+        elseif home and home ~= '' then
+            out[#out + 1] = home:gsub('\\', '/') .. '/.config/' .. APP_ID .. '/' .. PERSIST_NAME
+        end
+    end
+    out[#out + 1] = expand_path('~~/' .. PERSIST_NAME)
+    return out
+end
+
+local function read_file(path)
+    local f = io.open(path, 'rb')
+    if not f then return nil end
+    local data = f:read('*a')
+    f:close()
+    return data
+end
+
+local function file_mtime(path)
+    if not utils.file_info then return 0 end
+    local ok, info = pcall(utils.file_info, path)
+    if ok and info and info.mtime then return tonumber(info.mtime) or 0 end
+    return 0
+end
+
+local function load_persisted()
+    local best_tbl, best_mtime = nil, -1
+    for _, p in ipairs(persist_paths()) do
+        local text = read_file(p)
+        if text and text ~= '' then
+            local ok, parsed = pcall(utils.parse_json, text)
+            if ok and type(parsed) == 'table' then
+                local mt = file_mtime(p)
+                if mt >= best_mtime then
+                    best_tbl, best_mtime = parsed, mt
+                end
+            end
+        end
+    end
+    return sanitize(best_tbl)
+end
+
+local function save_persisted()
+    local ok_json, body = pcall(utils.format_json, cfg)
+    if not ok_json or not body then return false end
+    for _, p in ipairs(persist_paths()) do
+        local f = io.open(p, 'wb')
+        if f then
+            local ok = f:write(body .. '\n')
+            f:close()
+            if ok then
+                msg.verbose('[anibox_subtitle] 已保存字幕设置到 ' .. p)
+                return true
+            end
+        end
+    end
+    msg.warn('[anibox_subtitle] 保存字幕设置失败')
+    return false
+end
+
+local function schedule_save()
+    if persist_timer then persist_timer:kill() end
+    persist_timer = mp.add_timeout(0.35, function()
+        persist_timer = nil
+        save_persisted()
+    end)
+end
+
+local function toast(text)
+    local clean = tostring(text or ''):gsub('%s*\n%s*', ' ')
+    local ok = pcall(function()
+        mp.commandv('script-message-to', 'fntv_status_stack', 'flash', 'subtitle-msg', clean, '3200')
+    end)
+    if not ok then
+        pcall(function() mp.osd_message(clean, 2.5) end)
+    end
+end
+
+local function skin_is_glass()
+    local f = io.open(mp.find_config_file('script-opts/anibox_skin.conf') or '', 'r')
+    if not f then return false end
+    local glass = false
+    for line in f:lines() do
+        local v = line:match('^%s*skin%s*=%s*(%S+)')
+        if v then glass = (v == 'glass' or v == 'clear') end
+    end
+    f:close()
+    return glass
+end
+
+-- ─────────────────────── ASS 每样式 Margin 同步缩放 ───────────────────────
+
+local function active_sub_track()
+    local tracks = mp.get_property_native('track-list') or {}
+    local sid = mp.get_property_number('sid')
+    for _, t in ipairs(tracks) do
+        if t.type == 'sub' and t.title ~= 'uosc_danmaku' then
+            if sid and t.id == sid then return t end
+            if not sid and t.selected and (t['main-selection'] == nil or t['main-selection'] == 0) then
+                return t
+            end
+        end
+    end
+    return nil
+end
+
+local function is_explicitly_non_ass(codec)
+    local c = trim(codec):lower()
+    if c == '' then return false end
+    if c == 'ass' or c == 'ssa' or c:find('ass', 1, true) or c:find('ssa', 1, true) then
+        return false
+    end
+    if NON_ASS_CODECS[c] then return true end
+    return c:find('pgs', 1, true) ~= nil
+        or c:find('vobsub', 1, true) ~= nil
+        or c:find('dvd_sub', 1, true) ~= nil
+        or c:find('dvb_sub', 1, true) ~= nil
+end
+
+local function is_current_track_ass()
+    local tr = active_sub_track()
+    if not tr then return false end
+    local c = trim(tr.codec):lower()
+    if c == 'ass' or c == 'ssa' or c:find('ass', 1, true) or c:find('ssa', 1, true) then
+        return true
+    end
+    if is_explicitly_non_ass(c) then return false end
+    local ex = mp.get_property('sub-ass-extradata') or ''
+    return ex:lower():find('[v4+ styles]', 1, true) ~= nil
+        or ex:lower():find('[v4 styles]', 1, true) ~= nil
+end
+
+local function split_csv(line)
+    local out = {}
+    local start = 1
+    while true do
+        local pos = line:find(',', start, true)
+        if not pos then
+            out[#out + 1] = line:sub(start)
+            break
+        end
+        out[#out + 1] = line:sub(start, pos - 1)
+        start = pos + 1
+    end
+    return out
+end
+
+local function is_safe_style_name(name)
+    if not name or name == '' then return false end
+    if name:find('[=.,\r\n%c]') then return false end
+    return true
+end
+
+local function parse_margin(raw)
+    local n = tonumber(trim(raw))
+    if not n or n ~= n then return 0 end
+    local r = math.floor(n + 0.5)
+    return r > 0 and r or 0
+end
+
+-- 解析 [V4+ Styles] / [V4 Styles] 中每个样式的 MarginL / MarginR / MarginV
+local function build_ass_margin_overrides(extradata, scale)
+    if not extradata or extradata == '' then return '' end
+    if not scale or math.abs(scale - 1.0) < 0.005 then return '' end
+
+    local cleaned = extradata:gsub('^\239\187\191', '')
+    local in_styles = false
+    local is_v4_plus = true
+    local idx_name, idx_l, idx_r, idx_v = nil, nil, nil, nil
+    local order, by_name = {}, {}
+
+    for raw_line in (cleaned .. '\n'):gmatch('(.-)\r?\n') do
+        local line = trim(raw_line)
+        if line ~= '' and line:sub(1, 1) ~= ';' and line:sub(1, 2) ~= '!:' then
+            if line:sub(1, 1) == '[' and line:sub(-1) == ']' then
+                local sec = trim(line:sub(2, -2)):lower()
+                if sec == 'v4+ styles' or sec == 'v4 styles' or sec == 'v4+ styles+' then
+                    in_styles = true
+                    is_v4_plus = sec:sub(1, 3) == 'v4+'
+                    idx_name, idx_l, idx_r, idx_v = nil, nil, nil, nil
+                elseif in_styles then
+                    break
+                end
+            elseif in_styles then
+                local low = line:lower()
+                if low:sub(1, 7) == 'format:' then
+                    local cols = split_csv(line:sub(8))
+                    for i, c in ipairs(cols) do
+                        local k = trim(c):lower()
+                        if k == 'name' then idx_name = i
+                        elseif k == 'marginl' then idx_l = i
+                        elseif k == 'marginr' then idx_r = i
+                        elseif k == 'marginv' then idx_v = i end
+                    end
+                elseif low:sub(1, 6) == 'style:' then
+                    local cols = split_csv(line:sub(7))
+                    local ni = idx_name or 1
+                    local li = idx_l or (is_v4_plus and 20 or 14)
+                    local ri = idx_r or (is_v4_plus and 21 or 15)
+                    local vi = idx_v or (is_v4_plus and 22 or 16)
+                    local max_i = math.max(ni, li, ri, vi)
+                    if #cols >= max_i then
+                        local name = trim(cols[ni]):gsub('^%*+', '')
+                        name = trim(name)
+                        if is_safe_style_name(name) then
+                            if not by_name[name] then
+                                order[#order + 1] = name
+                            end
+                            by_name[name] = {
+                                l = parse_margin(cols[li]),
+                                r = parse_margin(cols[ri]),
+                                v = parse_margin(cols[vi]),
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if #order == 0 then return '' end
+    local entries = {}
+    for _, name in ipairs(order) do
+        local m = by_name[name]
+        if m.l > 0 then
+            entries[#entries + 1] = string.format('%s.MarginL=%d', name, math.max(0, math.floor(m.l * scale + 0.5)))
+        end
+        if m.r > 0 then
+            entries[#entries + 1] = string.format('%s.MarginR=%d', name, math.max(0, math.floor(m.r * scale + 0.5)))
+        end
+        if m.v > 0 then
+            entries[#entries + 1] = string.format('%s.MarginV=%d', name, math.max(0, math.floor(m.v * scale + 0.5)))
+        end
+    end
+    return table.concat(entries, ',')
+end
+
+local function set_ass_overrides_if_changed(overrides)
+    overrides = overrides or ''
+    if overrides == last_ass_overrides then return end
+    local ok = pcall(function()
+        mp.set_property('sub-ass-style-overrides', overrides)
+    end)
+    if ok then
+        last_ass_overrides = overrides
+        msg.verbose(string.format('[anibox_subtitle] ASS Margin overrides updated (scale=%.2f, len=%d)',
+            cfg.scale, #overrides))
+    end
+end
+
+local function sync_ass_margin_scaling(extradata_override)
+    local override_mode = mp.get_property('sub-ass-override') or cfg.assOverride
+    if override_mode ~= 'scale' then
+        set_ass_overrides_if_changed('')
+        return
+    end
+    local scale = mp.get_property_number('sub-scale') or cfg.scale
+    if math.abs(scale - 1.0) < 0.005 then
+        set_ass_overrides_if_changed('')
+        return
+    end
+    local tr = active_sub_track()
+    if tr and is_explicitly_non_ass(tr.codec) then
+        set_ass_overrides_if_changed('')
+        return
+    end
+    local sid = mp.get_property('sid') or 'no'
+    if sid == 'no' or sid == '' then
+        set_ass_overrides_if_changed('')
+        return
+    end
+    local extradata = (extradata_override and extradata_override ~= '')
+        and extradata_override
+        or (mp.get_property('sub-ass-extradata') or '')
+    if extradata == '' and tr and tr.external and type(tr['external-filename']) == 'string' then
+        local ext_path = tr['external-filename']
+        local low = ext_path:lower()
+        if low:sub(-4) == '.ass' or low:sub(-4) == '.ssa' then
+            local raw = read_file(ext_path)
+            if raw and #raw > 0 then
+                extradata = raw:sub(1, 65536)
+            end
+        end
+    end
+    local overrides = build_ass_margin_overrides(extradata, scale)
+    set_ass_overrides_if_changed(overrides)
+end
+
+local function cancel_rechecks()
+    for _, t in ipairs(recheck_timers) do
+        pcall(function() t:kill() end)
+    end
+    recheck_timers = {}
+end
+
+local function schedule_ass_rechecks()
+    cancel_rechecks()
+    for _, delay in ipairs({ 0.15, 0.45 }) do
+        recheck_timers[#recheck_timers + 1] = mp.add_timeout(delay, function()
+            sync_ass_margin_scaling()
+        end)
+    end
+end
+
+-- ─────────────────────── 应用全部字幕属性到 mpv ───────────────────────
+
+local function format_argb(rgb_hex, opacity)
+    local rgb = norm_hex(rgb_hex):sub(2)
+    local a = clamp(math.floor(clamp(opacity, 0.0, 1.0) * 255 + 0.5), 0, 255)
+    return string.format('#%02X%s', a, rgb)
+end
+
+local function apply_all_to_mpv(include_pos)
+    applying_internal = true
+    pcall(function()
+        mp.set_property('sub-ass-override', cfg.assOverride)
+        mp.set_property_number('sub-scale', cfg.scale)
+        if include_pos ~= false then
+            mp.set_property_number('sub-pos', cfg.pos)
+            mp.set_property_number('secondary-sub-pos', cfg.secondaryPos)
+        end
+        mp.set_property('sub-color', format_argb(cfg.color, cfg.opacity))
+        mp.set_property_number('sub-border-size', cfg.borderSize)
+        mp.set_property_number('sub-shadow-offset', cfg.shadowOffset)
+        if cfg.bgOpacity > 0.01 then
+            mp.set_property('sub-border-style', 'background-box')
+            mp.set_property('sub-back-color', format_argb('#000000', cfg.bgOpacity))
+        else
+            mp.set_property('sub-border-style', 'outline-and-shadow')
+            mp.set_property('sub-back-color', '#80000000')
+        end
+        mp.set_property_bool('sub-bold', cfg.bold)
+        if cfg.font ~= '' then
+            mp.set_property('sub-font', cfg.font)
+        else
+            mp.set_property('sub-font', INITIAL_SUB_FONT)
+        end
+        mp.set_property_bool('sub-use-margins', cfg.useMargins)
+        mp.set_property_bool('sub-ass-force-margins', cfg.assForceMargins)
+        mp.set_property_bool('stretch-image-subs-to-screen', cfg.stretchImageSubs)
+    end)
+    applying_internal = false
+    sync_ass_margin_scaling()
+end
+
+-- ─────────────────────── 文案格式化助手 ───────────────────────
+
+local function color_label(hex)
+    local h = norm_hex(hex)
+    for _, c in ipairs(COLOR_PRESETS) do
+        if c.hex == h then return c.label end
+    end
+    return h
+end
+
+local function ass_mode_label(mode)
+    for _, m in ipairs(ASS_MODE_PRESETS) do
+        if m.val == mode then return m.label end
+    end
+    return tostring(mode or 'scale')
+end
+
+local function bg_label(alpha)
+    if alpha <= 0.01 then return '无' end
+    return string.format('%d%%', math.floor(alpha * 100 + 0.5))
+end
+
+local function delay_label()
+    local d = mp.get_property_number('sub-delay') or 0
+    if math.abs(d) < 0.05 then return '0.0s' end
+    return string.format('%+.1fs', d)
+end
+
+local function sub_track_label(t)
+    local parts = {}
+    if t.title and t.title ~= '' then parts[#parts + 1] = t.title end
+    if t.lang and t.lang ~= '' and (not t.title or not t.title:lower():find(t.lang:lower(), 1, true)) then
+        parts[#parts + 1] = t.lang:upper()
+    end
+    if t.codec and t.codec ~= '' then parts[#parts + 1] = t.codec:upper() end
+    if #parts == 0 then return '轨 ' .. tostring(t.id) end
+    return table.concat(parts, ' ')
+end
+
+local function secondary_summary()
+    local ssid = mp.get_property('secondary-sid')
+    if not ssid or ssid == 'no' or ssid == '' then return '关' end
+    local id = tonumber(ssid)
+    for _, t in ipairs(mp.get_property_native('track-list') or {}) do
+        if t.type == 'sub' and t.id == id then
+            return sub_track_label(t)
+        end
+    end
+    return '轨 ' .. tostring(ssid)
+end
+
+local function ass_style_notice(base_msg)
+    if is_current_track_ass() and cfg.assOverride ~= 'force' and cfg.assOverride ~= 'strip' then
+        return base_msg .. '（ASS 需切至「强制自定义样式」覆写原色）'
+    end
+    return base_msg
+end
+
+-- ─────────────────────── 菜单构造（双皮肤通用） ───────────────────────
+
+local function m_act(title, hint, op, arg1, arg2, active, keep_open)
+    local cmd = { 'script-message-to', SCRIPT, 'act', op }
+    if arg1 ~= nil then cmd[#cmd + 1] = tostring(arg1) end
+    if arg2 ~= nil then cmd[#cmd + 1] = tostring(arg2) end
+    return {
+        title = title,
+        hint = hint,
+        value = cmd,
+        selected = active == true,
+        active = active == true,
+        keep_open = keep_open ~= false,
+    }
+end
+
+local function build_scale_items()
+    local items = {}
+    items[#items + 1] = m_act('字号 +10%', string.format('当前 %d%%', math.floor(cfg.scale * 100 + 0.5)), 'step_scale', '0.10')
+    items[#items + 1] = m_act('字号 -10%', nil, 'step_scale', '-0.10')
+    items[#items + 1] = m_act('微调 +5%', nil, 'step_scale', '0.05')
+    items[#items + 1] = m_act('微调 -5%', nil, 'step_scale', '-0.05')
+    items[#items + 1] = m_act('重置为 100%', nil, 'set_scale', '1.0', nil, math.abs(cfg.scale - 1.0) < 0.01)
+    for _, p in ipairs(SCALE_PRESETS) do
+        items[#items + 1] = m_act(p.label, nil, 'set_scale', string.format('%.2f', p.val), nil,
+            math.abs(cfg.scale - p.val) < 0.026)
+    end
+    return items
+end
+
+local function build_pos_items()
+    local items = {}
+    items[#items + 1] = m_act('上移 2', string.format('当前 %d', cfg.pos), 'step_pos', '-2')
+    items[#items + 1] = m_act('下移 2', nil, 'step_pos', '2')
+    items[#items + 1] = m_act('上移 5', nil, 'step_pos', '-5')
+    items[#items + 1] = m_act('下移 5', nil, 'step_pos', '5')
+    for _, p in ipairs(POS_PRESETS) do
+        items[#items + 1] = m_act(p.label, nil, 'set_pos', tostring(p.val), nil, cfg.pos == p.val)
+    end
+    return items
+end
+
+local function build_delay_items()
+    local items = {}
+    local cur = delay_label()
+    items[#items + 1] = m_act('延后 +0.1 秒', '当前 ' .. cur, 'step_delay', '0.1')
+    items[#items + 1] = m_act('提前 -0.1 秒', nil, 'step_delay', '-0.1')
+    items[#items + 1] = m_act('延后 +0.5 秒', nil, 'step_delay', '0.5')
+    items[#items + 1] = m_act('提前 -0.5 秒', nil, 'step_delay', '-0.5')
+    items[#items + 1] = m_act('延后 +1.0 秒', nil, 'step_delay', '1.0')
+    items[#items + 1] = m_act('提前 -1.0 秒', nil, 'step_delay', '-1.0')
+    items[#items + 1] = m_act('时间偏移归零', nil, 'set_delay', '0', nil, cur == '0.0s')
+    items[#items + 1] = m_act('字幕自动对轴…', '匹配音频自动校准', 'tool', 'autosubsync', nil, false, false)
+    return items
+end
+
+local function build_color_opacity_items()
+    local items = {}
+    for _, c in ipairs(COLOR_PRESETS) do
+        items[#items + 1] = m_act('颜色：' .. c.label, c.hex, 'set_color', c.hex, nil, cfg.color == c.hex)
+    end
+    for _, o in ipairs(OPACITY_PRESETS) do
+        items[#items + 1] = m_act('不透明度：' .. o.label, nil, 'set_opacity', string.format('%.2f', o.val), nil,
+            math.abs(cfg.opacity - o.val) < 0.03)
+    end
+    return items
+end
+
+local function build_stroke_bg_items()
+    local items = {}
+    for _, b in ipairs(BORDER_PRESETS) do
+        items[#items + 1] = m_act('描边：' .. b.label, nil, 'set_border', string.format('%.1f', b.val), nil,
+            math.abs(cfg.borderSize - b.val) < 0.15)
+    end
+    for _, s in ipairs(SHADOW_PRESETS) do
+        items[#items + 1] = m_act('阴影：' .. s.label, nil, 'set_shadow', string.format('%.1f', s.val), nil,
+            math.abs(cfg.shadowOffset - s.val) < 0.15)
+    end
+    for _, b in ipairs(BG_PRESETS) do
+        items[#items + 1] = m_act('底框：' .. b.label, nil, 'set_bg', string.format('%.2f', b.val), nil,
+            math.abs(cfg.bgOpacity - b.val) < 0.05)
+    end
+    return items
+end
+
+local function build_font_items()
+    local items = {}
+    items[#items + 1] = m_act('字体加粗', cfg.bold and '开' or '关', 'toggle', 'bold', nil, cfg.bold)
+    for _, f in ipairs(FONT_PRESETS) do
+        items[#items + 1] = m_act(f.label, nil, 'set_font', f.val, nil, cfg.font == f.val)
+    end
+    return items
+end
+
+local function build_ass_mode_items()
+    local items = {}
+    for _, m in ipairs(ASS_MODE_PRESETS) do
+        items[#items + 1] = m_act(m.label, m.hint, 'set_ass_mode', m.val, nil, cfg.assOverride == m.val)
+    end
+    return items
+end
+
+local function build_secondary_items()
+    local items = {}
+    local ssid = mp.get_property('secondary-sid')
+    local is_off = (not ssid or ssid == 'no' or ssid == '')
+    items[#items + 1] = m_act('关闭次字幕', nil, 'set_secondary_sid', 'no', nil, is_off)
+    local cur_id = tonumber(ssid)
+    for _, t in ipairs(mp.get_property_native('track-list') or {}) do
+        if t.type == 'sub' and t.title ~= 'uosc_danmaku' then
+            items[#items + 1] = m_act(
+                sub_track_label(t),
+                t.external and '外挂' or ('轨 #' .. tostring(t.id)),
+                'set_secondary_sid',
+                tostring(t.id),
+                nil,
+                cur_id == t.id
+            )
+        end
+    end
+    for _, p in ipairs(SECONDARY_POS_PRESETS) do
+        items[#items + 1] = m_act('次字幕位置：' .. p.label, nil, 'set_secondary_pos', tostring(p.val), nil, cfg.secondaryPos == p.val)
+    end
+    return items
+end
+
+local function build_advanced_items()
+    local vis = mp.get_property_bool('sub-visibility', true)
+    return {
+        m_act('显示字幕', vis and '显示中' or '已隐藏', 'toggle', 'visibility', nil, vis),
+        m_act('SRT 字幕输出到黑边', cfg.useMargins and '开' or '关', 'toggle', 'useMargins', nil, cfg.useMargins),
+        m_act('ASS 字幕输出到黑边', cfg.assForceMargins and '开' or '关', 'toggle', 'assForceMargins', nil, cfg.assForceMargins),
+        m_act('PGS 字幕输出到黑边', cfg.stretchImageSubs and '开' or '关', 'toggle', 'stretchImageSubs', nil, cfg.stretchImageSubs),
+        m_act('PGS 亮度：自动（HDR 自适应）', nil, 'pgs_mode', 'auto'),
+        m_act('PGS 亮度：跟随视频峰值', nil, 'pgs_mode', 'video'),
+        m_act('PGS 亮度：标准 203 nits', nil, 'pgs_nits', '203'),
+        m_act('PGS 亮度：明亮 300 nits', nil, 'pgs_nits', '300'),
+        m_act('字幕行列表跳转…', nil, 'tool', 'subtitle_lines', nil, false, false),
+        m_act('导出当前字幕', nil, 'tool', 'sub_export', nil, false, false),
+    }
+end
+
+local function build_main_menu_props()
+    local color_hint = string.format('%s %d%%',
+        color_label(cfg.color):gsub('（默认）', ''),
+        math.floor(cfg.opacity * 100 + 0.5))
+    local stroke_hint = cfg.bgOpacity > 0.01
+        and ('底框 ' .. bg_label(cfg.bgOpacity))
+        or string.format('描边 %.1f', cfg.borderSize)
+    local font_hint = (cfg.font ~= '' and cfg.font or '默认') .. (cfg.bold and ' 粗体' or '')
+    return {
+        type = MENU_TYPE,
+        title = '字幕调节',
+        anchor = 'sub_track',
+        items = {
+            { title = '字号大小', hint = string.format('%d%%', math.floor(cfg.scale * 100 + 0.5)), items = build_scale_items() },
+            { title = '垂直位置', hint = tostring(cfg.pos), items = build_pos_items() },
+            { title = '时间偏移', hint = delay_label(), items = build_delay_items() },
+            { title = '颜色与透明度', hint = color_hint, items = build_color_opacity_items() },
+            { title = '描边、阴影与底框', hint = stroke_hint, items = build_stroke_bg_items() },
+            { title = '字体与加粗', hint = font_hint, items = build_font_items() },
+            { title = 'ASS 渲染模式', hint = ass_mode_label(cfg.assOverride), items = build_ass_mode_items() },
+            { title = '次字幕（双语）', hint = secondary_summary(), items = build_secondary_items() },
+            { title = '黑边与工具', items = build_advanced_items() },
+            m_act('恢复默认字幕设置', '重置字号、位置与外观', 'reset_all'),
+        },
+    }
+end
+
+local function build_secondary_menu_props()
+    return {
+        type = SECONDARY_MENU_TYPE,
+        title = '次字幕（双语）',
+        anchor = 'sub_track',
+        items = build_secondary_items(),
+    }
+end
+
+local function push_menu(props, is_update)
+    local json = utils.format_json(props)
+    if skin_is_glass() then
+        mp.commandv('script-message-to', 'modernz', is_update and 'update-menu-json' or 'open-menu-json', json)
+    else
+        mp.commandv('script-message-to', 'uosc', is_update and 'update-menu' or 'open-menu', json)
+    end
+end
+
+local function refresh_open_menus()
+    push_menu(build_main_menu_props(), true)
+    push_menu(build_secondary_menu_props(), true)
+end
+
+-- ─────────────────────── 动作执行 ───────────────────────
+
+local function handle_action(op, arg1, arg2)
+    if op == 'step_scale' then
+        local d = tonumber(arg1) or 0
+        cfg.scale = clamp(round_step(cfg.scale + d, 0.05), 0.5, 2.5)
+        apply_all_to_mpv(false)
+        save_persisted()
+        toast(string.format('字幕字号：%d%%', math.floor(cfg.scale * 100 + 0.5)))
+    elseif op == 'set_scale' then
+        cfg.scale = clamp(round_step(tonumber(arg1) or 1.0, 0.05), 0.5, 2.5)
+        apply_all_to_mpv(false)
+        save_persisted()
+        toast(string.format('字幕字号：%d%%', math.floor(cfg.scale * 100 + 0.5)))
+    elseif op == 'step_pos' then
+        local d = tonumber(arg1) or 0
+        cfg.pos = math.floor(clamp(cfg.pos + d, 0, 100) + 0.5)
+        applying_internal = true
+        pcall(function() mp.set_property_number('sub-pos', cfg.pos) end)
+        applying_internal = false
+        save_persisted()
+        toast(string.format('字幕位置：%d', cfg.pos))
+    elseif op == 'set_pos' then
+        cfg.pos = math.floor(clamp(tonumber(arg1) or 100, 0, 100) + 0.5)
+        applying_internal = true
+        pcall(function() mp.set_property_number('sub-pos', cfg.pos) end)
+        applying_internal = false
+        save_persisted()
+        toast(string.format('字幕位置：%d', cfg.pos))
+    elseif op == 'step_delay' then
+        local d = tonumber(arg1) or 0
+        mp.commandv('no-osd', 'add', 'sub-delay', tostring(d))
+        local cur = mp.get_property_number('sub-delay') or 0
+        if math.abs(cur) < 0.05 then
+            toast('字幕延迟：已对齐')
+        else
+            toast(string.format('字幕延迟：%+.1f 秒', cur))
+        end
+    elseif op == 'set_delay' then
+        local v = tonumber(arg1) or 0
+        mp.commandv('no-osd', 'set', 'sub-delay', tostring(v))
+        toast(math.abs(v) < 0.05 and '字幕延迟：已归零' or string.format('字幕延迟：%+.1f 秒', v))
+    elseif op == 'set_color' then
+        cfg.color = norm_hex(arg1)
+        apply_all_to_mpv(false)
+        save_persisted()
+        toast(ass_style_notice('字幕颜色：' .. color_label(cfg.color)))
+    elseif op == 'set_opacity' then
+        cfg.opacity = clamp(round_step(tonumber(arg1) or 1.0, 0.05), 0.4, 1.0)
+        apply_all_to_mpv(false)
+        save_persisted()
+        toast(ass_style_notice(string.format('字幕不透明度：%d%%', math.floor(cfg.opacity * 100 + 0.5))))
+    elseif op == 'set_border' then
+        cfg.borderSize = clamp(round_step(tonumber(arg1) or 2.6, 0.1), 0.0, 6.0)
+        apply_all_to_mpv(false)
+        save_persisted()
+        toast(ass_style_notice(string.format('字幕描边：%.1f', cfg.borderSize)))
+    elseif op == 'set_shadow' then
+        cfg.shadowOffset = clamp(round_step(tonumber(arg1) or 1.5, 0.1), 0.0, 5.0)
+        apply_all_to_mpv(false)
+        save_persisted()
+        toast(ass_style_notice(string.format('字幕阴影：%.1f', cfg.shadowOffset)))
+    elseif op == 'set_bg' then
+        cfg.bgOpacity = clamp(round_step(tonumber(arg1) or 0.0, 0.01), 0.0, 1.0)
+        apply_all_to_mpv(false)
+        save_persisted()
+        toast(ass_style_notice('字幕底框：' .. bg_label(cfg.bgOpacity)))
+    elseif op == 'set_font' then
+        cfg.font = trim(arg1 or '')
+        apply_all_to_mpv(false)
+        save_persisted()
+        toast(ass_style_notice('字幕字体：' .. (cfg.font ~= '' and cfg.font or '默认')))
+    elseif op == 'set_ass_mode' then
+        cfg.assOverride = norm_ass_mode(arg1)
+        apply_all_to_mpv(false)
+        save_persisted()
+        toast('ASS 渲染模式：' .. ass_mode_label(cfg.assOverride))
+    elseif op == 'set_secondary_sid' then
+        local v = tostring(arg1 or 'no')
+        pcall(function() mp.set_property('secondary-sid', v) end)
+        toast(v == 'no' and '已关闭次字幕' or ('次字幕已切换：' .. secondary_summary()))
+    elseif op == 'set_secondary_pos' then
+        cfg.secondaryPos = math.floor(clamp(tonumber(arg1) or 0, 0, 100) + 0.5)
+        applying_internal = true
+        pcall(function() mp.set_property_number('secondary-sub-pos', cfg.secondaryPos) end)
+        applying_internal = false
+        save_persisted()
+        toast(string.format('次字幕位置：%d', cfg.secondaryPos))
+    elseif op == 'toggle' then
+        if arg1 == 'bold' then
+            cfg.bold = not cfg.bold
+            apply_all_to_mpv(false)
+            save_persisted()
+            toast(ass_style_notice('字幕加粗：' .. (cfg.bold and '开' or '关')))
+        elseif arg1 == 'visibility' then
+            local next_v = not mp.get_property_bool('sub-visibility', true)
+            pcall(function() mp.set_property_bool('sub-visibility', next_v) end)
+            toast(next_v and '字幕已显示' or '字幕已隐藏')
+        elseif arg1 == 'useMargins' then
+            cfg.useMargins = not cfg.useMargins
+            apply_all_to_mpv(false)
+            save_persisted()
+            toast('SRT 字幕输出到黑边：' .. (cfg.useMargins and '开' or '关'))
+        elseif arg1 == 'assForceMargins' then
+            cfg.assForceMargins = not cfg.assForceMargins
+            apply_all_to_mpv(false)
+            save_persisted()
+            toast('ASS 字幕输出到黑边：' .. (cfg.assForceMargins and '开' or '关'))
+        elseif arg1 == 'stretchImageSubs' then
+            cfg.stretchImageSubs = not cfg.stretchImageSubs
+            apply_all_to_mpv(false)
+            save_persisted()
+            toast('PGS 字幕输出到黑边：' .. (cfg.stretchImageSubs and '开' or '关'))
+        elseif arg1 == 'force_override' then
+            cfg.assOverride = (cfg.assOverride == 'force') and 'scale' or 'force'
+            apply_all_to_mpv(false)
+            save_persisted()
+            toast('强制自定义样式：' .. (cfg.assOverride == 'force' and '开' or '关（恢复智能缩放）'))
+        end
+    elseif op == 'cycle_ass_mode' then
+        local order = { 'scale', 'no', 'force', 'strip' }
+        local next_mode = 'scale'
+        for i, m in ipairs(order) do
+            if m == cfg.assOverride then
+                next_mode = order[(i % #order) + 1]
+                break
+            end
+        end
+        cfg.assOverride = next_mode
+        apply_all_to_mpv(false)
+        save_persisted()
+        toast('ASS 渲染模式：' .. ass_mode_label(cfg.assOverride))
+    elseif op == 'pgs_mode' then
+        mp.commandv('script-message-to', 'image_subs_brightness', 'set-mode', tostring(arg1 or 'auto'))
+    elseif op == 'pgs_nits' then
+        mp.commandv('script-message-to', 'image_subs_brightness', 'set', tostring(arg1 or '203'))
+    elseif op == 'tool' then
+        if arg1 == 'autosubsync' then
+            mp.commandv('script-message-to', 'autosubsync', 'autosubsync-menu')
+        elseif arg1 == 'subtitle_lines' then
+            mp.commandv('script-message-to', 'uosc_subtitle_lines', 'open')
+        elseif arg1 == 'sub_export' then
+            mp.commandv('script-message-to', 'sub_export', 'export-selected-subtitles')
+        end
+        return
+    elseif op == 'reset_all' then
+        cfg = sanitize(DEFAULTS)
+        mp.commandv('no-osd', 'set', 'sub-delay', '0')
+        pcall(function() mp.set_property_bool('sub-visibility', true) end)
+        apply_all_to_mpv(true)
+        save_persisted()
+        toast('字幕设置已恢复默认')
+    end
+    refresh_open_menus()
+end
+
+-- ─────────────────────── 属性同步与生命周期 ───────────────────────
+
+cfg = load_persisted()
+apply_all_to_mpv(true)
+
+mp.observe_property('sid', 'string', function()
+    sync_ass_margin_scaling()
+    schedule_ass_rechecks()
+end)
+
+mp.observe_property('sub-ass-extradata', 'string', function(_, val)
+    sync_ass_margin_scaling(val)
+end)
+
+mp.observe_property('sub-scale', 'number', function(_, val)
+    if applying_internal or not val then return end
+    local snapped = clamp(round_step(val, 0.05), 0.5, 2.5)
+    if math.abs(snapped - cfg.scale) >= 0.005 then
+        cfg.scale = snapped
+        schedule_save()
+    end
+    sync_ass_margin_scaling()
+end)
+
+mp.observe_property('sub-ass-override', 'string', function(_, val)
+    if applying_internal or not val then return end
+    local norm = norm_ass_mode(val)
+    if norm ~= cfg.assOverride then
+        cfg.assOverride = norm
+        schedule_save()
+    end
+    sync_ass_margin_scaling()
+end)
+
+mp.register_event('file-loaded', function()
+    last_ass_overrides = ''
+    apply_all_to_mpv(true)
+    schedule_ass_rechecks()
+end)
+
+mp.register_event('playback-restart', function()
+    sync_ass_margin_scaling()
+end)
+
+mp.register_event('end-file', function()
+    cancel_rechecks()
+    set_ass_overrides_if_changed('')
+end)
+
+-- ─────────────────────── 脚本消息端点 ───────────────────────
+
+mp.register_script_message('open-menu', function()
+    push_menu(build_main_menu_props(), false)
+end)
+
+mp.register_script_message('open-secondary-menu', function()
+    push_menu(build_secondary_menu_props(), false)
+end)
+
+mp.register_script_message('act', function(op, arg1, arg2)
+    handle_action(op, arg1, arg2)
+end)
+
+-- 供桌面端主应用「设置 > 字幕」保存后经 IPC 实时热重载
+mp.register_script_message('reload-config', function()
+    cfg = load_persisted()
+    apply_all_to_mpv(true)
+    refresh_open_menus()
+    msg.info('[anibox_subtitle] 已热重载字幕配置')
+end)
+
+msg.info(string.format('[anibox_subtitle] 已加载 (scale=%.2f, pos=%d, assOverride=%s, color=%s)',
+    cfg.scale, cfg.pos, cfg.assOverride, cfg.color))

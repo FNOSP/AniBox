@@ -77,7 +77,7 @@ const SKIP_DIRS = new Set([
  * 便携兜底在 portable_config 根目录）。它绝不能进安装包，否则升级会覆盖用户选择。
  */
 const SKIP_FILE_RE =
-  /(\.bak($|[.\-_])|\.log$|^anibox-shaders\.conf$|^bili_cookie\.txt$|^bili_cookie_status\.json$|^danmaku_source_cache\.json$|^danmaku-history\.json$|^danmaku_blacklist\.txt$|^recent\.json$|^persistent_config\.json$)/i;
+  /(\.bak($|[.\-_])|\.log$|^anibox-shaders\.conf$|^anibox-subtitle\.json$|^bili_cookie\.txt$|^bili_cookie_status\.json$|^danmaku_source_cache\.json$|^danmaku-history\.json$|^danmaku_blacklist\.txt$|^recent\.json$|^persistent_config\.json$)/i;
 
 function fail(msg) {
   console.error(`[stage-resources] ${msg}`);
@@ -227,6 +227,8 @@ function collect() {
     'patch-anibox-mpv.mjs',
     // [lc-2719] 弹幕整数分频高刷、倍速防重叠排版、精确小数秒与 hdr_mode 去重
     'patch-danmaku-smooth.mjs',
+    // [lc-3151] 桌面端 MPV 全功能字幕调节入口、ASS 智能缩放默认值与三皮肤接线
+    'patch-subtitle-controls.mjs',
   ];
   if (IS_WIN) patchTools.push('patch-mpv-icon.mjs');
   for (const tool of patchTools) {

@@ -51,25 +51,36 @@
 
 .sub-preview-stage {
   position: relative;
-  height: 112px;
+  height: 132px;
   border-radius: 14px;
   border: 1px solid var(--line);
-  background:
-    radial-gradient(120% 100% at 50% 0%, rgba(62, 99, 221, 0.22), transparent 62%),
-    linear-gradient(180deg, #13161f 0%, #0d1017 100%);
+  background: #050608;
   overflow: hidden;
   user-select: none;
+}
+
+/* 模拟 2.39:1 超宽银幕电影画面区，上下保留真实纯黑边带 */
+.sub-preview-cinema {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 19%;
+  bottom: 19%;
+  background:
+    radial-gradient(110% 120% at 50% 10%, rgba(62, 99, 221, 0.28), transparent 64%),
+    linear-gradient(180deg, #212838 0%, #151a26 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
 .sub-preview-secondary {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.62);
+  color: rgba(255, 255, 255, 0.88);
   white-space: nowrap;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-  transition: top 160ms ease-out;
+  line-height: 1.2;
+  transition: top 160ms ease-out, font-size 150ms ease-out;
 }
 
 .sub-preview-main {
@@ -78,8 +89,31 @@
   transform: translateX(-50%);
   white-space: nowrap;
   border-radius: 6px;
-  line-height: 1.3;
+  line-height: 1.25;
   transition: bottom 160ms ease-out, font-size 150ms ease-out, color 140ms ease, background-color 140ms ease;
+}
+
+.sub-preview-bilingual {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  transition: bottom 160ms ease-out;
+}
+
+.sub-preview-bilingual-main {
+  white-space: nowrap;
+  border-radius: 6px;
+  line-height: 1.2;
+}
+
+.sub-preview-bilingual-sec {
+  color: rgba(255, 255, 255, 0.88);
+  white-space: nowrap;
+  line-height: 1.2;
 }
 
 .sub-ctl-label-col {

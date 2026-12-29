@@ -3,10 +3,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { RotateCcw } from "../icons";
 import { SetSelect } from "./SetSelect";
 
+export type SecondarySubtitleLayout = "top" | "bottom" | "bottom_above";
+
 export interface SubtitleStyleConfig {
+  schemaVersion: number;
   scale: number;
   pos: number;
   secondaryPos: number;
+  secondaryLayout: SecondarySubtitleLayout;
+  secondaryScale: number;
   color: string;
   opacity: number;
   borderSize: number;
@@ -21,9 +26,12 @@ export interface SubtitleStyleConfig {
 }
 
 const DEFAULT_CONFIG: SubtitleStyleConfig = {
+  schemaVersion: 2,
   scale: 1.0,
   pos: 100,
   secondaryPos: 0,
+  secondaryLayout: "top",
+  secondaryScale: 0.85,
   color: "#FFFFFF",
   opacity: 1.0,
   borderSize: 2.6,
@@ -33,9 +41,21 @@ const DEFAULT_CONFIG: SubtitleStyleConfig = {
   font: "",
   assOverride: "scale",
   useMargins: true,
-  assForceMargins: false,
-  stretchImageSubs: false,
+  assForceMargins: true,
+  stretchImageSubs: true,
 };
+
+const SECONDARY_LAYOUT_OPTIONS: ReadonlyArray<{ value: SecondarySubtitleLayout; label: string }> = [
+  { value: "top", label: "上下分置" },
+  { value: "bottom", label: "底部对照（主上次下）" },
+  { value: "bottom_above", label: "底部对照（次上主下）" },
+];
+
+const SECONDARY_SCALE_PRESETS = [
+  { value: 0.75, label: "75%" },
+  { value: 0.85, label: "85%" },
+  { value: 1.0, label: "100%" },
+];
 
 const COLOR_PRESETS = [
   { value: "#FFFFFF", label: "纯白" },
@@ -200,10 +220,17 @@ export function SubtitleStyleSection() {
 
   // 50%~250% 线性放大，250%~500% 在预览小窗内柔和收敛避免撑破布局（实际播放器按真实百分比渲染）
   const previewFontSize = Math.round(
-    cfg.scale <= 2.5 ? 16 * cfg.scale : 40 + (cfg.scale - 2.5) * 6,
+    cfg.scale <= 2.5 ? 15 * cfg.scale : 37.5 + (cfg.scale - 2.5) * 5.5,
   );
-  const previewBottomPct = Math.max(4, Math.min(82, 100 - cfg.pos + 6));
-  const previewTopPct = Math.max(4, Math.min(72, cfg.secondaryPos + 5));
+  const clampedMainFont = Math.max(12, Math.min(48, previewFontSize));
+  const clampedSecFont = Math.max(12, Math.min(36, Math.round(clampedMainFont * cfg.secondaryScale)));
+  const useBlackBars = cfg.useMargins || cfg.assForceMargins || cfg.stretchImageSubs;
+  const previewBottomPct = useBlackBars
+    ? Math.max(2, Math.min(76, 100 - cfg.pos + 2))
+    : Math.max(18, Math.min(76, 100 - cfg.pos + 18));
+  const previewTopPct = useBlackBars
+    ? Math.max(3, Math.min(62, cfg.secondaryPos + 3))
+    : Math.max(19, Math.min(62, cfg.secondaryPos + 19));
   const outlinePx = Math.max(0, Math.min(3, cfg.borderSize * 0.6));
   const shadowPx = Math.max(0, Math.min(4, cfg.shadowOffset * 1.1));
   const previewTextShadow =
@@ -224,6 +251,23 @@ export function SubtitleStyleSection() {
   const activeShadow = nearestValue(SHADOW_PRESETS, cfg.shadowOffset);
   const activeBg = nearestValue(BG_PRESETS, cfg.bgOpacity);
   const activeOpacity = nearestValue(OPACITY_PRESETS, cfg.opacity);
+  const activeSecScale = nearestValue(SECONDARY_SCALE_PRESETS, cfg.secondaryScale);
+  const isBottomBilingual = cfg.secondaryLayout === "bottom" || cfg.secondaryLayout === "bottom_above";
+
+  const mainLineStyle = {
+    fontSize: `${clampedMainFont}px`,
+    color: hexToRgba(cfg.color, cfg.opacity),
+    fontWeight: cfg.bold ? 700 : 500,
+    fontFamily: cfg.font || undefined,
+    textShadow: previewTextShadow,
+    backgroundColor: cfg.bgOpacity > 0.01 ? `rgba(0, 0, 0, ${cfg.bgOpacity})` : "transparent",
+    padding: cfg.bgOpacity > 0.01 ? "2px 10px" : "0 4px",
+  };
+  const secLineStyle = {
+    fontSize: `${clampedSecFont}px`,
+    fontFamily: cfg.font || undefined,
+    textShadow: previewTextShadow,
+  };
 
   return (
     <div className="sub-ctl-block">
@@ -235,32 +279,50 @@ export function SubtitleStyleSection() {
         </button>
       </div>
 
-      {/* 实时效果预览舞台 */}
+      {/* 2.39:1 宽银幕黑边实时效果预览舞台 */}
       <div className="sub-preview-stage" aria-label="字幕实时效果预览">
-        <span
-          className="sub-preview-secondary"
-          style={{
-            top: `${previewTopPct}%`,
-            fontFamily: cfg.font || undefined,
-          }}
-        >
-          次字幕位置参考（顶部 {cfg.secondaryPos}）
-        </span>
-        <span
-          className="sub-preview-main"
-          style={{
-            bottom: `${previewBottomPct}%`,
-            fontSize: `${Math.max(12, Math.min(54, previewFontSize))}px`,
-            color: hexToRgba(cfg.color, cfg.opacity),
-            fontWeight: cfg.bold ? 700 : 500,
-            fontFamily: cfg.font || undefined,
-            textShadow: previewTextShadow,
-            backgroundColor: cfg.bgOpacity > 0.01 ? `rgba(0, 0, 0, ${cfg.bgOpacity})` : "transparent",
-            padding: cfg.bgOpacity > 0.01 ? "3px 10px" : "0 4px",
-          }}
-        >
-          欢迎使用 AniBox 字幕效果预览
-        </span>
+        <div className="sub-preview-cinema" aria-hidden="true" />
+        {!isBottomBilingual ? (
+          <>
+            <span
+              className="sub-preview-secondary"
+              style={{
+                ...secLineStyle,
+                top: `${previewTopPct}%`,
+              }}
+            >
+              My advance team has secured the city.
+            </span>
+            <span
+              className="sub-preview-main"
+              style={{
+                ...mainLineStyle,
+                bottom: `${previewBottomPct}%`,
+              }}
+            >
+              我的先遣部队已完成布防
+            </span>
+          </>
+        ) : (
+          <div
+            className="sub-preview-bilingual"
+            style={{ bottom: `${previewBottomPct}%` }}
+          >
+            {cfg.secondaryLayout === "bottom_above" && (
+              <span className="sub-preview-bilingual-sec" style={secLineStyle}>
+                My advance team has secured the city.
+              </span>
+            )}
+            <span className="sub-preview-bilingual-main" style={mainLineStyle}>
+              我的先遣部队已完成布防
+            </span>
+            {cfg.secondaryLayout === "bottom" && (
+              <span className="sub-preview-bilingual-sec" style={secLineStyle}>
+                My advance team has secured the city.
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="set-group">
@@ -304,25 +366,67 @@ export function SubtitleStyleSection() {
           </div>
         </div>
 
-        {/* 次字幕垂直位置 */}
+        {/* 双语字幕布局 */}
         <div className="set-row">
           <div className="sub-ctl-label-col">
-            <span className="sub-ctl-name">次字幕垂直位置</span>
+            <span className="sub-ctl-name">双语字幕布局</span>
           </div>
-          <div className="sub-ctl-slider-wrap">
-            <input
-              type="range"
-              className="sub-ctl-range"
-              min={0}
-              max={50}
-              step={1}
-              value={Math.min(50, cfg.secondaryPos)}
-              aria-label="次字幕垂直位置"
-              onChange={(e) => update({ secondaryPos: Number(e.target.value) }, false)}
-            />
-            <span className="sub-ctl-val">{cfg.secondaryPos}</span>
+          <div className="sub-ctl-seg" role="radiogroup" aria-label="双语字幕布局">
+            {SECONDARY_LAYOUT_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`sub-ctl-seg-btn${cfg.secondaryLayout === opt.value ? " on" : ""}`}
+                aria-pressed={cfg.secondaryLayout === opt.value}
+                onClick={() => update({ secondaryLayout: opt.value })}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
+
+        {/* 次字幕大小比例 */}
+        <div className="set-row">
+          <div className="sub-ctl-label-col">
+            <span className="sub-ctl-name">次字幕大小比例</span>
+          </div>
+          <div className="sub-ctl-seg" role="radiogroup" aria-label="次字幕大小比例">
+            {SECONDARY_SCALE_PRESETS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`sub-ctl-seg-btn${activeSecScale === opt.value ? " on" : ""}`}
+                aria-pressed={activeSecScale === opt.value}
+                onClick={() => update({ secondaryScale: opt.value })}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 次字幕顶部位置（仅在上下分置布局时展示） */}
+        {!isBottomBilingual && (
+          <div className="set-row">
+            <div className="sub-ctl-label-col">
+              <span className="sub-ctl-name">次字幕顶部位置</span>
+            </div>
+            <div className="sub-ctl-slider-wrap">
+              <input
+                type="range"
+                className="sub-ctl-range"
+                min={0}
+                max={40}
+                step={1}
+                value={Math.min(40, cfg.secondaryPos)}
+                aria-label="次字幕顶部位置"
+                onChange={(e) => update({ secondaryPos: Number(e.target.value) }, false)}
+              />
+              <span className="sub-ctl-val">{cfg.secondaryPos}</span>
+            </div>
+          </div>
+        )}
 
         {/* ASS 渲染模式 */}
         <div className="set-row">

@@ -188,6 +188,11 @@ class MpvPlayerController(
     @Volatile
     private var lastAddedExternalSid: Int = -1
     @Volatile
+    private var lastAddedExternalAssPath: String? = null
+    private val assStyleLock = Any()
+    private var lastAppliedAssStyleOverrides: String = ""
+    private val pendingAssScaleRechecks = mutableListOf<Runnable>()
+    @Volatile
     private var autoSoftForColorSpace: Boolean = false
     @Volatile
     private var forceSoftForSyncFallback: Boolean = false
@@ -330,6 +335,7 @@ class MpvPlayerController(
                 MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                     refreshVideoDimensions()
                     checkAndHandleDolbyVision()
+                    syncAssSubtitleScaling()
                     _state.value = _state.value.copy(
                         isLoading = false,
                         isBuffering = false,
@@ -481,6 +487,11 @@ class MpvPlayerController(
         override fun eventProperty(property: String, value: String) {
             when (property) {
                 "hwdec-current" -> _state.value = _state.value.copy(hwdecCurrent = value)
+                "sid" -> {
+                    syncAssSubtitleScaling()
+                    scheduleAssScaleRechecks()
+                }
+                "sub-ass-extradata" -> syncAssSubtitleScaling(extradataOverride = value)
                 "video-params/colormatrix",
                 "video-params/gamma",
                 "video-params/primaries",
@@ -531,8 +542,9 @@ class MpvPlayerController(
         instance.setOptionString("sub-font", fontInfo.fontFamily)
         instance.setOptionString("sub-font-provider", "fontconfig")
         instance.setOptionString("sub-visibility", "yes")
-        instance.setOptionString("sub-ass-override", "no")
-        // SRT / 纯文本字幕默认字号放大并加强描边与阴影（sub-ass-override=no 保证不破坏 ASS 特效字幕）
+        // 使用 scale 模式：保留 ASS 原生字体/配色/特效且跳过 \pos 绝对定位，同时允许 sub-scale 与 Margin 覆盖生效
+        instance.setOptionString("sub-ass-override", "scale")
+        // SRT / 纯文本字幕默认字号放大并加强描边与阴影；ASS 由 sub-scale + 每样式 Margin 等比缩放控制
         instance.setOptionString("sub-font-size", "64")
         instance.setOptionString("sub-scale", String.format(java.util.Locale.US, "%.2f", preferredSubtitleScale))
         instance.setOptionString("sub-bold", "yes")
@@ -615,10 +627,16 @@ class MpvPlayerController(
         instance.observeProperty("video-params/hw-pixelformat", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         instance.observeProperty("video-format", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         instance.observeProperty("container-fps", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("sid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+        instance.observeProperty("sub-ass-extradata", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         if (audioPassthroughEnabled) {
             runCatching { instance.setPropertyString("audio-spdif", SPDIF_CODECS) }
         }
 
+        synchronized(assStyleLock) {
+            lastAppliedAssStyleOverrides = ""
+        }
+        lastAddedExternalAssPath = null
         mpv = instance
         _state.value = _state.value.copy(isReady = true, backend = effectiveBackend, error = null)
 
@@ -947,8 +965,11 @@ class MpvPlayerController(
         stopRequested = false
         awaitingNewStartFile = true
         clearErrorLogs()
+        cancelPendingAssScaleRechecks()
         userLockedHwdecForCurrentFile = false
         lastAddedExternalSid = -1
+        lastAddedExternalAssPath = null
+        applyAssStyleOverridesIfChanged(instance, "")
         currentRequestHintsDv = preHint.isDolbyVision
         currentRequestHintsHdr = preHint.isHdrOr10Bit
         if ((preHint.isDolbyVision || preHint.isHdrOr10Bit) && preferredHwdec.contains("mediacodec", ignoreCase = true)) {
@@ -1046,6 +1067,7 @@ class MpvPlayerController(
                 currentAid = activeAid,
                 currentSid = activeSid,
             )
+            syncAssSubtitleScaling()
         }
     }
 
@@ -1069,11 +1091,15 @@ class MpvPlayerController(
             instance.setPropertyString("sid", "no")
             instance.setPropertyBoolean("sub-visibility", false)
             _state.value = _state.value.copy(currentSid = -1)
+            applyAssStyleOverridesIfChanged(instance, "")
         } else {
             instance.setPropertyString("sid", trackId.toString())
             instance.setPropertyBoolean("sub-visibility", true)
         }
         refreshTracks()
+        if (trackId != null && trackId > 0) {
+            scheduleAssScaleRechecks()
+        }
     }
 
     fun setSubtitleScale(scale: Float) {
@@ -1081,6 +1107,7 @@ class MpvPlayerController(
         preferredSubtitleScale = clamped
         mpv?.setPropertyDouble("sub-scale", clamped.toDouble())
         _state.value = _state.value.copy(subtitleScale = clamped)
+        syncAssSubtitleScaling()
     }
 
     /** 控制栏弹出时抬升字幕，收起时落回默认位置（MPV sub-pos：0 顶 ~ 100 底） */
@@ -1107,17 +1134,114 @@ class MpvPlayerController(
             "white" -> {
                 instance?.setPropertyString("sub-ass-override", "force")
                 instance?.setPropertyString("sub-color", "#FFFFFFFF")
+                if (instance != null) applyAssStyleOverridesIfChanged(instance, "")
             }
             "gold" -> {
                 instance?.setPropertyString("sub-ass-override", "force")
                 instance?.setPropertyString("sub-color", "#FFFFD54F")
+                if (instance != null) applyAssStyleOverridesIfChanged(instance, "")
             }
             else -> {
-                instance?.setPropertyString("sub-ass-override", "no")
+                instance?.setPropertyString("sub-ass-override", "scale")
                 instance?.setPropertyString("sub-color", "#FFFFFFFF")
             }
         }
         _state.value = _state.value.copy(subtitleColorPreset = normalized)
+        if (normalized == "default") {
+            syncAssSubtitleScaling()
+        }
+    }
+
+    /**
+     * 同步 ASS/SSA 字幕样式的边距缩放（`sub-ass-style-overrides`）：
+     * - 配合 `sub-ass-override=scale` + `sub-scale`，使字形与每样式 MarginL/MarginR/MarginV 等比放大，
+     *   解决双语字幕（如 TextCN/TextJP）叠字，同时保留 `\pos` 歌词原位不跑偏；
+     * - 非 ASS 字幕、关闭字幕、强制颜色模式或 100% 倍率自动清空 overrides 回退原逻辑。
+     */
+    private fun syncAssSubtitleScaling(extradataOverride: String? = null) {
+        val instance = mpv ?: return
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) return
+
+        val st = _state.value
+        if (st.subtitleColorPreset != "default") {
+            applyAssStyleOverridesIfChanged(instance, "")
+            return
+        }
+
+        val activeTrack = st.subtitleTracks.firstOrNull { it.id == st.currentSid }
+            ?: st.subtitleTracks.firstOrNull { it.selected }
+        if (activeTrack != null && AssSubtitleScaleHelper.isExplicitlyNonAssCodec(activeTrack.codec)) {
+            applyAssStyleOverridesIfChanged(instance, "")
+            return
+        }
+        if (activeTrack == null && st.currentSid <= 0 && extradataOverride.isNullOrBlank()) {
+            // 尚未有活跃字幕轨时先查 mpv 当前 sid，避免关闭字幕后残留上一轨的 overrides
+            val rawSid = runCatching { instance.getPropertyString("sid") }.getOrNull()?.trim().orEmpty()
+            if (rawSid.isEmpty() || rawSid.equals("no", ignoreCase = true) || rawSid == "0") {
+                applyAssStyleOverridesIfChanged(instance, "")
+                return
+            }
+        }
+
+        val scale = preferredSubtitleScale
+        if (kotlin.math.abs(scale - 1.0f) < 0.005f) {
+            applyAssStyleOverridesIfChanged(instance, "")
+            return
+        }
+
+        val extradata = extradataOverride?.takeIf { it.isNotBlank() }
+            ?: runCatching { instance.getPropertyString("sub-ass-extradata") }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: run {
+                val activeId = activeTrack?.id ?: st.currentSid
+                if (activeId > 0 && activeId == lastAddedExternalSid) {
+                    AssSubtitleScaleHelper.readLocalAssHeader(lastAddedExternalAssPath)
+                } else {
+                    null
+                }
+            }
+
+        val overrides = AssSubtitleScaleHelper.buildStyleOverrides(extradata, scale)
+        applyAssStyleOverridesIfChanged(instance, overrides)
+    }
+
+    private fun applyAssStyleOverridesIfChanged(instance: MPVLib, overrides: String) {
+        synchronized(assStyleLock) {
+            if (overrides == lastAppliedAssStyleOverrides) return
+            runCatching {
+                instance.setPropertyString("sub-ass-style-overrides", overrides)
+            }.onSuccess {
+                lastAppliedAssStyleOverrides = overrides
+                Log.d(
+                    TAG,
+                    "ASS margin overrides updated (scale=${String.format(java.util.Locale.US, "%.2f", preferredSubtitleScale)}, len=${overrides.length})",
+                )
+            }
+        }
+    }
+
+    private fun cancelPendingAssScaleRechecks() {
+        synchronized(pendingAssScaleRechecks) {
+            pendingAssScaleRechecks.forEach { mainHandler.removeCallbacks(it) }
+            pendingAssScaleRechecks.clear()
+        }
+    }
+
+    /** 切轨或加载外挂字幕后异步复检，覆盖 libmpv 延迟填充 `sub-ass-extradata` 的时间窗（幂等无闪烁）。 */
+    private fun scheduleAssScaleRechecks() {
+        cancelPendingAssScaleRechecks()
+        val gen = playbackGen.get()
+        val delaysMs = longArrayOf(150L, 450L)
+        synchronized(pendingAssScaleRechecks) {
+            for (delayMs in delaysMs) {
+                val task = Runnable {
+                    if (playbackGen.get() == gen && playerActive && !stopRequested) {
+                        syncAssSubtitleScaling()
+                    }
+                }
+                pendingAssScaleRechecks += task
+                mainHandler.postDelayed(task, delayMs)
+            }
+        }
     }
 
     fun setAspectMode(mode: VideoAspectMode) {
@@ -1233,8 +1357,10 @@ class MpvPlayerController(
     fun prepareForSwitch() {
         pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingRetryRunnable = null
+        cancelPendingAssScaleRechecks()
         cancelVideoWatchdog()
         cancelAvSyncWatchdog()
+        lastAddedExternalAssPath = null
         pausedBySurfaceDetach = false
         softDecodeFallbackTried = false
         legacyVoFallbackTried = false
@@ -1276,6 +1402,7 @@ class MpvPlayerController(
     fun stop() {
         pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingRetryRunnable = null
+        cancelPendingAssScaleRechecks()
         cancelVideoWatchdog()
         cancelAvSyncWatchdog()
         pausedBySurfaceDetach = false
@@ -1290,6 +1417,7 @@ class MpvPlayerController(
         currentRequest = null
         pendingResumeSec = 0.0
         lastAddedExternalSid = -1
+        lastAddedExternalAssPath = null
         exoEngine.stop()
         mpv?.let {
             it.setPropertyBoolean("pause", true)
@@ -1821,17 +1949,21 @@ class MpvPlayerController(
                 instance.command(arrayOf("sub-remove", prevExtSid.toString()))
             }
             lastAddedExternalSid = -1
+            lastAddedExternalAssPath = null
         }
         val cleanTitle = title.trim().ifBlank { "外挂字幕" }
         instance.command(arrayOf("sub-add", path, mode, cleanTitle))
         if (select) {
             instance.setPropertyBoolean("sub-visibility", true)
         }
+        lastAddedExternalAssPath = path
         refreshTracks()
         val added = _state.value.subtitleTracks.lastOrNull { it.external }
         if (added != null) {
             lastAddedExternalSid = added.id
         }
+        syncAssSubtitleScaling()
+        scheduleAssScaleRechecks()
     }
 
     fun readMediaStats(): MpvMediaStats {
@@ -1877,8 +2009,13 @@ class MpvPlayerController(
     fun destroy() {
         pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingRetryRunnable = null
+        cancelPendingAssScaleRechecks()
         cancelVideoWatchdog()
         cancelAvSyncWatchdog()
+        lastAddedExternalAssPath = null
+        synchronized(assStyleLock) {
+            lastAppliedAssStyleOverrides = ""
+        }
         detachSurface()
         exoEngine.release()
         mpv?.let {

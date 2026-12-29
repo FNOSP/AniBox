@@ -82,6 +82,7 @@ import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.music.components.NamidaAlbumCard
 import com.anibox.mobile.ui.music.components.NamidaChip
 import com.anibox.mobile.ui.music.components.NamidaMultiArtworkGrid
+import com.anibox.mobile.ui.music.components.NamidaOnlineShowcaseSection
 import com.anibox.mobile.ui.music.components.NamidaTrackTile
 import com.anibox.mobile.ui.music.components.YumaCoverImage
 import com.anibox.mobile.ui.music.player.namida.NamidaTrackActionDialog
@@ -175,23 +176,25 @@ fun NamidaMusicLibraryScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // 1. 顶部固定栏（曲库标题 + 音乐源入口 + 搜索框 + 热搜词/分类标签）
+            // 1. 顶部固定栏（严格对齐小说「书城」与左上角汉堡按钮：top=8dp、start=62dp、end=20dp、height=42dp、22sp Bold 系统无衬线）
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 14.dp, start = 52.dp, end = 14.dp),
+                        .padding(start = 62.dp, end = 20.dp, top = 8.dp)
+                        .height(42.dp),
                 ) {
                     Text(
                         text = "曲库",
-                        fontFamily = NamidaLexendFont,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 26.sp,
                         color = colors.textLarge,
+                        maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
                     val statusShape = RoundedCornerShape(12.dp)
@@ -387,6 +390,32 @@ fun NamidaMusicLibraryScreen(
                                                     modifier = Modifier.weight(1f),
                                                 )
                                             }
+                                        }
+                                    }
+
+                                    // 在线音乐源聚合榜单展示区块（由首页迁入媒体库统一收口）
+                                    if (snapshot.onlineSourceReady || snapshot.onlineHotTracks.isNotEmpty()) {
+                                        item(key = "nlib_online_showcase") {
+                                            NamidaOnlineShowcaseSection(
+                                                snapshot = snapshot,
+                                                activeTrackGuid = playbackState.currentTrack?.guid,
+                                                repository = repository,
+                                                colors = colors,
+                                                onPlayQueue = { tracks, startIndex, sourceTitle ->
+                                                    engine.playQueue(tracks, startIndex, sourceTitle = sourceTitle)
+                                                    onExpandPlayer()
+                                                },
+                                                onSaveToNas = { track ->
+                                                    scope.launch {
+                                                        AniBoxToast.show("正在转存至 NAS：${track.displayTitle}")
+                                                        repository.saveOnlineTrackToNas(track).fold(
+                                                            onSuccess = { saved -> AniBoxToast.show("已存至 NAS 曲库：$saved") },
+                                                            onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
+                                                        )
+                                                    }
+                                                },
+                                                onOpenSourceSettings = onOpenMusicOnlineSettings,
+                                            )
                                         }
                                     }
 

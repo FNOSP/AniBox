@@ -8,19 +8,29 @@
 use serde::{Deserialize, Serialize};
 
 pub const SUBTITLE_CONFIG_FILE: &str = "anibox-subtitle.json";
+pub const SUBTITLE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtitleStyleConfig {
+    /// 配置模式版本号（v2 起全格式默认输出到黑边，用于从 v1 旧默认平滑迁移且不覆盖后续手动修改）
+    #[serde(default)]
+    pub schema_version: u32,
     /// 字幕字号缩放倍率（0.5 ~ 5.0，步进 0.05，默认 1.0）
     #[serde(default = "default_scale")]
     pub scale: f64,
     /// 主字幕垂直位置（0 顶部 ~ 100 底部，默认 100）
     #[serde(default = "default_pos")]
     pub pos: i32,
-    /// 次字幕（双语）垂直位置（0 顶部 ~ 100 底部，默认 0）
+    /// 次字幕（双语）顶部垂直位置（0 顶部 ~ 100 底部，默认 0；仅在上下分置布局生效）
     #[serde(default = "default_secondary_pos")]
     pub secondary_pos: i32,
+    /// 双语字幕布局：top（上下分置顶/底黑边）/ bottom（底部对照主上次下）/ bottom_above（底部对照次上主下）
+    #[serde(default = "default_secondary_layout")]
+    pub secondary_layout: String,
+    /// 次字幕相对主字幕字号缩放比例（0.50 ~ 1.25，步进 0.05，默认 0.85）
+    #[serde(default = "default_secondary_scale")]
+    pub secondary_scale: f64,
     /// 字幕文字 RGB 颜色（#RRGGBB，默认 #FFFFFF）
     #[serde(default = "default_color")]
     pub color: String,
@@ -48,11 +58,11 @@ pub struct SubtitleStyleConfig {
     /// SRT / 纯文本字幕输出到黑边（sub-use-margins，默认 true）
     #[serde(default = "default_true")]
     pub use_margins: bool,
-    /// ASS 字幕输出到黑边（sub-ass-force-margins，默认 false）
-    #[serde(default)]
+    /// ASS 字幕输出到黑边（sub-ass-force-margins，默认 true，保留 \pos 特效画面定位）
+    #[serde(default = "default_true")]
     pub ass_force_margins: bool,
-    /// PGS 图形字幕输出到黑边（stretch-image-subs-to-screen，默认 false）
-    #[serde(default)]
+    /// PGS 图形字幕输出到黑边（stretch-image-subs-to-screen，默认 true，还原 16:9 蓝光原盘比例）
+    #[serde(default = "default_true")]
     pub stretch_image_subs: bool,
 }
 
@@ -64,6 +74,12 @@ fn default_pos() -> i32 {
 }
 fn default_secondary_pos() -> i32 {
     0
+}
+fn default_secondary_layout() -> String {
+    "top".to_string()
+}
+fn default_secondary_scale() -> f64 {
+    0.85
 }
 fn default_color() -> String {
     "#FFFFFF".to_string()
@@ -90,9 +106,12 @@ fn default_true() -> bool {
 impl Default for SubtitleStyleConfig {
     fn default() -> Self {
         Self {
+            schema_version: SUBTITLE_SCHEMA_VERSION,
             scale: default_scale(),
             pos: default_pos(),
             secondary_pos: default_secondary_pos(),
+            secondary_layout: default_secondary_layout(),
+            secondary_scale: default_secondary_scale(),
             color: default_color(),
             opacity: default_opacity(),
             border_size: default_border_size(),
@@ -102,8 +121,8 @@ impl Default for SubtitleStyleConfig {
             font: String::new(),
             ass_override: default_ass_override(),
             use_margins: true,
-            ass_force_margins: false,
-            stretch_image_subs: false,
+            ass_force_margins: true,
+            stretch_image_subs: true,
         }
     }
 }
@@ -140,13 +159,26 @@ fn normalize_ass_override(raw: &str) -> String {
     }
 }
 
+fn normalize_secondary_layout(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "top" => "top".to_string(),
+        "bottom" => "bottom".to_string(),
+        "bottom_above" => "bottom_above".to_string(),
+        _ => default_secondary_layout(),
+    }
+}
+
 impl SubtitleStyleConfig {
     /// 钳位并归一化所有字段，保证落盘 JSON 与 Lua 侧口径完全一致。
     pub fn sanitized(self) -> Self {
+        let migrated = self.schema_version < SUBTITLE_SCHEMA_VERSION;
         Self {
+            schema_version: SUBTITLE_SCHEMA_VERSION,
             scale: clamp_step(self.scale, default_scale(), 0.5, 5.0, 0.05),
             pos: self.pos.clamp(0, 100),
             secondary_pos: self.secondary_pos.clamp(0, 100),
+            secondary_layout: normalize_secondary_layout(&self.secondary_layout),
+            secondary_scale: clamp_step(self.secondary_scale, default_secondary_scale(), 0.5, 1.25, 0.05),
             color: normalize_hex_color(&self.color),
             opacity: clamp_step(self.opacity, default_opacity(), 0.4, 1.0, 0.05),
             border_size: clamp_step(self.border_size, default_border_size(), 0.0, 6.0, 0.1),
@@ -161,9 +193,9 @@ impl SubtitleStyleConfig {
                 .take(80)
                 .collect(),
             ass_override: normalize_ass_override(&self.ass_override),
-            use_margins: self.use_margins,
-            ass_force_margins: self.ass_force_margins,
-            stretch_image_subs: self.stretch_image_subs,
+            use_margins: if migrated { true } else { self.use_margins },
+            ass_force_margins: if migrated { true } else { self.ass_force_margins },
+            stretch_image_subs: if migrated { true } else { self.stretch_image_subs },
         }
     }
 
@@ -188,9 +220,12 @@ mod tests {
     #[test]
     fn defaults_match_mpv_lua_contract() {
         let cfg = SubtitleStyleConfig::default();
+        assert_eq!(cfg.schema_version, SUBTITLE_SCHEMA_VERSION);
         assert_eq!(cfg.scale, 1.0);
         assert_eq!(cfg.pos, 100);
         assert_eq!(cfg.secondary_pos, 0);
+        assert_eq!(cfg.secondary_layout, "top");
+        assert_eq!(cfg.secondary_scale, 0.85);
         assert_eq!(cfg.color, "#FFFFFF");
         assert_eq!(cfg.opacity, 1.0);
         assert_eq!(cfg.border_size, 2.6);
@@ -200,16 +235,19 @@ mod tests {
         assert_eq!(cfg.font, "");
         assert_eq!(cfg.ass_override, "scale");
         assert!(cfg.use_margins);
-        assert!(!cfg.ass_force_margins);
-        assert!(!cfg.stretch_image_subs);
+        assert!(cfg.ass_force_margins);
+        assert!(cfg.stretch_image_subs);
     }
 
     #[test]
     fn sanitize_clamps_out_of_range_and_invalid_values() {
         let raw = SubtitleStyleConfig {
+            schema_version: SUBTITLE_SCHEMA_VERSION,
             scale: 9.9,
             pos: -20,
             secondary_pos: 180,
+            secondary_layout: "weird_layout".into(),
+            secondary_scale: 9.9,
             color: "invalid".into(),
             opacity: 0.1,
             border_size: -2.0,
@@ -219,14 +257,17 @@ mod tests {
             font: "  Microsoft YaHei\r\n ".into(),
             ass_override: "weird".into(),
             use_margins: false,
-            ass_force_margins: true,
-            stretch_image_subs: true,
+            ass_force_margins: false,
+            stretch_image_subs: false,
         }
         .sanitized();
 
+        assert_eq!(raw.schema_version, SUBTITLE_SCHEMA_VERSION);
         assert_eq!(raw.scale, 5.0);
         assert_eq!(raw.pos, 0);
         assert_eq!(raw.secondary_pos, 100);
+        assert_eq!(raw.secondary_layout, "top");
+        assert_eq!(raw.secondary_scale, 1.25);
         assert_eq!(raw.color, "#FFFFFF");
         assert_eq!(raw.opacity, 0.4);
         assert_eq!(raw.border_size, 0.0);
@@ -234,22 +275,39 @@ mod tests {
         assert_eq!(raw.bg_opacity, 1.0);
         assert_eq!(raw.font, "Microsoft YaHei");
         assert_eq!(raw.ass_override, "scale");
+        // v2 用户主动关闭黑边时必须保留关闭状态
+        assert!(!raw.use_margins);
+        assert!(!raw.ass_force_margins);
+        assert!(!raw.stretch_image_subs);
     }
 
     #[test]
-    fn partial_json_deserializes_with_defaults_and_roundtrips() {
-        let parsed = SubtitleStyleConfig::from_json_str(
-            r##"{"scale":1.32,"color":"#ffd54f","assOverride":"force","bgOpacity":0.6}"##,
+    fn v1_legacy_json_migrates_black_bar_defaults_and_preserves_other_fields() {
+        let legacy = SubtitleStyleConfig::from_json_str(
+            r##"{"scale":1.32,"color":"#ffd54f","assOverride":"force","bgOpacity":0.6,"assForceMargins":false,"stretchImageSubs":false}"##,
         );
-        assert_eq!(parsed.scale, 1.3);
-        assert_eq!(parsed.color, "#FFD54F");
-        assert_eq!(parsed.ass_override, "force");
-        assert_eq!(parsed.bg_opacity, 0.6);
-        assert_eq!(parsed.pos, 100);
-        assert!(parsed.use_margins);
+        assert_eq!(legacy.schema_version, SUBTITLE_SCHEMA_VERSION);
+        assert_eq!(legacy.scale, 1.3);
+        assert_eq!(legacy.color, "#FFD54F");
+        assert_eq!(legacy.ass_override, "force");
+        assert_eq!(legacy.bg_opacity, 0.6);
+        assert_eq!(legacy.pos, 100);
+        assert!(legacy.use_margins);
+        assert!(legacy.ass_force_margins);
+        assert!(legacy.stretch_image_subs);
 
-        let serialized = parsed.to_json_pretty().unwrap();
+        let serialized = legacy.to_json_pretty().unwrap();
         let reparsed = SubtitleStyleConfig::from_json_str(&serialized);
-        assert_eq!(parsed, reparsed);
+        assert_eq!(legacy, reparsed);
+    }
+
+    #[test]
+    fn bottom_bilingual_layout_roundtrips_cleanly() {
+        let parsed = SubtitleStyleConfig::from_json_str(
+            r##"{"schemaVersion":2,"secondaryLayout":"bottom","secondaryScale":0.8,"stretchImageSubs":false}"##,
+        );
+        assert_eq!(parsed.secondary_layout, "bottom");
+        assert_eq!(parsed.secondary_scale, 0.8);
+        assert!(!parsed.stretch_image_subs);
     }
 }

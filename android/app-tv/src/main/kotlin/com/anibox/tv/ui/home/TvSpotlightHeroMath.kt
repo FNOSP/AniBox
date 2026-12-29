@@ -59,16 +59,31 @@ internal fun resolveHeroBackdropPath(
 }
 
 /**
- * TV 端首页自动轮播暂停判定（符合遥控器常驻焦点语义）：
- * - TV 端焦点默认常驻在 Hero「继续播放」按钮，绝不能因焦点停在 Hero 按钮上就锁死轮播；
- * - 仅当轮播数 ≤ 1、首屏不可见（滚动离开或启动页遮挡）、或用户主动展开停泊态浏览「继续观看」时暂停。
+ * TV 端首页自动轮播暂停判定（对齐桌面端 SpotlightHero.tsx）：
+ * - 全屏沉浸态与展开停泊态（底部展示继续观看、右上缩为羽化小图）均保持自动轮播，
+ *   避免屏幕右侧始终展示轮播进度点却静止不动造成「卡死」观感；
+ * - 仅当轮播数 ≤ 1 或首屏不可见（滚动进入下方片库 / 启动页覆盖 / 应用退入后台）时暂停。
  */
 internal fun shouldPauseHeroAutoCycle(
     itemCount: Int,
     autoPlayActive: Boolean,
-    isDocked: Boolean,
-    continueFocused: Boolean,
-): Boolean = itemCount <= 1 || !autoPlayActive || isDocked || continueFocused
+): Boolean = itemCount <= 1 || !autoPlayActive
+
+/**
+ * 判断首页 Hero 舞台在纵向列表中的主体是否仍处于可见区：
+ * - 首项不在可见列表（`firstVisibleItemIndex > 0`）→ 不可见；
+ * - 首项滚出顶部超过自身高度的 45%（例如已滑至媒体库/片库区，仅留底部「继续观看」边角）→ 暂停轮播；
+ * - 拉回首屏顶部后（无论停在停泊态还是全屏态）立即恢复为 true，驱动轮播点丝滑续走。
+ */
+internal fun isHeroStageSufficientlyVisible(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    heroItemHeightPx: Int,
+): Boolean {
+    if (firstVisibleItemIndex != 0) return false
+    if (heroItemHeightPx <= 0) return firstVisibleItemScrollOffset <= 120
+    return firstVisibleItemScrollOffset < (heroItemHeightPx * 0.45f)
+}
 
 /** 计算单源自动轮播在断点续走时的精确剩余毫秒数，确保进度点与切页绝对同源零失步。 */
 internal fun computeHeroRemainingCycleMs(

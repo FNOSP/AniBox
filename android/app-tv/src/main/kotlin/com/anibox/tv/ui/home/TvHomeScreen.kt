@@ -50,6 +50,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.anibox.core.model.FnLibrary
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
@@ -183,7 +186,33 @@ fun TvHomeScreen(
     val hasContinue = validContinue.isNotEmpty()
     val canDock = hasHero && hasContinue
     val listState = rememberLazyListState()
-    val heroVisible by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var appResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> appResumed = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> appResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val heroVisible by remember(listState) {
+        derivedStateOf {
+            val heroInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+            isHeroStageSufficientlyVisible(
+                firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+                heroItemHeightPx = heroInfo?.size ?: 0,
+            )
+        }
+    }
+    // 轮播索引提升至首页外层保留，滚入下方片库导致首屏项回收后拉回顶部时原位续播不硬跳回第 1 部
+    var heroActiveIndex by remember(session.accountCacheKey) { mutableIntStateOf(0) }
     // 桌面端同款默认全屏沉浸（isDocked = false），按下键/滚轮缩右上小图展继续观看；滚入下方片库保持停泊态
     var heroDocked by remember(session.accountCacheKey) { mutableStateOf(false) }
     var heroControlFocused by remember(session.accountCacheKey) { mutableStateOf(false) }
@@ -291,6 +320,11 @@ fun TvHomeScreen(
             if (!focusCoordinator.isNavigating && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
                 listState.animateScrollToItem(0, 0)
             }
+            // 鼠标滚轮/拖拽将停泊态收起回全屏时，主动回收隐藏「继续观看」残留焦点并还焦 Hero 主按钮
+            if (!focusCoordinator.isNavigating && continueRowFocused && hasHero) {
+                continueRowFocused = false
+                runCatching { contentFocusRequester.requestFocus() }
+            }
         }
     }
 
@@ -374,7 +408,9 @@ fun TvHomeScreen(
                             repository = container.mediaRepository,
                             session = session,
                             viewportHeight = viewportHeight,
-                            autoPlayActive = heroVisible && splashFinished,
+                            autoPlayActive = heroVisible && splashFinished && appResumed,
+                            activeIndex = heroActiveIndex,
+                            onActiveIndexChange = { nextIdx -> heroActiveIndex = nextIdx },
                             isDocked = heroDocked,
                             onDockedChange = setHeroDocked,
                             onHeroControlFocusChanged = { focused ->

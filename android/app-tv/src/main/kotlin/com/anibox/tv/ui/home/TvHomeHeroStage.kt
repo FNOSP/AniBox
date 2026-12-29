@@ -103,6 +103,8 @@ fun TvHomeHeroStage(
     session: FnSession,
     viewportHeight: Dp,
     autoPlayActive: Boolean,
+    activeIndex: Int = 0,
+    onActiveIndexChange: ((Int) -> Unit)? = null,
     isDocked: Boolean,
     onDockedChange: (Boolean) -> Unit,
     onHeroControlFocusChanged: (Boolean) -> Unit = {},
@@ -125,7 +127,8 @@ fun TvHomeHeroStage(
     val lite = LocalTvLitePerformance.current
     val hasContinue = continueWatching.isNotEmpty()
 
-    var activeIndex by remember(items.size) { mutableIntStateOf(0) }
+    var localActiveIndex by remember(items.size) { mutableIntStateOf(activeIndex.coerceIn(0, items.lastIndex)) }
+    val resolvedActiveIndex = if (onActiveIndexChange != null) activeIndex else localActiveIndex
     var cycleKey by remember { mutableIntStateOf(0) }
     var slideDir by remember { mutableIntStateOf(1) }
     var heroControlFocused by remember { mutableStateOf(false) }
@@ -136,7 +139,7 @@ fun TvHomeHeroStage(
     val detailFocusRequester = remember { FocusRequester() }
     val continueFirstFocusRequester = remember { FocusRequester() }
 
-    val safeIndex = activeIndex.coerceIn(0, items.lastIndex)
+    val safeIndex = resolvedActiveIndex.coerceIn(0, items.lastIndex)
     val item = items[safeIndex]
     val enrich = heroEnrich[item.guid]
     val backdropPath = resolveHeroBackdropPath(item, enrich, heroEnrichLoaded)
@@ -154,7 +157,11 @@ fun TvHomeHeroStage(
         val normalized = ((target % items.size) + items.size) % items.size
         if (normalized == safeIndex) return
         slideDir = dir ?: if (normalized > safeIndex) 1 else -1
-        activeIndex = normalized
+        if (onActiveIndexChange != null) {
+            onActiveIndexChange(normalized)
+        } else {
+            localActiveIndex = normalized
+        }
         cycleKey++
     }
 
@@ -169,16 +176,34 @@ fun TvHomeHeroStage(
         lastHeroFocusedSlot = slot
     }
 
-    // 单源自动轮播时钟（与右侧竖排进度点共享同一 Animatable，彻底根治打开不动与暂停续播失步）：
-    // TV 端焦点常驻在 Hero 按钮上，不因 heroControlFocused 永久暂停；仅在离开首屏或展开继续观看时暂停。
+    // 收起停泊态回到全屏沉浸态时（特别是通过鼠标滚轮/拖拽触发收起），
+    // Compose 的 canFocus=false 不会驱逐已聚焦的隐藏卡片；主动复位并把焦点归还 Hero「继续播放」按钮，
+    // 彻底杜绝幽灵焦点滞留在屏幕外。
+    LaunchedEffect(isDocked) {
+        if (!isDocked) {
+            pendingFocusContinue = false
+            if (continueFocused) {
+                continueFocused = false
+                onContinueFocusChanged(false)
+                lastHeroFocusedSlot = 1
+                runCatching { playButtonFocusRequester.requestFocus() }
+            }
+        }
+    }
+
+    // 单源自动轮播时钟（稳定单一 Animatable 实例，与右侧竖排进度点严格共享同一进度源）：
+    // 全屏态与停泊态均持续轮播（对齐桌面端 SpotlightHero），仅在滑出首屏/启动页/后台时暂停并按断点续走。
     val autoPaused = shouldPauseHeroAutoCycle(
         itemCount = items.size,
         autoPlayActive = autoPlayActive,
-        isDocked = isDocked,
-        continueFocused = continueFocused,
     )
-    val cycleProgress = remember(cycleKey) { Animatable(0f) }
+    val cycleProgress = remember { Animatable(0f) }
+    var progressCycleKey by remember { mutableIntStateOf(cycleKey) }
     LaunchedEffect(items.size, cycleKey, autoPaused, reduced) {
+        if (progressCycleKey != cycleKey) {
+            progressCycleKey = cycleKey
+            cycleProgress.snapTo(0f)
+        }
         if (items.size <= 1) {
             cycleProgress.snapTo(0f)
             return@LaunchedEffect

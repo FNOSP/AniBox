@@ -59,23 +59,26 @@ class TvSpotlightHeroMathTest {
     }
 
     @Test
-    fun autoCycleRunsEvenWhenHeroButtonHasDefaultFocus() {
-        assertFalse(
-            shouldPauseHeroAutoCycle(
-                itemCount = 8,
-                autoPlayActive = true,
-                isDocked = false,
-                continueFocused = false,
-            ),
-        )
+    fun autoCycleRunsInBothFullscreenAndDockedWhenVisible() {
+        assertFalse(shouldPauseHeroAutoCycle(itemCount = 8, autoPlayActive = true))
     }
 
     @Test
-    fun autoCyclePausesWhenDockedOrContinueFocusedOrInactiveOrSingleItem() {
-        assertTrue(shouldPauseHeroAutoCycle(itemCount = 8, autoPlayActive = true, isDocked = true, continueFocused = false))
-        assertTrue(shouldPauseHeroAutoCycle(itemCount = 8, autoPlayActive = true, isDocked = false, continueFocused = true))
-        assertTrue(shouldPauseHeroAutoCycle(itemCount = 8, autoPlayActive = false, isDocked = false, continueFocused = false))
-        assertTrue(shouldPauseHeroAutoCycle(itemCount = 1, autoPlayActive = true, isDocked = false, continueFocused = false))
+    fun autoCyclePausesOnlyWhenInactiveOrSingleItem() {
+        assertTrue(shouldPauseHeroAutoCycle(itemCount = 8, autoPlayActive = false))
+        assertTrue(shouldPauseHeroAutoCycle(itemCount = 1, autoPlayActive = true))
+        assertTrue(shouldPauseHeroAutoCycle(itemCount = 0, autoPlayActive = true))
+    }
+
+    @Test
+    fun heroStageVisibilityTracksScrollOffsetAcrossPullDownAndReturn() {
+        // 顶部完全可见（全屏态或停泊态）
+        assertTrue(isHeroStageSufficientlyVisible(firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 0, heroItemHeightPx = 720))
+        assertTrue(isHeroStageSufficientlyVisible(firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 200, heroItemHeightPx = 720))
+        // 下拉超过 45% 露出下方媒体库/片库区 → 视为不可见并暂停
+        assertFalse(isHeroStageSufficientlyVisible(firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 400, heroItemHeightPx = 720))
+        // 完全滚入下方片库区 → 不可见
+        assertFalse(isHeroStageSufficientlyVisible(firstVisibleItemIndex = 2, firstVisibleItemScrollOffset = 0, heroItemHeightPx = 720))
     }
 
     @Test

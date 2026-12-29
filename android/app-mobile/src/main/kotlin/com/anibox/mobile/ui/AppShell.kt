@@ -113,6 +113,8 @@ fun AppShell(
     isDark: Boolean,
     themeMode: ThemeMode = if (isDark) ThemeMode.DARK else ThemeMode.LIGHT,
     isInPipMode: Boolean = false,
+    openMusicPlayerSignal: Int = 0,
+    onEnsureMusicNotificationPermission: () -> Unit = {},
     onPlayerActiveChanged: (Boolean) -> Unit = {},
     onToggleTheme: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit = { onToggleTheme() },
@@ -144,6 +146,20 @@ fun AppShell(
     var musicRefreshSignal by remember { mutableIntStateOf(0) }
     var musicLibraryTabIndex by remember { mutableIntStateOf(0) }
     var musicLibraryTabNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(openMusicPlayerSignal) {
+        if (openMusicPlayerSignal > 0 && musicState.hasActiveTrack) {
+            DeviceShellPrefStore.update(context) { it.copy(contentMode = AppContentMode.MUSIC) }
+            showProfileDrawer = false
+            showModePicker = false
+            showMusicFullPlayer = true
+        }
+    }
+    LaunchedEffect(musicState.hasActiveTrack) {
+        if (musicState.hasActiveTrack) {
+            onEnsureMusicNotificationPermission()
+        }
+    }
 
     val prefStore = remember(context) { PlayerPrefStore(context) }
     var playerPrefs by remember { mutableStateOf(prefStore.load()) }

@@ -1,13 +1,16 @@
 package com.anibox.mobile
 
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -41,6 +44,7 @@ import com.anibox.mobile.app.LocalAppContainer
 import com.anibox.mobile.app.MobileAppContainer
 import com.anibox.mobile.auth.LocalFnConnectionManager
 import com.anibox.core.tvbox.SpiderDialogGuard
+import com.anibox.mobile.music.playback.MusicPlaybackNotificationService
 import com.anibox.mobile.player.BackgroundAudioService
 import com.anibox.mobile.ui.AppShell
 import com.anibox.mobile.ui.components.LaunchSplashOverlay
@@ -61,8 +65,39 @@ class MainActivity : ComponentActivity() {
 
     private var isInPipMode by mutableStateOf(false)
     private var isPlayerActive by mutableStateOf(false)
+    private var openMusicPlayerSignal by mutableStateOf(0)
+    private var musicNotifPermissionPrompted = false
     private var lastLightStatusIcons: Boolean? = null
     private var lastLightNavIcons: Boolean? = null
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted && ::appContainer.isInitialized) {
+                appContainer.musicPlaybackEngine.refreshMediaNotification()
+            }
+        }
+
+    private fun ensureMusicNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (musicNotifPermissionPrompted) return
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            musicNotifPermissionPrompted = true
+            runCatching {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(MusicPlaybackNotificationService.EXTRA_OPEN_MUSIC_PLAYER, false) == true) {
+            intent.removeExtra(MusicPlaybackNotificationService.EXTRA_OPEN_MUSIC_PLAYER)
+            openMusicPlayerSignal++
+        }
+    }
 
     private val pipControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -112,6 +147,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         initEdgeToEdge()
+        handleLaunchIntent(intent)
         appContainer = MobileAppContainer(
             context = this,
             onSessionUpdated = { updated ->
@@ -239,6 +275,8 @@ class MainActivity : ComponentActivity() {
                                 isDark = isDark,
                                 themeMode = themeMode,
                                 isInPipMode = isInPipMode,
+                                openMusicPlayerSignal = openMusicPlayerSignal,
+                                onEnsureMusicNotificationPermission = { ensureMusicNotificationPermissionOnce() },
                                 onPlayerActiveChanged = { active ->
                                     isPlayerActive = active
                                     if (!active) {
@@ -281,6 +319,12 @@ class MainActivity : ComponentActivity() {
             }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchIntent(intent)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

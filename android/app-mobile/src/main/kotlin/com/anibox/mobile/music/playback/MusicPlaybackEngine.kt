@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -12,6 +13,7 @@ import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.OptIn
+import androidx.compose.ui.graphics.toArgb
 import androidx.media3.common.AudioAttributes as Media3AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -27,7 +29,6 @@ import com.anibox.core.model.MusicTrack
 import com.anibox.core.model.MusicTrackSource
 import com.anibox.mobile.music.data.MusicCoverPalette
 import com.anibox.mobile.music.data.MusicRepository
-import com.anibox.mobile.player.BackgroundAudioService
 import com.anibox.mobile.ui.components.AniBoxToast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -124,6 +125,55 @@ class MusicPlaybackEngine(
     private var noisyReceiverRegistered = false
     private var audioFocusRequest: AudioFocusRequest? = null
     private val trialUnblockAttemptedGuids = mutableSetOf<String>()
+    private var currentArtworkBitmap: Bitmap? = null
+    private var currentArtworkGuid: String = ""
+
+    private val mediaCallbacks = object : MusicMediaSessionBridge.Callbacks {
+        override fun onPlay() {
+            val exo = player
+            if (exo == null) {
+                _state.value.currentTrack?.let { startTrack(it) }
+            } else if (!exo.isPlaying) {
+                requestAudioFocus()
+                if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0L)
+                exo.play()
+            }
+        }
+
+        override fun onPause() {
+            pause()
+        }
+
+        override fun onTogglePlayPause() {
+            togglePlayPause()
+        }
+
+        override fun onSkipNext() {
+            skipNext()
+        }
+
+        override fun onSkipPrevious() {
+            skipPrevious()
+        }
+
+        override fun onSeekTo(positionMs: Long) {
+            seekTo(positionMs)
+        }
+
+        override fun onToggleFavorite() {
+            toggleFavoriteCurrent()
+        }
+
+        override fun onCyclePlayMode() {
+            cyclePlayMode()
+        }
+
+        override fun onStop() {
+            stop()
+        }
+    }
+
+    private val mediaSessionBridge = MusicMediaSessionBridge(appContext, mediaCallbacks)
 
     private val audioManager: AudioManager? =
         appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -178,6 +228,9 @@ class MusicPlaybackEngine(
                         isBuffering = buffering,
                         durationMs = dur ?: st.currentTrack?.durationMs ?: st.durationMs,
                     )
+                }
+                if (activeTrack != null) {
+                    syncForegroundService(created.isPlaying)
                 }
                 // 端侧 30 秒试听流自动解灰：在线歌曲元数据 >= 75s 但实际流仅 12~50s 时，自动跨平台换流完整版
                 if (playbackState == Player.STATE_READY && dur != null && activeTrack != null) {
@@ -347,6 +400,7 @@ class MusicPlaybackEngine(
         val clamped = speed.coerceIn(0.5f, 2.0f)
         _state.update { it.copy(playbackSpeed = clamped) }
         player?.playbackParameters = PlaybackParameters(clamped, _state.value.playbackPitch)
+        syncForegroundService(_state.value.isPlaying)
     }
 
     fun setPlaybackPitch(pitch: Float) {
@@ -358,6 +412,7 @@ class MusicPlaybackEngine(
     fun resetSpeedAndPitch() {
         _state.update { it.copy(playbackSpeed = 1.0f, playbackPitch = 1.0f) }
         player?.playbackParameters = PlaybackParameters(1.0f, 1.0f)
+        syncForegroundService(_state.value.isPlaying)
     }
 
     fun setTrackVolume(volume: Float) {
@@ -554,6 +609,11 @@ class MusicPlaybackEngine(
             )
         }
 
+        if (currentArtworkGuid != track.guid) {
+            currentArtworkGuid = track.guid
+            currentArtworkBitmap = null
+        }
+
         _positionMs.value = 0L
         _state.update {
             it.copy(
@@ -605,7 +665,10 @@ class MusicPlaybackEngine(
         player?.stop()
         player?.clearMediaItems()
         abandonAudioFocus()
-        BackgroundAudioService.stop(appContext)
+        currentArtworkBitmap = null
+        currentArtworkGuid = ""
+        mediaSessionBridge.deactivate()
+        MusicPlaybackNotificationService.stop(appContext)
         _positionMs.value = 0L
         _state.value = MusicPlaybackState()
     }
@@ -616,6 +679,7 @@ class MusicPlaybackEngine(
         val clamped = ms.coerceIn(0L, maxDur)
         exo.seekTo(clamped)
         _positionMs.value = clamped
+        syncForegroundService(_state.value.isPlaying)
     }
 
     fun skipNext() {
@@ -665,6 +729,7 @@ class MusicPlaybackEngine(
             MusicPlayMode.SINGLE_LOOP -> MusicPlayMode.LIST_LOOP
         }
         _state.update { it.copy(playMode = next) }
+        syncForegroundService(_state.value.isPlaying)
         return next
     }
 
@@ -675,6 +740,7 @@ class MusicPlaybackEngine(
             MusicPlayMode.SHUFFLE
         }
         _state.update { it.copy(playMode = next) }
+        syncForegroundService(_state.value.isPlaying)
     }
 
     fun toggleRepeat() {
@@ -683,6 +749,7 @@ class MusicPlaybackEngine(
             else -> MusicPlayMode.SINGLE_LOOP
         }
         _state.update { it.copy(playMode = next) }
+        syncForegroundService(_state.value.isPlaying)
     }
 
     fun toggleFavoriteCurrent(onResult: (Result<Boolean>) -> Unit = {}) {
@@ -701,6 +768,7 @@ class MusicPlaybackEngine(
                     }
                     st.copy(currentTrack = updatedCur, queue = updatedQueue)
                 }
+                syncForegroundService(_state.value.isPlaying)
             }
             onResult(res)
         }
@@ -711,6 +779,9 @@ class MusicPlaybackEngine(
             val updatedCur = if (st.currentTrack?.guid == guid) st.currentTrack.copy(isFavorite = isFav) else st.currentTrack
             val updatedQueue = st.queue.map { if (it.guid == guid) it.copy(isFavorite = isFav) else it }
             st.copy(currentTrack = updatedCur, queue = updatedQueue)
+        }
+        if (_state.value.currentTrack?.guid == guid) {
+            syncForegroundService(_state.value.isPlaying)
         }
     }
 
@@ -748,12 +819,18 @@ class MusicPlaybackEngine(
         }
         if (key.isBlank()) {
             _state.update { it.copy(palette = MusicCoverPalette()) }
+            currentArtworkGuid = track.guid
+            currentArtworkBitmap = null
+            syncForegroundService(_state.value.isPlaying)
             return
         }
         paletteJob = scope.launch {
-            val (_, palette) = repository.loadCoverBitmap(key, sizePx = 240)
+            val (bmp, palette) = repository.loadCoverBitmap(key, sizePx = 512)
             if (_state.value.currentTrack?.guid == track.guid) {
                 _state.update { it.copy(palette = palette) }
+                currentArtworkGuid = track.guid
+                currentArtworkBitmap = bmp?.let { MusicNotificationArtwork.prepareSquareArtwork(it, 512) }
+                syncForegroundService(_state.value.isPlaying)
             }
         }
     }
@@ -768,6 +845,7 @@ class MusicPlaybackEngine(
                 val dur = exo.duration
                 if (dur > 0L && dur != C.TIME_UNSET && _state.value.durationMs != dur) {
                     _state.update { it.copy(durationMs = dur) }
+                    syncForegroundService(_state.value.isPlaying)
                 }
                 delay(200L)
             }
@@ -779,13 +857,49 @@ class MusicPlaybackEngine(
         tickerJob = null
     }
 
+    fun refreshMediaNotification() {
+        if (_state.value.hasActiveTrack) {
+            syncForegroundService(_state.value.isPlaying)
+        }
+    }
+
     private fun syncForegroundService(playing: Boolean) {
-        val cur = _state.value.currentTrack ?: return
-        BackgroundAudioService.currentTitleProvider = { "${cur.title} - ${cur.displayArtist}" }
-        BackgroundAudioService.isPlayingProvider = { _state.value.isPlaying }
-        BackgroundAudioService.onTogglePauseCallback = { togglePlayPause() }
-        BackgroundAudioService.onStopCallback = { stop() }
-        BackgroundAudioService.start(appContext, "${cur.title} - ${cur.displayArtist}", playing)
+        val st = _state.value
+        val cur = st.currentTrack ?: return
+        val accentArgb = st.palette.vibrantColor.toArgb()
+        val artwork = currentArtworkBitmap
+            ?.takeIf { !it.isRecycled && currentArtworkGuid == cur.guid }
+            ?: MusicNotificationArtwork.defaultVinylArtwork(accentColor = accentArgb, sizePx = 512)
+        val isFav = repository.isTrackFavorite(cur)
+
+        mediaSessionBridge.updateState(
+            track = cur,
+            artwork = artwork,
+            isPlaying = playing,
+            isBuffering = st.isBuffering,
+            positionMs = _positionMs.value,
+            durationMs = st.durationMs,
+            playbackSpeed = st.playbackSpeed,
+            isFavorite = isFav,
+            playMode = st.playMode,
+        )
+
+        MusicPlaybackNotificationService.actionHandler = mediaCallbacks
+        MusicPlaybackNotificationService.update(
+            context = appContext,
+            snapshot = MusicPlaybackNotificationService.RenderSnapshot(
+                title = cur.displayTitle,
+                artist = cur.displayArtist,
+                album = cur.displayAlbum,
+                qualityBadge = cur.audioSpec.qualityBadge(),
+                isPlaying = playing,
+                isFavorite = isFav,
+                playMode = st.playMode,
+                accentColorArgb = accentArgb,
+                artwork = artwork,
+                sessionToken = mediaSessionBridge.tokenOrNull(),
+            ),
+        )
     }
 
     private fun requestAudioFocus() {
@@ -836,8 +950,12 @@ class MusicPlaybackEngine(
         sleepTimerJob?.cancel()
         lyricJob?.cancel()
         paletteJob?.cancel()
+        trialUnblockJob?.cancel()
         releaseAudioFx()
         abandonAudioFocus()
+        mediaSessionBridge.release()
+        MusicPlaybackNotificationService.actionHandler = null
+        MusicPlaybackNotificationService.stop(appContext)
         if (noisyReceiverRegistered) {
             runCatching { appContext.unregisterReceiver(noisyReceiver) }
             noisyReceiverRegistered = false

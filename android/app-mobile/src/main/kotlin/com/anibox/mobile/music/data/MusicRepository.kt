@@ -289,6 +289,9 @@ class MusicRepository(
         )
     }
 
+    suspend fun loadOnlineChannel(keyword: String, count: Int = 18): Result<List<MusicTrack>> =
+        onlineClient.fetchChannelTracks(keyword, count)
+
     suspend fun saveOnlineTrackToNas(track: MusicTrack): Result<String> =
         onlineClient.saveTrackToNas(track)
 

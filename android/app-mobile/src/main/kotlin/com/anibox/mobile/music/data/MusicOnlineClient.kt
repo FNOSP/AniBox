@@ -11,6 +11,9 @@ import com.anibox.core.network.FnMusicApiClient
 import com.anibox.mobile.ui.profile.NasServiceConfig
 import com.anibox.mobile.ui.profile.NasServiceStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -46,6 +49,7 @@ data class MusicOnlineStatus(
 class MusicOnlineClient(context: Context) {
     private val nasStore = NasServiceStore(context.applicationContext)
     private val detailCache = ConcurrentHashMap<String, MusicTrack>()
+    private val coverLookupCache = ConcurrentHashMap<String, String>()
 
     fun isPaired(): Boolean = nasStore.load().isMusicOnlineReady()
 
@@ -71,11 +75,32 @@ class MusicOnlineClient(context: Context) {
     }
 
     fun buildCoverUrl(cfg: NasServiceConfig, picId: String, source: String, directCover: String): String {
-        if (directCover.startsWith("http://") || directCover.startsWith("https://")) return directCover
-        if (picId.isBlank() || !cfg.isMusicOnlineReady()) return ""
+        val cleanDirect = directCover.trim()
+        if (cleanDirect.startsWith("http://") || cleanDirect.startsWith("https://")) {
+            return normalizeHttpsCoverUrl(cleanDirect)
+        }
+        val cleanPic = picId.trim()
+        if (cleanPic.startsWith("http://") || cleanPic.startsWith("https://")) {
+            return normalizeHttpsCoverUrl(cleanPic)
+        }
+        val lowerSrc = source.trim().lowercase()
+        // QQ 音乐专辑 mid 可直接拼出稳定高清官方封面，无需经可能 404 的上游代理
+        if ((lowerSrc == "tencent" || lowerSrc == "qq" || lowerSrc == "tx") && cleanPic.isNotBlank()) {
+            return "https://y.qq.com/music/photo_new/T002R500x500M000$cleanPic.jpg"
+        }
+        if (cleanPic.isBlank() || !cfg.isMusicOnlineReady()) return ""
         val base = cfg.normalizedBaseUrl()
         val tok = urlEncode(cfg.authCode.trim())
-        return "$base/api/v1/music-online/cover?picId=${urlEncode(picId)}&source=${urlEncode(source)}&size=500&token=$tok"
+        return "$base/api/v1/music-online/cover?picId=${urlEncode(cleanPic)}&source=${urlEncode(source)}&size=500&token=$tok"
+    }
+
+    private fun normalizeHttpsCoverUrl(raw: String): String {
+        val s = raw.trim()
+        return if (s.startsWith("http://") && (s.contains("music.126.net") || s.contains("y.qq.com") || s.contains("gtimg.cn"))) {
+            "https://" + s.removePrefix("http://")
+        } else {
+            s
+        }
     }
 
     suspend fun probeStatus(): MusicOnlineStatus = withContext(Dispatchers.IO) {
@@ -174,9 +199,15 @@ class MusicOnlineClient(context: Context) {
                 timeoutMs = 12_000,
                 cfg = cfg,
             ).getOrThrow()
-            parseTracks(cfg, data.optJSONArray("list"))
+            enrichOnlineCovers(parseTracks(cfg, data.optJSONArray("list")))
         }
     }
+
+    /**
+     * 按关键词拉取在线源精选频道（供首页「在线音乐源」多榜单切换胶囊使用）。
+     */
+    suspend fun fetchChannelTracks(keyword: String, count: Int = 18): Result<List<MusicTrack>> =
+        searchTracks(query = keyword, count = count)
 
     suspend fun fetchImportedPlaylists(): Result<List<MusicPlaylist>> = withContext(Dispatchers.IO) {
         runCatching {
@@ -194,9 +225,9 @@ class MusicOnlineClient(context: Context) {
                     val id = o.optString("id", "").trim()
                     val title = o.optString("title", "").trim()
                     if (id.isEmpty() || title.isEmpty()) continue
-                    val tracks = parseTracks(cfg, o.optJSONArray("tracks"))
+                    val tracks = enrichOnlineCovers(parseTracks(cfg, o.optJSONArray("tracks")))
                     val cover = o.optString("coverUrl", "").trim()
-                        .ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() }
+                        .ifBlank { tracks.firstOrNull { it.coverUrl.startsWith("http") }?.coverUrl.orEmpty() }
                     val platform = o.optString("platform", "").trim()
                     val creator = o.optString("creator", "").trim()
                     add(
@@ -244,7 +275,7 @@ class MusicOnlineClient(context: Context) {
                 timeoutMs = 15_000,
                 cfg = cfg,
             ).getOrThrow()
-            parseTracks(cfg, data.optJSONArray("list"))
+            enrichOnlineCovers(parseTracks(cfg, data.optJSONArray("list")))
         }
     }
 
@@ -444,14 +475,17 @@ class MusicOnlineClient(context: Context) {
             }
             val artistText = o.optString("artist", "").trim()
                 .ifBlank { artistRefs.joinToString(" / ") { it.name } }
+            val resolvedCover = buildCoverUrl(cfg, picId, src, directCover)
+            // 关键修复：在线曲目的 coverId 统一写入已解析的 HTTP(S) 封面直链，
+            // 杜绝旧逻辑把网易云/酷狗 picId 当成飞牛本地 coverId 发往 /music/api/v1/static/cover 导致 404 无封面
             out += MusicTrack(
                 guid = "online:$src:$id",
                 title = title,
                 artist = artistText,
                 artists = artistRefs,
                 album = o.optString("album", "").trim(),
-                coverId = picId,
-                coverUrl = buildCoverUrl(cfg, picId, src, directCover),
+                coverId = resolvedCover,
+                coverUrl = resolvedCover,
                 durationMs = o.optLong("durationMs", 0L),
                 audioSpec = MusicAudioSpec(format = "ONLINE", codec = src.uppercase()),
                 source = MusicTrackSource.ONLINE_SERVER,
@@ -462,6 +496,170 @@ class MusicOnlineClient(context: Context) {
             )
         }
         return out
+    }
+
+    /**
+     * 四级在线源封面自动补全管线（彻底解决酷狗/酷我/网易云无封面问题）：
+     * 1. L1（0ms）：同次结果集中已有高清封面的同名同歌手曲目即时共享；
+     * 2. L2（网易云）：纯数字 ID 一次批量调用 `song/detail` 补齐全部高清 `music.126.net` 封面；
+     * 3. L3（酷狗）：32 位 hash 并发直调 `m.kugou.com/app/i/getSongInfo.php` 获取原版 400×400 官方专辑封面；
+     * 4. L4（通用兜底）：其余缺失曲目按「歌名 + 歌手」查 iTunes / 网易云目录补图并持久化内存缓存。
+     */
+    suspend fun enrichOnlineCovers(tracks: List<MusicTrack>): List<MusicTrack> = coroutineScope {
+        if (tracks.isEmpty()) return@coroutineScope tracks
+
+        fun needsDirectCover(t: MusicTrack): Boolean {
+            val u = t.coverUrl.trim()
+            if (u.isBlank()) return true
+            return u.contains("/api/v1/music-online/cover")
+        }
+
+        fun normalizeMetaKey(title: String, artist: String): String {
+            val cleanT = title.replace(Regex("""\([^)]*\)|（[^）]*）"""), "").trim().lowercase()
+            val cleanA = artist.substringBefore('/').substringBefore(',').trim().lowercase()
+            return "$cleanT|$cleanA"
+        }
+
+        // L1：先用同批结果中已有真实直链的曲目建立 0ms 交叉映射表
+        val siblingCoverByKey = mutableMapOf<String, String>()
+        tracks.forEach { t ->
+            if (!needsDirectCover(t) && t.coverUrl.startsWith("http")) {
+                siblingCoverByKey.putIfAbsent(normalizeMetaKey(t.displayTitle, t.displayArtist), t.coverUrl)
+            }
+        }
+
+        val candidates = tracks.filter(::needsDirectCover)
+        if (candidates.isEmpty()) return@coroutineScope tracks
+
+        // L2：网易云纯数字 ID 批量一次查回
+        val neteaseGuids = candidates
+            .filter {
+                val p = it.onlineSourcePlatform.lowercase()
+                (p == "netease" || p == "wy") && it.onlineUrlId.all(Char::isDigit) && it.onlineUrlId.isNotBlank()
+            }
+            .map { "online:netease:${it.onlineUrlId}" }
+            .distinct()
+        val neteaseMap = if (neteaseGuids.isNotEmpty()) {
+            fetchTrackDetailsBatch(neteaseGuids)
+        } else {
+            emptyMap()
+        }
+        neteaseMap.values.forEach { tr ->
+            if (tr.coverUrl.startsWith("http")) {
+                siblingCoverByKey.putIfAbsent(normalizeMetaKey(tr.displayTitle, tr.displayArtist), tr.coverUrl)
+            }
+        }
+
+        // L3 + L4：酷狗 hash 直查官方封面 + 其余缺图条目并发检索补全
+        val lookupTargets = candidates
+            .filter { t ->
+                val fromNe = neteaseMap["online:netease:${t.onlineUrlId}"]?.coverUrl.orEmpty()
+                val fromSib = siblingCoverByKey[normalizeMetaKey(t.displayTitle, t.displayArtist)].orEmpty()
+                fromNe.isBlank() && fromSib.isBlank()
+            }
+            .take(14)
+
+        val lookupMap = lookupTargets
+            .map { t ->
+                val metaKey = normalizeMetaKey(t.displayTitle, t.displayArtist)
+                val cacheKey = if (t.onlineSourcePlatform.lowercase() in setOf("kugou", "kg") && t.onlinePicId.length == 32) {
+                    "kg:${t.onlinePicId}"
+                } else {
+                    "meta:$metaKey"
+                }
+                async(Dispatchers.IO) {
+                    val cached = coverLookupCache[cacheKey]
+                    if (cached != null) {
+                        cacheKey to cached
+                    } else {
+                        val found = when {
+                            t.onlineSourcePlatform.lowercase() in setOf("kugou", "kg") && t.onlinePicId.length == 32 ->
+                                fetchKugouDirectCover(t.onlinePicId).ifBlank {
+                                    lookupItunesCoverByMeta(t.displayTitle, t.displayArtist)
+                                }
+                            else -> lookupItunesCoverByMeta(t.displayTitle, t.displayArtist)
+                        }
+                        if (found.startsWith("http")) {
+                            coverLookupCache[cacheKey] = found
+                        }
+                        cacheKey to found
+                    }
+                }
+            }
+            .awaitAll()
+            .toMap()
+
+        tracks.map { t ->
+            if (!needsDirectCover(t)) return@map t
+            val metaKey = normalizeMetaKey(t.displayTitle, t.displayArtist)
+            val cacheKey = if (t.onlineSourcePlatform.lowercase() in setOf("kugou", "kg") && t.onlinePicId.length == 32) {
+                "kg:${t.onlinePicId}"
+            } else {
+                "meta:$metaKey"
+            }
+            val fromDetail = neteaseMap["online:netease:${t.onlineUrlId}"]?.coverUrl.orEmpty()
+            val fromSibling = siblingCoverByKey[metaKey].orEmpty()
+            val fromLookup = lookupMap[cacheKey].orEmpty()
+            val best = normalizeHttpsCoverUrl(
+                fromDetail.ifBlank { fromSibling }.ifBlank { fromLookup },
+            )
+            if (best.startsWith("http")) {
+                t.copy(coverId = best, coverUrl = best)
+            } else {
+                t
+            }
+        }
+    }
+
+    private fun fetchKugouDirectCover(hash: String): String {
+        val h = hash.trim()
+        if (h.length < 16) return ""
+        return runCatching {
+            val urlStr = "https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=${urlEncode(h)}"
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4_000
+                readTimeout = 4_000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching ""
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val obj = JSONObject(raw)
+                val rawImg = obj.optString("album_img", "").ifBlank { obj.optString("imgUrl", "") }
+                    .replace("{size}", "400")
+                    .trim()
+                if (rawImg.startsWith("http")) rawImg else ""
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault("")
+    }
+
+    private fun lookupItunesCoverByMeta(title: String, artist: String): String {
+        val cleanTitle = title.replace(Regex("""\([^)]*\)|（[^）]*）"""), "").trim()
+        val cleanArtist = artist.substringBefore('/').substringBefore(',').trim()
+        val keyword = listOf(cleanTitle, cleanArtist).filter { it.isNotBlank() }.joinToString(" ").trim()
+        if (keyword.isBlank()) return ""
+        return runCatching {
+            val urlStr = "https://itunes.apple.com/search?term=${urlEncode(keyword)}&media=music&entity=song&limit=1"
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4_000
+                readTimeout = 4_000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AniBoxMusic/1.0")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching ""
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val results = JSONObject(raw).optJSONArray("results") ?: return@runCatching ""
+                val first = results.optJSONObject(0) ?: return@runCatching ""
+                val art = first.optString("artworkUrl100", "").trim()
+                if (art.startsWith("http")) art.replace("100x100bb", "500x500bb") else ""
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault("")
     }
 
     private fun urlEncode(v: String): String = URLEncoder.encode(v, "UTF-8").replace("+", "%20")

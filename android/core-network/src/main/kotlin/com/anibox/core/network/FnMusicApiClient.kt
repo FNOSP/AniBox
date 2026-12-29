@@ -85,17 +85,36 @@ class FnMusicApiClient {
         coverIdOrUrl: String,
         size: Int = 500,
     ): ByteArray? = withContext(Dispatchers.IO) {
-        val target = buildCoverUrl(server, coverIdOrUrl, size)
-        if (target.isBlank()) return@withContext null
+        val rawTarget = buildCoverUrl(server, coverIdOrUrl, size)
+        if (rawTarget.isBlank()) return@withContext null
         val isExternal = coverIdOrUrl.startsWith("http://") || coverIdOrUrl.startsWith("https://")
-        val builder = Request.Builder().url(target).get().header("User-Agent", USER_AGENT)
+        // 网易云/QQ 外链图片优先走 HTTPS 并附带合规 Referer，防止防盗链返回 403/空字节
+        val target = if (isExternal && rawTarget.startsWith("http://") &&
+            (rawTarget.contains("music.126.net") || rawTarget.contains("y.qq.com") || rawTarget.contains("gtimg.cn"))
+        ) {
+            "https://" + rawTarget.removePrefix("http://")
+        } else {
+            rawTarget
+        }
+        val builder = Request.Builder()
+            .url(target)
+            .get()
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+            .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
         if (!isExternal && token.isNotBlank()) {
             builder.header("Cookie", "music-token=${urlEncode(token)}")
+        } else if (isExternal) {
+            when {
+                target.contains("music.126.net") -> builder.header("Referer", "https://music.163.com/")
+                target.contains("y.qq.com") || target.contains("gtimg.cn") -> builder.header("Referer", "https://y.qq.com/")
+                target.contains("kugou.com") -> builder.header("Referer", "https://www.kugou.com/")
+                target.contains("kuwo.cn") -> builder.header("Referer", "https://www.kuwo.cn/")
+            }
         }
         runCatching {
             http.newCall(builder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                resp.body?.bytes()
+                resp.body?.bytes()?.takeIf { it.size >= 64 }
             }
         }.getOrNull()
     }

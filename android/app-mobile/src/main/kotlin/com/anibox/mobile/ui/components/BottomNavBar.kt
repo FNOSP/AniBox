@@ -621,7 +621,11 @@ fun BottomNavBar(
                         val track = activeMusicTrack!!
                         YumaCoverImage(
                             repository = musicRepository!!,
-                            coverIdOrUrl = track.coverId.ifBlank { track.coverUrl },
+                            coverIdOrUrl = if (track.source == com.anibox.core.model.MusicTrackSource.ONLINE_SERVER) {
+                                track.coverUrl.ifBlank { track.coverId }
+                            } else {
+                                track.coverId.ifBlank { track.coverUrl }
+                            },
                             sizePx = 180,
                             shape = CircleShape,
                             modifier = Modifier

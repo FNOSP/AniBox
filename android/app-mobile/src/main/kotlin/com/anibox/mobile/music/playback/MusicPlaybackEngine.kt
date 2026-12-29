@@ -49,13 +49,13 @@ data class MusicEqPreset(
 val DefaultMusicEqFrequencies = listOf("31Hz", "62Hz", "125Hz", "250Hz", "500Hz", "1kHz", "2kHz", "4kHz", "8kHz", "16kHz")
 
 val DefaultMusicEqPresets = listOf(
-    MusicEqPreset("Flat", listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)),
-    MusicEqPreset("Bass Boost", listOf(5.5f, 4.5f, 3.5f, 2f, 0.5f, 0f, 0f, 0.5f, 1f, 1.5f)),
-    MusicEqPreset("Treble Boost", listOf(0f, 0f, 0f, 0.5f, 1f, 2f, 3.5f, 4.5f, 5.5f, 6f)),
-    MusicEqPreset("Rock", listOf(4f, 3f, 1.5f, -1f, -1.5f, 0.5f, 2.5f, 3.5f, 4f, 4.5f)),
-    MusicEqPreset("Pop", listOf(-1f, 1.5f, 3.5f, 4f, 2.5f, 0f, -1f, 1f, 2.5f, 3f)),
-    MusicEqPreset("Vocal", listOf(-2f, -1.5f, 0f, 2f, 4f, 4.5f, 3.5f, 1.5f, 0f, -1f)),
-    MusicEqPreset("Jazz", listOf(3f, 2f, 1f, 2f, -1f, -1f, 0f, 1.5f, 2.5f, 3.5f)),
+    MusicEqPreset("原声", listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)),
+    MusicEqPreset("重低音", listOf(5.5f, 4.5f, 3.5f, 2f, 0.5f, 0f, 0f, 0.5f, 1f, 1.5f)),
+    MusicEqPreset("清晰高音", listOf(0f, 0f, 0f, 0.5f, 1f, 2f, 3.5f, 4.5f, 5.5f, 6f)),
+    MusicEqPreset("摇滚", listOf(4f, 3f, 1.5f, -1f, -1.5f, 0.5f, 2.5f, 3.5f, 4f, 4.5f)),
+    MusicEqPreset("流行", listOf(-1f, 1.5f, 3.5f, 4f, 2.5f, 0f, -1f, 1f, 2.5f, 3f)),
+    MusicEqPreset("人声增强", listOf(-2f, -1.5f, 0f, 2f, 4f, 4.5f, 3.5f, 1.5f, 0f, -1f)),
+    MusicEqPreset("爵士", listOf(3f, 2f, 1f, 2f, -1f, -1f, 0f, 1.5f, 2.5f, 3.5f)),
 )
 
 data class MusicPlaybackState(
@@ -78,7 +78,7 @@ data class MusicPlaybackState(
     val loudnessEnabled: Boolean = false,
     val loudnessGainDb: Float = 0f,
     val eqEnabled: Boolean = false,
-    val eqPresetName: String = "Flat",
+    val eqPresetName: String = "原声",
     val eqBandsDb: List<Float> = List(10) { 0f },
     val sleepTimerRemainingSeconds: Int? = null,
     val sleepAfterCurrentTrack: Boolean = false,
@@ -683,7 +683,11 @@ class MusicPlaybackEngine(
 
     private fun loadPaletteAsync(track: MusicTrack) {
         paletteJob?.cancel()
-        val key = track.coverId.ifBlank { track.coverUrl }
+        val key = if (track.source == com.anibox.core.model.MusicTrackSource.ONLINE_SERVER) {
+            track.coverUrl.ifBlank { track.coverId }
+        } else {
+            track.coverId.ifBlank { track.coverUrl }
+        }
         if (key.isBlank()) {
             _state.update { it.copy(palette = MusicCoverPalette()) }
             return

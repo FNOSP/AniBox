@@ -749,10 +749,11 @@ local function set_prop_cached(name, val, kind)
 end
 
 local function apply_scales_to_mpv()
-    local danmaku_sec = is_danmaku_using_secondary()
     applying_internal = true
     set_prop_cached('sub-scale', effective_main_scale(), 'number')
-    if not danmaku_sec then
+    -- 仅当存在真实次字幕（非无次字幕、非 uosc_danmaku 弹幕轨）时同步次字幕倍率，
+    -- 避免关闭次字幕瞬间写入 0.50/0.85 污染即将接管副字幕槽的原生弹幕轨
+    if has_active_secondary_sub() then
         set_prop_cached('secondary-sub-scale', effective_secondary_scale(), 'number')
     end
     applying_internal = false
@@ -884,7 +885,7 @@ end
 
 local function apply_positions_to_mpv(force)
     local main_pos, sec_pos = compute_effective_positions()
-    local danmaku_sec = is_danmaku_using_secondary()
+    local has_real_sec = has_active_secondary_sub()
     if force then
         applied_props['sub-pos'] = nil
         applied_props['secondary-sub-pos'] = nil
@@ -892,8 +893,8 @@ local function apply_positions_to_mpv(force)
     end
     applying_internal = true
     set_prop_cached('sub-pos', main_pos, 'number')
-    -- 当副字幕槽被弹幕（uosc_danmaku）占用时，绝不覆盖 secondary-sub-pos
-    if not danmaku_sec then
+    -- 仅当副字幕槽挂载的是真实次字幕时才写入 secondary-sub-pos，绝不覆盖弹幕轨或在关次字幕瞬间抢写
+    if has_real_sec then
         set_prop_cached('secondary-sub-pos', sec_pos, 'number')
     end
     local target_margin_y = INITIAL_SUB_MARGIN_Y
@@ -907,12 +908,12 @@ local function apply_positions_to_mpv(force)
 end
 
 local function apply_all_to_mpv(include_pos, force)
-    local danmaku_sec = is_danmaku_using_secondary()
+    local has_real_sec = has_active_secondary_sub()
     if force then applied_props = {} end
     applying_internal = true
     set_prop_cached('sub-ass-override', cfg.assOverride, 'string')
     set_prop_cached('sub-scale', effective_main_scale(), 'number')
-    if not danmaku_sec then
+    if has_real_sec then
         set_prop_cached('secondary-sub-scale', effective_secondary_scale(), 'number')
     end
     set_prop_cached('sub-color', format_argb(cfg.color, cfg.opacity), 'string')
@@ -929,8 +930,9 @@ local function apply_all_to_mpv(include_pos, force)
     set_prop_cached('sub-font', cfg.font ~= '' and cfg.font or INITIAL_SUB_FONT, 'string')
     set_prop_cached('sub-use-margins', cfg.useMargins, 'bool')
     set_prop_cached('sub-ass-force-margins', cfg.assForceMargins, 'bool')
-    -- 仅当副字幕槽不是弹幕轨时才设置 secondary-sub-ass-full-viewport，避免干扰弹幕全屏黑边逻辑
-    if not danmaku_sec then
+    -- 仅当副字幕槽挂载的是真实次字幕时才同步 secondary-sub-ass-full-viewport，
+    -- 避免关闭次字幕与弹幕轨切换之间产生双次视口重建震荡
+    if has_real_sec then
         set_prop_cached('secondary-sub-ass-full-viewport', cfg.assForceMargins, 'bool')
     end
     set_prop_cached('stretch-image-subs-to-screen', cfg.stretchImageSubs, 'bool')
@@ -1463,7 +1465,9 @@ mp.observe_property('fullscreen', 'bool', function()
     apply_positions_to_mpv()
 end)
 
--- 联动 modernz 顶/底控制栏显隐：顶/底栏弹出时主/次字幕同步原子避让，收起后立即回落纯黑边
+-- 联动 modernz 顶/底控制栏显隐：顶/底栏弹出时主/次字幕同步原子避让，收起后立即回落纯黑边；
+-- 无活跃字幕时不改 sub-pos；原生弹幕占用副字幕槽时增加 180ms 防抖合并，防止鼠标轻晃反复
+-- 改写 sub-pos 触发 mpv sub/ass 重建 4K secondary ASS viewport 冲刷字形缓存造成慢帧。
 mp.observe_property('user-data/osc/margins', 'native', function(_, val)
     local next_t = (type(val) == 'table' and tonumber(val.t)) or 0
     local next_b = (type(val) == 'table' and tonumber(val.b)) or 0
@@ -1472,8 +1476,19 @@ mp.observe_property('user-data/osc/margins', 'native', function(_, val)
     if math.abs(next_t - osc_top_margin) < 0.002 and math.abs(next_b - osc_bottom_margin) < 0.002 then return end
     osc_top_margin = next_t
     osc_bottom_margin = next_b
-    if osc_sync_timer then osc_sync_timer:kill() end
-    apply_positions_to_mpv()
+    if osc_sync_timer then
+        osc_sync_timer:kill()
+        osc_sync_timer = nil
+    end
+    if not active_sub_track() and not has_active_secondary_sub() then return end
+    if is_danmaku_using_secondary() and not is_bottom_bilingual_active() then
+        osc_sync_timer = mp.add_timeout(0.18, function()
+            osc_sync_timer = nil
+            apply_positions_to_mpv()
+        end)
+    else
+        apply_positions_to_mpv()
+    end
 end)
 
 -- 兜底防冲突：一旦外部脚本（如旧版 OSC）误改 sub-pos 导致偏离双语安全位，立即自动纠正回原位

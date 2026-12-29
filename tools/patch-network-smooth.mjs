@@ -368,4 +368,48 @@ cache-pause-wait=3`,
     },
   ]) && ok;
 
+// ── 5) scripts/uosc_danmaku/apis/dandanplay.lua：电影无集号模式严禁误配动漫剧集 ──
+ok =
+  patchFile("scripts/uosc_danmaku/apis/dandanplay.lua", "lc-3165-movie-strict-match", [
+    {
+      name: "电影模式不回退到 tvseries 番剧且单候选也校验片名相似度",
+      from: `        -- 剧集无结果时，退而求其次尝试电影类型或全部条目
+        local search_list, list_count = animes, type_count
+        if type_count == 0 and #movie_animes == 1 then
+            search_list = movie_animes
+            list_count = 1
+        elseif type_count == 0 and #data.animes > 0 then
+            search_list = data.animes
+            list_count = #data.animes
+        end
+
+        if list_count == 1 then
+            match_episode(search_list[1].animeTitle, search_list[1].bangumiId, episode_num, on_done)`,
+      to: `        -- [lc-3165-movie-strict-match] 剧集无结果时可尝试电影/全部条目，但电影无集号模式
+        -- 严禁回落到 tvseries 动漫（如真人电影《沙丘》误配成《鲸鱼之子们在沙丘上歌唱》污染弹幕池）
+        local search_list, list_count = animes, type_count
+        if not is_movie_mode then
+            if type_count == 0 and #movie_animes == 1 then
+                search_list = movie_animes
+                list_count = 1
+            elseif type_count == 0 and #data.animes > 0 then
+                search_list = data.animes
+                list_count = #data.animes
+            end
+        end
+
+        if list_count == 1 then
+            if is_movie_mode then
+                local at = tostring(search_list[1].animeTitle or "")
+                local s = (at == title) and 1.0 or jaro_winkler(title, at)
+                if s < 0.72 then
+                    msg.info(("电影严格匹配拒绝低相似度候选: %s vs %s (score=%.2f)"):format(title, at, s))
+                    if on_done then on_done(false, "电影候选相似度不足") end
+                    return
+                end
+            end
+            match_episode(search_list[1].animeTitle, search_list[1].bangumiId, episode_num, on_done)`,
+    },
+  ]) && ok;
+
 process.exit(ok ? 0 : 1);

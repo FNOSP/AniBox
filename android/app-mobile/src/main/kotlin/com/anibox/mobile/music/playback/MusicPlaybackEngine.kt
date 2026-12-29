@@ -24,9 +24,11 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.anibox.core.model.MusicLyricsDocument
 import com.anibox.core.model.MusicPlayMode
 import com.anibox.core.model.MusicTrack
+import com.anibox.core.model.MusicTrackSource
 import com.anibox.mobile.music.data.MusicCoverPalette
 import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.player.BackgroundAudioService
+import com.anibox.mobile.ui.components.AniBoxToast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -114,12 +116,14 @@ class MusicPlaybackEngine(
     private var tickerJob: Job? = null
     private var lyricJob: Job? = null
     private var paletteJob: Job? = null
+    private var trialUnblockJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var audioEqualizer: Equalizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var noisyReceiverRegistered = false
     private var audioFocusRequest: AudioFocusRequest? = null
+    private val trialUnblockAttemptedGuids = mutableSetOf<String>()
 
     private val audioManager: AudioManager? =
         appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -168,11 +172,16 @@ class MusicPlaybackEngine(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val buffering = playbackState == Player.STATE_BUFFERING
                 val dur = created.duration.takeIf { it > 0L && it != C.TIME_UNSET }
+                val activeTrack = _state.value.currentTrack
                 _state.update { st ->
                     st.copy(
                         isBuffering = buffering,
                         durationMs = dur ?: st.currentTrack?.durationMs ?: st.durationMs,
                     )
+                }
+                // 端侧 30 秒试听流自动解灰：在线歌曲元数据 >= 75s 但实际流仅 12~50s 时，自动跨平台换流完整版
+                if (playbackState == Player.STATE_READY && dur != null && activeTrack != null) {
+                    maybeUnblockTrialTrack(activeTrack, dur)
                 }
                 if (playbackState == Player.STATE_ENDED) {
                     onTrackCompleted()
@@ -467,7 +476,56 @@ class MusicPlaybackEngine(
         }
     }
 
-    private fun startTrack(track: MusicTrack) {
+    private fun maybeUnblockTrialTrack(track: MusicTrack, actualDurMs: Long) {
+        if (track.source != MusicTrackSource.ONLINE_SERVER) return
+        val expectedDurMs = track.durationMs
+        val isLikelyTrial = if (expectedDurMs >= 75_000L) {
+            actualDurMs in 12_000L..50_000L && (expectedDurMs - actualDurMs) >= 35_000L
+        } else {
+            actualDurMs in 27_500L..32_500L || actualDurMs in 44_000L..46_500L
+        }
+        if (!isLikelyTrial) return
+        if (!trialUnblockAttemptedGuids.add(track.guid)) return
+
+        trialUnblockJob?.cancel()
+        trialUnblockJob = scope.launch {
+            val replacement = repository.findFullVersionForTrial(track) ?: return@launch
+            val curState = _state.value
+            if (curState.currentTrack?.guid != track.guid) return@launch
+            trialUnblockAttemptedGuids.add(replacement.guid)
+            val patched = replacement.copy(
+                guid = track.guid,
+                title = track.title.ifBlank { replacement.title },
+                artist = track.artist.ifBlank { replacement.artist },
+                album = track.album.ifBlank { replacement.album },
+                coverId = track.coverId.ifBlank { replacement.coverId },
+                coverUrl = track.coverUrl.ifBlank { replacement.coverUrl },
+                durationMs = track.durationMs.takeIf { it > 0L } ?: replacement.durationMs,
+                isFavorite = repository.isTrackFavorite(track),
+            )
+            val updatedQueue = curState.queue.mapIndexed { idx, q ->
+                if (idx == curState.currentIndex || q.guid == track.guid) patched else q
+            }
+            val platLabel = when (patched.onlineSourcePlatform.trim().lowercase()) {
+                "kuwo", "kw" -> "酷我"
+                "tencent", "qq", "tx" -> "QQ音乐"
+                "kugou", "kg" -> "酷狗"
+                "migu", "mg" -> "咪咕"
+                else -> "完整音源"
+            }
+            _state.update { it.copy(queue = updatedQueue, currentTrack = patched) }
+            AniBoxToast.show("检测到 30 秒试听，已自动切换至${platLabel}完整版")
+            startTrack(patched)
+        }
+    }
+
+    private fun startTrack(rawTrack: MusicTrack) {
+        trialUnblockJob?.cancel()
+        val track = if (!rawTrack.isFavorite && repository.localPlaylists.isFavorite(rawTrack.guid)) {
+            rawTrack.copy(isFavorite = true)
+        } else {
+            rawTrack
+        }
         val (url, headers) = repository.resolvePlayableUrl(track)
         if (url.isBlank()) {
             _state.update {

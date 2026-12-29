@@ -75,6 +75,24 @@ enum class NamidaVisualizerStyle(val id: String, val label: String) {
     }
 }
 
+/**
+ * 首页在线推荐与榜单使用的音乐软件源（对应 NAS 服务端 `/api/v1/music-online/search?source=...`）。
+ */
+enum class MusicOnlineFeedSource(val id: String, val label: String) {
+    NETEASE("netease", "网易云"),
+    TENCENT("tencent", "QQ音乐"),
+    KUGOU("kugou", "酷狗"),
+    KUWO("kuwo", "酷我"),
+    MIGU("migu", "咪咕"),
+    ALL("all", "全平台"),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): MusicOnlineFeedSource =
+            entries.firstOrNull { it.id == raw?.trim()?.lowercase() } ?: NETEASE
+    }
+}
+
 data class MusicPlayerUiSettings(
     val playerStyle: MusicPlayerStyle = MusicPlayerStyle.NAMIDA,
     // YumaPlayer 完整播放器视觉定制项（对齐 CustomizationMenuContent.kt + ShowLyricsPlayerControlsKey）
@@ -95,6 +113,8 @@ data class MusicPlayerUiSettings(
     val namidaDisplayAudioInfo: Boolean = true,
     val namidaShowWaveform: Boolean = true,
     val namidaVisualizerStyle: NamidaVisualizerStyle = NamidaVisualizerStyle.OUTLINE_AND_GLOW,
+    // 首页每日推荐与榜单当前选中的音乐软件源
+    val onlineFeedSource: MusicOnlineFeedSource = MusicOnlineFeedSource.NETEASE,
 )
 
 /**
@@ -119,6 +139,7 @@ object MusicUiPreferences {
     private const val KEY_NAMIDA_AUDIO_INFO = "namida_audio_info"
     private const val KEY_NAMIDA_WAVEFORM = "namida_waveform"
     private const val KEY_NAMIDA_VISUALIZER = "namida_visualizer"
+    private const val KEY_ONLINE_FEED_SOURCE = "online_feed_source"
 
     @Volatile
     private var initialized = false
@@ -151,6 +172,9 @@ object MusicUiPreferences {
                 namidaVisualizerStyle = NamidaVisualizerStyle.fromId(
                     sp.getString(KEY_NAMIDA_VISUALIZER, NamidaVisualizerStyle.OUTLINE_AND_GLOW.id),
                 ),
+                onlineFeedSource = MusicOnlineFeedSource.fromId(
+                    sp.getString(KEY_ONLINE_FEED_SOURCE, MusicOnlineFeedSource.NETEASE.id),
+                ),
             )
             initialized = true
         }
@@ -179,7 +203,12 @@ object MusicUiPreferences {
             .putBoolean(KEY_NAMIDA_AUDIO_INFO, next.namidaDisplayAudioInfo)
             .putBoolean(KEY_NAMIDA_WAVEFORM, next.namidaShowWaveform)
             .putString(KEY_NAMIDA_VISUALIZER, next.namidaVisualizerStyle.id)
+            .putString(KEY_ONLINE_FEED_SOURCE, next.onlineFeedSource.id)
             .apply()
+    }
+
+    fun setOnlineFeedSource(context: Context, source: MusicOnlineFeedSource) {
+        update(context) { it.copy(onlineFeedSource = source) }
     }
 
     fun setPlayerStyle(context: Context, style: MusicPlayerStyle) {

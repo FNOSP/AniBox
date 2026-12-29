@@ -32,6 +32,7 @@ class MusicRepository(
     val apiClient: FnMusicApiClient = FnMusicApiClient(),
     val sessionStore: MusicSessionStore = MusicSessionStore(context),
     val onlineClient: MusicOnlineClient = MusicOnlineClient(context),
+    val localPlaylists: LocalMusicPlaylistStore = LocalMusicPlaylistStore(context),
 ) {
     private val knownMetaByGuid = ConcurrentHashMap<String, MusicTrack>()
 
@@ -211,10 +212,16 @@ class MusicRepository(
     }
 
     suspend fun loadFavorites(): Result<List<MusicTrack>> {
-        val s = sessionStore.load() ?: return Result.failure(IllegalStateException("请先登录飞牛音乐"))
-        return apiClient.fetchFavoriteTracks(s, page = 1, size = 200).map { (list, _) ->
-            enrichTracks(s, list, dropUnresolvableEmpty = false)
+        val localFavs = localPlaylists.snapshot().favorites.tracks
+        val s = sessionStore.load()
+        if (s == null || !s.isValid) {
+            return Result.success(localFavs)
         }
+        val remoteFavs = apiClient.fetchFavoriteTracks(s, page = 1, size = 200)
+            .map { (list, _) -> enrichTracks(s, list, dropUnresolvableEmpty = false) }
+            .getOrDefault(emptyList())
+        val merged = (localFavs + remoteFavs).distinctBy { it.guid }
+        return Result.success(merged)
     }
 
     suspend fun loadHistory(): Result<List<MusicTrack>> {
@@ -251,6 +258,18 @@ class MusicRepository(
     }
 
     suspend fun loadPlaylistDetail(playlist: MusicPlaylist): Result<Pair<MusicPlaylist?, List<MusicTrack>>> {
+        if (playlist.guid == LocalMusicPlaylistStore.FAVORITES_GUID) {
+            val favs = loadFavorites().getOrDefault(emptyList())
+            return Result.success(playlist.copy(trackCount = favs.size) to favs)
+        }
+        if (LocalMusicPlaylistStore.isLocalPlaylistGuid(playlist.guid)) {
+            val entry = localPlaylists.snapshot().findByGuid(playlist.guid)
+            val resolved = entry?.toMusicPlaylist() ?: playlist
+            return Result.success(resolved to (entry?.tracks ?: playlist.preloadedTracks))
+        }
+        if (playlist.guid.startsWith("rec_pl:")) {
+            return onlineClient.fetchRecommendedPlaylistTracks(playlist.guid)
+        }
         if (playlist.isOnlineImported) {
             return Result.success(playlist to playlist.preloadedTracks)
         }
@@ -259,6 +278,74 @@ class MusicRepository(
             pl to enrichTracks(s, list, dropUnresolvableEmpty = false)
         }
     }
+
+    suspend fun loadRecommendedPlaylists(limit: Int = 18): Result<List<MusicPlaylist>> =
+        onlineClient.fetchRecommendedPlaylists(limit)
+
+    suspend fun importRemotePlaylistToLocal(input: String, customName: String = ""): Result<LocalMusicPlaylistEntry> {
+        return onlineClient.importRemotePlaylist(input).map { remote ->
+            val title = customName.trim().ifBlank { remote.name }
+            localPlaylists.createPlaylist(
+                name = title,
+                description = remote.description.ifBlank { "外部链接导入歌单" },
+                initialTracks = remote.preloadedTracks,
+                coverUrl = remote.coverUrl.ifBlank { remote.coverId },
+                isCustomImported = true,
+            )
+        }
+    }
+
+    suspend fun importCustomTextPlaylist(
+        playlistName: String,
+        rawText: String,
+        onProgress: ((done: Int, total: Int) -> Unit)? = null,
+    ): Result<Pair<LocalMusicPlaylistEntry, Int>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (suggested, queries) = LocalMusicPlaylistStore.parseCustomImportText(rawText)
+            if (queries.isEmpty()) error("未识别到可导入的歌曲条目，请每行填写「歌名 - 歌手」或提供 M3U / JSON 文件")
+            val total = queries.size.coerceAtMost(80)
+            val capped = queries.take(total)
+            val matched = mutableListOf<MusicTrack>()
+            val session = sessionStore.load()
+            for ((idx, item) in capped.withIndex()) {
+                val direct = item.directTrack
+                if (direct != null) {
+                    matched.add(direct)
+                    onProgress?.invoke(idx + 1, total)
+                    continue
+                }
+                var pick: MusicTrack? = null
+                if (session != null && session.isValid) {
+                    val fnList = apiClient.searchAll(session, item.searchKeyword).getOrNull()?.first.orEmpty()
+                    pick = fnList.firstOrNull {
+                        it.displayTitle.contains(item.title, ignoreCase = true) ||
+                            item.title.contains(it.displayTitle, ignoreCase = true)
+                    } ?: fnList.firstOrNull()
+                }
+                if (pick == null && onlineClient.isPaired()) {
+                    val onlineList = onlineClient.searchTracks(item.searchKeyword, count = 4).getOrDefault(emptyList())
+                    pick = onlineList.firstOrNull {
+                        it.displayTitle.contains(item.title, ignoreCase = true) ||
+                            item.title.contains(it.displayTitle, ignoreCase = true)
+                    } ?: onlineList.firstOrNull()
+                }
+                if (pick != null) matched.add(pick)
+                onProgress?.invoke(idx + 1, total)
+            }
+            if (matched.isEmpty()) error("未能从飞牛曲库或在线音乐源匹配到任何歌曲，请确认连接状态")
+            val finalName = playlistName.trim().ifBlank { suggested ?: "导入歌单" }
+            val created = localPlaylists.createPlaylist(
+                name = finalName,
+                description = "自定义导入（匹配 ${matched.size}/$total 首）",
+                initialTracks = matched,
+                isCustomImported = true,
+            )
+            created to total
+        }
+    }
+
+    suspend fun findFullVersionForTrial(track: MusicTrack): MusicTrack? =
+        onlineClient.findFullTrackReplacement(track)
 
     suspend fun loadFolderEntries(parentPath: String = ""): Result<List<MusicFolderEntry>> {
         val s = sessionStore.load() ?: return Result.failure(IllegalStateException("请先登录飞牛音乐"))
@@ -289,19 +376,38 @@ class MusicRepository(
         )
     }
 
-    suspend fun loadOnlineChannel(keyword: String, count: Int = 18): Result<List<MusicTrack>> =
-        onlineClient.fetchChannelTracks(keyword, count)
+    suspend fun loadOnlineChannel(
+        keyword: String,
+        source: String = "",
+        count: Int = 18,
+    ): Result<List<MusicTrack>> = onlineClient.fetchChannelTracks(keyword, source, count)
+
+    suspend fun loadOnlineDailyBySource(
+        source: String = "netease",
+        count: Int = 18,
+    ): Result<List<MusicTrack>> = onlineClient.fetchDailyBySource(source, count)
 
     suspend fun saveOnlineTrackToNas(track: MusicTrack): Result<String> =
         onlineClient.saveTrackToNas(track)
 
+    fun isTrackFavorite(track: MusicTrack?): Boolean {
+        if (track == null) return false
+        return track.isFavorite || localPlaylists.isFavorite(track.guid)
+    }
+
     suspend fun toggleFavorite(track: MusicTrack): Result<Boolean> {
+        val currentFav = isTrackFavorite(track)
+        val next = !currentFav
         if (track.source != MusicTrackSource.FN_NAS) {
-            return Result.failure(IllegalStateException("仅飞牛音乐曲库支持云端红心收藏"))
+            localPlaylists.syncFavoriteState(track, next)
+            return Result.success(next)
         }
-        val s = sessionStore.load() ?: return Result.failure(IllegalStateException("请先登录飞牛音乐"))
-        val next = !track.isFavorite
-        return apiClient.setTrackFavorite(s, track.guid, next).map { next }
+        val s = sessionStore.load()
+        if (s != null && s.isValid) {
+            apiClient.setTrackFavorite(s, track.guid, next)
+        }
+        localPlaylists.syncFavoriteState(track, next)
+        return Result.success(next)
     }
 
     suspend fun loadLyrics(track: MusicTrack): MusicLyricsDocument {

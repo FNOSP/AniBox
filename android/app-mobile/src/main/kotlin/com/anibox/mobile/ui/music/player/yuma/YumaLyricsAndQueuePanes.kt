@@ -104,6 +104,7 @@ import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.music.playback.MusicPlaybackState
 import com.anibox.mobile.ui.components.AniBoxToast
+import com.anibox.mobile.ui.music.components.MusicMarqueeText
 import com.anibox.mobile.ui.music.components.YumaCoverImage
 import com.anibox.mobile.ui.music.components.YumaPlayingWaveIndicator
 import com.anibox.mobile.ui.music.components.formatMusicDuration
@@ -114,6 +115,7 @@ import com.anibox.mobile.ui.music.theme.YumaDotMatrixFont
 import com.anibox.mobile.ui.music.theme.YumaLyricsFont
 import com.anibox.mobile.ui.music.theme.YumaPoppinsFont
 import com.anibox.mobile.ui.music.theme.yumaClickable
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -236,22 +238,20 @@ fun YumaFullLyricsPane(
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
+                    MusicMarqueeText(
                         text = track.displayTitle,
+                        color = Color.White,
+                        fontSize = 14.sp,
                         fontFamily = YumaPoppinsFont,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.basicMarquee(),
+                        resetKey = track.guid,
                     )
-                    Text(
+                    MusicMarqueeText(
                         text = track.displayArtist,
-                        fontFamily = YumaPoppinsFont,
-                        fontSize = 12.sp,
                         color = Color(0xD9FFFFFF),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 12.sp,
+                        fontFamily = YumaPoppinsFont,
+                        resetKey = track.guid,
                     )
                 }
                 Box(
@@ -761,12 +761,15 @@ fun YumaFullQueuePane(
         }
     }
 
+    val layout = LocalAniBoxLayout.current
+    val isLandscape = layout.isLandscapeWide
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // 顶部全幅沉浸渐隐封面（精确对应 queue.png 上半部）
+        // 顶部全幅沉浸渐隐封面（精确对应 queue.png 上半部；横屏/车机下收紧高度让队列列表完整可见）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(410.dp),
+                .height(if (isLandscape) 180.dp else 410.dp),
         ) {
             YumaCoverImage(
                 repository = repository,
@@ -860,59 +863,59 @@ fun YumaFullQueuePane(
                 }
             }
 
-            Spacer(modifier = Modifier.height(78.dp))
+            Spacer(modifier = Modifier.height(if (isLandscape) 6.dp else 78.dp))
 
-            // 封面左下歌名 + 歌手（对齐 queue.png）
+            // 封面左下歌名 + 歌手（对齐 queue.png，支持无限跑马灯）
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp),
             ) {
-                Text(
+                MusicMarqueeText(
                     text = track.displayTitle,
+                    color = Color.White,
+                    fontSize = if (isLandscape) 18.sp else 21.sp,
                     fontFamily = YumaDotMatrixFont,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 21.sp,
-                    color = Color.White,
-                    maxLines = 1,
-                    modifier = Modifier.basicMarquee(),
+                    resetKey = track.guid,
                 )
-                Text(
+                MusicMarqueeText(
                     text = track.displayArtist,
-                    fontFamily = YumaPoppinsFont,
-                    fontSize = 14.5.sp,
                     color = Color.White.copy(alpha = 0.86f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    fontSize = if (isLandscape) 13.sp else 14.5.sp,
+                    fontFamily = YumaPoppinsFont,
+                    resetKey = track.guid,
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            if (!isLandscape) {
+                Spacer(modifier = Modifier.height(6.dp))
 
-            YumaFullSeekBar(
-                positionMs = positionMs,
-                durationMs = state.durationMs.takeIf { it > 0L } ?: track.durationMs,
-                accentColor = vibrant,
-                isPlaying = state.isPlaying,
-                sliderStyle = uiSettings.yumaSliderStyle,
-                showCodecBadge = false,
-                codecBadge = "",
-                sleepTimerRemainingSeconds = null,
-                sleepAfterCurrentTrack = false,
-                showSleepBadgeInline = false,
-                onSeek = { engine.seekTo(it) },
-            )
+                YumaFullSeekBar(
+                    positionMs = positionMs,
+                    durationMs = state.durationMs.takeIf { it > 0L } ?: track.durationMs,
+                    accentColor = vibrant,
+                    isPlaying = state.isPlaying,
+                    sliderStyle = uiSettings.yumaSliderStyle,
+                    showCodecBadge = false,
+                    codecBadge = "",
+                    sleepTimerRemainingSeconds = null,
+                    sleepAfterCurrentTrack = false,
+                    showSleepBadgeInline = false,
+                    onSeek = { engine.seekTo(it) },
+                )
 
-            Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-            YumaTransportControlsCapsule(
-                state = state,
-                vibrant = vibrant,
-                engine = engine,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
+                YumaTransportControlsCapsule(
+                    state = state,
+                    vibrant = vibrant,
+                    engine = engine,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+            }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(if (isLandscape) 10.dp else 16.dp))
 
             // 下半部 32dp 圆角顶部玻璃描边队列抽屉（1:1 复刻 PlayerOverlaySheet.kt + queue.png）
             val sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)

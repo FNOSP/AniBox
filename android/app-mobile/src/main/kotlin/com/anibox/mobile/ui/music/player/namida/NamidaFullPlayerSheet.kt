@@ -117,6 +117,7 @@ import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.music.playback.MusicPlaybackState
 import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.music.components.MusicAddToPlaylistSheet
+import com.anibox.mobile.ui.music.components.MusicMarqueeText
 import com.anibox.mobile.ui.music.components.YumaCoverImage
 import com.anibox.mobile.ui.music.components.formatMusicDuration
 import com.anibox.mobile.ui.music.theme.MusicUiPreferences
@@ -126,6 +127,7 @@ import com.anibox.mobile.ui.music.theme.NamidaLexendFont
 import com.anibox.mobile.ui.music.theme.NamidaVisualizerStyle
 import com.anibox.mobile.ui.music.theme.rememberNamidaColors
 import com.anibox.mobile.ui.music.theme.yumaClickable
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -190,37 +192,62 @@ fun NamidaFullPlayerSheet(
     val bgBrush = Brush.verticalGradient(
         listOf(colors.playerPanelTopTint, colors.playerPanelBg, colors.playerPanelBottomTint),
     )
+    val layout = LocalAniBoxLayout.current
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(bgBrush),
     ) {
-        NamidaPlayerMainContent(
-            track = track,
-            isFavorited = track.isFavorite || localPlaylistsSnap.isFavorite(track.guid),
-            state = state,
-            positionMs = positionMs,
-            activeLyricIndex = activeLyricIndex,
-            showInlineLyrics = showInlineLyrics,
-            displayRemainingTime = uiSettings.namidaDisplayRemainingTime,
-            visualizerStyle = uiSettings.namidaVisualizerStyle,
-            colors = colors,
-            repository = repository,
-            engine = engine,
-            onCollapse = onCollapse,
-            onToggleInlineLyrics = {
-                MusicUiPreferences.update(context) { it.copy(namidaLyricsOverlayEnabled = !it.namidaLyricsOverlayEnabled) }
-            },
-            onOpenFullLyrics = { activeOverlay = NamidaOverlaySheet.FULL_LYRICS },
-            onOpenQueue = { activeOverlay = NamidaOverlaySheet.QUEUE },
-            onOpenSoundControl = { activeOverlay = NamidaOverlaySheet.SOUND_CONTROL },
-            onOpenTrackMenu = { activeOverlay = NamidaOverlaySheet.TRACK_MENU },
-            onOpenAddToPlaylist = { activeOverlay = NamidaOverlaySheet.ADD_TO_PLAYLIST },
-            onToggleRemainingTime = {
-                MusicUiPreferences.update(context) { it.copy(namidaDisplayRemainingTime = !it.namidaDisplayRemainingTime) }
-            },
-        )
+        if (layout.isLandscapeWide) {
+            NamidaLandscapePlayerContent(
+                track = track,
+                isFavorited = track.isFavorite || localPlaylistsSnap.isFavorite(track.guid),
+                state = state,
+                positionMs = positionMs,
+                activeLyricIndex = activeLyricIndex,
+                displayRemainingTime = uiSettings.namidaDisplayRemainingTime,
+                visualizerStyle = uiSettings.namidaVisualizerStyle,
+                colors = colors,
+                repository = repository,
+                engine = engine,
+                onCollapse = onCollapse,
+                onOpenFullLyrics = { activeOverlay = NamidaOverlaySheet.FULL_LYRICS },
+                onOpenQueue = { activeOverlay = NamidaOverlaySheet.QUEUE },
+                onOpenSoundControl = { activeOverlay = NamidaOverlaySheet.SOUND_CONTROL },
+                onOpenTrackMenu = { activeOverlay = NamidaOverlaySheet.TRACK_MENU },
+                onOpenAddToPlaylist = { activeOverlay = NamidaOverlaySheet.ADD_TO_PLAYLIST },
+                onToggleRemainingTime = {
+                    MusicUiPreferences.update(context) { it.copy(namidaDisplayRemainingTime = !it.namidaDisplayRemainingTime) }
+                },
+            )
+        } else {
+            NamidaPlayerMainContent(
+                track = track,
+                isFavorited = track.isFavorite || localPlaylistsSnap.isFavorite(track.guid),
+                state = state,
+                positionMs = positionMs,
+                activeLyricIndex = activeLyricIndex,
+                showInlineLyrics = showInlineLyrics,
+                displayRemainingTime = uiSettings.namidaDisplayRemainingTime,
+                visualizerStyle = uiSettings.namidaVisualizerStyle,
+                colors = colors,
+                repository = repository,
+                engine = engine,
+                onCollapse = onCollapse,
+                onToggleInlineLyrics = {
+                    MusicUiPreferences.update(context) { it.copy(namidaLyricsOverlayEnabled = !it.namidaLyricsOverlayEnabled) }
+                },
+                onOpenFullLyrics = { activeOverlay = NamidaOverlaySheet.FULL_LYRICS },
+                onOpenQueue = { activeOverlay = NamidaOverlaySheet.QUEUE },
+                onOpenSoundControl = { activeOverlay = NamidaOverlaySheet.SOUND_CONTROL },
+                onOpenTrackMenu = { activeOverlay = NamidaOverlaySheet.TRACK_MENU },
+                onOpenAddToPlaylist = { activeOverlay = NamidaOverlaySheet.ADD_TO_PLAYLIST },
+                onToggleRemainingTime = {
+                    MusicUiPreferences.update(context) { it.copy(namidaDisplayRemainingTime = !it.namidaDisplayRemainingTime) }
+                },
+            )
+        }
 
         // 上滑播放队列层（苹果风自然弹簧上滑）
         AnimatedVisibility(
@@ -393,14 +420,14 @@ private fun NamidaPlayerMainContent(
                     color = colors.onSecondaryContainer.copy(alpha = 0.72f),
                     maxLines = 1,
                 )
-                Text(
+                MusicMarqueeText(
                     text = track.album.ifBlank { state.queueSourceTitle.ifBlank { "正在播放" } },
+                    color = colors.onSecondaryContainer.copy(alpha = 0.92f),
+                    fontSize = 15.5.sp,
                     fontFamily = NamidaLexendFont,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.5.sp,
-                    color = colors.onSecondaryContainer.copy(alpha = 0.92f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    resetKey = track.guid,
                 )
             }
 
@@ -630,24 +657,22 @@ private fun NamidaPlayerMainContent(
                     .clickable(onClick = onOpenTrackMenu)
                     .padding(end = 10.dp),
             ) {
-                Text(
+                MusicMarqueeText(
                     text = track.displayTitle,
+                    color = colors.textLarge,
+                    fontSize = 20.sp,
                     fontFamily = NamidaLexendFont,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 20.sp,
-                    color = colors.textLarge,
-                    maxLines = 1,
-                    modifier = Modifier.basicMarquee(),
+                    resetKey = track.guid,
                 )
                 Spacer(modifier = Modifier.height(3.dp))
-                Text(
+                MusicMarqueeText(
                     text = track.displayArtist,
+                    color = colors.textMedium,
+                    fontSize = 15.sp,
                     fontFamily = NamidaLexendFont,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 15.sp,
-                    color = colors.textMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    resetKey = track.guid,
                 )
             }
 
@@ -846,7 +871,7 @@ private fun NamidaPlayerMainContent(
  * - 居中 `56dp` 圆形斜向渐变 + `blurRadius = 8dp` 发光投影主按钮（按压缩放 `0.97f`）
  */
 @Composable
-private fun NamidaTransportRow(
+internal fun NamidaTransportRow(
     positionMs: Long,
     durationMs: Long,
     isPlaying: Boolean,
@@ -1003,13 +1028,14 @@ private fun NamidaTransportRow(
  * - 交互：单击当前居中行或任意空白处即丝滑切回封面模式；单击其他非当前行跳转该句进度；右下角保留返回封面与全屏歌词快捷钮。
  */
 @Composable
-private fun NamidaInCardLyricsOverlay(
+internal fun NamidaInCardLyricsOverlay(
     state: MusicPlaybackState,
     activeLyricIndex: Int,
     colors: NamidaColorScheme,
     onSeekLine: (Long) -> Unit,
     onReturnToCover: () -> Unit,
     onExpandFullScreen: () -> Unit,
+    showReturnCoverButton: Boolean = true,
 ) {
     val listState = rememberLazyListState()
     var userScrollUntilMs by remember(state.currentTrack?.guid) { mutableLongStateOf(0L) }
@@ -1197,20 +1223,22 @@ private fun NamidaInCardLyricsOverlay(
                 .align(Alignment.BottomEnd)
                 .padding(end = 14.dp, bottom = 8.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .yumaClickable(pressedScale = 0.88f, onClick = onReturnToCover)
-                    .clip(CircleShape)
-                    .background(colors.scaffold.copy(alpha = 0.65f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Album,
-                    contentDescription = "返回封面",
-                    tint = colors.onSurface.copy(alpha = 0.84f),
-                    modifier = Modifier.size(17.dp),
-                )
+            if (showReturnCoverButton) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .yumaClickable(pressedScale = 0.88f, onClick = onReturnToCover)
+                        .clip(CircleShape)
+                        .background(colors.scaffold.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Album,
+                        contentDescription = "返回封面",
+                        tint = colors.onSurface.copy(alpha = 0.84f),
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
             }
             Box(
                 modifier = Modifier
@@ -1338,24 +1366,24 @@ private fun NamidaFullScreenLyricsOverlay(
                         .align(Alignment.Center)
                         .padding(horizontal = 52.dp),
                 ) {
-                    Text(
+                    MusicMarqueeText(
                         text = track.displayTitle,
+                        color = colors.textLarge,
+                        fontSize = 17.sp,
                         fontFamily = NamidaLexendFont,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 17.sp,
-                        color = colors.textLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        resetKey = track.guid,
                     )
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(
+                    MusicMarqueeText(
                         text = track.displayArtist,
+                        color = colors.textMedium,
+                        fontSize = 15.sp,
                         fontFamily = NamidaLexendFont,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        color = colors.textMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        resetKey = track.guid,
                     )
                 }
 
@@ -1569,7 +1597,7 @@ private fun NamidaFullScreenLyricsOverlay(
 }
 
 @Composable
-private fun NamidaBottomIconButton(
+internal fun NamidaBottomIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
     tint: Color,

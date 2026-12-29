@@ -113,6 +113,7 @@ import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.music.playback.MusicPlaybackState
 import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.music.components.MusicAddToPlaylistSheet
+import com.anibox.mobile.ui.music.components.MusicMarqueeText
 import com.anibox.mobile.ui.music.components.YumaCoverImage
 import com.anibox.mobile.ui.music.theme.rememberAniBoxMusicGlassColors
 import com.anibox.mobile.ui.music.theme.MusicPlayerStyle
@@ -124,6 +125,7 @@ import com.anibox.mobile.ui.music.theme.YumaPlayerBgStyle
 import com.anibox.mobile.ui.music.theme.YumaPoppinsFont
 import com.anibox.mobile.ui.music.theme.buildYumaPlayerGradientBrush
 import com.anibox.mobile.ui.music.theme.yumaClickable
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -283,27 +285,50 @@ fun YumaCompletePlayerSheet(
             label = "yumaMainPaneSwitch",
         ) { pane ->
             when (pane) {
-                YumaPlayerPane.COVER -> YumaCoverStage(
-                    track = track,
-                    isFavorited = track.isFavorite || localPlaylistsSnap.isFavorite(track.guid),
-                    state = state,
-                    positionMs = positionMs,
-                    adjustedPosMs = adjustedPosMs,
-                    activeLyricIndex = activeLyricIndex,
-                    uiSettings = uiSettings,
-                    vibrant = vibrant,
-                    darkMuted = darkMuted,
-                    repository = repository,
-                    engine = engine,
-                    onCollapse = onCollapse,
-                    onOpenLyrics = { activePane = YumaPlayerPane.LYRICS },
-                    onOpenQueue = { activePane = YumaPlayerPane.QUEUE },
-                    onOpenOptions = { optionsMenuScreen = it },
-                    onOpenAddToPlaylist = { showAddToPlaylist = true },
-                    onToggleImmersive = {
-                        MusicUiPreferences.update(context) { it.copy(yumaImmersiveMode = !it.yumaImmersiveMode) }
-                    },
-                )
+                YumaPlayerPane.COVER -> {
+                    val layout = LocalAniBoxLayout.current
+                    if (layout.isLandscapeWide) {
+                        YumaLandscapePlayerContent(
+                            track = track,
+                            isFavorited = track.isFavorite || localPlaylistsSnap.isFavorite(track.guid),
+                            state = state,
+                            positionMs = positionMs,
+                            activeLyricIndex = activeLyricIndex,
+                            uiSettings = uiSettings,
+                            vibrant = vibrant,
+                            darkMuted = darkMuted,
+                            repository = repository,
+                            engine = engine,
+                            onCollapse = onCollapse,
+                            onOpenLyrics = { activePane = YumaPlayerPane.LYRICS },
+                            onOpenQueue = { activePane = YumaPlayerPane.QUEUE },
+                            onOpenOptions = { optionsMenuScreen = it },
+                            onOpenAddToPlaylist = { showAddToPlaylist = true },
+                        )
+                    } else {
+                        YumaCoverStage(
+                            track = track,
+                            isFavorited = track.isFavorite || localPlaylistsSnap.isFavorite(track.guid),
+                            state = state,
+                            positionMs = positionMs,
+                            adjustedPosMs = adjustedPosMs,
+                            activeLyricIndex = activeLyricIndex,
+                            uiSettings = uiSettings,
+                            vibrant = vibrant,
+                            darkMuted = darkMuted,
+                            repository = repository,
+                            engine = engine,
+                            onCollapse = onCollapse,
+                            onOpenLyrics = { activePane = YumaPlayerPane.LYRICS },
+                            onOpenQueue = { activePane = YumaPlayerPane.QUEUE },
+                            onOpenOptions = { optionsMenuScreen = it },
+                            onOpenAddToPlaylist = { showAddToPlaylist = true },
+                            onToggleImmersive = {
+                                MusicUiPreferences.update(context) { it.copy(yumaImmersiveMode = !it.yumaImmersiveMode) }
+                            },
+                        )
+                    }
+                }
 
                 YumaPlayerPane.LYRICS -> YumaFullLyricsPane(
                     track = track,
@@ -513,14 +538,14 @@ private fun YumaCoverStage(
                             color = Color.White.copy(alpha = 0.62f),
                             maxLines = 1,
                         )
-                        Text(
+                        MusicMarqueeText(
                             text = subtitle,
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 13.sp,
                             fontFamily = YumaPoppinsFont,
                             fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = Color.White.copy(alpha = 0.92f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            resetKey = track.guid,
                         )
                     }
 
@@ -795,23 +820,21 @@ private fun YumaCoverStage(
                     .padding(horizontal = 18.dp, vertical = 6.dp),
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text(
+                    MusicMarqueeText(
                         text = track.displayTitle,
+                        color = Color.White,
+                        fontSize = 22.sp,
                         fontFamily = YumaDotMatrixFont,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.basicMarquee(),
+                        resetKey = track.guid,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(
+                    MusicMarqueeText(
                         text = track.displayArtist,
-                        fontFamily = YumaPoppinsFont,
-                        fontSize = 16.sp,
                         color = Color(0xF2FFFFFF),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 16.sp,
+                        fontFamily = YumaPoppinsFont,
+                        resetKey = track.guid,
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1117,7 +1140,7 @@ internal fun YumaTransportControlsCapsule(
  * - `scaleX/Y = 1.04f` 叠加播放期轻微呼吸脉动（`+0.045f`），不裁切边界让封面边缘色彩向四周自然溢彩，同时沿圆角边缘描一层柔化呼吸流光圈
  */
 @Composable
-private fun YumaCoverGlowBackdrop(
+internal fun YumaCoverGlowBackdrop(
     repository: MusicRepository,
     coverIdOrUrl: String?,
     vibrant: Color,

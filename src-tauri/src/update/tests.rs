@@ -110,6 +110,34 @@ fn manifest_falls_back_to_tag_name() {
 }
 
 #[test]
+fn manifest_parses_cnb_desktop_shape_with_both_date_and_published_at() {
+    let m: Manifest = serde_json::from_str(
+        r#"{
+            "platform": "desktop",
+            "version": "4.8.0",
+            "tag": "v4.8.0",
+            "date": "2026-12-26",
+            "publishedAt": "2026-12-26T07:44:53.324Z",
+            "type": "full",
+            "downloadUrl": "https://cnb.cool/anibox-releases/app/-/releases/download/v4.8.0/AniBox_4.8.0_x64-setup.exe",
+            "htmlUrl": "https://690075.xyz",
+            "notes": "桌面端 v4.8.0"
+        }"#,
+    )
+    .expect("CNB update-desktop.json 不应报 duplicate field 'date'");
+    assert_eq!(m.raw_version(), "4.8.0");
+    assert_eq!(m.tag_name, "v4.8.0");
+    assert_eq!(m.effective_date(), "2026-12-26");
+
+    let m_only_pub: Manifest = serde_json::from_str(
+        r#"{"tag":"v4.8.1","publishedAt":"2026-12-29T05:00:00Z"}"#,
+    )
+    .unwrap();
+    assert_eq!(m_only_pub.raw_version(), "v4.8.1");
+    assert_eq!(m_only_pub.effective_date(), "2026-12-29T05:00:00Z");
+}
+
+#[test]
 fn path_traversal_is_rejected() {
     assert!(sanitize_rel_path("../secret.js").is_err());
     assert!(sanitize_rel_path("assets/../../x.js").is_err());

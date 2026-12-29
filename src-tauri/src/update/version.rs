@@ -256,10 +256,13 @@ pub(super) fn emit_progress(
 pub(super) struct Manifest {
     #[serde(default)]
     pub(super) version: String,
-    #[serde(default, alias = "tag_name", alias = "tagName")]
+    #[serde(default, alias = "tag", alias = "tag_name", alias = "tagName")]
     pub(super) tag_name: String,
-    #[serde(default, alias = "publishedAt")]
+    #[serde(default)]
     pub(super) date: String,
+    /// 兼容同时包含 `date` 与 `publishedAt` 的 CNB 更新清单，避免 serde `alias` 触发 `duplicate field 'date'` 失败。
+    #[serde(default, rename = "publishedAt", alias = "published_at")]
+    pub(super) published_at: String,
     #[serde(default, alias = "changelog")]
     pub(super) notes: String,
     #[serde(default, rename = "downloadUrl", alias = "download_url")]
@@ -276,6 +279,14 @@ impl Manifest {
             self.version.trim().to_string()
         } else {
             self.tag_name.trim().to_string()
+        }
+    }
+
+    pub(super) fn effective_date(&self) -> &str {
+        if !self.date.trim().is_empty() {
+            self.date.trim()
+        } else {
+            self.published_at.trim()
         }
     }
 }

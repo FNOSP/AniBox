@@ -253,13 +253,14 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
         None
     };
 
+    let published_at = m.effective_date().to_string();
     let info = UpdateInfo {
         has_update,
         current_version: current,
         latest_version: latest,
         update_type,
         notes: m.notes,
-        published_at: m.date,
+        published_at,
         download_url,
         patch_url,
         html_url,

@@ -198,7 +198,10 @@ export function SubtitleStyleSection() {
       });
   };
 
-  const previewFontSize = Math.round(16 * cfg.scale);
+  // 50%~250% 线性放大，250%~500% 在预览小窗内柔和收敛避免撑破布局（实际播放器按真实百分比渲染）
+  const previewFontSize = Math.round(
+    cfg.scale <= 2.5 ? 16 * cfg.scale : 40 + (cfg.scale - 2.5) * 6,
+  );
   const previewBottomPct = Math.max(4, Math.min(82, 100 - cfg.pos + 6));
   const previewTopPct = Math.max(4, Math.min(72, cfg.secondaryPos + 5));
   const outlinePx = Math.max(0, Math.min(3, cfg.borderSize * 0.6));
@@ -247,7 +250,7 @@ export function SubtitleStyleSection() {
           className="sub-preview-main"
           style={{
             bottom: `${previewBottomPct}%`,
-            fontSize: `${Math.max(12, Math.min(30, previewFontSize))}px`,
+            fontSize: `${Math.max(12, Math.min(54, previewFontSize))}px`,
             color: hexToRgba(cfg.color, cfg.opacity),
             fontWeight: cfg.bold ? 700 : 500,
             fontFamily: cfg.font || undefined,
@@ -271,7 +274,7 @@ export function SubtitleStyleSection() {
               type="range"
               className="sub-ctl-range"
               min={0.5}
-              max={2.5}
+              max={5}
               step={0.05}
               value={cfg.scale}
               aria-label="字幕字号缩放"

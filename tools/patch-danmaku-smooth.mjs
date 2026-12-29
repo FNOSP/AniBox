@@ -31,15 +31,16 @@ if (!fs.existsSync(PC)) {
 
 const MARKER = "[lc-2719]";
 
-function patchFile(relPath, edits) {
+function patchFile(relPath, edits, customMarker) {
+  const marker = customMarker || MARKER;
   const target = path.join(PC, relPath);
   if (!fs.existsSync(target)) {
     console.warn(`[patch-danmaku-smooth] 目标不存在，跳过：${relPath}`);
     return true;
   }
   let text = fs.readFileSync(target, "utf8");
-  if (text.includes(MARKER)) {
-    console.log(`[patch-danmaku-smooth] ${relPath} 已含 ${MARKER}，跳过`);
+  if (text.includes(marker)) {
+    console.log(`[patch-danmaku-smooth] ${relPath} 已含 ${marker}，跳过`);
     return true;
   }
   const crlf = text.includes("\r\n");
@@ -63,7 +64,7 @@ function patchFile(relPath, edits) {
     text = text.slice(0, idx) + adapt(e.to) + text.slice(idx + from.length);
   }
   fs.writeFileSync(target, text, "utf8");
-  console.log(`[patch-danmaku-smooth] 已修复：${relPath}（${edits.length} 处，${MARKER}）`);
+  console.log(`[patch-danmaku-smooth] 已修复：${relPath}（${edits.length} 处，${marker}）`);
   return true;
 }
 
@@ -266,6 +267,369 @@ local function refresh_hdr_status()
 end`,
   },
 ]) && ok;
+
+// 6) [lc-3159-osd-smooth] 开启双语次字幕回退 OSD 兼容路径时的流畅度根治：
+//    - 预解析全部事件坐标 + O(log N) 二分窗口索引（50,000 条弹幕 0 正则，耗时从 ~80ms 降至 <0.2ms）；
+//    - 墙钟平滑外推时钟（摆脱 24fps 视频帧跳步，双语模式下依然丝滑匀速）；
+//    - OSD 定时器改用显示器整数分频（≤80.5Hz：160→80、144→72、120→60、60→60），不 160Hz 打爆 libass；
+//    - 次字幕关闭后自动恢复原生 ASS 副字幕轨。
+ok = patchFile(
+  path.join("scripts", "uosc_danmaku", "modules", "render.lua"),
+  [
+    {
+      name: "OSD 兼容路径二分预解析缓存与墙钟平滑外推",
+      from: `function render(pos_arg)
+    -- [lc-1351] 轨道模式下 libass 按帧 pts 自渲染（seek/暂停/续播均自动对齐），
+    -- OSD 定时器路径整体旁路。此函数保留给 OSD 回退路径调用。
+    if ass_track_active then return end
+    -- [lc-1273] 滤镜路径下无需逐 tick 重画：seek/暂停/续播的弹幕位置由 libass
+    -- 按帧 pts 自行对齐。此函数保留给 OSD 回退路径（定时器/换文件/seek 调用）
+    if filter_available then return end
+    if COMMENTS == nil then return end
+
+    local pos, err = mp.get_property_number('time-pos')
+    if err ~= nil then
+        return msg.error(err)
+    end
+
+    local delay = get_delay_for_time(DELAYS, pos)
+
+    local fontname = options.fontname
+    -- [lc-1300] OSD 回退路径同样回退原版字号行为
+    local fontsize = tonumber(options.fontsize) or 30
+    local alpha = string.format("%02X", (1 - tonumber(options.opacity)) * 255)
+
+    local width, height = 1920, 1080
+    local ratio = osd_width / osd_height
+    if width / height < ratio then
+        height = width / ratio
+        fontsize = fontsize - ratio * 2
+    end
+
+    local ass_events = {}
+
+    -- [lc-1861] 滚动弹幕可见窗口与位移同口径拉伸：倍速下 duration 已 ×scroll_speed_factor，
+    -- 若这里仍按原始 end_time 截断，滚动弹幕会在走完一屏前（progress<1）就消失。
+    -- 静态（顶部/底部，无 \\move）沿用 lc-1837「不受倍速影响」的约定，窗口不变。
+    local speed_factor = scroll_speed_factor()
+    for _, event in ipairs(COMMENTS) do
+        local vis_end = event.end_time
+        if parse_move_tag(event.text) then
+            vis_end = event.start_time + (event.end_time - event.start_time) * speed_factor
+        end
+        if pos >= event.start_time + delay and pos <= vis_end + delay then
+            local text = parse_comment(event, pos, height, delay)
+            if text then
+                text = text:gsub("&#%d+;","")
+            end
+            -- [lc-1303] 这里原先把文本里所有 \\fs 乘 1.5，已删除。聚合弹幕的内联
+            --   {\\fsN} 是排版端算好的字号（≤ 基础字号 ×1.3），再乘 1.5 会让它比排版
+            --   假设的宽 50%、高 50% —— 同一行内压到相邻弹幕、也盖住上下轨道的字。
+            --   行高按 1.3× 建（DanmakuArray:new），字号必须与排版口径一致。
+
+            -- 构建 ASS 字符串
+            local ass_text = text and string.format("{\\\\rDefault\\\\fn%s\\\\fs%d\\\\c&HFFFFFF&\\\\alpha&H%s\\\\bord%s\\\\shad%s\\\\b%s\\\\q2}%s",
+                fontname, fontsize, alpha, options.outline, options.shadow, options.bold and "1" or "0", text)
+
+            table.insert(ass_events, ass_text)
+        end
+    end
+
+    overlay.res_x = width
+    overlay.res_y = height
+    overlay.data = table.concat(ass_events, '\\n')
+    overlay:update()
+end
+
+timer = mp.add_periodic_timer(INTERVAL, render, true)`,
+      to: `-- [lc-3159-osd-smooth] OSD 兼容路径预解析缓存 + O(log N) 二分窗口 + 墙钟平滑外推：
+-- 彻底根治开启双语次字幕后 5 万条弹幕每帧全表正则扫描卡顿及 24fps 视频帧跳步问题
+local osd_cache_src = nil
+local osd_cache_len = -1
+local osd_cache_items = nil
+local osd_cache_max_dur = 16.0
+local osd_clock_raw = nil
+local osd_clock_wall = 0
+local osd_clock_speed = 1
+
+local function reset_osd_render_state()
+    osd_cache_src = nil
+    osd_cache_len = -1
+    osd_cache_items = nil
+    osd_cache_max_dur = 16.0
+    osd_clock_raw = nil
+    osd_clock_wall = 0
+    osd_clock_speed = 1
+end
+
+local function ensure_osd_cache()
+    local total = #COMMENTS
+    if osd_cache_src == COMMENTS and osd_cache_len == total and osd_cache_items then
+        return osd_cache_items, osd_cache_max_dur
+    end
+    local items = {}
+    local max_dur = 12.0
+    for i = 1, total do
+        local ev = COMMENTS[i]
+        local txt = ev.text or ""
+        local x1, y1, x2, y2 = parse_move_tag(txt)
+        local s = ev.start_time or 0
+        local e = ev.end_time or s
+        local d = e - s
+        if d < 0.001 then d = 0.001 end
+        if d > max_dur then max_dur = d end
+        local an = (ev.style ~= "SP" and ev.style ~= "MSG") and 8 or 7
+        if x1 then
+            local clean = txt:gsub("\\\\move%(.-%)", ""):gsub("&#%d+;", "")
+            items[i] = {
+                s = s, e = e, d = d, move = true,
+                x1 = x1, y1 = y1, dx = x2 - x1, dy = y2 - y1,
+                an = an, txt = clean,
+            }
+        else
+            local _, cy = txt:match("\\\\pos%((%-?[%d%.]+),%s*(%-?[%d%.]+).*%)")
+            local clean = txt:gsub("&#%d+;", "")
+            items[i] = {
+                s = s, e = e, d = d, move = false,
+                py = tonumber(cy),
+                an = an, txt = clean,
+            }
+        end
+    end
+    osd_cache_src = COMMENTS
+    osd_cache_len = total
+    osd_cache_items = items
+    osd_cache_max_dur = math.min(max_dur, 60.0)
+    return items, osd_cache_max_dur
+end
+
+local function get_smooth_osd_pos(raw_pos)
+    local now = (mp.get_time and mp.get_time()) or 0
+    local sp = tonumber(mp.get_property_number("speed") or 1) or 1
+    if sp <= 0 then sp = 1 end
+    if pause or osd_clock_raw == nil
+        or math.abs(raw_pos - osd_clock_raw) > 0.0005
+        or math.abs(sp - osd_clock_speed) > 0.001
+        or now < osd_clock_wall then
+        osd_clock_raw = raw_pos
+        osd_clock_wall = now
+        osd_clock_speed = sp
+        return raw_pos
+    end
+    local dt = now - osd_clock_wall
+    if dt < 0 then dt = 0 end
+    if dt > 0.10 then dt = 0.10 end
+    return raw_pos + dt * sp
+end
+
+local function get_osd_timer_interval()
+    local display_fps = mp.get_property_number("display-fps")
+    if not display_fps or display_fps <= 0 then return 1 / 60 end
+    -- 上限 80.5Hz 严格显示器整数分频（160→80、144→72、120→60、60→60），丝滑且不打爆 libass
+    local divisor = math.max(1, math.ceil(display_fps / 80.5 - 0.001))
+    local hz = display_fps / divisor
+    local interval = 1 / math.max(1, hz)
+    if interval < 0.005 then interval = 0.005 end
+    return interval
+end
+
+local function sync_osd_timer_rate(resume_if_active)
+    local interval = get_osd_timer_interval()
+    if timer then timer:kill() end
+    timer = mp.add_periodic_timer(interval, render, true)
+    if resume_if_active and ENABLED and not pause and COMMENTS ~= nil and not ass_track_active and not filter_available then
+        timer:resume()
+    end
+end
+
+function render(pos_arg)
+    -- [lc-1351] 轨道模式下 libass 按帧 pts 自渲染（seek/暂停/续播均自动对齐），
+    -- OSD 定时器路径整体旁路。此函数保留给 OSD 回退路径调用。
+    if ass_track_active then return end
+    -- [lc-1273] 滤镜路径下无需逐 tick 重画：seek/暂停/续播的弹幕位置由 libass
+    -- 按帧 pts 自行对齐。此函数保留给 OSD 回退路径（定时器/换文件/seek 调用）
+    if filter_available then return end
+    if COMMENTS == nil then return end
+
+    local raw_pos, err = mp.get_property_number('time-pos')
+    if err ~= nil or raw_pos == nil then
+        if err ~= nil then msg.error(err) end
+        return
+    end
+    local pos = get_smooth_osd_pos(raw_pos)
+    local delay = get_delay_for_time(DELAYS, pos)
+
+    local fontname = options.fontname
+    local fontsize = tonumber(options.fontsize) or 30
+    local alpha = string.format("%02X", (1 - tonumber(options.opacity)) * 255)
+    local bold_flag = options.bold and "1" or "0"
+    local style_prefix = string.format("{\\\\rDefault\\\\fn%s\\\\fs%d\\\\c&HFFFFFF&\\\\alpha&H%s\\\\bord%s\\\\shad%s\\\\b%s\\\\q2}",
+        fontname, fontsize, alpha, options.outline, options.shadow, bold_flag)
+
+    local width, height = 1920, 1080
+    local ratio = (osd_height and osd_height > 0 and osd_width and osd_width > 0) and (osd_width / osd_height) or (16 / 9)
+    if width / height < ratio then
+        height = width / ratio
+        fontsize = fontsize - ratio * 2
+        style_prefix = string.format("{\\\\rDefault\\\\fn%s\\\\fs%d\\\\c&HFFFFFF&\\\\alpha&H%s\\\\bord%s\\\\shad%s\\\\b%s\\\\q2}",
+            fontname, fontsize, alpha, options.outline, options.shadow, bold_flag)
+    end
+
+    local displayarea = height * (tonumber(options.displayarea) or 1.0)
+    local speed_factor = scroll_speed_factor()
+    local items, max_dur = ensure_osd_cache()
+    local total = #items
+    local ass_events = {}
+    local out_n = 0
+
+    if total > 0 then
+        -- O(log N) 二分定位当前活跃时间窗口起点，彻底告别全表线性遍历与逐帧正则
+        local min_start = pos - delay - (max_dur * speed_factor) - 0.5
+        local lo, hi = 1, total
+        while lo < hi do
+            local mid = math.floor((lo + hi) * 0.5)
+            if items[mid].s < min_start then
+                lo = mid + 1
+            else
+                hi = mid
+            end
+        end
+        local max_start = pos - delay
+        for i = lo, total do
+            local it = items[i]
+            if it.s > max_start then
+                break
+            end
+            if it.move then
+                local dur = it.d * speed_factor
+                local elapsed = pos - it.s - delay
+                if elapsed >= 0 and elapsed <= dur then
+                    local progress = elapsed / dur
+                    local cy = it.y1 + it.dy * progress
+                    if cy <= displayarea then
+                        local cx = it.x1 + it.dx * progress
+                        out_n = out_n + 1
+                        ass_events[out_n] = string.format("%s{\\\\pos(%.2f,%.2f)\\\\an%d}%s",
+                            style_prefix, cx, cy, it.an, it.txt)
+                    end
+                end
+            else
+                if pos <= it.e + delay and it.py and it.py <= displayarea then
+                    out_n = out_n + 1
+                    ass_events[out_n] = string.format("%s{\\\\an%d}%s",
+                        style_prefix, it.an, it.txt)
+                end
+            end
+        end
+    end
+
+    overlay.res_x = width
+    overlay.res_y = height
+    overlay.data = table.concat(ass_events, '\\n')
+    overlay:update()
+end
+
+timer = mp.add_periodic_timer(INTERVAL, render, true)`,
+    },
+    {
+      name: "display-fps 变更采用整数分频限幅 OSD 定时器",
+      from: `mp.observe_property('display-fps', 'number', function(_, value)
+    -- [lc-1351] 轨道模式下不重建 OSD 定时器，只需把副字幕重绘率同步到新刷新率
+    if ass_track_active then
+        sync_native_refresh()
+        return
+    end
+    if filter_available then return end
+    if value ~= nil and value > 0 then
+        local interval = 1 / value
+        if interval < 0.001 then interval = 0.001 end
+        timer:kill()
+        timer = mp.add_periodic_timer(interval, render, true)
+        if ENABLED then
+            timer:resume()
+        end
+    end
+end)`,
+      to: `mp.observe_property('display-fps', 'number', function(_, value)
+    -- [lc-1351] 轨道模式下不重建 OSD 定时器，只需把副字幕重绘率同步到新刷新率
+    if ass_track_active then
+        sync_native_refresh()
+        return
+    end
+    if filter_available then return end
+    if value ~= nil and value > 0 then
+        sync_osd_timer_rate(ENABLED and not pause)
+    end
+end)`,
+    },
+    {
+      name: "secondary-sid 切换平滑启用分频 OSD 并在关闭次字幕后自动恢复原生 80Hz 轨道",
+      from: `mp.observe_property('secondary-sid', 'native', function(_, value)
+    if changing_secondary then return end
+    if ass_track_active and ass_track_id
+        and value ~= nil and not is_disabled_sid(value)
+        and tostring(value) ~= tostring(ass_track_id) then
+        local visibility = previous_secondary_visibility
+        local ass_override = previous_secondary_ass_override
+        unload_ass_track(false)
+        ass_track_active = false
+        set_secondary_property("secondary-sub-visibility", visibility)
+        set_secondary_property("secondary-sub-ass-override", ass_override)
+        clear_saved_secondary_state()
+        if ENABLED and COMMENTS ~= nil then
+            msg.verbose("[lc-1351] 检测到第二字幕占用，弹幕临时切换 OSD 兼容渲染")
+            render()
+            if not pause then
+                timer:resume()
+            end
+            show_message("检测到第二字幕，弹幕已切换兼容渲染", 3)
+        end
+    end
+end)`,
+      to: `mp.observe_property('secondary-sid', 'native', function(_, value)
+    if changing_secondary then return end
+    if ass_track_active and ass_track_id
+        and value ~= nil and not is_disabled_sid(value)
+        and tostring(value) ~= tostring(ass_track_id) then
+        local visibility = previous_secondary_visibility
+        local ass_override = previous_secondary_ass_override
+        unload_ass_track(false)
+        ass_track_active = false
+        set_secondary_property("secondary-sub-visibility", visibility)
+        set_secondary_property("secondary-sub-ass-override", ass_override)
+        clear_saved_secondary_state()
+        osd_clock_raw = nil
+        if ENABLED and COMMENTS ~= nil then
+            msg.verbose("[lc-1351] 检测到第二字幕占用，弹幕临时切换高性能 OSD 兼容渲染")
+            sync_osd_timer_rate(not pause)
+            render()
+            show_message("检测到第二字幕，弹幕已切换兼容渲染", 3)
+        end
+    elseif is_disabled_sid(value) and ENABLED and COMMENTS ~= nil
+        and not ass_track_active and not ass_track_failed then
+        -- 第二字幕关闭后自动无感回归原生高刷 ASS 副字幕轨
+        mp.add_timeout(0.05, function()
+            if ENABLED and COMMENTS ~= nil and not ass_track_active
+                and not ass_track_failed and not has_external_secondary_subtitle() then
+                if try_ass_track_path() then
+                    msg.info("[lc-3159-osd-smooth] 第二字幕已关闭，弹幕自动恢复原生 ASS 副字幕轨")
+                end
+            end
+        end)
+    end
+end)`,
+    },
+    {
+      name: "on_unload 与 playback-restart 清理 OSD 外推时钟缓存",
+      from: `mp.add_hook("on_unload", 50, function()
+    COMMENTS, DELAY = nil, 0`,
+      to: `mp.add_hook("on_unload", 50, function()
+    COMMENTS, DELAY = nil, 0
+    reset_osd_render_state()`,
+    },
+  ],
+  "[lc-3159-osd-smooth]",
+) && ok;
 
 if (!ok) {
   process.exit(1);

@@ -3,8 +3,8 @@ package com.anibox.mobile.ui.player
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,6 +115,15 @@ fun PlayerBottomPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .pointerInput(Unit) {
+                // 拦截底栏区域触摸事件穿透至底层 PlayerGestureOverlay，避免在进度条周边滑动/停顿误触长按倍速
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val ev = awaitPointerEvent()
+                    } while (ev.changes.any { it.pressed })
+                }
+            }
             .background(
                 Brush.verticalGradient(
                     0f to Color.Transparent,
@@ -540,32 +550,36 @@ private fun MpvSeekBar(
     modifier: Modifier = Modifier,
 ) {
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
-    var lastFrac by remember { mutableFloatStateOf(fraction) }
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragChange by rememberUpdatedState(onDragChange)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
 
     Box(
         modifier = modifier
-            .height(if (isTabletUi) 32.dp else 24.dp)
+            .height(if (isTabletUi) 40.dp else 36.dp)
             .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val f = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                    onDragEnd(f)
+                // 统一单手势处理器：按下即实时预览并独占消费，松手提交，彻底避免穿透或双 pointerInput 冲突
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var currentFrac = (down.position.x / trackWidthPx).coerceIn(0f, 1f)
+                    latestOnDragStart(currentFrac)
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            ch.consume()
+                            currentFrac = (ch.position.x / trackWidthPx).coerceIn(0f, 1f)
+                            if (!ch.pressed) {
+                                break
+                            }
+                            latestOnDragChange(currentFrac)
+                        }
+                    } finally {
+                        latestOnDragEnd(currentFrac)
+                    }
                 }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        lastFrac = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                        onDragStart(lastFrac)
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        lastFrac = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
-                        onDragChange(lastFrac)
-                    },
-                    onDragEnd = { onDragEnd(lastFrac) },
-                    onDragCancel = { onDragEnd(lastFrac) },
-                )
             },
         contentAlignment = Alignment.Center,
     ) {

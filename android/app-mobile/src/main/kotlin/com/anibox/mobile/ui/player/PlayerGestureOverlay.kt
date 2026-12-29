@@ -3,9 +3,9 @@ package com.anibox.mobile.ui.player
 import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
+import android.os.SystemClock
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -42,7 +44,6 @@ import androidx.compose.ui.unit.sp
 import com.anibox.mobile.device.AniBoxHaptics
 import com.anibox.mobile.device.HapticEvent
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -54,22 +55,18 @@ private const val PLAYER_SWIPE_SEEK_MAX_SECONDS = 97.0
 /** 横滑快进/快退时，手指相对按下点上滑超过该距离即取消本次跳转，滑回即恢复 */
 private const val PLAYER_SWIPE_SEEK_CANCEL_UP_DP = 144f
 
-private enum class GestureMode { NONE, SEEK, BRIGHTNESS, VOLUME }
-
 private data class GestureHud(
-    val mode: GestureMode,
+    val mode: PlayerDragGestureMode,
     val label: String,
     val forward: Boolean = true,
     val cancelled: Boolean = false,
 )
 
 /**
- * 播放器手势交互层：
- * - 单击：显隐上下玻璃控件栏；
- * - 双击：播放/暂停；
- * - 长按：临时切换至自定义倍速（松手自动恢复原倍速）；
- * - 水平滑动：快进/快退并弹出居中液态玻璃时间胶囊；
- * - 左半屏上下滑：调节亮度；右半屏上下滑：调节媒体音量。
+ * 播放器手势交互层（单一互斥手势状态机）：
+ * - 边缘保护区：起点落在顶部 10%、底部 10%、左右各 8% 时零消费交还给系统，避免下拉通知栏/上划退出/侧滑返回误触；
+ * - 互斥裁决：单击/双击、长按倍速、水平快进快退、左半屏亮度、右半屏音量在同一次触摸周期内严格互斥，
+ *   一旦触发拖拽立即终止长按倍速判定，反之进入长按倍速后不再触发任何拖拽调节。
  */
 @Composable
 fun PlayerGestureOverlay(
@@ -105,6 +102,7 @@ fun PlayerGestureOverlay(
     val latestDurationSec by rememberUpdatedState(durationSec)
     val latestLocked by rememberUpdatedState(locked)
     val latestSheetOpen by rememberUpdatedState(sheetOpen)
+    val latestGesturesEnabled by rememberUpdatedState(gesturesEnabled)
     val latestLongPressSpeed by rememberUpdatedState(longPressSpeed)
     val latestSeekStep by rememberUpdatedState(seekStepSeconds)
     val latestOnSingleTap by rememberUpdatedState(onSingleTap)
@@ -120,32 +118,130 @@ fun PlayerGestureOverlay(
             .onSizeChanged { boxSize = it }
             .pointerInput(Unit) {
                 val maxDoubleTapDistancePx = 48.dp.toPx()
-                val longPressSlopPx = 20.dp.toPx()
+                val dragSlopPx = maxOf(viewConfiguration.touchSlop, 10.dp.toPx())
+                val cancelUpDistancePx = PLAYER_SWIPE_SEEK_CANCEL_UP_DP * density
+
                 awaitEachGesture {
                     val firstDown = awaitFirstDown(requireUnconsumed = false)
-                    // 在长按阈值时间内等待抬起：未抬起且未拖动则进入长按倍速模式
-                    val firstUp = withTimeoutOrNull(PLAYER_LONG_PRESS_TIMEOUT_MS) {
-                        waitForUpOrCancellation()
-                    }
-                    if (firstUp == null) {
-                        val moved = currentEvent.changes.any { ch ->
-                            hypot(
-                                (ch.position.x - firstDown.position.x).toDouble(),
-                                (ch.position.y - firstDown.position.y).toDouble(),
-                            ) > longPressSlopPx
+                    if (firstDown.isConsumed) return@awaitEachGesture
+
+                    val w = boxSize.width.toFloat()
+                    val h = boxSize.height.toFloat()
+                    val inEdgeZone = PlayerGesturePolicy.isInSystemEdgeExclusionZone(
+                        x = firstDown.position.x,
+                        y = firstDown.position.y,
+                        width = w,
+                        height = h,
+                    )
+
+                    // 1. 系统手势边缘保护区（顶部 10%、底部 10%、左右各 8%）：
+                    //    正常播放态直接交还系统（绝不消费事件）；锁屏/侧栏态下仅允许原地轻点唤出解锁或关闭侧栏。
+                    if (inEdgeZone) {
+                        if (!latestLocked && !latestSheetOpen) {
+                            return@awaitEachGesture
                         }
-                        val stillPressed = currentEvent.changes.any { it.pressed }
-                        if (!moved && stillPressed && !latestLocked && !latestSheetOpen) {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            if (ev.changes.any { it.isConsumed } || ev.changes.count { it.pressed } > 1) {
+                                return@awaitEachGesture
+                            }
+                            val ch = ev.changes.firstOrNull { it.id == firstDown.id } ?: return@awaitEachGesture
+                            if (PlayerGesturePolicy.hasExceededSlop(
+                                    dx = ch.position.x - firstDown.position.x,
+                                    dy = ch.position.y - firstDown.position.y,
+                                    slopPx = dragSlopPx,
+                                )
+                            ) {
+                                return@awaitEachGesture
+                            }
+                            if (!ch.pressed) {
+                                if (ch.changedToUp()) {
+                                    latestOnSingleTap()
+                                }
+                                return@awaitEachGesture
+                            }
+                        }
+                    }
+
+                    // 2. 锁屏或侧栏打开（非边缘区）：0ms 响应单击，不进入长按倍速或拖拽
+                    if (latestLocked || latestSheetOpen) {
+                        val up = waitForUpOrCancellation()
+                        if (up != null) {
+                            latestOnSingleTap()
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    // 3. 正常播放态待裁决期：统一监控「抬起 / 移动超 slop / 满 380ms 长按」三个互斥出口
+                    val pointerId = firstDown.id
+                    val startPosPx = firstDown.position
+                    val longPressDeadlineMs = SystemClock.uptimeMillis() + PLAYER_LONG_PRESS_TIMEOUT_MS
+
+                    var dragMode = PlayerDragGestureMode.NONE
+                    var dragAnchorPos = startPosPx
+                    var firstUpChange: PointerInputChange? = null
+                    var triggeredLongPress = false
+
+                    while (true) {
+                        val remainingMs = longPressDeadlineMs - SystemClock.uptimeMillis()
+                        if (remainingMs <= 0L) {
+                            triggeredLongPress = true
+                            break
+                        }
+                        val ev = withTimeoutOrNull(remainingMs) {
+                            awaitPointerEvent()
+                        }
+                        if (ev == null) {
+                            // 真正达到长按超时（区别于指针事件被消费/取消）
+                            triggeredLongPress = true
+                            break
+                        }
+                        if (ev.changes.any { it.isConsumed } || ev.changes.count { it.pressed } > 1) {
+                            return@awaitEachGesture
+                        }
+                        val ch = ev.changes.firstOrNull { it.id == pointerId } ?: return@awaitEachGesture
+                        if (!ch.pressed) {
+                            if (ch.changedToUp()) {
+                                firstUpChange = ch
+                            }
+                            break
+                        }
+                        val dx = ch.position.x - startPosPx.x
+                        val dy = ch.position.y - startPosPx.y
+                        if (PlayerGesturePolicy.hasExceededSlop(dx, dy, dragSlopPx)) {
+                            // 手指移动超过阈值：立刻终止长按倍速判定，切换至唯一拖拽模式
+                            if (!latestGesturesEnabled) {
+                                return@awaitEachGesture
+                            }
+                            val safeW = boxSize.width.toFloat().coerceAtLeast(1f)
+                            dragMode = PlayerGesturePolicy.resolveDragMode(
+                                startX = startPosPx.x,
+                                dx = dx,
+                                dy = dy,
+                                width = safeW,
+                            )
+                            dragAnchorPos = ch.position
+                            ch.consume()
+                            break
+                        }
+                    }
+
+                    // 出口 A：长按倍速模式（与进度/亮度/音量拖拽严格互斥）
+                    if (triggeredLongPress) {
+                        val stillPressed = currentEvent.changes.any {
+                            it.id == pointerId && it.pressed && !it.isConsumed
+                        }
+                        val singleFinger = currentEvent.changes.count { it.pressed } == 1
+                        if (stillPressed && singleFinger && !latestLocked && !latestSheetOpen) {
                             val myTicket = ++longPressTicketRef[0]
                             longPressActive = true
                             AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
                             latestOnLongPressStart()
                             try {
-                                // 持续等待直到全部手指抬起或手势被取消
                                 while (true) {
                                     val ev = awaitPointerEvent()
                                     ev.changes.forEach { it.consume() }
-                                    if (ev.changes.none { it.pressed }) break
+                                    if (ev.changes.none { it.pressed } || latestLocked || latestSheetOpen) break
                                 }
                             } finally {
                                 if (longPressTicketRef[0] == myTicket) {
@@ -156,159 +252,168 @@ fun PlayerGestureOverlay(
                         }
                         return@awaitEachGesture
                     }
-                    // 锁屏或侧栏打开时直接 0ms 响应单击，不等待双击判定
-                    if (latestLocked || latestSheetOpen) {
-                        latestOnSingleTap()
+
+                    // 出口 B：滑动拖拽模式（快进快退 / 亮度 / 音量，与长按倍速严格互斥）
+                    if (dragMode != PlayerDragGestureMode.NONE) {
+                        val startPlayPos = latestPositionProvider()
+                        val curB = activity?.window?.attributes?.screenBrightness ?: -1f
+                        val startBrightness = if (curB < 0f) 0.5f else curB.coerceIn(0.05f, 1f)
+                        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        var seekCancelled = false
+                        var totalDx = 0f
+                        var totalDy = 0f
+
+                        fun applyDragUpdate(curPos: Offset) {
+                            totalDx = curPos.x - dragAnchorPos.x
+                            totalDy = curPos.y - dragAnchorPos.y
+                            val safeW = boxSize.width.toFloat().coerceAtLeast(1f)
+                            val safeH = boxSize.height.toFloat().coerceAtLeast(1f)
+                            when (dragMode) {
+                                PlayerDragGestureMode.SEEK -> {
+                                    val dur = latestDurationSec
+                                    if (dur > 1.0) {
+                                        // 取消手势相对按下点计算，避免 touch slop 吞掉上滑距离
+                                        seekCancelled = (startPosPx.y - curPos.y) > cancelUpDistancePx
+                                        if (seekCancelled) {
+                                            hud = GestureHud(
+                                                mode = PlayerDragGestureMode.SEEK,
+                                                label = "松手取消跳转",
+                                                cancelled = true,
+                                            )
+                                        } else {
+                                            val deltaSec = (totalDx / safeW) * PLAYER_SWIPE_SEEK_MAX_SECONDS
+                                            val target = (startPlayPos + deltaSec).coerceIn(0.0, dur)
+                                            val sign = if (deltaSec >= 0) "+" else ""
+                                            hud = GestureHud(
+                                                mode = PlayerDragGestureMode.SEEK,
+                                                label = "${formatPlayerTime(target)} / ${formatPlayerTime(dur)}  (${sign}${deltaSec.roundToInt()}s)",
+                                                forward = deltaSec >= 0,
+                                                cancelled = false,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                PlayerDragGestureMode.BRIGHTNESS -> {
+                                    val delta = -totalDy / (safeH * 0.75f)
+                                    val next = (startBrightness + delta).coerceIn(0.05f, 1f)
+                                    activity?.window?.let { win ->
+                                        val lp = win.attributes
+                                        lp.screenBrightness = next
+                                        win.attributes = lp
+                                    }
+                                    hud = GestureHud(
+                                        mode = PlayerDragGestureMode.BRIGHTNESS,
+                                        label = "亮度 ${(next * 100).roundToInt()}%",
+                                    )
+                                }
+
+                                PlayerDragGestureMode.VOLUME -> {
+                                    val delta = -totalDy / (safeH * 0.75f)
+                                    val nextVol = (startVolume + (delta * maxVolume))
+                                        .roundToInt()
+                                        .coerceIn(0, maxVolume)
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                                    val pct = ((nextVol.toFloat() / maxVolume) * 100f).roundToInt()
+                                    hud = GestureHud(
+                                        mode = PlayerDragGestureMode.VOLUME,
+                                        label = "音量 $pct%",
+                                    )
+                                }
+
+                                PlayerDragGestureMode.NONE -> Unit
+                            }
+                        }
+
+                        try {
+                            applyDragUpdate(dragAnchorPos)
+                            var committedNormally = false
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == pointerId } ?: break
+                                if (!ch.pressed) {
+                                    committedNormally = ch.changedToUp()
+                                    ch.consume()
+                                    break
+                                }
+                                if (ch.isConsumed || latestLocked || latestSheetOpen || !latestGesturesEnabled) {
+                                    break
+                                }
+                                ch.consume()
+                                applyDragUpdate(ch.position)
+                            }
+                            val dur = latestDurationSec
+                            if (committedNormally && dragMode == PlayerDragGestureMode.SEEK && !seekCancelled && dur > 1.0) {
+                                val safeW = boxSize.width.toFloat().coerceAtLeast(1f)
+                                val deltaSec = (totalDx / safeW) * PLAYER_SWIPE_SEEK_MAX_SECONDS
+                                val target = (startPlayPos + deltaSec).coerceIn(0.0, dur)
+                                latestOnSeekCommit(target)
+                            }
+                        } finally {
+                            hud = null
+                        }
                         return@awaitEachGesture
                     }
+
+                    // 出口 C：单指正常抬起 → 180ms 窗口内裁决单击 / 双击
+                    val upChange = firstUpChange ?: return@awaitEachGesture
                     val secondDown = withTimeoutOrNull(PLAYER_DOUBLE_TAP_TIMEOUT_MS) {
                         awaitFirstDown(requireUnconsumed = false)
                     }
                     if (secondDown == null) {
                         latestOnSingleTap()
-                    } else {
-                        val secondUp = waitForUpOrCancellation()
-                        if (secondUp != null) {
-                            val dist = hypot(
-                                (secondDown.position.x - firstUp.position.x).toDouble(),
-                                (secondDown.position.y - firstUp.position.y).toDouble(),
+                        return@awaitEachGesture
+                    }
+                    if (secondDown.isConsumed) return@awaitEachGesture
+
+                    val dist = hypot(
+                        (secondDown.position.x - upChange.position.x).toDouble(),
+                        (secondDown.position.y - upChange.position.y).toDouble(),
+                    )
+                    val secondInEdge = PlayerGesturePolicy.isInSystemEdgeExclusionZone(
+                        x = secondDown.position.x,
+                        y = secondDown.position.y,
+                        width = boxSize.width.toFloat(),
+                        height = boxSize.height.toFloat(),
+                    )
+                    if (dist > maxDoubleTapDistancePx || secondInEdge) {
+                        latestOnSingleTap()
+                        return@awaitEachGesture
+                    }
+
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        if (ev.changes.any { it.isConsumed } || ev.changes.count { it.pressed } > 1) {
+                            return@awaitEachGesture
+                        }
+                        val ch = ev.changes.firstOrNull { it.id == secondDown.id } ?: return@awaitEachGesture
+                        if (PlayerGesturePolicy.hasExceededSlop(
+                                dx = ch.position.x - secondDown.position.x,
+                                dy = ch.position.y - secondDown.position.y,
+                                slopPx = dragSlopPx,
                             )
-                            if (dist <= maxDoubleTapDistancePx) {
-                                val w = boxSize.width.toFloat()
-                                val tapX = secondDown.position.x
-                                when {
-                                    w > 0f && tapX < w * 0.25f -> latestOnDoubleTapSeek(-latestSeekStep.toDouble())
-                                    w > 0f && tapX > w * 0.75f -> latestOnDoubleTapSeek(latestSeekStep.toDouble())
-                                    else -> latestOnDoubleTap()
+                        ) {
+                            return@awaitEachGesture
+                        }
+                        if (!ch.pressed) {
+                            if (ch.changedToUp()) {
+                                when (PlayerGesturePolicy.resolveDoubleTapAction(
+                                    tapX = secondDown.position.x,
+                                    width = boxSize.width.toFloat(),
+                                )) {
+                                    PlayerDoubleTapAction.SEEK_BACKWARD ->
+                                        latestOnDoubleTapSeek(-latestSeekStep.toDouble())
+                                    PlayerDoubleTapAction.SEEK_FORWARD ->
+                                        latestOnDoubleTapSeek(latestSeekStep.toDouble())
+                                    PlayerDoubleTapAction.TOGGLE_PAUSE ->
+                                        latestOnDoubleTap()
                                 }
-                            } else {
-                                latestOnSingleTap()
                             }
+                            return@awaitEachGesture
                         }
                     }
                 }
-            }
-            .pointerInput(locked, gesturesEnabled) {
-                if (locked || !gesturesEnabled) return@pointerInput
-                val cancelUpDistancePx = PLAYER_SWIPE_SEEK_CANCEL_UP_DP * density
-                var mode = GestureMode.NONE
-                var startX = 0f
-                var startY = 0f
-                var totalDx = 0f
-                var totalDy = 0f
-                var seekCancelled = false
-                var startPos = 0.0
-                var startBrightness = 0.5f
-                var startVolume = 0
-                var maxVolume = 15
-
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        mode = GestureMode.NONE
-                        startX = offset.x
-                        startY = offset.y
-                        totalDx = 0f
-                        totalDy = 0f
-                        seekCancelled = false
-                        startPos = latestPositionProvider()
-                        val curB = activity?.window?.attributes?.screenBrightness ?: -1f
-                        startBrightness = if (curB < 0f) 0.5f else curB.coerceIn(0.05f, 1f)
-                        maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                        startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        totalDx += dragAmount.x
-                        totalDy += dragAmount.y
-                        val w = boxSize.width.toFloat().coerceAtLeast(1f)
-                        val h = boxSize.height.toFloat().coerceAtLeast(1f)
-
-                        if (mode == GestureMode.NONE) {
-                            if (abs(totalDx) > 22f || abs(totalDy) > 22f) {
-                                mode = if (abs(totalDx) > abs(totalDy)) {
-                                    GestureMode.SEEK
-                                } else if (startX < w / 2f) {
-                                    GestureMode.BRIGHTNESS
-                                } else {
-                                    GestureMode.VOLUME
-                                }
-                            } else {
-                                return@detectDragGestures
-                            }
-                        }
-
-                        when (mode) {
-                            GestureMode.SEEK -> {
-                                val dur = latestDurationSec
-                                if (dur > 1.0) {
-                                    // 基准线取手指按下点 startY，避免 touch slop 吃掉垂直偏移
-                                    seekCancelled = (startY - change.position.y) > cancelUpDistancePx
-                                    if (seekCancelled) {
-                                        hud = GestureHud(
-                                            mode = GestureMode.SEEK,
-                                            label = "松手取消跳转",
-                                            cancelled = true,
-                                        )
-                                    } else {
-                                        val deltaSec = (totalDx / w) * PLAYER_SWIPE_SEEK_MAX_SECONDS
-                                        val target = (startPos + deltaSec).coerceIn(0.0, dur)
-                                        val sign = if (deltaSec >= 0) "+" else ""
-                                        hud = GestureHud(
-                                            mode = GestureMode.SEEK,
-                                            label = "${formatPlayerTime(target)} / ${formatPlayerTime(dur)}  (${sign}${deltaSec.roundToInt()}s)",
-                                            forward = deltaSec >= 0,
-                                            cancelled = false,
-                                        )
-                                    }
-                                }
-                            }
-
-                            GestureMode.BRIGHTNESS -> {
-                                val delta = -totalDy / (h * 0.75f)
-                                val next = (startBrightness + delta).coerceIn(0.05f, 1f)
-                                activity?.window?.let { win ->
-                                    val lp = win.attributes
-                                    lp.screenBrightness = next
-                                    win.attributes = lp
-                                }
-                                hud = GestureHud(
-                                    mode = GestureMode.BRIGHTNESS,
-                                    label = "亮度 ${(next * 100).roundToInt()}%",
-                                )
-                            }
-
-                            GestureMode.VOLUME -> {
-                                val delta = -totalDy / (h * 0.75f)
-                                val nextVol = (startVolume + (delta * maxVolume)).roundToInt().coerceIn(0, maxVolume)
-                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
-                                val pct = ((nextVol.toFloat() / maxVolume) * 100f).roundToInt()
-                                hud = GestureHud(
-                                    mode = GestureMode.VOLUME,
-                                    label = "音量 $pct%",
-                                )
-                            }
-
-                            GestureMode.NONE -> Unit
-                        }
-                    },
-                    onDragEnd = {
-                        val dur = latestDurationSec
-                        if (mode == GestureMode.SEEK && !seekCancelled && dur > 1.0) {
-                            val w = boxSize.width.toFloat().coerceAtLeast(1f)
-                            val deltaSec = (totalDx / w) * PLAYER_SWIPE_SEEK_MAX_SECONDS
-                            val target = (startPos + deltaSec).coerceIn(0.0, dur)
-                            latestOnSeekCommit(target)
-                        }
-                        seekCancelled = false
-                        hud = null
-                        mode = GestureMode.NONE
-                    },
-                    onDragCancel = {
-                        seekCancelled = false
-                        hud = null
-                        mode = GestureMode.NONE
-                    },
-                )
             },
     ) {
         if (longPressActive) {
@@ -350,14 +455,14 @@ fun PlayerGestureOverlay(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val icon = when (h.mode) {
-                    GestureMode.SEEK -> when {
+                    PlayerDragGestureMode.SEEK -> when {
                         h.cancelled -> Icons.Rounded.Close
                         h.forward -> Icons.Rounded.FastForward
                         else -> Icons.Rounded.FastRewind
                     }
-                    GestureMode.BRIGHTNESS -> Icons.Rounded.Brightness6
-                    GestureMode.VOLUME -> Icons.AutoMirrored.Rounded.VolumeUp
-                    GestureMode.NONE -> Icons.Rounded.FastForward
+                    PlayerDragGestureMode.BRIGHTNESS -> Icons.Rounded.Brightness6
+                    PlayerDragGestureMode.VOLUME -> Icons.AutoMirrored.Rounded.VolumeUp
+                    PlayerDragGestureMode.NONE -> Icons.Rounded.FastForward
                 }
                 Icon(
                     imageVector = icon,

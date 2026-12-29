@@ -120,37 +120,22 @@ class MusicPlaybackNotificationService : Service() {
         val notification = buildNotification(snap)
         val nm = getSystemService(NotificationManager::class.java)
 
-        if (snap.isPlaying) {
-            if (!inForeground) {
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        startForeground(
-                            NOTIFICATION_ID,
-                            notification,
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-                        )
-                    } else {
-                        startForeground(NOTIFICATION_ID, notification)
-                    }
-                    inForeground = true
-                }.onFailure {
-                    nm?.notify(NOTIFICATION_ID, notification)
+        if (!inForeground) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
                 }
-            } else {
+                inForeground = true
+            }.onFailure {
                 nm?.notify(NOTIFICATION_ID, notification)
             }
         } else {
-            if (inForeground) {
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        stopForeground(STOP_FOREGROUND_DETACH)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        stopForeground(false)
-                    }
-                }
-                inForeground = false
-            }
             nm?.notify(NOTIFICATION_ID, notification)
         }
         return START_NOT_STICKY
@@ -203,8 +188,9 @@ class MusicPlaybackNotificationService : Service() {
     }
 
     private fun buildSingleLayerCustomNotification(snap: RenderSnapshot): Notification {
-        // Android 规定 setColorized 仅在前台服务态（播放中）生效；暂停解除前台后自动回落日夜自适应布局，杜绝白字白底
-        val useColorizedOuterCard = snap.style == MusicNotificationStyle.COLORIZED_ALBUM && snap.isPlaying
+        // 播放与暂停均维持前台常驻（点右上角 × 随时关闭），彻底消除 Android 12-15 在非 ongoing 通知右下角插入的 Z 字延后闹钟，
+        // 同时让「专辑染色」样式在暂停时也能稳稳保持整卡高级色彩而不闪回白底
+        val useColorizedOuterCard = snap.style == MusicNotificationStyle.COLORIZED_ALBUM
         val roundedCover = MusicNotificationArtwork.getOrRenderRoundedCover(snap.artwork)
 
         val openPlayerPi = activityPendingIntent(EXTRA_OPEN_MUSIC_PLAYER, 5101)
@@ -323,7 +309,7 @@ class MusicPlaybackNotificationService : Service() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setOngoing(snap.isPlaying)
+            .setOngoing(true)
             .setStyle(Notification.DecoratedCustomViewStyle())
             .setCustomContentView(collapsedView)
             .setCustomBigContentView(expandedView)
@@ -392,7 +378,7 @@ class MusicPlaybackNotificationService : Service() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setOngoing(snap.isPlaying)
+            .setOngoing(true)
             .setColor(snap.accentColorArgb)
             .setStyle(mediaStyle)
             .addAction(buildAction(modeIconRes, modeLabel, ACTION_PLAY_MODE, 5102))
@@ -484,11 +470,9 @@ class MusicPlaybackNotificationService : Service() {
 
             val intent = Intent(context.applicationContext, MusicPlaybackNotificationService::class.java)
             runCatching {
-                if (snapshot.isPlaying) {
-                    ContextCompat.startForegroundService(context.applicationContext, intent)
-                } else {
-                    context.applicationContext.startService(intent)
-                }
+                ContextCompat.startForegroundService(context.applicationContext, intent)
+            }.onFailure {
+                runCatching { context.applicationContext.startService(intent) }
             }
         }
 

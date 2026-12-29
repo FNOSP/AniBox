@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="138dp"
+    android:layout_height="134dp"
     android:orientation="vertical"
-    android:paddingStart="2dp"
-    android:paddingTop="4dp"
-    android:paddingEnd="2dp"
-    android:paddingBottom="2dp">
+    android:paddingStart="0dp"
+    android:paddingTop="2dp"
+    android:paddingEnd="0dp"
+    android:paddingBottom="0dp">
 
     <!-- 顶部单层信息区：圆角大封面 + 满宽歌名/歌手 + 来源与设备切换双胶囊 -->
     <LinearLayout

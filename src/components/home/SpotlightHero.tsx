@@ -89,11 +89,21 @@ type StageSnapshot = {
   dockVars?: SpotlightDockVars;
 };
 
-function readOffsetBox(el: HTMLElement | null): LayoutBox | null {
+/** 沿 offsetParent 链逐级累加至指定 ancestor，免疫任意中间节点 position: relative 与所有 CSS transform。 */
+function readBoxRelativeTo(el: HTMLElement | null, ancestor: HTMLElement): LayoutBox | null {
   if (!el) return null;
+  let left = 0;
+  let top = 0;
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== ancestor) {
+    left += cur.offsetLeft;
+    top += cur.offsetTop;
+    cur = cur.offsetParent as HTMLElement | null;
+  }
+  if (cur !== ancestor) return null;
   return {
-    left: el.offsetLeft,
-    top: el.offsetTop,
+    left,
+    top,
     width: el.offsetWidth,
     height: el.offsetHeight,
   };
@@ -216,21 +226,21 @@ export function SpotlightHero({
     [],
   );
 
-  // 测量当前卡片基准布局盒（offsetLeft/Top/Width/Height 免疫一切 CSS transform），
+  // 沿 offsetParent 链精确测量当前卡片基准布局盒（完全免疫 position: relative 嵌套与 CSS transform），
   // 将精确连续滑移与缩放目标写入自定义属性，实现全屏态 ⇄ 展开态 120fps 纯 GPU 零跳变衔接。
   const syncDockGeometry = useCallback(() => {
     const card = curCardRef.current;
     if (!card) return;
     const titleSlot = card.querySelector<HTMLElement>(".sphot-title-slot");
-    const posterEl = card.querySelector<HTMLElement>(".sphot-poster-card");
+    const posterSlot = card.querySelector<HTMLElement>(".sphot-poster-slot");
     const infoEl = card.querySelector<HTMLElement>(".sphot-info");
     const metaSlot = card.querySelector<HTMLElement>(".sphot-meta-slot");
     const actionsSlot = card.querySelector<HTMLElement>(".sphot-actions-slot");
-    const titleBox = readOffsetBox(titleSlot);
-    const infoBox = readOffsetBox(infoEl);
+    const titleBox = readBoxRelativeTo(titleSlot, card);
+    const infoBox = readBoxRelativeTo(infoEl, card);
     if (!titleBox || !infoBox || titleBox.height <= 0) return;
 
-    const posterBox = readOffsetBox(posterEl);
+    const posterBox = readBoxRelativeTo(posterSlot, card);
     const hasVisiblePoster = Boolean(posterBox && posterBox.width > 0 && posterBox.height > 0);
     const isTextTitle = Boolean(card.querySelector(".sphot-title"));
 
@@ -239,8 +249,8 @@ export function SpotlightHero({
       titleBox,
       posterBox,
       infoBox,
-      metaBox: readOffsetBox(metaSlot),
-      actionsBox: readOffsetBox(actionsSlot),
+      metaBox: readBoxRelativeTo(metaSlot, card),
+      actionsBox: readBoxRelativeTo(actionsSlot, card),
       isTextTitle,
     });
     dockVarsRef.current = vars;
@@ -505,10 +515,10 @@ export function SpotlightHero({
     const ro = new ResizeObserver(() => syncDockGeometry());
     ro.observe(card);
     const titleSlot = card.querySelector<HTMLElement>(".sphot-title-slot");
-    const posterEl = card.querySelector<HTMLElement>(".sphot-poster-card");
+    const posterSlot = card.querySelector<HTMLElement>(".sphot-poster-slot");
     const infoEl = card.querySelector<HTMLElement>(".sphot-info");
     if (titleSlot) ro.observe(titleSlot);
-    if (posterEl) ro.observe(posterEl);
+    if (posterSlot) ro.observe(posterSlot);
     if (infoEl) ro.observe(infoEl);
     window.addEventListener("resize", syncDockGeometry);
     return () => {
@@ -576,16 +586,18 @@ export function SpotlightHero({
       </div>
 
       {snap.posterSrc && (
-        <button
-          type="button"
-          className="sphot-poster-card"
-          title={isGhost ? undefined : "查看详情"}
-          aria-label={isGhost ? undefined : `打开「${snap.item.title}」详情`}
-          tabIndex={isGhost ? -1 : 0}
-          onClick={isGhost ? undefined : () => onDetail(snap.item)}
-        >
-          <img src={snap.posterSrc} alt={isGhost ? "" : snap.item.title} draggable={false} />
-        </button>
+        <div className="sphot-poster-slot">
+          <button
+            type="button"
+            className="sphot-poster-card"
+            title={isGhost ? undefined : "查看详情"}
+            aria-label={isGhost ? undefined : `打开「${snap.item.title}」详情`}
+            tabIndex={isGhost ? -1 : 0}
+            onClick={isGhost ? undefined : () => onDetail(snap.item)}
+          >
+            <img src={snap.posterSrc} alt={isGhost ? "" : snap.item.title} draggable={false} />
+          </button>
+        </div>
       )}
 
       <div className="sphot-info">

@@ -631,6 +631,115 @@ end)`,
   "[lc-3159-osd-smooth]",
 ) && ok;
 
+// 7) [lc-3161-osd-cache-pause] 网盘弱网缓冲（paused-for-cache=true）期间暂停 OSD 弹幕 80Hz 重绘与外推，
+//    避免缓冲卡顿期间空转抢占主事件循环，缓冲结束后立刻重置墙钟锚点丝滑续跑
+ok = patchFile(
+  path.join("scripts", "uosc_danmaku", "modules", "render.lua"),
+  [
+    {
+      name: "新增 cache_paused 状态与 is_osd_paused 助手",
+      from: `local osd_clock_raw = nil
+local osd_clock_wall = 0
+local osd_clock_speed = 1
+
+local function reset_osd_render_state()
+    osd_cache_src = nil
+    osd_cache_len = -1
+    osd_cache_items = nil
+    osd_cache_max_dur = 16.0
+    osd_clock_raw = nil
+    osd_clock_wall = 0
+    osd_clock_speed = 1
+end`,
+      to: `-- [lc-3161-osd-cache-pause] 跟踪网盘缓冲暂停，缓冲期间冻结弹幕外推并暂停 OSD 定时器零空转
+local cache_paused = false
+local osd_clock_raw = nil
+local osd_clock_wall = 0
+local osd_clock_speed = 1
+
+local function is_osd_paused()
+    return pause or cache_paused
+end
+
+local function reset_osd_render_state()
+    cache_paused = false
+    osd_cache_src = nil
+    osd_cache_len = -1
+    osd_cache_items = nil
+    osd_cache_max_dur = 16.0
+    osd_clock_raw = nil
+    osd_clock_wall = 0
+    osd_clock_speed = 1
+end`,
+    },
+    {
+      name: "get_smooth_osd_pos 与 sync_osd_timer_rate 尊重缓冲暂停",
+      from: `    if pause or osd_clock_raw == nil
+        or math.abs(raw_pos - osd_clock_raw) > 0.0005`,
+      to: `    if is_osd_paused() or osd_clock_raw == nil
+        or math.abs(raw_pos - osd_clock_raw) > 0.0005`,
+    },
+    {
+      name: "sync_osd_timer_rate 尊重缓冲暂停",
+      from: `    if resume_if_active and ENABLED and not pause and COMMENTS ~= nil and not ass_track_active and not filter_available then`,
+      to: `    if resume_if_active and ENABLED and not is_osd_paused() and COMMENTS ~= nil and not ass_track_active and not filter_available then`,
+    },
+    {
+      name: "pause / paused-for-cache 联动暂停与恢复 OSD 定时器",
+      from: `mp.observe_property('pause', 'bool', function(_, value)
+    if value ~= nil then
+        pause = value
+    end
+    -- [lc-1273] 滤镜路径下弹幕随 pts 冻结（暂停即静止，行为正确），无需停/启定时器
+    -- [lc-1351] 轨道模式同理：0016 补丁的播放循环在暂停时自动冻结副字幕时钟
+    if ENABLED and not filter_available and not ass_track_active then
+        if pause then
+            timer:kill()
+        elseif COMMENTS ~= nil then
+            timer:resume()
+        end
+    end
+end)`,
+      to: `local function sync_osd_pause_state()
+    if ENABLED and not filter_available and not ass_track_active then
+        if is_osd_paused() then
+            osd_clock_raw = nil
+            timer:kill()
+        elseif COMMENTS ~= nil then
+            osd_clock_raw = nil
+            timer:resume()
+        end
+    end
+end
+
+mp.observe_property('pause', 'bool', function(_, value)
+    if value ~= nil then
+        pause = value
+    end
+    -- [lc-1273] 滤镜路径下弹幕随 pts 冻结（暂停即静止，行为正确），无需停/启定时器
+    -- [lc-1351] 轨道模式同理：0016 补丁的播放循环在暂停时自动冻结副字幕时钟
+    sync_osd_pause_state()
+end)
+
+mp.observe_property('paused-for-cache', 'bool', function(_, value)
+    cache_paused = (value == true)
+    sync_osd_pause_state()
+end)`,
+    },
+    {
+      name: "display-fps 与 secondary-sid 恢复 OSD 定时器尊重缓冲暂停",
+      from: `        sync_osd_timer_rate(ENABLED and not pause)`,
+      to: `        sync_osd_timer_rate(ENABLED and not is_osd_paused())`,
+    },
+    {
+      name: "secondary-sid 切换 OSD 兼容路径尊重缓冲暂停",
+      from: `            sync_osd_timer_rate(not pause)`,
+      to: `            sync_osd_timer_rate(not is_osd_paused())`,
+    },
+  ],
+  "[lc-3161-osd-cache-pause]",
+) && ok;
+
 if (!ok) {
   process.exit(1);
 }

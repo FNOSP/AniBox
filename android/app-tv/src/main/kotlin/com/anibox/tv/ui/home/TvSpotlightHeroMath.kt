@@ -32,6 +32,55 @@ internal object TvSpotlightMetrics {
 }
 
 /**
+ * 解析首页 Hero 全屏横版剧照路径（严格杜绝误用竖版海报铺满 16:9 电视大屏）：
+ * 1. 首选 TMDB 官方 16:9 高清横版剧照（[TmdbHeroEnrich.backdropUrl]）；
+ * 2. 其次选用独立于竖版封面的横版路径（磁盘缓存的 TMDB 横图或飞牛真实 `backdrops` 字段）；
+ * 3. 仅当 TMDB 富化流程已结束（[enrichLoaded] == true）且上述两项皆为空时，才允许最终兜底回退原图。
+ */
+internal fun resolveHeroBackdropPath(
+    item: FnMediaItem,
+    enrich: TmdbHeroEnrich?,
+    enrichLoaded: Boolean,
+): String? {
+    val tmdbBackdrop = enrich?.backdropUrl?.trim()?.takeIf { it.isNotEmpty() }
+    if (tmdbBackdrop != null) return tmdbBackdrop
+
+    val rawBackdrop = item.backdropPath?.trim()?.takeIf { it.isNotEmpty() }
+    val rawPoster = item.posterPath?.trim()?.takeIf { it.isNotEmpty() }
+    if (rawBackdrop != null && rawBackdrop != rawPoster) {
+        return rawBackdrop
+    }
+
+    return if (enrichLoaded) {
+        rawBackdrop ?: rawPoster
+    } else {
+        null
+    }
+}
+
+/**
+ * TV 端首页自动轮播暂停判定（符合遥控器常驻焦点语义）：
+ * - TV 端焦点默认常驻在 Hero「继续播放」按钮，绝不能因焦点停在 Hero 按钮上就锁死轮播；
+ * - 仅当轮播数 ≤ 1、首屏不可见（滚动离开或启动页遮挡）、或用户主动展开停泊态浏览「继续观看」时暂停。
+ */
+internal fun shouldPauseHeroAutoCycle(
+    itemCount: Int,
+    autoPlayActive: Boolean,
+    isDocked: Boolean,
+    continueFocused: Boolean,
+): Boolean = itemCount <= 1 || !autoPlayActive || isDocked || continueFocused
+
+/** 计算单源自动轮播在断点续走时的精确剩余毫秒数，确保进度点与切页绝对同源零失步。 */
+internal fun computeHeroRemainingCycleMs(
+    progress: Float,
+    totalMs: Long = TvSpotlightMetrics.AutoCycleMs,
+): Int {
+    val safeTotal = totalMs.coerceAtLeast(16L)
+    val remainingFrac = (1f - progress.coerceIn(0f, 1f))
+    return (safeTotal * remainingFrac).roundToInt().coerceAtLeast(16)
+}
+
+/**
  * 有限斜率羽化展开曲线（对齐 `useHeroImmersiveWheel.ts:78` `1 - (1 - p)^2.6`）：
  * - 起点 p→0 导数有限，收尾零跳变；
  * - 中途羽化带充分展开，物理边恒定 alpha = 0，全程零方框硬边。

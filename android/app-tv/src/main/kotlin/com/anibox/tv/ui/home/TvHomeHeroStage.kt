@@ -2,6 +2,9 @@ package com.anibox.tv.ui.home
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationEndReason
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -32,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -94,6 +98,7 @@ fun TvHomeHeroStage(
     continueWatching: List<FnMediaItem>,
     heroRatings: Map<String, List<MultiRatingItem>>,
     heroEnrich: Map<String, TmdbHeroEnrich>,
+    heroEnrichLoaded: Boolean = true,
     repository: FnMediaRepository,
     session: FnSession,
     viewportHeight: Dp,
@@ -124,6 +129,7 @@ fun TvHomeHeroStage(
     var cycleKey by remember { mutableIntStateOf(0) }
     var slideDir by remember { mutableIntStateOf(1) }
     var heroControlFocused by remember { mutableStateOf(false) }
+    var lastHeroFocusedSlot by remember { mutableIntStateOf(-1) }
     var continueFocused by remember { mutableStateOf(false) }
     var pendingFocusContinue by remember { mutableStateOf(false) }
 
@@ -133,7 +139,7 @@ fun TvHomeHeroStage(
     val safeIndex = activeIndex.coerceIn(0, items.lastIndex)
     val item = items[safeIndex]
     val enrich = heroEnrich[item.guid]
-    val backdropPath = item.backdropPath ?: item.posterPath
+    val backdropPath = resolveHeroBackdropPath(item, enrich, heroEnrichLoaded)
     val posterPath = enrich?.posterUrl?.takeIf { it.isNotBlank() } ?: item.posterPath.orEmpty()
     val logoPath = item.logoPath?.takeIf { it.isNotBlank() } ?: enrich?.logoUrl
 
@@ -154,21 +160,58 @@ fun TvHomeHeroStage(
 
     fun stepBy(delta: Int) = jumpTo(safeIndex + delta, if (delta >= 0) 1 else -1)
 
-    // 自动轮播时钟（与桌面端 AUTO_MS = 7000 严格同源；焦点停留操作区或继续观看行时暂停）
-    val autoPaused = !autoPlayActive || heroControlFocused || continueFocused
-    LaunchedEffect(items.size, cycleKey, autoPaused) {
-        if (items.size <= 1 || autoPaused) return@LaunchedEffect
-        delay(TvSpotlightMetrics.AutoCycleMs)
-        stepBy(1)
+    // 用户主动在 Hero 控件（海报卡 / 继续播放 / 详情）间切换焦点时重置 7s 倒计时，避免刚移到按钮就突兀切走；
+    // 冷启动首次自动落焦（lastHeroFocusedSlot == -1）绝不打断或锁死自动轮播。
+    fun onHeroChildFocusSlot(slot: Int) {
+        if (lastHeroFocusedSlot != -1 && lastHeroFocusedSlot != slot) {
+            cycleKey++
+        }
+        lastHeroFocusedSlot = slot
     }
 
-    // 预热前后相邻剧照的 160×90 预模糊底图，确保停泊态切页 0ms 无黑屏
-    LaunchedEffect(safeIndex, items.size) {
+    // 单源自动轮播时钟（与右侧竖排进度点共享同一 Animatable，彻底根治打开不动与暂停续播失步）：
+    // TV 端焦点常驻在 Hero 按钮上，不因 heroControlFocused 永久暂停；仅在离开首屏或展开继续观看时暂停。
+    val autoPaused = shouldPauseHeroAutoCycle(
+        itemCount = items.size,
+        autoPlayActive = autoPlayActive,
+        isDocked = isDocked,
+        continueFocused = continueFocused,
+    )
+    val cycleProgress = remember(cycleKey) { Animatable(0f) }
+    LaunchedEffect(items.size, cycleKey, autoPaused, reduced) {
+        if (items.size <= 1) {
+            cycleProgress.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (autoPaused) {
+            cycleProgress.stop()
+            return@LaunchedEffect
+        }
+        if (reduced) {
+            cycleProgress.snapTo(1f)
+            delay(TvSpotlightMetrics.AutoCycleMs)
+            stepBy(1)
+            return@LaunchedEffect
+        }
+        val remainMs = computeHeroRemainingCycleMs(cycleProgress.value)
+        val result = cycleProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = remainMs, easing = LinearEasing),
+        )
+        if (result.endReason == AnimationEndReason.Finished) {
+            stepBy(1)
+        }
+    }
+
+    // 预热前后相邻横版剧照的 160×90 预模糊底图，确保停泊态切页 0ms 无黑屏
+    LaunchedEffect(safeIndex, items.size, heroEnrich, heroEnrichLoaded) {
         if (items.size < 2) return@LaunchedEffect
         val next = items[(safeIndex + 1) % items.size]
         val prev = items[(safeIndex - 1 + items.size) % items.size]
-        TvImageCache.loadBlurredHero(repository, session, next.backdropPath ?: next.posterPath)
-        TvImageCache.loadBlurredHero(repository, session, prev.backdropPath ?: prev.posterPath)
+        val nextBd = resolveHeroBackdropPath(next, heroEnrich[next.guid], heroEnrichLoaded)
+        val prevBd = resolveHeroBackdropPath(prev, heroEnrich[prev.guid], heroEnrichLoaded)
+        if (!nextBd.isNullOrBlank()) TvImageCache.loadBlurredHero(repository, session, nextBd)
+        if (!prevBd.isNullOrBlank()) TvImageCache.loadBlurredHero(repository, session, prevBd)
     }
 
     // 当前作品 160×90 预模糊底图（全屏态不显示，过渡与停泊态即时承接双轴羽化）
@@ -238,6 +281,7 @@ fun TvHomeHeroStage(
     val openCurrentDetail = {
         onOpenDetail(
             item.copy(
+                backdropPath = backdropPath ?: item.backdropPath,
                 logoPath = item.logoPath?.takeIf { it.isNotBlank() } ?: enrich?.logoUrl,
                 tmdbId = if (item.tmdbId > 0) item.tmdbId else (enrich?.tmdbId ?: 0),
                 genres = if (enrich != null && enrich.genres.isNotEmpty()) enrich.genres else item.genres,
@@ -250,7 +294,7 @@ fun TvHomeHeroStage(
         onPlay(
             target.copy(
                 logoPath = target.logoPath?.takeIf { it.isNotBlank() } ?: logoPath,
-                backdropPath = target.backdropPath ?: backdropPath,
+                backdropPath = backdropPath ?: target.backdropPath,
             ),
         )
     }
@@ -353,13 +397,15 @@ fun TvHomeHeroStage(
                 contentKey = { it.guid },
                 label = "tv_sphot_main_backdrop",
             ) { target ->
+                val targetBackdrop = resolveHeroBackdropPath(target, heroEnrich[target.guid], heroEnrichLoaded)
                 TvPosterImage(
                     repository = repository,
                     session = session,
-                    path = target.backdropPath ?: target.posterPath,
+                    path = targetBackdrop,
                     width = 1600,
                     contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
+                    alignment = BiasAlignment(0f, -0.22f),
+                    transparentFallback = true,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -491,7 +537,7 @@ fun TvHomeHeroStage(
                         repository = repository,
                         session = session,
                         onClick = openCurrentDetail,
-                        onFocusChange = {},
+                        onFocusChange = { focused -> if (focused) onHeroChildFocusSlot(0) },
                         posterWidth = posterWidth,
                         modifier = Modifier.focusProperties {
                             left = FocusRequester.Cancel
@@ -577,13 +623,13 @@ fun TvHomeHeroStage(
                         TvSpotlightPlayPill(
                             spec = playSpec,
                             onClick = playCurrentHero,
-                            onFocusChange = {},
+                            onFocusChange = { focused -> if (focused) onHeroChildFocusSlot(1) },
                             modifier = Modifier.focusRequester(playButtonFocusRequester),
                         )
 
                         TvSpotlightDetailPill(
                             onClick = openCurrentDetail,
-                            onFocusChange = {},
+                            onFocusChange = { focused -> if (focused) onHeroChildFocusSlot(2) },
                             modifier = Modifier
                                 .focusRequester(detailFocusRequester)
                                 .focusProperties {
@@ -595,12 +641,11 @@ fun TvHomeHeroStage(
             }
         }
 
-        // ── 4. 右侧竖排进度点（纯视觉指示条，不抢占遥控器焦点）──
+        // ── 4. 右侧竖排进度点（纯视觉指示条，共享单源时钟 progress，不抢占遥控器焦点）──
         TvSpotlightRailDock(
             count = items.size,
             activeIndex = safeIndex,
-            cycleKey = cycleKey,
-            paused = autoPaused,
+            progressProvider = { cycleProgress.value },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 26.dp)

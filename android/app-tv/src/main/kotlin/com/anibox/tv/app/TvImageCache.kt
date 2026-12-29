@@ -38,7 +38,12 @@ object TvImageCache {
     @Volatile
     private var logoHydrated = false
 
+    private val backdropMem = ConcurrentHashMap<String, String>()
+    @Volatile
+    private var backdropHydrated = false
+
     private const val LOGO_PREFS = "anibox_tv_logo_cache_v1"
+    private const val BACKDROP_PREFS = "anibox_tv_backdrop_cache_v1"
 
     fun initForDevice(context: Context) {
         val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -292,6 +297,63 @@ object TvImageCache {
                 if (v is String && v.isNotBlank()) logoMem[k] = v
             }
             logoHydrated = true
+        }
+    }
+
+    /** 读取已持久化的 TMDB 16:9 横版高清剧照 URL，保证冷启动首帧零等待直出横版封面。 */
+    fun getCachedBackdrop(
+        context: Context,
+        guid: String? = null,
+        title: String? = null,
+        isMovie: Boolean = false,
+        year: String = "",
+    ): String? {
+        ensureBackdropHydrated(context)
+        if (!guid.isNullOrBlank()) backdropMem["g:$guid"]?.let { return it }
+        if (!title.isNullOrBlank()) {
+            backdropMem[logoTitleKey(title, isMovie, year)]?.let { return it }
+            if (year.isNotBlank()) backdropMem[logoTitleKey(title, isMovie, "")]?.let { return it }
+        }
+        return null
+    }
+
+    fun putCachedBackdrop(
+        context: Context,
+        backdropUrl: String?,
+        guid: String? = null,
+        title: String? = null,
+        isMovie: Boolean = false,
+        year: String = "",
+    ) {
+        if (backdropUrl.isNullOrBlank()) return
+        ensureBackdropHydrated(context)
+        val editor = context.applicationContext.getSharedPreferences(BACKDROP_PREFS, Context.MODE_PRIVATE).edit()
+        var dirty = false
+        if (!guid.isNullOrBlank() && backdropMem["g:$guid"] != backdropUrl) {
+            backdropMem["g:$guid"] = backdropUrl
+            editor.putString("g:$guid", backdropUrl)
+            dirty = true
+        }
+        if (!title.isNullOrBlank()) {
+            val k = logoTitleKey(title, isMovie, year)
+            if (backdropMem[k] != backdropUrl) {
+                backdropMem[k] = backdropUrl
+                editor.putString(k, backdropUrl)
+                dirty = true
+            }
+        }
+        if (dirty) editor.apply()
+    }
+
+    private fun ensureBackdropHydrated(context: Context) {
+        if (backdropHydrated) return
+        synchronized(this) {
+            if (backdropHydrated) return
+            val prefs = context.applicationContext.getSharedPreferences(BACKDROP_PREFS, Context.MODE_PRIVATE)
+            prefs.all.forEach { (k, v) ->
+                if (v is String && v.isNotBlank()) backdropMem[k] = v
+            }
+            backdropHydrated = true
         }
     }
 

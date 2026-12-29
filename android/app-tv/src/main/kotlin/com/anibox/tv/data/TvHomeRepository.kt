@@ -18,6 +18,7 @@ data class TvHomeSnapshot(
     val data: FnHomeData,
     val heroRatings: Map<String, List<MultiRatingItem>> = emptyMap(),
     val heroEnrich: Map<String, TmdbHeroEnrich> = emptyMap(),
+    val heroEnrichLoaded: Boolean = false,
 )
 
 /**
@@ -57,12 +58,20 @@ class TvHomeRepository(
                         isMovie = isMovie,
                         year = hero.releaseYear,
                     )
+                val cachedBackdrop = TvImageCache.getCachedBackdrop(
+                    context = appContext,
+                    guid = hero.guid,
+                    title = hero.title,
+                    isMovie = isMovie,
+                    year = hero.releaseYear,
+                )
                 if (!logo.isNullOrBlank()) {
                     TvImageCache.putCachedLogo(appContext, logo, hero.guid, hero.title, isMovie, hero.releaseYear)
-                    hero.copy(logoPath = logo)
-                } else {
-                    hero
                 }
+                hero.copy(
+                    logoPath = logo ?: hero.logoPath,
+                    backdropPath = cachedBackdrop ?: hero.backdropPath,
+                )
             }
             val prev = peek(session)
             val snap = TvHomeSnapshot(
@@ -70,6 +79,7 @@ class TvHomeRepository(
                 data = raw.copy(heroItems = prefilled),
                 heroRatings = prev?.heroRatings.orEmpty(),
                 heroEnrich = prev?.heroEnrich.orEmpty(),
+                heroEnrichLoaded = prev?.heroEnrichLoaded == true,
             )
             cached = snap
             snap
@@ -77,7 +87,11 @@ class TvHomeRepository(
     }
 
     suspend fun enrichHeroes(base: TvHomeSnapshot): TvHomeSnapshot? {
-        if (!tmdbLogoClient.isConfigured || base.data.heroItems.isEmpty()) return null
+        if (!tmdbLogoClient.isConfigured || base.data.heroItems.isEmpty()) {
+            return if (base.heroEnrichLoaded) null else base.copy(heroEnrichLoaded = true).also {
+                if (cached?.cacheKey == base.cacheKey) cached = it
+            }
+        }
         val enrichedList = supervisorScope {
             base.data.heroItems.map { hero ->
                 async {
@@ -105,19 +119,35 @@ class TvHomeRepository(
                                 hero.releaseYear,
                             )
                         }
+                        if (!enrich.backdropUrl.isNullOrBlank()) {
+                            TvImageCache.putCachedBackdrop(
+                                appContext,
+                                enrich.backdropUrl,
+                                hero.guid,
+                                hero.title,
+                                isMovie,
+                                hero.releaseYear,
+                            )
+                        }
                         Triple(hero.guid, enrich, ratings)
                     }.getOrNull()
                 }
             }.awaitAll().filterNotNull()
         }
-        if (enrichedList.isEmpty()) return null
+        if (enrichedList.isEmpty()) {
+            return if (base.heroEnrichLoaded) null else base.copy(heroEnrichLoaded = true).also {
+                if (cached?.cacheKey == base.cacheKey) cached = it
+            }
+        }
 
         val logoMap = HashMap<String, String>(enrichedList.size)
+        val backdropMap = HashMap<String, String>(enrichedList.size)
         val nextEnrich = LinkedHashMap(base.heroEnrich)
         val nextRatings = LinkedHashMap(base.heroRatings)
-        var changed = false
+        var changed = !base.heroEnrichLoaded
         for ((guid, enrich, ratings) in enrichedList) {
             if (!enrich.logoUrl.isNullOrBlank()) logoMap[guid] = enrich.logoUrl!!
+            if (!enrich.backdropUrl.isNullOrBlank()) backdropMap[guid] = enrich.backdropUrl!!
             if (nextEnrich[guid] != enrich) {
                 nextEnrich[guid] = enrich
                 changed = true
@@ -129,9 +159,12 @@ class TvHomeRepository(
         }
         val updatedHeroes = base.data.heroItems.map { item ->
             val logo = logoMap[item.guid]
-            if (logo != null && item.logoPath != logo) {
+            val backdrop = backdropMap[item.guid]
+            val nextLogo = if (logo != null && item.logoPath != logo) logo else item.logoPath
+            val nextBackdrop = if (backdrop != null && item.backdropPath != backdrop) backdrop else item.backdropPath
+            if (nextLogo != item.logoPath || nextBackdrop != item.backdropPath) {
                 changed = true
-                item.copy(logoPath = logo)
+                item.copy(logoPath = nextLogo, backdropPath = nextBackdrop)
             } else {
                 item
             }
@@ -141,6 +174,7 @@ class TvHomeRepository(
             data = base.data.copy(heroItems = updatedHeroes),
             heroRatings = nextRatings,
             heroEnrich = nextEnrich,
+            heroEnrichLoaded = true,
         )
         if (cached?.cacheKey == base.cacheKey) {
             cached = merged

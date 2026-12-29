@@ -72,6 +72,7 @@ import com.anibox.tv.ui.theme.TvThemeTokens
 fun TvHomeScreen(
     session: FnSession?,
     refreshSignal: Int,
+    splashFinished: Boolean = true,
     contentFocusRequester: FocusRequester,
     topNavFocusRequester: FocusRequester? = null,
     topNavHasFocus: Boolean = false,
@@ -369,10 +370,11 @@ fun TvHomeScreen(
                             continueWatching = validContinue,
                             heroRatings = currentSnap.heroRatings,
                             heroEnrich = currentSnap.heroEnrich,
+                            heroEnrichLoaded = currentSnap.heroEnrichLoaded,
                             repository = container.mediaRepository,
                             session = session,
                             viewportHeight = viewportHeight,
-                            autoPlayActive = heroVisible,
+                            autoPlayActive = heroVisible && splashFinished,
                             isDocked = heroDocked,
                             onDockedChange = setHeroDocked,
                             onHeroControlFocusChanged = { focused ->

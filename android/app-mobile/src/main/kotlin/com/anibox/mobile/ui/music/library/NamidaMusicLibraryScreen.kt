@@ -413,11 +413,12 @@ fun NamidaMusicLibraryScreen(
                                         }
                                     }
 
-                                    // 歌单管理头（统计含置顶「我喜欢的」+ 新建 + 导入）
+                                    // 歌单管理头（左侧宽裕歌单统计区防多歌单溢出；右侧「导入」+ 最右侧「新建」）
                                     item(key = "nlib_pl_count") {
+                                        val totalPlaylistCount = 1 + userLocalPlaylists.size + externalPlaylists.size
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 14.dp, vertical = 2.dp),
@@ -426,34 +427,42 @@ fun NamidaMusicLibraryScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 modifier = Modifier
+                                                    .weight(1f)
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .background(colors.card)
                                                     .border(0.8.dp, colors.glassBorder, RoundedCornerShape(10.dp))
-                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp),
                                             ) {
-                                                Icon(Icons.Rounded.LibraryMusic, null, tint = colors.iconTinted, modifier = Modifier.size(15.dp))
+                                                Icon(
+                                                    imageVector = Icons.Rounded.LibraryMusic,
+                                                    contentDescription = null,
+                                                    tint = colors.iconTinted,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
                                                 Text(
-                                                    text = "歌单（${1 + userLocalPlaylists.size + externalPlaylists.size}）",
+                                                    text = "歌单（$totalPlaylistCount）",
                                                     fontFamily = NamidaLexendFont,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 12.sp,
+                                                    fontSize = 12.5.sp,
                                                     color = colors.textLarge,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
-                                            Spacer(modifier = Modifier.weight(1f))
-                                            NamidaChip(
-                                                text = "新建",
-                                                leadingIcon = Icons.Rounded.Add,
-                                                selected = true,
-                                                colors = colors,
-                                                onClick = { showCreatePlaylist = true },
-                                            )
                                             NamidaChip(
                                                 text = "导入",
                                                 leadingIcon = Icons.Rounded.FileDownload,
                                                 selected = false,
                                                 colors = colors,
                                                 onClick = { showImportPlaylist = true },
+                                            )
+                                            NamidaChip(
+                                                text = "新建",
+                                                leadingIcon = Icons.Rounded.Add,
+                                                selected = true,
+                                                colors = colors,
+                                                onClick = { showCreatePlaylist = true },
                                             )
                                         }
                                     }

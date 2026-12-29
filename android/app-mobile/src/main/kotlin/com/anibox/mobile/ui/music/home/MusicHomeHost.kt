@@ -14,12 +14,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.anibox.core.model.MusicAlbum
 import com.anibox.core.model.MusicArtist
 import com.anibox.core.model.MusicHomeSnapshot
 import com.anibox.core.model.MusicPlaylist
 import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.music.playback.MusicPlaybackEngine
+import com.anibox.mobile.ui.components.AniBoxToast
+import com.anibox.mobile.ui.music.theme.MusicHomeMode
+import com.anibox.mobile.ui.music.theme.MusicUiPreferences
 import com.anibox.mobile.ui.music.theme.NamidaColorScheme
 import com.anibox.mobile.ui.profile.NasServiceStore
 
@@ -49,14 +53,16 @@ fun MusicHomeHost(
     onExpandPlayer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val musicSession by repository.sessionStore.session.collectAsState()
     val nasRev by NasServiceStore.configRevision.collectAsState()
+    val uiSettings by MusicUiPreferences.settings.collectAsState()
 
     var localRefresh by remember { mutableIntStateOf(0) }
     var snapshot by remember { mutableStateOf(MusicHomeSnapshot()) }
     var loading by remember { mutableStateOf(true) }
     // 本地未配置或关闭开关时首帧零闪烁直接落入飞牛纯本地主页；已配置时先按探测结果收敛
-    var useOnlineHome by remember(nasRev) {
+    var probedOnlineReady by remember(nasRev) {
         mutableStateOf(repository.isOnlineModeConfiguredLocally())
     }
 
@@ -64,12 +70,25 @@ fun MusicHomeHost(
         loading = true
         val loaded = repository.loadHomeSnapshot()
         snapshot = loaded
-        useOnlineHome = loaded.onlineSourceReady
+        probedOnlineReady = loaded.onlineSourceReady
         loading = false
     }
 
+    val showOnlineHome = when (uiSettings.homeMode) {
+        MusicHomeMode.ONLINE -> true
+        MusicHomeMode.FN_NATIVE -> false
+        MusicHomeMode.AUTO -> probedOnlineReady
+    }
+
+    val onSwitchHomeMode: () -> Unit = {
+        val target = MusicUiPreferences.toggleHomeMode(context, currentlyShowingOnline = showOnlineHome)
+        AniBoxToast.show(
+            if (target == MusicHomeMode.FN_NATIVE) "已切换至飞牛原版音乐界面" else "已切换至在线源音乐界面",
+        )
+    }
+
     AnimatedContent(
-        targetState = useOnlineHome,
+        targetState = showOnlineHome,
         transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
         label = "music_home_mode_host",
         modifier = modifier,
@@ -81,6 +100,7 @@ fun MusicHomeHost(
                 colors = colors,
                 scrollToTopSignal = scrollToTopSignal,
                 refreshSignal = refreshSignal + localRefresh,
+                onSwitchToFnNativeHome = onSwitchHomeMode,
                 onOpenLogin = onOpenLogin,
                 onOpenAlbum = onOpenAlbum,
                 onOpenArtist = onOpenArtist,
@@ -98,6 +118,7 @@ fun MusicHomeHost(
                 engine = engine,
                 colors = colors,
                 scrollToTopSignal = scrollToTopSignal,
+                onSwitchToOnlineHome = onSwitchHomeMode,
                 onRefresh = { localRefresh++ },
                 onOpenLogin = onOpenLogin,
                 onOpenFavorites = onOpenFavorites,

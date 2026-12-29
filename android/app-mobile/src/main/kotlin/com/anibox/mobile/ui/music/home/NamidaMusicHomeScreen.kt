@@ -117,6 +117,7 @@ fun NamidaMusicHomeScreen(
     colors: NamidaColorScheme,
     scrollToTopSignal: Int = 0,
     refreshSignal: Int = 0,
+    onSwitchToFnNativeHome: (() -> Unit)? = null,
     onOpenLogin: () -> Unit,
     onOpenAlbum: (MusicAlbum) -> Unit,
     onOpenArtist: (MusicArtist) -> Unit,
@@ -234,6 +235,34 @@ fun NamidaMusicHomeScreen(
                             modifier = Modifier.weight(1f),
                         )
                         val chipShape = RoundedCornerShape(12.dp)
+                        if (onSwitchToFnNativeHome != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .yumaClickable(pressedScale = 0.92f, onClick = onSwitchToFnNativeHome)
+                                    .clip(chipShape)
+                                    .background(colors.cardElevated)
+                                    .border(0.8.dp, colors.glassBorder, chipShape)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LibraryMusic,
+                                    contentDescription = "切换飞牛原版界面",
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = "飞牛原版",
+                                    fontFamily = NamidaLexendFont,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    color = colors.textLarge,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -245,20 +274,22 @@ fun NamidaMusicHomeScreen(
                                 .clip(chipShape)
                                 .background(colors.cardElevated)
                                 .border(0.8.dp, colors.glassBorder, chipShape)
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SwapHoriz,
                                 contentDescription = "切换播放器",
                                 tint = colors.primary,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                             Text(
                                 text = uiSettings.playerStyle.displayName,
                                 fontFamily = NamidaLexendFont,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 color = colors.textLarge,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }

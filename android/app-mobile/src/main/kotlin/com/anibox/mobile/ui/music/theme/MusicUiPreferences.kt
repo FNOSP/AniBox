@@ -93,6 +93,24 @@ enum class MusicOnlineFeedSource(val id: String, val label: String) {
     }
 }
 
+/**
+ * 手机端音乐主页界面模式：
+ * - [AUTO]：按 Web 端在线音乐源是否开启自动选择；
+ * - [FN_NATIVE]：强制展示 1:1 复刻飞牛音乐原版主页；
+ * - [ONLINE]：强制展示在线源多源音乐主页。
+ */
+enum class MusicHomeMode(val id: String, val label: String) {
+    AUTO("auto", "自动"),
+    FN_NATIVE("fn_native", "飞牛原版"),
+    ONLINE("online", "在线源"),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): MusicHomeMode =
+            entries.firstOrNull { it.id == raw?.trim()?.lowercase() } ?: AUTO
+    }
+}
+
 data class MusicPlayerUiSettings(
     val playerStyle: MusicPlayerStyle = MusicPlayerStyle.NAMIDA,
     // YumaPlayer 完整播放器视觉定制项（对齐 CustomizationMenuContent.kt + ShowLyricsPlayerControlsKey）
@@ -115,6 +133,8 @@ data class MusicPlayerUiSettings(
     val namidaVisualizerStyle: NamidaVisualizerStyle = NamidaVisualizerStyle.OUTLINE_AND_GLOW,
     // 首页每日推荐与榜单当前选中的音乐软件源
     val onlineFeedSource: MusicOnlineFeedSource = MusicOnlineFeedSource.NETEASE,
+    // 音乐主页界面模式（自动 / 原版飞牛界面 / 在线源界面）
+    val homeMode: MusicHomeMode = MusicHomeMode.AUTO,
 )
 
 /**
@@ -140,6 +160,7 @@ object MusicUiPreferences {
     private const val KEY_NAMIDA_WAVEFORM = "namida_waveform"
     private const val KEY_NAMIDA_VISUALIZER = "namida_visualizer"
     private const val KEY_ONLINE_FEED_SOURCE = "online_feed_source"
+    private const val KEY_HOME_MODE = "home_mode"
 
     @Volatile
     private var initialized = false
@@ -175,6 +196,9 @@ object MusicUiPreferences {
                 onlineFeedSource = MusicOnlineFeedSource.fromId(
                     sp.getString(KEY_ONLINE_FEED_SOURCE, MusicOnlineFeedSource.NETEASE.id),
                 ),
+                homeMode = MusicHomeMode.fromId(
+                    sp.getString(KEY_HOME_MODE, MusicHomeMode.AUTO.id),
+                ),
             )
             initialized = true
         }
@@ -204,7 +228,18 @@ object MusicUiPreferences {
             .putBoolean(KEY_NAMIDA_WAVEFORM, next.namidaShowWaveform)
             .putString(KEY_NAMIDA_VISUALIZER, next.namidaVisualizerStyle.id)
             .putString(KEY_ONLINE_FEED_SOURCE, next.onlineFeedSource.id)
+            .putString(KEY_HOME_MODE, next.homeMode.id)
             .apply()
+    }
+
+    fun setHomeMode(context: Context, mode: MusicHomeMode) {
+        update(context) { it.copy(homeMode = mode) }
+    }
+
+    fun toggleHomeMode(context: Context, currentlyShowingOnline: Boolean): MusicHomeMode {
+        val target = if (currentlyShowingOnline) MusicHomeMode.FN_NATIVE else MusicHomeMode.ONLINE
+        setHomeMode(context, target)
+        return target
     }
 
     fun setOnlineFeedSource(context: Context, source: MusicOnlineFeedSource) {

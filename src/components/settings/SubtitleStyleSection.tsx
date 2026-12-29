@@ -25,6 +25,7 @@ export interface SubtitleStyleConfig {
   useMargins: boolean;
   assForceMargins: boolean;
   stretchImageSubs: boolean;
+  pgsNativeSharp: boolean;
 }
 
 const DEFAULT_CONFIG: SubtitleStyleConfig = {
@@ -46,6 +47,7 @@ const DEFAULT_CONFIG: SubtitleStyleConfig = {
   useMargins: true,
   assForceMargins: true,
   stretchImageSubs: true,
+  pgsNativeSharp: true,
 };
 
 const SECONDARY_LAYOUT_OPTIONS: ReadonlyArray<{ value: SecondarySubtitleLayout; label: string }> = [
@@ -646,6 +648,19 @@ export function SubtitleStyleSection() {
             aria-pressed={cfg.stretchImageSubs}
             aria-label="PGS 图形字幕输出到黑边"
             onClick={() => update({ stretchImageSubs: !cfg.stretchImageSubs })}
+          />
+        </div>
+
+        <div className="set-row">
+          <div className="sub-ctl-label-col">
+            <span className="sub-ctl-name">PGS 4K 原像素锐利</span>
+          </div>
+          <button
+            type="button"
+            className={`set-sw${cfg.pgsNativeSharp ? " on" : ""}`}
+            aria-pressed={cfg.pgsNativeSharp}
+            aria-label="PGS 4K 原像素锐利"
+            onClick={() => update({ pgsNativeSharp: !cfg.pgsNativeSharp })}
           />
         </div>
       </div>

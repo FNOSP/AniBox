@@ -4,6 +4,7 @@ import { RotateCcw } from "../icons";
 import { SetSelect } from "./SetSelect";
 
 export type SecondarySubtitleLayout = "top" | "bottom" | "bottom_above";
+export type SecondarySubtitleGap = "compact" | "normal" | "wide";
 
 export interface SubtitleStyleConfig {
   schemaVersion: number;
@@ -12,6 +13,7 @@ export interface SubtitleStyleConfig {
   secondaryPos: number;
   secondaryLayout: SecondarySubtitleLayout;
   secondaryScale: number;
+  secondaryGap: SecondarySubtitleGap;
   color: string;
   opacity: number;
   borderSize: number;
@@ -32,6 +34,7 @@ const DEFAULT_CONFIG: SubtitleStyleConfig = {
   secondaryPos: 0,
   secondaryLayout: "top",
   secondaryScale: 0.85,
+  secondaryGap: "normal",
   color: "#FFFFFF",
   opacity: 1.0,
   borderSize: 2.6,
@@ -49,6 +52,12 @@ const SECONDARY_LAYOUT_OPTIONS: ReadonlyArray<{ value: SecondarySubtitleLayout; 
   { value: "top", label: "上下分置" },
   { value: "bottom", label: "底部对照（主上次下）" },
   { value: "bottom_above", label: "底部对照（次上主下）" },
+];
+
+const SECONDARY_GAP_OPTIONS: ReadonlyArray<{ value: SecondarySubtitleGap; label: string }> = [
+  { value: "compact", label: "紧凑" },
+  { value: "normal", label: "标准" },
+  { value: "wide", label: "宽松" },
 ];
 
 const SECONDARY_SCALE_PRESETS = [
@@ -306,7 +315,10 @@ export function SubtitleStyleSection() {
         ) : (
           <div
             className="sub-preview-bilingual"
-            style={{ bottom: `${previewBottomPct}%` }}
+            style={{
+              bottom: `${previewBottomPct}%`,
+              gap: cfg.secondaryGap === "compact" ? "0px" : cfg.secondaryGap === "wide" ? "7px" : "3px",
+            }}
           >
             {cfg.secondaryLayout === "bottom_above" && (
               <span className="sub-preview-bilingual-sec" style={secLineStyle}>
@@ -385,6 +397,28 @@ export function SubtitleStyleSection() {
             ))}
           </div>
         </div>
+
+        {/* 底部双语行距（仅在底部对照布局时展示） */}
+        {isBottomBilingual && (
+          <div className="set-row">
+            <div className="sub-ctl-label-col">
+              <span className="sub-ctl-name">双语行距</span>
+            </div>
+            <div className="sub-ctl-seg" role="radiogroup" aria-label="双语行距">
+              {SECONDARY_GAP_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`sub-ctl-seg-btn${cfg.secondaryGap === opt.value ? " on" : ""}`}
+                  aria-pressed={cfg.secondaryGap === opt.value}
+                  onClick={() => update({ secondaryGap: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* 次字幕大小比例 */}
         <div className="set-row">

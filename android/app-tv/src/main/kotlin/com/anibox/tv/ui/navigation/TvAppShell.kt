@@ -65,6 +65,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun TvAppShell(
     session: FnSession?,
+    splashFinished: Boolean = true,
     onSaveSession: (FnSession) -> Unit,
     onClearSession: () -> Unit,
 ) {
@@ -210,6 +211,7 @@ fun TvAppShell(
                             TvMainTab.HOME -> TvHomeScreen(
                                 session = session,
                                 refreshSignal = homeRefreshTick,
+                                splashFinished = splashFinished,
                                 contentFocusRequester = contentFocus,
                                 topNavFocusRequester = topNavFocus,
                                 topNavHasFocus = topNavHasFocus,

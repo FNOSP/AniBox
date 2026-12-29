@@ -115,11 +115,11 @@ object MusicNotificationArtwork {
         }
         if (track.source == MusicTrackSource.ONLINE_SERVER || track.guid.startsWith("online:", ignoreCase = true)) {
             return when (track.onlineSourcePlatform.trim().lowercase()) {
-                "netease", "wy" -> "网易云音乐"
+                "netease", "wy" -> "网易云"
                 "tencent", "qq", "tx" -> "QQ音乐"
-                "kugou", "kg" -> "酷狗音乐"
-                "kuwo", "kw" -> "酷我音乐"
-                "migu", "mg" -> "咪咕音乐"
+                "kugou", "kg" -> "酷狗"
+                "kuwo", "kw" -> "酷我"
+                "migu", "mg" -> "咪咕"
                 else -> "在线音源"
             }
         }

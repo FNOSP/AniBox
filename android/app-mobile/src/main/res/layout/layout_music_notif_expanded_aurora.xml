@@ -1,31 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="134dp"
+    android:layout_height="132dp"
     android:orientation="vertical"
     android:paddingStart="0dp"
     android:paddingTop="2dp"
-    android:paddingEnd="0dp"
+    android:paddingEnd="36dp"
     android:paddingBottom="0dp">
 
-    <!-- 整卡专辑染色纯白前景：零内层框，直接与外层染色大卡浑然一体 -->
+    <!-- 整卡专辑染色纯白前景：左右严格 52dp 对称，居中播放圆球精确落于卡片中轴线 -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="62dp"
+        android:layout_height="58dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <ImageView
             android:id="@+id/iv_cover"
-            android:layout_width="58dp"
-            android:layout_height="58dp"
+            android:layout_width="54dp"
+            android:layout_height="54dp"
             android:contentDescription="@null"
             android:scaleType="centerCrop" />
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="10dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
@@ -44,14 +44,14 @@
                     android:includeFontPadding="false"
                     android:singleLine="true"
                     android:textColor="#FFFFFFFF"
-                    android:textSize="15.5sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <ImageView
                     android:id="@+id/btn_close"
                     android:layout_width="22dp"
                     android:layout_height="22dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="4dp"
                     android:background="@drawable/bg_music_notif_btn_dark"
                     android:contentDescription="关闭"
                     android:padding="4dp"
@@ -68,7 +68,7 @@
                 android:includeFontPadding="false"
                 android:singleLine="true"
                 android:textColor="#CCFFFFFF"
-                android:textSize="12sp" />
+                android:textSize="11.5sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -80,31 +80,31 @@
                 <TextView
                     android:id="@+id/tv_badge"
                     android:layout_width="wrap_content"
-                    android:layout_height="20dp"
+                    android:layout_height="19dp"
                     android:background="@drawable/bg_music_notif_pill_dark"
                     android:ellipsize="end"
                     android:gravity="center"
                     android:includeFontPadding="false"
-                    android:paddingStart="7dp"
-                    android:paddingEnd="7dp"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
                     android:singleLine="true"
                     android:textColor="#F0FFFFFF"
-                    android:textSize="10sp" />
+                    android:textSize="9.5sp" />
 
                 <LinearLayout
                     android:id="@+id/btn_output_device"
                     android:layout_width="wrap_content"
-                    android:layout_height="20dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_height="19dp"
+                    android:layout_marginStart="5dp"
                     android:background="@drawable/bg_music_notif_pill_dark"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="6dp"
-                    android:paddingEnd="7dp">
+                    android:paddingStart="5dp"
+                    android:paddingEnd="6dp">
 
                     <ImageView
-                        android:layout_width="11dp"
-                        android:layout_height="11dp"
+                        android:layout_width="10dp"
+                        android:layout_height="10dp"
                         android:contentDescription="@null"
                         android:src="@drawable/ic_music_notif_speaker" />
 
@@ -115,21 +115,21 @@
                         android:layout_marginStart="3dp"
                         android:ellipsize="end"
                         android:includeFontPadding="false"
-                        android:maxWidth="72dp"
+                        android:maxWidth="64dp"
                         android:singleLine="true"
                         android:text="扬声器"
                         android:textColor="#F0FFFFFF"
-                        android:textSize="10sp" />
+                        android:textSize="9.5sp" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 中部极细圆角纯白进度条 -->
+    <!-- 中部极细圆角纯白进度条（左右严格对称） -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="18dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="7dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -141,15 +141,15 @@
             android:singleLine="true"
             android:text="00:00"
             android:textColor="#B8FFFFFF"
-            android:textSize="10.5sp" />
+            android:textSize="10sp" />
 
         <ProgressBar
             android:id="@+id/pb_progress"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="0dp"
             android:layout_height="3dp"
-            android:layout_marginStart="8dp"
-            android:layout_marginEnd="8dp"
+            android:layout_marginStart="7dp"
+            android:layout_marginEnd="7dp"
             android:layout_weight="1"
             android:max="1000"
             android:progress="0"
@@ -163,10 +163,10 @@
             android:singleLine="true"
             android:text="00:00"
             android:textColor="#B8FFFFFF"
-            android:textSize="10.5sp" />
+            android:textSize="10sp" />
     </LinearLayout>
 
-    <!-- 底部 5 键对称控制区 -->
+    <!-- 底部 5 键黄金对称控制区（播放圆球严格落于整卡正中） -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -182,12 +182,12 @@
 
             <ImageView
                 android:id="@+id/btn_play_mode"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:layout_gravity="center"
                 android:background="@drawable/bg_music_notif_btn_dark"
                 android:contentDescription="播放模式"
-                android:padding="8dp"
+                android:padding="7dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_music_notif_repeat_all" />
         </FrameLayout>
@@ -199,12 +199,12 @@
 
             <ImageView
                 android:id="@+id/btn_prev"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 android:layout_gravity="center"
                 android:background="@drawable/bg_music_notif_btn_dark"
                 android:contentDescription="上一首"
-                android:padding="8dp"
+                android:padding="7dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_music_notif_prev" />
         </FrameLayout>
@@ -233,12 +233,12 @@
 
             <ImageView
                 android:id="@+id/btn_next"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 android:layout_gravity="center"
                 android:background="@drawable/bg_music_notif_btn_dark"
                 android:contentDescription="下一首"
-                android:padding="8dp"
+                android:padding="7dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_music_notif_next" />
         </FrameLayout>
@@ -250,12 +250,12 @@
 
             <ImageView
                 android:id="@+id/btn_favorite"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:layout_gravity="center"
                 android:background="@drawable/bg_music_notif_btn_dark"
                 android:contentDescription="收藏"
-                android:padding="8dp"
+                android:padding="7dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_music_notif_heart_outline" />
         </FrameLayout>

@@ -393,12 +393,6 @@
       0
     );
   }
-  .sphot-poster-card {
-    width: clamp(104px, 9.2vw, 136px);
-  }
-  .sphot-overview {
-    -webkit-line-clamp: 2;
-  }
 }
 
 /* 裸首页（游客态无库与记录）：锁满一屏，不撑多余高度 */
@@ -647,23 +641,32 @@ html[data-ambient="on"] .sphot-ambient-glow {
 .sphot-stage-stack {
   position: relative;
   z-index: 1;
-  min-height: clamp(204px, 16vw, 252px);
+  min-height: clamp(260px, 22vw, 336px);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
 }
 
-/* 无边框主舞台容器：左侧 2:3 海报立卡直接对齐网格基线，不再套硬边框圆角盒子 */
+/* 无边框主舞台容器（CSS Grid 双态统一驱动）：
+   · 全屏沉浸态：上方通栏 Logo / 大标题跨全列，下方左 2:3 封面 + 右信息列（含 4~5 行拓充剧集简介）；
+   · 展开继续观看态：简介隐藏，收拢为左 2:3 封面 + 右「Logo / 剧集数据 / 左右等宽双按钮」对称两栏。 */
 .sphot-stage-card {
   position: relative;
-  display: flex;
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 24px;
+  row-gap: 16px;
   align-items: stretch;
-  gap: 24px;
   padding: 0;
   border: none;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+
+.sphot-stage-card.has-poster {
+  grid-template-columns: clamp(140px, 10.8vw, 168px) minmax(0, 1fr);
 }
 
 .sphot-stage-card.is-initial {
@@ -684,11 +687,17 @@ html[data-ambient="on"] .sphot-ambient-glow {
 }
 
 /* 退场按水波方向分区交接：
-   · dir=1（水波从右向左扫）：右侧文字先在 280ms 随波淡出，左侧竖屏封面等波前抵达（480ms）再融散；
-   · dir=-1（水波从左向右扫）：左侧竖屏封面先在 160ms 随波融散，右侧文字 290ms 紧随其后。 */
+   · dir=1（水波从右向左扫）：右侧文字先在 280ms 随波淡出，上方 Logo 340ms 紧随，左侧竖屏封面 480ms 融散；
+   · dir=-1（水波从左向右扫）：左侧竖屏封面先在 160ms 随波融散，上方 Logo 220ms 紧随，右侧文字 290ms 淡出。 */
 .sphot-stage-card.is-exiting .sphot-poster-card {
   transform-origin: center center;
   animation: sphotPosterWaveOut 220ms cubic-bezier(0.32, 0, 0.67, 0) var(--sphot-poster-out-delay, 480ms) both;
+  will-change: opacity, transform;
+}
+
+.sphot-stage-card.is-exiting .sphot-title-btn {
+  transform-origin: left bottom;
+  animation: sphotInfoWaveOut 220ms cubic-bezier(0.32, 0, 0.67, 0) var(--sphot-title-out-delay, 340ms) both;
   will-change: opacity, transform;
 }
 
@@ -700,6 +709,10 @@ html[data-ambient="on"] .sphot-ambient-glow {
 
 .sphot-hero[data-dir="-1"] .sphot-stage-card.is-exiting .sphot-poster-card {
   --sphot-poster-out-delay: 160ms;
+}
+
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-exiting .sphot-title-btn {
+  --sphot-title-out-delay: 220ms;
 }
 
 .sphot-hero[data-dir="-1"] .sphot-stage-card.is-exiting .sphot-info {
@@ -726,6 +739,7 @@ html[data-ambient="on"] .sphot-ambient-glow {
   --sphot-poster-in-delay: 230ms;
 }
 
+.sphot-stage-card.is-entering .sphot-title-btn,
 .sphot-stage-card.is-entering .sphot-info > * {
   transform-origin: left center;
   animation:
@@ -735,48 +749,56 @@ html[data-ambient="on"] .sphot-ambient-glow {
   will-change: opacity, transform;
 }
 
-.sphot-stage-card.is-entering .sphot-info > *:nth-child(1) {
+.sphot-stage-card.is-entering .sphot-title-btn {
   --sphot-item-dur: 600ms;
   --sphot-item-delay: 390ms;
   --sphot-shift: 24px;
   --sphot-lift: 4px;
 }
 
-.sphot-stage-card.is-entering .sphot-info > *:nth-child(2) {
+.sphot-stage-card.is-entering .sphot-info > .sphot-meta {
   --sphot-item-dur: 570ms;
   --sphot-item-delay: 435ms;
   --sphot-shift: 20px;
   --sphot-lift: 3px;
 }
 
-.sphot-stage-card.is-entering .sphot-info > *:nth-child(3) {
+.sphot-stage-card.is-entering .sphot-info > .sphot-overview {
   --sphot-item-dur: 550ms;
   --sphot-item-delay: 480ms;
   --sphot-shift: 16px;
   --sphot-lift: 3px;
 }
 
-.sphot-stage-card.is-entering .sphot-info > *:nth-child(4) {
+.sphot-stage-card.is-entering .sphot-info > .sphot-actions {
   --sphot-item-dur: 530ms;
   --sphot-item-delay: 525ms;
   --sphot-shift: 14px;
   --sphot-lift: 2px;
 }
 
-.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > *:nth-child(1) {
+.sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card.is-entering .sphot-info > .sphot-actions {
+  --sphot-item-delay: 480ms;
+}
+
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-title-btn {
   --sphot-item-delay: 350ms;
 }
 
-.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > *:nth-child(2) {
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > .sphot-meta {
   --sphot-item-delay: 395ms;
 }
 
-.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > *:nth-child(3) {
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > .sphot-overview {
   --sphot-item-delay: 440ms;
 }
 
-.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > *:nth-child(4) {
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > .sphot-actions {
   --sphot-item-delay: 485ms;
+}
+
+.sphot-hero.has-continue:not(.is-immersive)[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > .sphot-actions {
+  --sphot-item-delay: 440ms;
 }
 
 @keyframes sphotAlphaFast {
@@ -843,12 +865,14 @@ html[data-ambient="on"] .sphot-ambient-glow {
   }
 }
 
-/* 左侧立式 2:3 高清海报立卡（同心圆呼应：外 22px，内 12px） */
+/* 左侧立式 2:3 高清海报立卡（align-self: flex-start 锁死精确 2:3 比例，绝不被右侧内容拉变形） */
 .sphot-poster-card {
   position: relative;
-  flex: 0 0 clamp(134px, 10.6vw, 166px);
+  grid-column: 1;
+  grid-row: 2;
+  width: 100%;
   aspect-ratio: 2 / 3;
-  align-self: center;
+  align-self: flex-start;
   padding: 0;
   border: 0;
   border-radius: 12px;
@@ -894,23 +918,31 @@ html[data-ambient="on"] .sphot-ambient-glow {
   transform: scale(1.04);
 }
 
-/* 右侧影片主信息列 */
+/* 右侧影片主信息列：顶齐海报上缘、底齐海报下缘，中间全部空间留给剧集简介 */
 .sphot-info {
-  flex: 1 1 auto;
+  grid-column: 1;
+  grid-row: 2;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: flex-start;
   text-align: left;
 }
 
-/* 标题 / 透明 Logo（可点击直达详情） */
+.sphot-stage-card.has-poster .sphot-info {
+  grid-column: 2;
+}
+
+/* 上方通栏标题 / 透明 Logo（左缘与下方海报严格对齐，横跨主舞台上方大空间） */
 .sphot-title-btn {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  justify-self: start;
   display: inline-flex;
   align-items: flex-end;
   max-width: 100%;
-  margin: 0 0 12px;
+  margin: 0;
   padding: 0;
   border: none;
   background: transparent;
@@ -941,9 +973,9 @@ html[data-ambient="on"] .sphot-ambient-glow {
 .sphot-title {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: clamp(32px, 3vw, 48px);
+  font-size: clamp(36px, 3.3vw, 54px);
   font-weight: 700;
-  line-height: 1.12;
+  line-height: 1.1;
   letter-spacing: -0.015em;
   background: linear-gradient(to bottom right, #ffffff 32%, rgba(255, 255, 255, 0.74));
   -webkit-background-clip: text;
@@ -958,24 +990,24 @@ html[data-ambient="on"] .sphot-ambient-glow {
 
 .sphot-logo {
   display: block;
-  max-width: clamp(220px, 24vw, 390px);
-  max-height: clamp(76px, 12.5vh, 136px);
+  max-width: min(100%, clamp(340px, 36vw, 560px));
+  max-height: clamp(96px, 14.5vh, 152px);
   width: auto;
   height: auto;
   object-fit: contain;
   object-position: left bottom;
-  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55));
+  filter: drop-shadow(0 6px 20px rgba(0, 0, 0, 0.56));
   user-select: none;
 }
 
-/* 元信息行：与新版详情页 `.pdt-meta` 同一视觉语言（无硬框浅底衬托下提亮可读性） */
+/* 元信息行：与新版详情页 `.pdt-meta` 同一视觉语言（位于右侧顶部，与海报上缘齐平） */
 .sphot-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 14px;
   row-gap: 8px;
-  margin-bottom: 14px;
+  margin: 0 0 10px;
   font-size: 14px;
   line-height: 1.2;
   color: rgba(244, 247, 252, 0.84);
@@ -1054,26 +1086,33 @@ html[data-ambient="on"] .sphot-ambient-glow {
   box-shadow: 0 0 8px rgba(92, 230, 150, 0.75);
 }
 
-/* 简介正文（16px 舒展通透，配极柔文字投影在无框浅底上亮暗画面通吃） */
+/* 简介正文：承接 Logo 上移释放的垂直空间，常规 4 行 / 中大屏扩充至 5 行完整舒展阅读 */
 .sphot-overview {
-  margin: 0 0 20px;
-  max-width: min(490px, 44ch);
+  margin: 0 0 12px;
+  max-width: 100%;
   font-size: 16px;
-  line-height: 1.62;
+  line-height: 1.54;
   color: rgba(246, 248, 253, 0.88);
   text-shadow: 0 1px 12px rgba(0, 0, 0, 0.58);
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-/* 操作区：与新版影院详情页 `.pdt-play` 同源的双行圆角药丸播放键 + 通透玻璃详情胶囊 */
+@media (min-width: 1380px) {
+  .sphot-overview {
+    -webkit-line-clamp: 5;
+  }
+}
+
+/* 操作区：与新版影院详情页 `.pdt-play` 同源的双行圆角药丸播放键 + 通透玻璃详情胶囊；贴底与海报下缘齐平 */
 .sphot-actions {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+  margin-top: auto;
 }
 
 .sphot-play-pill {
@@ -1157,6 +1196,7 @@ html[data-ambient="on"] .sphot-ambient-glow {
   justify-content: center;
   gap: 2px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .sphot-play-title {
@@ -1165,6 +1205,10 @@ html[data-ambient="on"] .sphot-ambient-glow {
   line-height: 1.1;
   letter-spacing: -0.01em;
   color: #0e1015;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .sphot-play-sub {
@@ -1174,6 +1218,9 @@ html[data-ambient="on"] .sphot-ambient-glow {
   color: rgba(14, 16, 21, 0.58);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .sphot-detail-pill {
@@ -1231,17 +1278,166 @@ html[data-ambient="on"] .sphot-ambient-glow {
   outline-offset: 2px;
 }
 
-/* 窄窗口自适：<= 920px 隐藏海报立卡，主信息自然收紧不拥挤 */
+/* ── 3b. 下滚展开「继续观看」态紧凑对称布局 ───────────────────────────────────
+   拉出底部「继续观看」模块后：
+   1. 直接隐藏剧集简介，腾出上半屏通透呼吸感，避免压迫右上清晰剧照；
+   2. 左为 2:3 封面立卡，右为 Logo → 紧邻剧集数据 → 左右各占一半的双操作按钮；
+   3. 左侧封面与右侧整块上下顶底平衡对齐（海报高度与右侧三段自然严丝合缝）。 */
+.sphot-hero.has-continue:not(.is-immersive) .sphot-info-shell {
+  width: min(580px, 50vw);
+  max-width: min(580px, 50vw);
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-stage-stack {
+  min-height: clamp(190px, 14.5vw, 222px);
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card {
+  column-gap: 22px;
+  row-gap: 10px;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card.has-poster {
+  grid-template-columns: clamp(128px, 9.6vw, 148px) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card.has-poster .sphot-poster-card {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  align-self: center;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card.has-poster .sphot-title-btn {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card.has-poster .sphot-info {
+  grid-column: 2;
+  grid-row: 2;
+  height: 100%;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-logo {
+  max-width: 100%;
+  max-height: clamp(82px, 11.2vh, 108px);
+  object-position: left top;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-title {
+  font-size: clamp(28px, 2.5vw, 40px);
+  line-height: 1.12;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-meta {
+  margin: 0 0 12px;
+  gap: 8px 12px;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-overview {
+  display: none;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  margin-top: auto;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-play-pill {
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
+  padding: 7px 18px 7px 14px;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-detail-pill {
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
+  padding: 0 18px;
+}
+
+.sphot-hero.has-continue:not(.is-immersive) .sphot-play-pill:hover,
+.sphot-hero.has-continue:not(.is-immersive) .sphot-detail-pill:hover {
+  transform: scale(1.022);
+}
+
+/* 窄窗口自适：<= 920px 隐藏海报立卡，单列自然收紧不拥挤 */
 @media (max-width: 920px) {
-  .sphot-info-shell {
+  .sphot-hero .sphot-info-shell,
+  .sphot-hero.has-continue:not(.is-immersive) .sphot-info-shell {
     width: min(620px, 84vw);
     max-width: min(620px, 84vw);
   }
-  .sphot-stage-stack {
+  .sphot-hero .sphot-stage-stack {
     min-height: 180px;
   }
-  .sphot-poster-card {
+  .sphot-hero .sphot-stage-card.has-poster,
+  .sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card.has-poster {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+  .sphot-hero .sphot-stage-card.has-poster .sphot-title-btn,
+  .sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card.has-poster .sphot-title-btn {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .sphot-hero .sphot-stage-card.has-poster .sphot-info,
+  .sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card.has-poster .sphot-info {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .sphot-hero .sphot-logo {
+    max-width: min(100%, 420px);
+    max-height: clamp(72px, 11vh, 108px);
+  }
+  .sphot-hero .sphot-poster-card {
     display: none;
+  }
+}
+
+/* 矮屏自适：<= 720px 高时同步收紧全屏态与展开态，确保永不顶撞导航胶囊 */
+@media (max-height: 720px) {
+  .home-spotlight .sphot-hero .sphot-stage-stack {
+    min-height: 200px;
+  }
+  .home-spotlight .sphot-hero .sphot-stage-card {
+    row-gap: 12px;
+  }
+  .home-spotlight .sphot-hero .sphot-stage-card.has-poster {
+    grid-template-columns: clamp(108px, 9.2vw, 136px) minmax(0, 1fr);
+  }
+  .home-spotlight .sphot-hero .sphot-logo {
+    max-height: clamp(72px, 11vh, 96px);
+  }
+  .home-spotlight .sphot-hero .sphot-overview {
+    -webkit-line-clamp: 3;
+  }
+  .home-spotlight .sphot-hero.has-continue:not(.is-immersive) .sphot-stage-stack {
+    min-height: 164px;
+  }
+  .home-spotlight .sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card {
+    row-gap: 8px;
+    column-gap: 18px;
+  }
+  .home-spotlight .sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card.has-poster {
+    grid-template-columns: clamp(110px, 9vw, 132px) minmax(0, 1fr);
+  }
+  .home-spotlight .sphot-hero.has-continue:not(.is-immersive) .sphot-logo {
+    max-height: clamp(58px, 9.5vh, 80px);
+  }
+  .home-spotlight .sphot-hero.has-continue:not(.is-immersive) .sphot-play-pill,
+  .home-spotlight .sphot-hero.has-continue:not(.is-immersive) .sphot-detail-pill {
+    height: 48px;
+  }
+  .home-spotlight .sphot-hero.has-continue:not(.is-immersive) .sphot-play-circle {
+    width: 32px;
+    height: 32px;
   }
 }
 
@@ -1992,6 +2188,7 @@ html.perf .sphot-bg[data-anim="exit"] {
 .sphot-hero.no-motion .sphot-bg,
 .sphot-hero.no-motion .sphot-bg-media,
 .sphot-hero.no-motion .sphot-stage-card,
+.sphot-hero.no-motion .sphot-stage-card .sphot-title-btn,
 .sphot-hero.no-motion .sphot-stage-card .sphot-poster-card,
 .sphot-hero.no-motion .sphot-stage-card .sphot-info > *,
 .sphot-hero.no-motion .sphot-dot-fill,
@@ -2029,6 +2226,7 @@ html.perf .sphot-bg[data-anim="exit"] {
   .sphot-bg,
   .sphot-bg-media,
   .sphot-stage-card,
+  .sphot-stage-card .sphot-title-btn,
   .sphot-stage-card .sphot-poster-card,
   .sphot-stage-card .sphot-info > *,
   .sphot-dot-fill,

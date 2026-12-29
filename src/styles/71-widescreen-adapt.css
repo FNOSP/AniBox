@@ -42,16 +42,39 @@
 
   /* ── 首页：Spotlight 无框柔糊浅底主舞台与右侧片单浮板 ── */
   .sphot-info-shell {
-    max-width: min(800px, 56vw);
-  }
-  .sphot-overview {
-    max-width: min(540px, 48ch);
+    width: min(760px, 54vw);
+    max-width: min(760px, 54vw);
   }
   .sphot-stage-card {
-    gap: 28px;
+    column-gap: 28px;
+    row-gap: 18px;
   }
-  .sphot-poster-card {
-    flex: 0 0 clamp(152px, 10vw, 180px);
+  .sphot-stage-card.has-poster {
+    grid-template-columns: clamp(156px, 10.2vw, 184px) minmax(0, 1fr);
+  }
+  .sphot-logo {
+    max-width: min(100%, 620px);
+    max-height: clamp(104px, 14.5vh, 158px);
+  }
+  .sphot-overview {
+    max-width: 100%;
+    -webkit-line-clamp: 5;
+  }
+  /* 宽屏下滚展开「继续观看」态：紧凑双栏对称比例，绝不侵入右侧清晰剧照主体 */
+  .sphot-hero.has-continue:not(.is-immersive) .sphot-info-shell {
+    width: min(640px, 44vw);
+    max-width: min(640px, 44vw);
+  }
+  .sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card {
+    column-gap: 24px;
+    row-gap: 10px;
+  }
+  .sphot-hero.has-continue:not(.is-immersive) .sphot-stage-card.has-poster {
+    grid-template-columns: clamp(140px, 9.2vw, 160px) minmax(0, 1fr);
+  }
+  .sphot-hero.has-continue:not(.is-immersive) .sphot-logo {
+    max-width: 100%;
+    max-height: clamp(92px, 11.5vh, 118px);
   }
   .sphot-popover {
     width: 210px;

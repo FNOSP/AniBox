@@ -2,8 +2,10 @@ package com.anibox.tv.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Indication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +62,9 @@ val LocalTvLitePerformance = compositionLocalOf { false }
  */
 fun Modifier.tvClickable(
     enabled: Boolean = true,
+    interactionSource: MutableInteractionSource? = null,
+    indication: Indication? = null,
+    useExplicitIndication: Boolean = false,
     onClick: () -> Unit,
 ): Modifier = this
     .onKeyEvent { event ->
@@ -76,7 +81,18 @@ fun Modifier.tvClickable(
             false
         }
     }
-    .clickable(enabled = enabled, onClick = onClick)
+    .then(
+        if (interactionSource != null && useExplicitIndication) {
+            Modifier.clickable(
+                interactionSource = interactionSource,
+                indication = indication,
+                enabled = enabled,
+                onClick = onClick,
+            )
+        } else {
+            Modifier.clickable(enabled = enabled, onClick = onClick)
+        },
+    )
 
 /**
  * Apple TV (tvOS) 焦点卡片原语（底层正式接入 Google 官方 `androidx.tv:tv-material:1.1.0` Surface）：

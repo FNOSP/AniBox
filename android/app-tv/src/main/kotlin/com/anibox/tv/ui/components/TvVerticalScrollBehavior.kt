@@ -84,6 +84,30 @@ internal class TvVerticalSafeMarginBringIntoViewSpec(
 }
 
 /**
+ * 遥控器边缘补滚纯决策结果：
+ * - 当容器可滚动且 [focusManager.moveFocus] 已成功完成 1 次移焦时，[consumed] 必须为 true，
+ *   严禁返回 false 让 Compose FocusOwner 再次执行第二次 moveFocus 引发「按 1 次跳过 2 行」缺陷。
+ */
+internal data class TvDpadEdgeScrollDecision(
+    val consumed: Boolean,
+    val shouldEdgeScroll: Boolean,
+)
+
+internal fun resolveDpadEdgeScrollDecision(
+    canScrollInDirection: Boolean,
+    moveFocusSucceeded: () -> Boolean,
+): TvDpadEdgeScrollDecision {
+    if (!canScrollInDirection) {
+        return TvDpadEdgeScrollDecision(consumed = false, shouldEdgeScroll = false)
+    }
+    val moved = moveFocusSucceeded()
+    return TvDpadEdgeScrollDecision(
+        consumed = true,
+        shouldEdgeScroll = !moved,
+    )
+}
+
+/**
  * 遥控器边缘补滚兜底（针对 LazyColumn）：
  * 当焦点已在最顶/最底可聚焦项，无法继续转移焦点但容器顶部或底部仍有留白/不可聚焦内容未露出时，
  * 拦截未被子焦点消费的 Up/Down 键并平滑滚动至绝对顶端或底端，让遥控器与鼠标滚轮一样能看到全部内容。
@@ -100,7 +124,11 @@ fun Modifier.tvDpadEdgeScroll(
         if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
         when (ev.key) {
             Key.DirectionUp -> {
-                if (listState.canScrollBackward && !focusManager.moveFocus(FocusDirection.Up)) {
+                val decision = resolveDpadEdgeScrollDecision(
+                    canScrollInDirection = listState.canScrollBackward,
+                    moveFocusSucceeded = { focusManager.moveFocus(FocusDirection.Up) },
+                )
+                if (decision.shouldEdgeScroll) {
                     scope.launch {
                         if (listState.firstVisibleItemIndex <= 1 && listState.firstVisibleItemScrollOffset <= stepPx.toInt()) {
                             listState.animateScrollToItem(0, 0)
@@ -108,18 +136,18 @@ fun Modifier.tvDpadEdgeScroll(
                             listState.animateScrollBy(-stepPx)
                         }
                     }
-                    true
-                } else {
-                    false
                 }
+                decision.consumed
             }
             Key.DirectionDown -> {
-                if (listState.canScrollForward && !focusManager.moveFocus(FocusDirection.Down)) {
+                val decision = resolveDpadEdgeScrollDecision(
+                    canScrollInDirection = listState.canScrollForward,
+                    moveFocusSucceeded = { focusManager.moveFocus(FocusDirection.Down) },
+                )
+                if (decision.shouldEdgeScroll) {
                     scope.launch { listState.animateScrollBy(stepPx) }
-                    true
-                } else {
-                    false
                 }
+                decision.consumed
             }
             else -> false
         }
@@ -165,7 +193,11 @@ fun Modifier.tvDpadEdgeScroll(
             if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
             when (ev.key) {
                 Key.DirectionUp -> {
-                    if (gridState.canScrollBackward && !focusManager.moveFocus(FocusDirection.Up)) {
+                    val decision = resolveDpadEdgeScrollDecision(
+                        canScrollInDirection = gridState.canScrollBackward,
+                        moveFocusSucceeded = { focusManager.moveFocus(FocusDirection.Up) },
+                    )
+                    if (decision.shouldEdgeScroll) {
                         scope.launch {
                             if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset <= stepPx.toInt()) {
                                 gridState.animateScrollToItem(0, 0)
@@ -173,18 +205,18 @@ fun Modifier.tvDpadEdgeScroll(
                                 gridState.animateScrollBy(-stepPx)
                             }
                         }
-                        true
-                    } else {
-                        false
                     }
+                    decision.consumed
                 }
                 Key.DirectionDown -> {
-                    if (gridState.canScrollForward && !focusManager.moveFocus(FocusDirection.Down)) {
+                    val decision = resolveDpadEdgeScrollDecision(
+                        canScrollInDirection = gridState.canScrollForward,
+                        moveFocusSucceeded = { focusManager.moveFocus(FocusDirection.Down) },
+                    )
+                    if (decision.shouldEdgeScroll) {
                         scope.launch { gridState.animateScrollBy(stepPx) }
-                        true
-                    } else {
-                        false
                     }
+                    decision.consumed
                 }
                 else -> false
             }
@@ -206,26 +238,30 @@ fun Modifier.tvDpadEdgeScroll(
         if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
         when (ev.key) {
             Key.DirectionUp -> {
-                if (scrollState.value > 0 && !focusManager.moveFocus(FocusDirection.Up)) {
+                val decision = resolveDpadEdgeScrollDecision(
+                    canScrollInDirection = scrollState.value > 0,
+                    moveFocusSucceeded = { focusManager.moveFocus(FocusDirection.Up) },
+                )
+                if (decision.shouldEdgeScroll) {
                     scope.launch {
                         scrollState.animateScrollTo((scrollState.value - stepPx.toInt()).coerceAtLeast(0))
                     }
-                    true
-                } else {
-                    false
                 }
+                decision.consumed
             }
             Key.DirectionDown -> {
-                if (scrollState.value < scrollState.maxValue && !focusManager.moveFocus(FocusDirection.Down)) {
+                val decision = resolveDpadEdgeScrollDecision(
+                    canScrollInDirection = scrollState.value < scrollState.maxValue,
+                    moveFocusSucceeded = { focusManager.moveFocus(FocusDirection.Down) },
+                )
+                if (decision.shouldEdgeScroll) {
                     scope.launch {
                         scrollState.animateScrollTo(
                             (scrollState.value + stepPx.toInt()).coerceAtMost(scrollState.maxValue),
                         )
                     }
-                    true
-                } else {
-                    false
                 }
+                decision.consumed
             }
             else -> false
         }

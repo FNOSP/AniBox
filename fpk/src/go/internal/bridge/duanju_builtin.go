@@ -279,7 +279,7 @@ func (b *Bridge) isBuiltinDuanjuEnabled() bool {
 	}
 	raw, ok := b.cfg.GetSetting(builtinDuanjuSettingEnabled)
 	if !ok || strings.TrimSpace(raw) == "" {
-		return true // 默认随 FPK 开启
+		return false // 合规要求：所有第三方短剧在线源引擎默认关闭，须由用户手动确认后开启
 	}
 	v := strings.ToLower(strings.TrimSpace(raw))
 	return v == "1" || v == "true" || v == "yes" || v == "on"

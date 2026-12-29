@@ -132,7 +132,7 @@ func (b *Bridge) MusicOnlineConfigSnapshot() MusicOnlineConfig {
 		quality = "320"
 	}
 	return MusicOnlineConfig{
-		Enabled:          getBoolSettingDefault(b, musicOnlineSettingEnabled, true),
+		Enabled:          getBoolSettingDefault(b, musicOnlineSettingEnabled, false),
 		Provider:         provider,
 		Source:           source,
 		CustomAPI:        strings.TrimSpace(getSetting(b.cfg, musicOnlineSettingCustomAPI)),

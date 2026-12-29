@@ -167,7 +167,7 @@ func (b *Bridge) builtinDanmuEnabled() bool {
 	}
 	v, ok := b.cfg.GetSetting(builtinDanmuSettingEnabled)
 	if !ok {
-		return true // 默认随 FPK 开启（前置依赖 nodejs_v22）
+		return false // 合规要求：所有第三方在线源引擎默认关闭，须由用户手动确认后开启
 	}
 	s := strings.ToLower(strings.TrimSpace(v))
 	return s == "1" || s == "true" || s == "yes"

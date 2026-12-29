@@ -85,11 +85,10 @@ func (b *Bridge) ddpCustomCreds() (string, string) {
 	return id, strings.TrimSpace(sec)
 }
 
-// ddpEnabled 弹弹play 弹幕源是否启用（默认启用：装完即用是内置凭证的意义所在）。
-// 面板显式关掉（存 false）才跳过；键不存在/值非法均为启用。
+// ddpEnabled 弹弹play 弹幕源是否启用（合规要求：所有外部在线源默认关闭，须用户显式手动开启）。
 func (b *Bridge) ddpEnabled() bool {
 	v := strings.ToLower(strings.TrimSpace(getSetting(b.cfg, "dandanplayEnabled")))
-	return v != "0" && v != "false"
+	return v == "1" || v == "true" || v == "yes" || v == "on"
 }
 
 /* ── 签名与请求 ── */

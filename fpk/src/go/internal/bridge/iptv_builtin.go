@@ -199,8 +199,8 @@ func (b *Bridge) isBuiltinIptvEnabled() bool {
 	}
 	raw, ok := b.cfg.GetSetting(builtinIptvSettingEnabled)
 	if !ok || strings.TrimSpace(raw) == "" {
-		// 默认启用，随安装包开箱即用（与内置弹幕引擎保持一致）
-		return true
+		// 合规要求：所有第三方在线直播源引擎默认关闭，须由用户手动确认后开启
+		return false
 	}
 	v := strings.ToLower(strings.TrimSpace(raw))
 	return v == "1" || v == "true" || v == "yes" || v == "on"

@@ -173,6 +173,46 @@ fn title_logo_falls_back_to_other_language() {
     assert_eq!(pick_title_logos(&d).0, "/real.png");
 }
 
+/// 标题 Logo 优先选取横版，没有横版时直接回退选用竖版。
+#[test]
+fn title_logo_prefers_landscape_then_falls_back_to_portrait() {
+    // 1. 即使竖版中文面积大得多，也优先选横版（避免大竖条撑坏横幅主舞台）
+    let d = json!({"images": {"logos": [
+        {"file_path": "/zh-vertical-huge.png", "iso_639_1": "zh", "width": 600, "height": 1000},
+        {"file_path": "/zh-landscape.png", "iso_639_1": "zh", "width": 500, "height": 160}
+    ]}});
+    assert_eq!(pick_title_logos(&d).0, "/zh-landscape.png");
+
+    // 2. 中文只有竖版、英文有横版 → 优先选横版
+    let d = json!({"images": {"logos": [
+        {"file_path": "/zh-vertical.png", "iso_639_1": "zh", "width": 400, "height": 800},
+        {"file_path": "/en-landscape.png", "iso_639_1": "en", "width": 600, "height": 180}
+    ]}});
+    assert_eq!(pick_title_logos(&d).0, "/en-landscape.png");
+
+    // 3. 标准宽横版（>=1.35）优先于近方轻横版（1.0~1.35）
+    let d = json!({"images": {"logos": [
+        {"file_path": "/zh-near-square.png", "iso_639_1": "zh", "width": 900, "height": 800},
+        {"file_path": "/zh-wide.png", "iso_639_1": "zh", "width": 600, "height": 200}
+    ]}});
+    assert_eq!(pick_title_logos(&d).0, "/zh-wide.png");
+
+    // 4. 全部都是竖版（无任何横版）→ 直接回退选用竖版（中文优先 → 面积降序）
+    let d = json!({"images": {"logos": [
+        {"file_path": "/en-vertical-big.png", "iso_639_1": "en", "width": 800, "height": 1200},
+        {"file_path": "/zh-vertical-small.png", "iso_639_1": "zh", "width": 300, "height": 600},
+        {"file_path": "/zh-vertical-big.png", "iso_639_1": "zh", "width": 500, "height": 900}
+    ]}});
+    assert_eq!(pick_title_logos(&d).0, "/zh-vertical-big.png");
+
+    // 5. 缺少 width/height 但带 aspect_ratio 时同样准确识别横版
+    let d = json!({"images": {"logos": [
+        {"file_path": "/portrait-ratio.png", "iso_639_1": "zh", "aspect_ratio": 0.6},
+        {"file_path": "/landscape-ratio.png", "iso_639_1": "zh", "aspect_ratio": 2.4}
+    ]}});
+    assert_eq!(pick_title_logos(&d).0, "/landscape-ratio.png");
+}
+
 /// 回退判定（不触网）：人物接口仅「镜像 404」允许回退直连；401/403 等明确拒绝不直连。
 /// 网络/超时/5xx/429 的降级由 get_json 内部处理（镜像成功时不会触碰官方域）。
 #[test]

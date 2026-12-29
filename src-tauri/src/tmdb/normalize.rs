@@ -619,42 +619,65 @@ pub(super) fn aired_episodes(d: &Value) -> i64 {
     before + last_ep
 }
 
+/// 计算 Logo 的横竖版优先级：
+///   2 = 典型横版（aspect_ratio >= 1.35，标准横幅标题 Logo，最优先）；
+///   1 = 轻横版（1.0 < aspect_ratio < 1.35）；
+///   0 = 竖版 / 正方 / 缺失尺寸信息（无横版时直接回退选用）。
+pub(super) fn logo_orientation_rank(l: &Value) -> u8 {
+    let w = l.get("width").and_then(|v| v.as_i64()).unwrap_or(0);
+    let h = l.get("height").and_then(|v| v.as_i64()).unwrap_or(0);
+    let ratio = if w > 0 && h > 0 {
+        w as f64 / h as f64
+    } else {
+        l.get("aspect_ratio").and_then(|v| v.as_f64()).unwrap_or(0.0)
+    };
+    if ratio >= 1.35 {
+        2
+    } else if ratio > 1.0 {
+        1
+    } else {
+        0
+    }
+}
+
 /// [lc-2385] 从 `images.logos` 里挑标题 Logo，返回 `(primary, alt)`。
 ///
-/// 排序口径（沿用 lc-2247 的原始设计，本函数只是把它抽出来）：
-///   **中文优先 → 面积大优先 → vote_average 高优先**。
-///   · `primary`：观众看得懂的那张（中文有就用中文）；
-///   · `alt`：语种与 primary **不同**的一张，供详情页「中文版是白字、当前浅色主题」兜底。
+/// 排序口径：
+///   **横版优先（无横版直接用竖版）→ 中文优先 → 面积大优先 → vote_average 高优先**。
+///   · `primary`：优先横版且同档中文优先、面积最大的那张；所有语种都无横版时直接回退选用竖版；
+///   · `alt`：语种与 primary **不同**的一张（同样优先横版），供详情页「中文版是白字、当前浅色主题」兜底。
 ///
 /// 抽成独立函数是为了能**离线单测**：原来内联在 `tmdb_show_details` 的流程里，
 /// 没有任何测试覆盖 —— 而「TMDB 有 logo 但前端拿到空」正是用户报过的问题类型。
 pub(super) fn pick_title_logos(d: &Value) -> (String, String) {
-    let mut ranked: Vec<(bool, i64, f64, String)> = Vec::new();
+    let mut ranked: Vec<(u8, bool, i64, f64, String)> = Vec::new();
     if let Some(arr) = d.pointer("/images/logos").and_then(|v| v.as_array()) {
         for l in arr {
             let p = l.get("file_path").and_then(|v| v.as_str()).unwrap_or("");
             if p.is_empty() {
                 continue;
             }
+            let orient = logo_orientation_rank(l);
             let is_zh = l.get("iso_639_1").and_then(|v| v.as_str()) == Some("zh");
             let w = l.get("width").and_then(|v| v.as_i64()).unwrap_or(0);
             let h = l.get("height").and_then(|v| v.as_i64()).unwrap_or(0);
             let vote = l.get("vote_average").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            ranked.push((is_zh, w * h, vote, p.to_string()));
+            ranked.push((orient, is_zh, w * h, vote, p.to_string()));
         }
     }
-    // 中文在前 → 面积降序 → 票数降序
+    // 横版优先 → 中文在前 → 面积降序 → 票数降序
     ranked.sort_by(|a, b| {
         b.0.cmp(&a.0)
             .then(b.1.cmp(&a.1))
-            .then(b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal))
+            .then(b.2.cmp(&a.2))
+            .then(b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal))
     });
-    let primary = ranked.first().map(|x| x.3.clone()).unwrap_or_default();
-    let primary_is_zh = ranked.first().map(|x| x.0).unwrap_or(false);
+    let primary = ranked.first().map(|x| x.4.clone()).unwrap_or_default();
+    let primary_is_zh = ranked.first().map(|x| x.1).unwrap_or(false);
     let alt = ranked
         .iter()
-        .find(|x| x.0 != primary_is_zh)
-        .map(|x| x.3.clone())
+        .find(|x| x.1 != primary_is_zh)
+        .map(|x| x.4.clone())
         .unwrap_or_default();
     (primary, alt)
 }

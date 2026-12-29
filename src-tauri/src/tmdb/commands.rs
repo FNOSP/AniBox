@@ -118,8 +118,8 @@ pub async fn tmdb_show_details(arg: Value) -> Result<Value, String> {
         .into_iter()
         .map(Value::String)
         .collect();
-    // Logo 需要语种：单独处理（zh 优先 → 面积降序），输出 {path, lang} 供前端筛选/标记
-    let mut logo_ranked: Vec<(bool, i64, String, String)> = d
+    // Logo 需要语种：按与 pick_title_logos 一致的口径（横版优先 → zh 优先 → 面积降序），输出 {path, lang}
+    let mut logo_ranked: Vec<(u8, bool, i64, String, String)> = d
         .pointer("/images/logos")
         .and_then(|v| v.as_array())
         .map(|arr| {
@@ -129,6 +129,7 @@ pub async fn tmdb_show_details(arg: Value) -> Result<Value, String> {
                         .get("file_path")
                         .and_then(|v| v.as_str())
                         .filter(|p| !p.is_empty())?;
+                    let orient = logo_orientation_rank(it);
                     let w = it.get("width").and_then(|v| v.as_i64()).unwrap_or(0);
                     let h = it.get("height").and_then(|v| v.as_i64()).unwrap_or(0);
                     let lang = it
@@ -136,15 +137,15 @@ pub async fn tmdb_show_details(arg: Value) -> Result<Value, String> {
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_string();
-                    Some((lang == "zh", w * h, p.to_string(), lang))
+                    Some((orient, lang == "zh", w * h, p.to_string(), lang))
                 })
                 .collect()
         })
         .unwrap_or_default();
-    logo_ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    logo_ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(b.2.cmp(&a.2)));
     let logo_pool: Vec<Value> = logo_ranked
         .into_iter()
-        .map(|(_, _, path, lang)| serde_json::json!({ "path": path, "lang": lang }))
+        .map(|(_, _, _, path, lang)| serde_json::json!({ "path": path, "lang": lang }))
         .collect();
     /* [lc-2417] ⚠ 必须在 `json!` 宏**外面**把三个池装成一个 serde_json::Value：
       下方那个 `Ok(json!({...}))` 是几十个字段的巨型字面量，直接把 Vec 塞进去会触发

@@ -199,7 +199,18 @@ class FnMusicApiClient {
         runCatching {
             val q = linkedMapOf("page" to page.toString(), "size" to size.toString())
             if (!sort.isNullOrBlank()) q["sort"] = sort
-            val res = callJson(session.normalizedServer, "/music/api/v1/track/list", "GET", session.musicToken, q).getOrThrow()
+            val firstTry = callJson(session.normalizedServer, "/music/api/v1/track/list", "GET", session.musicToken, q)
+            val res = if (firstTry.isSuccess || sort.isNullOrBlank()) {
+                firstTry.getOrThrow()
+            } else {
+                callJson(
+                    session.normalizedServer,
+                    "/music/api/v1/track/list",
+                    "GET",
+                    session.musicToken,
+                    linkedMapOf("page" to page.toString(), "size" to size.toString()),
+                ).getOrThrow()
+            }
             parseTrackListEnvelope(session.normalizedServer, res)
         }
     }
@@ -255,10 +266,23 @@ class FnMusicApiClient {
         session: MusicSession,
         page: Int = 1,
         size: Int = 50,
+        sort: String? = null,
     ): Result<Pair<List<MusicAlbum>, Int>> = withContext(Dispatchers.IO) {
         runCatching {
             val q = linkedMapOf("page" to page.toString(), "size" to size.toString())
-            val res = callJson(session.normalizedServer, "/music/api/v1/album/list", "GET", session.musicToken, q).getOrThrow()
+            if (!sort.isNullOrBlank()) q["sort"] = sort
+            val firstTry = callJson(session.normalizedServer, "/music/api/v1/album/list", "GET", session.musicToken, q)
+            val res = if (firstTry.isSuccess || sort.isNullOrBlank()) {
+                firstTry.getOrThrow()
+            } else {
+                callJson(
+                    session.normalizedServer,
+                    "/music/api/v1/album/list",
+                    "GET",
+                    session.musicToken,
+                    linkedMapOf("page" to page.toString(), "size" to size.toString()),
+                ).getOrThrow()
+            }
             val data = res.obj("data") ?: res
             val arr = data.arr("list") ?: JsonArray(emptyList())
             val list = arr.mapNotNull { (it as? JsonObject)?.let { o -> parseAlbum(session.normalizedServer, o) } }

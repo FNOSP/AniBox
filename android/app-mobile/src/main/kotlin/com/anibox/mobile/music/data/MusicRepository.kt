@@ -38,6 +38,8 @@ class MusicRepository(
 
     fun currentSession(): MusicSession? = sessionStore.load()
 
+    fun isOnlineModeConfiguredLocally(): Boolean = onlineClient.isPaired()
+
     suspend fun probeSysConfig(rawServer: String): Result<MusicSysConfig> =
         apiClient.fetchSysConfig(rawServer)
 
@@ -150,10 +152,14 @@ class MusicRepository(
         val roamDef = async { apiClient.roamStart(session).getOrNull()?.first }
         val recentDef = async { apiClient.fetchPlayHistory(session, page = 1, size = 30).getOrDefault(emptyList()) }
         val favDef = async { apiClient.fetchFavoriteTracks(session, page = 1, size = 40).getOrNull() }
-        val albumsDef = async { apiClient.fetchAlbums(session, page = 1, size = 24).getOrNull() }
+        val albumsDef = async {
+            apiClient.fetchAlbums(session, page = 1, size = 24, sort = "newTrackAddedAt,desc").getOrNull()
+        }
         val playlistsDef = async { apiClient.fetchPlaylists(session).getOrDefault(emptyList()) }
         val artistsDef = async { apiClient.fetchArtists(session, page = 1, size = 24).getOrNull() }
-        val tracksDef = async { apiClient.fetchTracks(session, page = 1, size = 40).getOrNull() }
+        val tracksDef = async {
+            apiClient.fetchTracks(session, page = 1, size = 40, sort = "createdAt,desc").getOrNull()
+        }
 
         val favPair = favDef.await()
         val albumPair = albumsDef.await()

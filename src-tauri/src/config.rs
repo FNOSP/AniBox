@@ -668,17 +668,19 @@ fn config_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
 fn bundled_candidates(app: &tauri::AppHandle, rel: &str) -> Vec<std::path::PathBuf> {
     use tauri::Manager;
     let mut out: Vec<std::path::PathBuf> = Vec::new();
-    // [lc-1833] dev 构建（exe 在仓库 target/ 下）把仓库 third_party 提到**最前**：
+    // [lc-1833] dev 构建把仓库 third_party 提到**最前**：
     // tauri dev 的 resource_dir() 就是 target/debug，而打包/调试在 target/debug 下
     // 残留的整套 third_party 旧拷贝（旧 input.conf/旧 lua）会遮蔽仓库里正在改的
     // 脚本与菜单——表现为「播放器行为停留在旧版、新菜单不出现、面板写的 script-opts
-    // 落进旧拷贝」。安装态（exe 在安装目录）不受影响，仍按 resource_dir 优先。
+    // 落进旧拷贝」。兼容自定义 CARGO_TARGET_DIR（如 C:\cargo-target\anibox\debug），
+    // 用 cfg!(debug_assertions) 兜底判定；release 安装态仍按 resource_dir 优先。
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let dev_build = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.to_path_buf()))
-        .map(|d| d.starts_with(&manifest))
-        .unwrap_or(false);
+    let dev_build = cfg!(debug_assertions)
+        || std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.to_path_buf()))
+            .map(|d| d.starts_with(&manifest))
+            .unwrap_or(false);
     if dev_build {
         out.push(manifest.join("..").join(rel));
     }

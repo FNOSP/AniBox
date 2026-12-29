@@ -12,7 +12,7 @@ pub const SUBTITLE_CONFIG_FILE: &str = "anibox-subtitle.json";
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtitleStyleConfig {
-    /// 字幕字号缩放倍率（0.5 ~ 2.5，步进 0.05，默认 1.0）
+    /// 字幕字号缩放倍率（0.5 ~ 5.0，步进 0.05，默认 1.0）
     #[serde(default = "default_scale")]
     pub scale: f64,
     /// 主字幕垂直位置（0 顶部 ~ 100 底部，默认 100）
@@ -144,7 +144,7 @@ impl SubtitleStyleConfig {
     /// 钳位并归一化所有字段，保证落盘 JSON 与 Lua 侧口径完全一致。
     pub fn sanitized(self) -> Self {
         Self {
-            scale: clamp_step(self.scale, default_scale(), 0.5, 2.5, 0.05),
+            scale: clamp_step(self.scale, default_scale(), 0.5, 5.0, 0.05),
             pos: self.pos.clamp(0, 100),
             secondary_pos: self.secondary_pos.clamp(0, 100),
             color: normalize_hex_color(&self.color),
@@ -224,7 +224,7 @@ mod tests {
         }
         .sanitized();
 
-        assert_eq!(raw.scale, 2.5);
+        assert_eq!(raw.scale, 5.0);
         assert_eq!(raw.pos, 0);
         assert_eq!(raw.secondary_pos, 100);
         assert_eq!(raw.color, "#FFFFFF");

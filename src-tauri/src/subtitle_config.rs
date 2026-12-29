@@ -19,7 +19,7 @@ pub struct SubtitleStyleConfig {
     /// 字幕字号缩放倍率（0.5 ~ 5.0，步进 0.05，默认 1.0）
     #[serde(default = "default_scale")]
     pub scale: f64,
-    /// 主字幕垂直位置（0 顶部 ~ 100 底部，默认 100）
+    /// 主字幕垂直位置（0 顶部 ~ 130 底部黑边精调，默认 100；文本字幕自动安全上限 100）
     #[serde(default = "default_pos")]
     pub pos: i32,
     /// 次字幕（双语）顶部垂直位置（0 顶部 ~ 100 底部，默认 0；仅在上下分置布局生效）
@@ -31,6 +31,9 @@ pub struct SubtitleStyleConfig {
     /// 次字幕相对主字幕字号缩放比例（0.50 ~ 1.25，步进 0.05，默认 0.85）
     #[serde(default = "default_secondary_scale")]
     pub secondary_scale: f64,
+    /// 底部双语对照行距：compact（紧凑）/ normal（标准推荐）/ wide（宽松防多行重叠）
+    #[serde(default = "default_secondary_gap")]
+    pub secondary_gap: String,
     /// 字幕文字 RGB 颜色（#RRGGBB，默认 #FFFFFF）
     #[serde(default = "default_color")]
     pub color: String,
@@ -81,6 +84,9 @@ fn default_secondary_layout() -> String {
 fn default_secondary_scale() -> f64 {
     0.85
 }
+fn default_secondary_gap() -> String {
+    "normal".to_string()
+}
 fn default_color() -> String {
     "#FFFFFF".to_string()
 }
@@ -112,6 +118,7 @@ impl Default for SubtitleStyleConfig {
             secondary_pos: default_secondary_pos(),
             secondary_layout: default_secondary_layout(),
             secondary_scale: default_secondary_scale(),
+            secondary_gap: default_secondary_gap(),
             color: default_color(),
             opacity: default_opacity(),
             border_size: default_border_size(),
@@ -168,6 +175,15 @@ fn normalize_secondary_layout(raw: &str) -> String {
     }
 }
 
+fn normalize_secondary_gap(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "compact" => "compact".to_string(),
+        "normal" => "normal".to_string(),
+        "wide" => "wide".to_string(),
+        _ => default_secondary_gap(),
+    }
+}
+
 impl SubtitleStyleConfig {
     /// 钳位并归一化所有字段，保证落盘 JSON 与 Lua 侧口径完全一致。
     pub fn sanitized(self) -> Self {
@@ -175,10 +191,11 @@ impl SubtitleStyleConfig {
         Self {
             schema_version: SUBTITLE_SCHEMA_VERSION,
             scale: clamp_step(self.scale, default_scale(), 0.5, 5.0, 0.05),
-            pos: self.pos.clamp(0, 100),
+            pos: self.pos.clamp(0, 130),
             secondary_pos: self.secondary_pos.clamp(0, 100),
             secondary_layout: normalize_secondary_layout(&self.secondary_layout),
             secondary_scale: clamp_step(self.secondary_scale, default_secondary_scale(), 0.5, 1.25, 0.05),
+            secondary_gap: normalize_secondary_gap(&self.secondary_gap),
             color: normalize_hex_color(&self.color),
             opacity: clamp_step(self.opacity, default_opacity(), 0.4, 1.0, 0.05),
             border_size: clamp_step(self.border_size, default_border_size(), 0.0, 6.0, 0.1),
@@ -226,6 +243,7 @@ mod tests {
         assert_eq!(cfg.secondary_pos, 0);
         assert_eq!(cfg.secondary_layout, "top");
         assert_eq!(cfg.secondary_scale, 0.85);
+        assert_eq!(cfg.secondary_gap, "normal");
         assert_eq!(cfg.color, "#FFFFFF");
         assert_eq!(cfg.opacity, 1.0);
         assert_eq!(cfg.border_size, 2.6);
@@ -248,6 +266,7 @@ mod tests {
             secondary_pos: 180,
             secondary_layout: "weird_layout".into(),
             secondary_scale: 9.9,
+            secondary_gap: "huge".into(),
             color: "invalid".into(),
             opacity: 0.1,
             border_size: -2.0,
@@ -268,6 +287,7 @@ mod tests {
         assert_eq!(raw.secondary_pos, 100);
         assert_eq!(raw.secondary_layout, "top");
         assert_eq!(raw.secondary_scale, 1.25);
+        assert_eq!(raw.secondary_gap, "normal");
         assert_eq!(raw.color, "#FFFFFF");
         assert_eq!(raw.opacity, 0.4);
         assert_eq!(raw.border_size, 0.0);
@@ -304,10 +324,12 @@ mod tests {
     #[test]
     fn bottom_bilingual_layout_roundtrips_cleanly() {
         let parsed = SubtitleStyleConfig::from_json_str(
-            r##"{"schemaVersion":2,"secondaryLayout":"bottom","secondaryScale":0.8,"stretchImageSubs":false}"##,
+            r##"{"schemaVersion":2,"pos":114,"secondaryLayout":"bottom","secondaryScale":0.8,"secondaryGap":"wide","stretchImageSubs":false}"##,
         );
+        assert_eq!(parsed.pos, 114);
         assert_eq!(parsed.secondary_layout, "bottom");
         assert_eq!(parsed.secondary_scale, 0.8);
+        assert_eq!(parsed.secondary_gap, "wide");
         assert!(!parsed.stretch_image_subs);
     }
 }

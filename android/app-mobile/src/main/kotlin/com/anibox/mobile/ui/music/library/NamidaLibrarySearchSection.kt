@@ -226,7 +226,7 @@ fun LazyListScope.namidaLibrarySearchResultItems(
     if (activeScope != MusicLibrarySearchScope.ONLINE && result.fnAlbums.isNotEmpty()) {
         item(key = "nsearch_albums") {
             NamidaSectionHeader(
-                title = "Albums (${result.fnAlbums.size})",
+                title = "专辑（${result.fnAlbums.size}）",
                 icon = Icons.Rounded.Album,
                 colors = colors,
             )
@@ -250,7 +250,7 @@ fun LazyListScope.namidaLibrarySearchResultItems(
     if (activeScope != MusicLibrarySearchScope.ONLINE && result.fnArtists.isNotEmpty()) {
         item(key = "nsearch_artists") {
             NamidaSectionHeader(
-                title = "Artists (${result.fnArtists.size})",
+                title = "歌手（${result.fnArtists.size}）",
                 icon = Icons.Rounded.Person,
                 colors = colors,
             )
@@ -292,7 +292,7 @@ fun LazyListScope.namidaLibrarySearchResultItems(
     if (allTracks.isNotEmpty()) {
         item(key = "nsearch_tracks_hdr") {
             NamidaSectionHeader(
-                title = "Tracks (${allTracks.size})",
+                title = "曲目（${allTracks.size}）",
                 icon = Icons.Rounded.MusicNote,
                 colors = colors,
                 trailing = {

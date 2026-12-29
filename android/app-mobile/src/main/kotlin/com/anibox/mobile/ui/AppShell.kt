@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -74,7 +75,7 @@ import com.anibox.mobile.ui.music.library.NamidaMusicLibraryScreen
 import com.anibox.mobile.ui.music.player.MusicFullPlayerHost
 import com.anibox.mobile.ui.music.theme.MusicPlayerStyle
 import com.anibox.mobile.ui.music.theme.MusicUiPreferences
-import com.anibox.mobile.ui.music.theme.rememberNamidaColors
+import com.anibox.mobile.ui.music.theme.rememberAniBoxMusicGlassColors
 import com.anibox.mobile.ui.music.theme.rememberYumaMusicColors
 import com.anibox.mobile.ui.navigation.AnimatedHamburgerButton
 import com.anibox.mobile.ui.navigation.AppOverlayHost
@@ -271,10 +272,8 @@ fun AppShell(
         isDark = isDark,
         accent = musicState.palette.vibrantColor,
     )
-    val namidaColors = rememberNamidaColors(
-        isDark = isDark,
-        rawAccent = musicState.palette.vibrantColor,
-    )
+    // 音乐首页 / 曲库 / 详情页统一采用 AniBox 冰川浅蓝玻璃主题（彻底避免暖黄专辑色污染界面）
+    val namidaColors = rememberAniBoxMusicGlassColors(isDark = isDark)
     val homeHasDarkHero = currentTab == MainTab.HOME && (contentMode == AppContentMode.VIDEO && session != null)
     val useDarkStatusBarIcons = when {
         r is AppRoute.Player -> false
@@ -856,11 +855,17 @@ fun AppShell(
                     onDismiss = { showModePicker = false },
                 )
 
-                // 双样式全屏音乐播放器宿主（Namida 完整播放器 ↔ YumaPlayer 完整播放器随时一键互切）
+                // 双样式全屏音乐播放器宿主（Namida 完整播放器 ↔ YumaPlayer 完整播放器随时一键互切，苹果风自然弹簧入场）
                 AnimatedVisibility(
                     visible = showMusicFullPlayer && musicState.hasActiveTrack,
-                    enter = slideInVertically(tween(280)) { it } + fadeIn(tween(200)),
-                    exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
+                    enter = slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+                        initialOffsetY = { it },
+                    ) + fadeIn(tween(220)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(210),
+                        targetOffsetY = { it },
+                    ) + fadeOut(tween(170)),
                 ) {
                     MusicFullPlayerHost(
                         repository = musicRepository,

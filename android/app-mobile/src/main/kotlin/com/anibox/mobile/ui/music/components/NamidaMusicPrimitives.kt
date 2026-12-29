@@ -128,22 +128,28 @@ fun NamidaChip(
     leadingIcon: ImageVector? = null,
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) colors.primary.copy(alpha = 0.72f) else colors.card,
+        targetValue = if (selected) colors.primary else colors.card,
         animationSpec = tween(220),
         label = "namidaChipBg",
     )
     val fg by animateColorAsState(
-        targetValue = if (selected) Color.White.copy(alpha = 0.94f) else colors.textMedium,
+        targetValue = if (selected) colors.onPrimary else colors.textMedium,
         animationSpec = tween(220),
         label = "namidaChipFg",
     )
+    val chipShape = RoundedCornerShape(NamidaDimens.ChipRadius)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = modifier
             .yumaClickable(pressedScale = 0.95f, onClick = onClick)
-            .clip(RoundedCornerShape(NamidaDimens.ChipRadius))
+            .clip(chipShape)
             .background(bg)
+            .border(
+                width = 0.8.dp,
+                color = if (selected) colors.primary.copy(alpha = 0.55f) else colors.glassBorder,
+                shape = chipShape,
+            )
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         if (leadingIcon != null) {
@@ -318,6 +324,7 @@ fun NamidaTrackTile(
             .yumaClickable(pressedScale = 0.985f, onClick = onClick)
             .clip(tileShape)
             .background(bgBrush, tileShape)
+            .border(0.8.dp, if (isActive) colors.primary.copy(alpha = 0.45f) else colors.glassBorder, tileShape)
             .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
     ) {
         Box(
@@ -326,7 +333,11 @@ fun NamidaTrackTile(
         ) {
             YumaCoverImage(
                 repository = repository,
-                coverIdOrUrl = track.coverId.ifBlank { track.coverUrl },
+                coverIdOrUrl = if (track.source == MusicTrackSource.ONLINE_SERVER) {
+                    track.coverUrl.ifBlank { track.coverId }
+                } else {
+                    track.coverId.ifBlank { track.coverUrl }
+                },
                 sizePx = 200,
                 shape = RoundedCornerShape(9.dp),
                 accentFallback = colors.accent.copy(alpha = 0.35f),
@@ -376,16 +387,24 @@ fun NamidaTrackTile(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (track.source == MusicTrackSource.ONLINE_SERVER) {
+                    val platformLabel = when (track.onlineSourcePlatform.trim().lowercase()) {
+                        "netease", "wy" -> "网易云"
+                        "tencent", "qq", "tx" -> "QQ音乐"
+                        "kugou", "kg" -> "酷狗"
+                        "kuwo", "kw" -> "酷我"
+                        "migu", "mg" -> "咪咕"
+                        else -> "在线"
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(5.dp))
                             .background(
-                                if (isActive) Color.White.copy(alpha = 0.22f) else colors.primary.copy(alpha = 0.16f),
+                                if (isActive) Color.White.copy(alpha = 0.22f) else colors.primary.copy(alpha = 0.14f),
                             )
                             .padding(horizontal = 5.dp, vertical = 1.dp),
                     ) {
                         Text(
-                            text = track.onlineSourcePlatform.takeIf { it.isNotBlank() }?.uppercase() ?: "在线",
+                            text = platformLabel,
                             fontFamily = NamidaLexendFont,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -402,7 +421,7 @@ fun NamidaTrackTile(
                             .padding(horizontal = 4.dp, vertical = 1.dp),
                     ) {
                         Text(
-                            text = "SQ",
+                            text = "无损",
                             fontFamily = NamidaLexendFont,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -555,12 +574,13 @@ fun NamidaAlbumCard(
             .shadow(
                 elevation = if (colors.isDark) 4.dp else 6.dp,
                 shape = cardShape,
-                ambientColor = colors.shadow.copy(alpha = 0.18f),
-                spotColor = colors.shadow.copy(alpha = 0.18f),
+                ambientColor = colors.shadow.copy(alpha = 0.16f),
+                spotColor = colors.shadow.copy(alpha = 0.16f),
             )
             .yumaClickable(pressedScale = 0.96f, onClick = onClick)
             .clip(cardShape)
-            .background(colors.card.copy(alpha = 0.94f), cardShape),
+            .background(colors.card, cardShape)
+            .border(0.8.dp, colors.glassBorder, cardShape),
     ) {
         Box(
             modifier = Modifier

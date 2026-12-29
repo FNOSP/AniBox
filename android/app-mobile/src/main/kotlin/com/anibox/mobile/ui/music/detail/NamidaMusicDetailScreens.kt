@@ -62,6 +62,7 @@ import com.anibox.core.model.MusicTrackSource
 import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.ui.components.AniBoxToast
+import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.music.components.NamidaAlbumCard
 import com.anibox.mobile.ui.music.components.NamidaMultiArtworkGrid
 import com.anibox.mobile.ui.music.components.NamidaSectionHeader
@@ -197,18 +198,18 @@ fun NamidaMusicDetailScreen(
         buildList {
             if (coverId.isNotBlank()) add(coverId)
             tracks.forEach { t ->
-                val c = t.coverId.ifBlank { t.coverUrl }
+                val c = if (t.source == MusicTrackSource.ONLINE_SERVER) {
+                    t.coverUrl.ifBlank { t.coverId }
+                } else {
+                    t.coverId.ifBlank { t.coverUrl }
+                }
                 if (c.isNotBlank()) add(c)
             }
         }
     }
     val useCollage = page is MusicDetailPage.Playlist || page is MusicDetailPage.Collection
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.scaffold),
-    ) {
+    AtmosphereBackground(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             contentPadding = PaddingValues(bottom = 128.dp),
             modifier = Modifier.fillMaxSize(),
@@ -406,7 +407,7 @@ fun NamidaMusicDetailScreen(
                 if (artistAlbums.isNotEmpty()) {
                     item(key = "ndetail_artist_albums") {
                         NamidaSectionHeader(
-                            title = "Albums",
+                            title = "专辑",
                             icon = Icons.Rounded.Album,
                             colors = colors,
                         )
@@ -467,34 +468,35 @@ fun NamidaMusicDetailScreen(
             }
         }
 
-        val targetMenu = menuTrack
-        if (targetMenu != null) {
-            NamidaTrackActionDialog(
-                track = targetMenu,
-                colors = colors,
-                repository = repository,
-                onDismiss = { menuTrack = null },
-                onPlayNext = {
-                    engine.playNextInQueue(targetMenu)
+        NamidaTrackActionDialog(
+            track = menuTrack,
+            colors = colors,
+            repository = repository,
+            onDismiss = { menuTrack = null },
+            onPlayNext = {
+                menuTrack?.let {
+                    engine.playNextInQueue(it)
                     AniBoxToast.show("已设为下一首播放")
-                },
-                onPlayLast = {
-                    engine.playLastInQueue(targetMenu)
+                }
+            },
+            onPlayLast = {
+                menuTrack?.let {
+                    engine.playLastInQueue(it)
                     AniBoxToast.show("已添加到队尾")
-                },
-                onSaveToNas = if (targetMenu.source == MusicTrackSource.ONLINE_SERVER) {
-                    {
-                        scope.launch {
-                            AniBoxToast.show("正在转存至 NAS：${targetMenu.displayTitle}")
-                            repository.saveOnlineTrackToNas(targetMenu).fold(
-                                onSuccess = { saved -> AniBoxToast.show("已存至 NAS 曲库：$saved") },
-                                onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
-                            )
-                        }
+                }
+            },
+            onSaveToNas = menuTrack?.takeIf { it.source == MusicTrackSource.ONLINE_SERVER }?.let { t ->
+                {
+                    scope.launch {
+                        AniBoxToast.show("正在转存至 NAS：${t.displayTitle}")
+                        repository.saveOnlineTrackToNas(t).fold(
+                            onSuccess = { saved -> AniBoxToast.show("已存至 NAS 曲库：$saved") },
+                            onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
+                        )
                     }
-                } else null,
-            )
-        }
+                }
+            },
+        )
     }
 }
 
@@ -561,12 +563,12 @@ private fun NamidaMusicFolderScreen(
         loading = false
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.scaffold)
-            .statusBarsPadding(),
-    ) {
+    AtmosphereBackground(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+        ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -675,6 +677,7 @@ private fun NamidaMusicFolderScreen(
                     )
                 }
             }
+        }
         }
     }
 }

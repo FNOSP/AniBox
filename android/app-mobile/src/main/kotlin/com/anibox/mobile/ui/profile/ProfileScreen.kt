@@ -128,6 +128,11 @@ private data class SettingsRowSpec(
     val onClick: () -> Unit,
 )
 
+private object ProfileSignalConsumption {
+    var lastNasSignal: Int = 0
+    var lastMusicOnlineSignal: Int = 0
+}
+
 /**
  * 「我的」个人中心与设置页（系统设置分组大圆角卡片风格）：
  * - 浅灰/深灰柔和底面 + 纯白/深灰大圆角分组卡 + 实心彩底圆角图标
@@ -275,12 +280,14 @@ fun ProfileScreen(
         }
     }
     LaunchedEffect(openNasSettingsSignal) {
-        if (openNasSettingsSignal > 0) {
+        if (openNasSettingsSignal > ProfileSignalConsumption.lastNasSignal) {
+            ProfileSignalConsumption.lastNasSignal = openNasSettingsSignal
             showNasServicePage = true
         }
     }
     LaunchedEffect(openMusicOnlineSettingsSignal) {
-        if (openMusicOnlineSettingsSignal > 0) {
+        if (openMusicOnlineSettingsSignal > ProfileSignalConsumption.lastMusicOnlineSignal) {
+            ProfileSignalConsumption.lastMusicOnlineSignal = openMusicOnlineSettingsSignal
             showMusicOnlinePage = true
         }
     }

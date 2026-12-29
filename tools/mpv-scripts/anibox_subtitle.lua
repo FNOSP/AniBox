@@ -27,6 +27,7 @@ local PERSIST_NAME = 'anibox-subtitle.json'
 local SCHEMA_VERSION = 2
 local SCALE_MIN = 0.50
 local SCALE_MAX = 5.00
+local POS_MAX = 130
 local SEC_SCALE_MIN = 0.50
 local SEC_SCALE_MAX = 1.25
 
@@ -37,6 +38,7 @@ local DEFAULTS = {
     secondaryPos = 0,
     secondaryLayout = 'top',
     secondaryScale = 0.85,
+    secondaryGap = 'normal',
     color = '#FFFFFF',
     opacity = 1.0,
     borderSize = 2.6,
@@ -115,7 +117,8 @@ local SCALE_PRESETS = {
 }
 
 local POS_PRESETS = {
-    { val = 100, label = '100（默认底部）' },
+    { val = 100, label = '100（默认底部黑边）' },
+    { val = 108, label = '108（黑边更贴底 / PGS）' },
     { val = 95, label = '95（微抬）' },
     { val = 90, label = '90（偏下）' },
     { val = 85, label = '85（适中）' },
@@ -127,6 +130,12 @@ local SECONDARY_LAYOUT_PRESETS = {
     { val = 'top', label = '上下分置（顶/底黑边）', short = '顶/底黑边', hint = '经典' },
     { val = 'bottom', label = '底部对照（主上 / 次下）', short = '底部对照', hint = '中英推荐' },
     { val = 'bottom_above', label = '底部对照（次上 / 主下）', short = '底部反序', hint = '副语在上' },
+}
+
+local SECONDARY_GAP_PRESETS = {
+    { val = 'compact', label = '紧凑', hint = '贴近黑边' },
+    { val = 'normal', label = '标准', hint = '防重叠推荐' },
+    { val = 'wide', label = '宽松', hint = '多行大间距' },
 }
 
 local SECONDARY_SCALE_PRESETS = {
@@ -204,6 +213,13 @@ local function norm_secondary_layout(v)
     return DEFAULTS.secondaryLayout
 end
 
+local function norm_secondary_gap(v)
+    if v == 'compact' or v == 'normal' or v == 'wide' then
+        return v
+    end
+    return DEFAULTS.secondaryGap
+end
+
 local function sanitize(raw)
     local has_raw = type(raw) == 'table'
     raw = has_raw and raw or {}
@@ -233,10 +249,11 @@ local function sanitize(raw)
     return {
         schemaVersion = SCHEMA_VERSION,
         scale = num('scale', SCALE_MIN, SCALE_MAX, 0.05),
-        pos = math.floor(num('pos', 0, 100, 1) + 0.5),
+        pos = math.floor(num('pos', 0, POS_MAX, 1) + 0.5),
         secondaryPos = math.floor(num('secondaryPos', 0, 100, 1) + 0.5),
         secondaryLayout = norm_secondary_layout(raw.secondaryLayout),
         secondaryScale = num('secondaryScale', SEC_SCALE_MIN, SEC_SCALE_MAX, 0.05),
+        secondaryGap = norm_secondary_gap(raw.secondaryGap),
         color = norm_hex(raw.color),
         opacity = num('opacity', 0.4, 1.0, 0.05),
         borderSize = num('borderSize', 0.0, 6.0, 0.1),
@@ -611,6 +628,13 @@ local function is_image_sub_codec(codec)
         or c == 'dvdsub' or c == 'pgssub' or c == 'xsub'
 end
 
+local function is_danmaku_track(t)
+    if type(t) ~= 'table' then return false end
+    if t.title == 'uosc_danmaku' then return true end
+    local ext = tostring(t['external-filename'] or '')
+    return t.external == true and ext:find('danmaku-render-', 1, true) ~= nil
+end
+
 local function find_sub_track_by_id(id_num)
     if not id_num then return nil end
     for _, t in ipairs(mp.get_property_native('track-list') or {}) do
@@ -621,9 +645,26 @@ local function find_sub_track_by_id(id_num)
     return nil
 end
 
-local function has_active_secondary_sub()
+local function raw_secondary_sub_track()
     local ssid = mp.get_property('secondary-sid')
-    return ssid ~= nil and ssid ~= '' and ssid ~= 'no' and ssid ~= 'auto'
+    if not ssid or ssid == '' or ssid == 'no' or ssid == 'auto' then return nil end
+    return find_sub_track_by_id(tonumber(ssid))
+end
+
+local function is_danmaku_using_secondary()
+    local tr = raw_secondary_sub_track()
+    return is_danmaku_track(tr)
+end
+
+-- 仅当副字幕槽挂载的是真实字幕轨（严格排除 uosc_danmaku 弹幕轨）才返回该轨
+local function active_secondary_sub_track()
+    local tr = raw_secondary_sub_track()
+    if not tr or is_danmaku_track(tr) then return nil end
+    return tr
+end
+
+local function has_active_secondary_sub()
+    return active_secondary_sub_track() ~= nil
 end
 
 local function is_bottom_bilingual_active()
@@ -631,58 +672,186 @@ local function is_bottom_bilingual_active()
         and (cfg.secondaryLayout == 'bottom' or cfg.secondaryLayout == 'bottom_above')
 end
 
-local function effective_secondary_scale()
-    return clamp(round_step(cfg.scale * cfg.secondaryScale, 0.01), 0.35, 5.0)
+-- 读取当前窗口/全屏真实黑边占比：
+-- 2.39:1 宽银幕在 16:9 屏上 video_ratio≈0.744、mb_ratio≈0.128；16:9 无黑边片源 video_ratio=1.0、mb_ratio=0
+local function get_blackbar_metrics()
+    local dim = mp.get_property_native('osd-dimensions')
+    if type(dim) ~= 'table' then
+        return 1.0, 0.0, false
+    end
+    local h = tonumber(dim.h) or 0
+    local mt = math.max(0, tonumber(dim.mt) or 0)
+    local mb = math.max(0, tonumber(dim.mb) or 0)
+    if h <= 0 then
+        return 1.0, 0.0, false
+    end
+    local video_ratio = clamp((h - mt - mb) / h, 0.50, 1.0)
+    local mb_ratio = clamp(mb / h, 0.0, 0.35)
+    local has_bars = (mt >= 8 or mb >= 8) and video_ratio < 0.96
+    return video_ratio, mb_ratio, has_bars
 end
 
--- 计算主/次字幕实时垂直位置（支持底部双语对照防重叠 + 底部控制栏 OSC 自动协同避让）
-local function compute_effective_positions()
-    local base_pos = clamp(cfg.pos, 0, 100)
-    local effective_bottom = base_pos
-    if osc_bottom_margin and osc_bottom_margin > 0.005 then
-        local osc_limit = math.floor((1.0 - osc_bottom_margin) * 100)
-        if osc_limit >= 20 and effective_bottom > osc_limit then
-            effective_bottom = osc_limit
-        end
+-- 蓝光 PGS 位图在开启 stretch-image-subs-to-screen=yes 且存在上下黑边时，
+-- mpv 会将原 1080p 画布等比撑大 1/video_ratio 倍（2.39:1 达 1.34×，4K 屏上 2× 拉伸导致发胖发糊）；
+-- 自动乘回 video_ratio 锐度补偿，既落进纯黑边又保持与原画幅一致的锐利清晰度。
+local function image_sub_scale_comp(tr)
+    if not (tr and is_image_sub_codec(tr.codec) and cfg.stretchImageSubs) then
+        return 1.0
     end
+    local video_ratio, _, has_bars = get_blackbar_metrics()
+    if not has_bars then return 1.0 end
+    return clamp(video_ratio, 0.72, 1.0)
+end
+
+local function effective_main_scale()
+    local comp = image_sub_scale_comp(active_sub_track())
+    return clamp(round_step(cfg.scale * comp, 0.01), 0.35, 5.0)
+end
+
+local function effective_secondary_scale()
+    local comp = image_sub_scale_comp(active_secondary_sub_track())
+    return clamp(round_step(cfg.scale * cfg.secondaryScale * comp, 0.01), 0.35, 5.0)
+end
+
+local function apply_scales_to_mpv()
+    local danmaku_sec = is_danmaku_using_secondary()
+    applying_internal = true
+    pcall(function()
+        mp.set_property_number('sub-scale', effective_main_scale())
+        if not danmaku_sec then
+            mp.set_property_number('secondary-sub-scale', effective_secondary_scale())
+        end
+    end)
+    applying_internal = false
+end
+
+local function gap_extra_pct()
+    if cfg.secondaryGap == 'compact' then return -2 end
+    if cfg.secondaryGap == 'wide' then return 4 end
+    return 0
+end
+
+-- 计算主/次字幕实时垂直位置（支持宽银幕 PGS 真黑边下沉 + 底部双语防重叠 + 底栏 OSC 同步避让）
+local function compute_effective_positions()
+    local main_tr = active_sub_track()
+    local sec_tr = active_secondary_sub_track()
+    local main_is_img = main_tr ~= nil and is_image_sub_codec(main_tr.codec)
+    local sec_is_img = sec_tr ~= nil and is_image_sub_codec(sec_tr.codec)
+    local _, mb_ratio, has_bars = get_blackbar_metrics()
+    local osc_open = osc_bottom_margin and osc_bottom_margin > 0.005
+    local osc_limit = osc_open and math.floor((1.0 - osc_bottom_margin) * 100) or 100
+
+    -- 2.39:1 蓝光原盘 PGS 通常画在 1080p 画布 y=860~930（未落入 y=942~1080 底黑边）；
+    -- 仅对 PGS 位图在黑边存在且未唤出底栏时追加下沉偏移（mpv 对 PGS 自带底边安全钳制不会裁屏），
+    -- 文本字幕（SRT/ASS）绝不超过 100 以免掉出视口。
+    local pgs_drop = (cfg.stretchImageSubs and has_bars and mb_ratio > 0.015 and not osc_open)
+        and clamp(math.floor(mb_ratio * 108 + 0.5), 4, 18)
+        or 0
+
+    local text_base = clamp(cfg.pos, 0, 100)
+    local text_bottom = (osc_open and osc_limit >= 20 and text_base > osc_limit) and osc_limit or text_base
 
     if not is_bottom_bilingual_active() then
-        return effective_bottom, clamp(cfg.secondaryPos, 0, 100)
+        local main_pos
+        if main_is_img then
+            local img_base = clamp(cfg.pos, 0, POS_MAX)
+            if osc_open and osc_limit >= 20 then
+                main_pos = math.min(img_base, osc_limit)
+            elseif img_base >= 90 and img_base <= 105 then
+                main_pos = clamp(img_base + pgs_drop, 0, POS_MAX)
+            else
+                main_pos = img_base
+            end
+        else
+            main_pos = text_bottom
+        end
+        return main_pos, clamp(cfg.secondaryPos, 0, 100)
     end
 
-    local main_tr = active_sub_track()
-    local sec_tr = find_sub_track_by_id(tonumber(mp.get_property('secondary-sid')))
-    local image_pair = (main_tr and is_image_sub_codec(main_tr.codec))
-        or (sec_tr and is_image_sub_codec(sec_tr.codec))
+    local extra = gap_extra_pct()
+    local eff_main_s = effective_main_scale()
+    local eff_sec_s = effective_secondary_scale()
 
     if cfg.secondaryLayout == 'bottom' then
-        -- 底部中英对照（主上 / 次下）：次字幕紧贴底黑边，主字幕按次字幕实际字号自适应上移一行不重叠
-        local eff_sec = effective_secondary_scale()
-        local factor = image_pair and 7.6 or 6.6
-        local gap = math.floor(clamp(math.floor(factor * eff_sec + 0.5), image_pair and 6 or 5, 22))
-        local main_pos = clamp(effective_bottom - gap, 35, 96)
-        return main_pos, effective_bottom
+        -- 底部中英对照（主上 / 次下）：次字幕稳落底黑边下沿，主字幕自适应留足安全行距防重叠
+        if sec_is_img then
+            local sec_base = clamp(cfg.pos, 40, 115)
+            local sec_pos = (osc_open and osc_limit >= 20)
+                and math.min(sec_base, osc_limit)
+                or clamp(sec_base + pgs_drop, 40, POS_MAX)
+            local main_pos
+            if main_is_img then
+                -- 双 PGS 防撞底：若原盘两轨都在极底 y=1040，主保持 <=100 留净空、次下沉 114，永不叠字；
+                -- 对常规 y=910 原盘，主 98~100 紧贴黑边上沿、次 114 落黑边下沿，紧凑清晰
+                if osc_open and osc_limit >= 20 then
+                    local img_gap = clamp(math.floor(8.5 * eff_sec_s + 0.5) + extra, 6, 22)
+                    main_pos = clamp(sec_pos - img_gap, 35, 96)
+                elseif pgs_drop > 0 then
+                    local offset_up = clamp(2 + extra, 0, 10)
+                    main_pos = clamp(math.min(cfg.pos, 100) - offset_up, 35, 100)
+                else
+                    local img_gap = clamp(math.floor(8.5 * eff_sec_s + 0.5) + extra, 6, 22)
+                    main_pos = clamp(sec_pos - img_gap, 35, 96)
+                end
+            else
+                local gap = clamp(math.floor(8.5 * eff_sec_s + 0.5) + extra, 6, 24)
+                main_pos = clamp(text_bottom - gap, 35, 95)
+            end
+            return main_pos, sec_pos
+        else
+            local sec_pos = text_bottom
+            local gap = clamp(math.floor(8.2 * eff_sec_s + 0.5) + extra, 6, 26)
+            local main_pos = clamp(text_bottom - gap, 35, 95)
+            return main_pos, sec_pos
+        end
     else
-        -- 底部双语对照（次上 / 主下）：主字幕紧贴底黑边，次字幕按主字幕字号稳居其正上方
-        local factor = image_pair and 7.6 or 6.6
-        local gap = math.floor(clamp(math.floor(factor * cfg.scale + 0.5), image_pair and 6 or 5, 22))
-        local sec_pos = clamp(effective_bottom - gap, 35, 96)
-        return effective_bottom, sec_pos
+        -- 底部双语对照（次上 / 主下）：主字幕稳落底黑边下沿，次字幕稳居正上方防重叠
+        if main_is_img then
+            local main_base = clamp(cfg.pos, 40, 115)
+            local main_pos = (osc_open and osc_limit >= 20)
+                and math.min(main_base, osc_limit)
+                or clamp(main_base + pgs_drop, 40, POS_MAX)
+            local sec_pos
+            if sec_is_img then
+                if osc_open and osc_limit >= 20 then
+                    local img_gap = clamp(math.floor(8.5 * eff_main_s + 0.5) + extra, 6, 22)
+                    sec_pos = clamp(main_pos - img_gap, 35, 96)
+                elseif pgs_drop > 0 then
+                    local offset_up = clamp(2 + extra, 0, 10)
+                    sec_pos = clamp(math.min(cfg.pos, 100) - offset_up, 35, 100)
+                else
+                    local img_gap = clamp(math.floor(8.5 * eff_main_s + 0.5) + extra, 6, 22)
+                    sec_pos = clamp(main_pos - img_gap, 35, 96)
+                end
+            else
+                local gap = clamp(math.floor(8.5 * eff_main_s + 0.5) + extra, 6, 24)
+                sec_pos = clamp(text_bottom - gap, 35, 95)
+            end
+            return main_pos, sec_pos
+        else
+            local main_pos = text_bottom
+            local gap = clamp(math.floor(8.2 * eff_main_s + 0.5) + extra, 6, 26)
+            local sec_pos = clamp(text_bottom - gap, 35, 95)
+            return main_pos, sec_pos
+        end
     end
 end
 
 local function apply_positions_to_mpv()
     local main_pos, sec_pos = compute_effective_positions()
+    local danmaku_sec = is_danmaku_using_secondary()
     applying_internal = true
     pcall(function()
         mp.set_property_number('sub-pos', main_pos)
-        mp.set_property_number('secondary-sub-pos', sec_pos)
-        -- 底部双语对照与黑边模式下使用更紧凑的纵向安全边距，让 2.39:1 宽银幕字幕端正落入上下黑边内部
+        -- 当副字幕槽被弹幕（uosc_danmaku）占用时，绝不覆盖 secondary-sub-pos
+        if not danmaku_sec then
+            mp.set_property_number('secondary-sub-pos', sec_pos)
+        end
         local target_margin_y = INITIAL_SUB_MARGIN_Y
         if is_bottom_bilingual_active() then
             target_margin_y = 10
         elseif cfg.useMargins or cfg.assForceMargins then
-            target_margin_y = 16
+            target_margin_y = 14
         end
         mp.set_property_number('sub-margin-y', target_margin_y)
     end)
@@ -690,11 +859,14 @@ local function apply_positions_to_mpv()
 end
 
 local function apply_all_to_mpv(include_pos)
+    local danmaku_sec = is_danmaku_using_secondary()
     applying_internal = true
     pcall(function()
         mp.set_property('sub-ass-override', cfg.assOverride)
-        mp.set_property_number('sub-scale', cfg.scale)
-        mp.set_property_number('secondary-sub-scale', effective_secondary_scale())
+        mp.set_property_number('sub-scale', effective_main_scale())
+        if not danmaku_sec then
+            mp.set_property_number('secondary-sub-scale', effective_secondary_scale())
+        end
         mp.set_property('sub-color', format_argb(cfg.color, cfg.opacity))
         mp.set_property_number('sub-border-size', cfg.borderSize)
         mp.set_property_number('sub-shadow-offset', cfg.shadowOffset)
@@ -713,7 +885,10 @@ local function apply_all_to_mpv(include_pos)
         end
         mp.set_property_bool('sub-use-margins', cfg.useMargins)
         mp.set_property_bool('sub-ass-force-margins', cfg.assForceMargins)
-        mp.set_property_bool('secondary-sub-ass-full-viewport', cfg.assForceMargins)
+        -- 仅当副字幕槽不是弹幕轨时才设置 secondary-sub-ass-full-viewport，避免干扰弹幕全屏黑边逻辑
+        if not danmaku_sec then
+            mp.set_property_bool('secondary-sub-ass-full-viewport', cfg.assForceMargins)
+        end
         mp.set_property_bool('stretch-image-subs-to-screen', cfg.stretchImageSubs)
     end)
     applying_internal = false
@@ -770,17 +945,16 @@ local function secondary_layout_short(layout)
 end
 
 local function secondary_summary()
-    local ssid = mp.get_property('secondary-sid')
-    if not ssid or ssid == 'no' or ssid == '' then return '关' end
-    local id = tonumber(ssid)
-    local name = '轨 ' .. tostring(ssid)
-    for _, t in ipairs(mp.get_property_native('track-list') or {}) do
-        if t.type == 'sub' and t.id == id then
-            name = sub_track_label(t)
-            break
-        end
+    local tr = active_secondary_sub_track()
+    if not tr then return '关' end
+    return sub_track_label(tr) .. ' ' .. secondary_layout_short(cfg.secondaryLayout)
+end
+
+local function secondary_gap_label(gap)
+    for _, item in ipairs(SECONDARY_GAP_PRESETS) do
+        if item.val == gap then return item.label end
     end
-    return name .. ' ' .. secondary_layout_short(cfg.secondaryLayout)
+    return '标准'
 end
 
 local function ass_style_notice(base_msg)
@@ -897,12 +1071,12 @@ end
 
 local function build_secondary_items()
     local items = {}
-    local ssid = mp.get_property('secondary-sid')
-    local is_off = (not ssid or ssid == 'no' or ssid == '')
+    local active_sec = active_secondary_sub_track()
+    local is_off = (active_sec == nil)
     items[#items + 1] = m_act('关闭次字幕', nil, 'set_secondary_sid', 'no', nil, is_off)
-    local cur_id = tonumber(ssid)
+    local cur_id = active_sec and active_sec.id or nil
     for _, t in ipairs(mp.get_property_native('track-list') or {}) do
-        if t.type == 'sub' and t.title ~= 'uosc_danmaku' then
+        if t.type == 'sub' and not is_danmaku_track(t) then
             items[#items + 1] = m_act(
                 sub_track_label(t),
                 t.external and '外挂' or ('轨 #' .. tostring(t.id)),
@@ -924,6 +1098,20 @@ local function build_secondary_items()
             true,
             i == 1
         )
+    end
+    if cfg.secondaryLayout == 'bottom' or cfg.secondaryLayout == 'bottom_above' then
+        for i, g in ipairs(SECONDARY_GAP_PRESETS) do
+            items[#items + 1] = m_act(
+                '双语行距：' .. g.label,
+                g.hint,
+                'set_secondary_gap',
+                g.val,
+                nil,
+                cfg.secondaryGap == g.val,
+                true,
+                i == 1
+            )
+        end
     end
     for i, s in ipairs(SECONDARY_SCALE_PRESETS) do
         items[#items + 1] = m_act(
@@ -1041,12 +1229,12 @@ local function handle_action(op, arg1, arg2)
         toast(string.format('字幕字号：%d%%', math.floor(cfg.scale * 100 + 0.5)))
     elseif op == 'step_pos' then
         local d = tonumber(arg1) or 0
-        cfg.pos = math.floor(clamp(cfg.pos + d, 0, 100) + 0.5)
+        cfg.pos = math.floor(clamp(cfg.pos + d, 0, POS_MAX) + 0.5)
         apply_positions_to_mpv()
         save_persisted()
         toast(string.format('字幕位置：%d', cfg.pos))
     elseif op == 'set_pos' then
-        cfg.pos = math.floor(clamp(tonumber(arg1) or 100, 0, 100) + 0.5)
+        cfg.pos = math.floor(clamp(tonumber(arg1) or 100, 0, POS_MAX) + 0.5)
         apply_positions_to_mpv()
         save_persisted()
         toast(string.format('字幕位置：%d', cfg.pos))
@@ -1101,13 +1289,18 @@ local function handle_action(op, arg1, arg2)
     elseif op == 'set_secondary_sid' then
         local v = tostring(arg1 or 'no')
         pcall(function() mp.set_property('secondary-sid', v) end)
-        apply_positions_to_mpv()
+        apply_all_to_mpv(true)
         toast(v == 'no' and '已关闭次字幕' or ('次字幕已切换：' .. secondary_summary()))
     elseif op == 'set_secondary_layout' then
         cfg.secondaryLayout = norm_secondary_layout(arg1)
         apply_all_to_mpv(true)
         save_persisted()
         toast('双语布局：' .. secondary_layout_short(cfg.secondaryLayout))
+    elseif op == 'set_secondary_gap' then
+        cfg.secondaryGap = norm_secondary_gap(arg1)
+        apply_positions_to_mpv()
+        save_persisted()
+        toast('双语行距：' .. secondary_gap_label(cfg.secondaryGap))
     elseif op == 'set_secondary_scale' then
         cfg.secondaryScale = clamp(round_step(tonumber(arg1) or 0.85, 0.05), SEC_SCALE_MIN, SEC_SCALE_MAX)
         apply_all_to_mpv(true)
@@ -1188,6 +1381,9 @@ end
 
 -- ─────────────────────── 属性同步与生命周期 ───────────────────────
 
+-- 声明本脚本全权统一管理主/次字幕垂直位置与 OSC 底栏联动，阻止 modernz 单独抢写 sub-pos 引发错位叠字
+pcall(function() mp.set_property('user-data/anibox/sub-pos-managed', 'yes') end)
+
 local migrated_on_load = false
 cfg, migrated_on_load = load_persisted()
 if migrated_on_load then
@@ -1196,27 +1392,36 @@ end
 apply_all_to_mpv(true)
 
 mp.observe_property('sid', 'string', function()
+    apply_scales_to_mpv()
     apply_positions_to_mpv()
     sync_ass_margin_scaling()
     schedule_ass_rechecks()
 end)
 
 mp.observe_property('secondary-sid', 'string', function()
-    apply_positions_to_mpv()
+    apply_all_to_mpv(true)
     refresh_open_menus()
 end)
 
--- 联动 modernz 底部控制栏显隐：底栏弹出时双语块一起上避，收起后完整归位回底部黑边
+-- 窗口缩放 / 全屏切换 / 黑边比例变化时，即时同步 PGS 锐度补偿与黑边落位
+mp.observe_property('osd-dimensions', 'native', function()
+    apply_scales_to_mpv()
+    apply_positions_to_mpv()
+end)
+
+mp.observe_property('fullscreen', 'bool', function()
+    apply_scales_to_mpv()
+    apply_positions_to_mpv()
+end)
+
+-- 联动 modernz 底部控制栏显隐：底栏弹出时主/次字幕同步原子上避，收起后立即回落纯底黑边
 mp.observe_property('user-data/osc/margins', 'native', function(_, val)
     local next_b = (type(val) == 'table' and tonumber(val.b)) or 0
     if next_b < 0 then next_b = 0 end
     if math.abs(next_b - osc_bottom_margin) < 0.002 then return end
     osc_bottom_margin = next_b
     if osc_sync_timer then osc_sync_timer:kill() end
-    osc_sync_timer = mp.add_timeout(0.02, function()
-        osc_sync_timer = nil
-        apply_positions_to_mpv()
-    end)
+    apply_positions_to_mpv()
 end)
 
 mp.observe_property('sub-ass-extradata', 'string', function(_, val)
@@ -1225,12 +1430,12 @@ end)
 
 mp.observe_property('sub-scale', 'number', function(_, val)
     if applying_internal or not val then return end
-    local snapped = clamp(round_step(val, 0.05), SCALE_MIN, SCALE_MAX)
+    local comp = image_sub_scale_comp(active_sub_track())
+    local raw_scale = (comp > 0.01) and (val / comp) or val
+    local snapped = clamp(round_step(raw_scale, 0.05), SCALE_MIN, SCALE_MAX)
     if math.abs(snapped - cfg.scale) >= 0.005 then
         cfg.scale = snapped
-        applying_internal = true
-        pcall(function() mp.set_property_number('secondary-sub-scale', effective_secondary_scale()) end)
-        applying_internal = false
+        apply_scales_to_mpv()
         if is_bottom_bilingual_active() then
             apply_positions_to_mpv()
         end

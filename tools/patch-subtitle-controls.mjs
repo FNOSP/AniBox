@@ -714,6 +714,62 @@ _          script-message-to anibox_subtitle act reset_all                      
   },
 ]) && ok;
 
+// ── 1b. modernz.lua：当 anibox_subtitle 已声明接管主/次字幕位置时，停止单方面抢写 sub-pos ──
+ok = patchFile("scripts/modernz.lua", "lc-3159-subpos-yield", [
+  {
+    name: "modernz update_margins/reset_margins 让出 sub-pos 给 anibox_subtitle 原子联动双语",
+    from: `local function reset_margins()
+    -- restore subtitle position if it was changed
+    if state.osc_adjusted_subpos ~= nil then
+        mp.set_property_number("sub-pos", state.user_subpos)
+        state.osc_adjusted_subpos = nil
+    end
+    set_margin_offset("osd-margin-y", 0)
+end
+
+local function update_margins()
+    local use_margins = get_hidetimeout() < 0 or user_opts.dynamic_margins
+    local top_vis = state.wc_visible
+    local bottom_vis = state.osc_visible
+    local margins = {
+        l = 0,
+        r = 0,
+        t = (use_margins and top_vis) and osc_param.video_margins.t or 0,
+        b = (use_margins and bottom_vis) and osc_param.video_margins.b or 0,
+    }
+
+    -- raise amount is based on OSC height
+    if user_opts.sub_margins and mp.get_property_native("sid") then`,
+    to: `-- [lc-3159-subpos-yield] 当 anibox_subtitle 接管主/次字幕协调定位时，modernz 只发布 user-data/osc/margins，
+-- 不再单独抢写 sub-pos，彻底消除底栏显隐瞬间双脚本打架导致的字幕跳动与双语叠字
+local function reset_margins()
+    -- restore subtitle position if it was changed
+    if state.osc_adjusted_subpos ~= nil then
+        if mp.get_property("user-data/anibox/sub-pos-managed") ~= "yes" then
+            mp.set_property_number("sub-pos", state.user_subpos)
+        end
+        state.osc_adjusted_subpos = nil
+    end
+    set_margin_offset("osd-margin-y", 0)
+end
+
+local function update_margins()
+    local use_margins = get_hidetimeout() < 0 or user_opts.dynamic_margins
+    local top_vis = state.wc_visible
+    local bottom_vis = state.osc_visible
+    local margins = {
+        l = 0,
+        r = 0,
+        t = (use_margins and top_vis) and osc_param.video_margins.t or 0,
+        b = (use_margins and bottom_vis) and osc_param.video_margins.b or 0,
+    }
+
+    -- raise amount is based on OSC height
+    if user_opts.sub_margins and mp.get_property_native("sid")
+        and mp.get_property("user-data/anibox/sub-pos-managed") ~= "yes" then`,
+  },
+]) && ok;
+
 // ── 4. uosc/lib/menus.lua：uosc 皮肤下字幕列表直达「字幕样式与调节」 ─────
 ok = patchFile("scripts/uosc/lib/menus.lua", "lc-3151-uosc-sub", [
   {

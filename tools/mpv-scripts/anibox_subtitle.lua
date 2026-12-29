@@ -24,6 +24,8 @@ local MENU_TYPE = 'anibox-subtitle-controls'
 local SECONDARY_MENU_TYPE = 'anibox-subtitle-secondary'
 local APP_ID = 'com.anibox.app'
 local PERSIST_NAME = 'anibox-subtitle.json'
+local SCALE_MIN = 0.50
+local SCALE_MAX = 5.00
 
 local DEFAULTS = {
     scale = 1.0,
@@ -93,14 +95,17 @@ local FONT_PRESETS = {
 }
 
 local SCALE_PRESETS = {
+    { val = 0.50, label = '50%（极小）' },
     { val = 0.75, label = '75%（小）' },
     { val = 0.90, label = '90%（较小）' },
     { val = 1.00, label = '100%（标准）' },
-    { val = 1.15, label = '115%（稍大）' },
-    { val = 1.30, label = '130%（大）' },
-    { val = 1.50, label = '150%（较大）' },
-    { val = 1.80, label = '180%（特大）' },
-    { val = 2.00, label = '200%（超大）' },
+    { val = 1.20, label = '120%（稍大）' },
+    { val = 1.50, label = '150%（大）' },
+    { val = 2.00, label = '200%（较大）' },
+    { val = 2.50, label = '250%（特大）' },
+    { val = 3.00, label = '300%（超大）' },
+    { val = 4.00, label = '400%（极大）' },
+    { val = 5.00, label = '500%（最大）' },
 }
 
 local POS_PRESETS = {
@@ -137,6 +142,7 @@ local NON_ASS_CODECS = {
 local cfg = {}
 local INITIAL_SUB_FONT = mp.get_property('sub-font') or 'sans-serif'
 local last_ass_overrides = ''
+local last_main_anchor = 'sub_settings'
 local applying_internal = false
 local recheck_timers = {}
 local persist_timer = nil
@@ -184,7 +190,7 @@ local function sanitize(raw)
         return raw[k] == true or raw[k] == 'yes' or raw[k] == 1
     end
     return {
-        scale = num('scale', 0.5, 2.5, 0.05),
+        scale = num('scale', SCALE_MIN, SCALE_MAX, 0.05),
         pos = math.floor(num('pos', 0, 100, 1) + 0.5),
         secondaryPos = math.floor(num('secondaryPos', 0, 100, 1) + 0.5),
         color = norm_hex(raw.color),
@@ -375,13 +381,16 @@ local function parse_margin(raw)
 end
 
 -- 解析 [V4+ Styles] / [V4 Styles] 中每个样式的 MarginL / MarginR / MarginV
+-- 同时读取 [Script Info] 的 PlayResX / PlayResY，在超高倍率（如 300%~500%）下给极端边距设安全上界防挤出画面
 local function build_ass_margin_overrides(extradata, scale)
     if not extradata or extradata == '' then return '' end
     if not scale or math.abs(scale - 1.0) < 0.005 then return '' end
 
     local cleaned = extradata:gsub('^\239\187\191', '')
+    local in_info = false
     local in_styles = false
     local is_v4_plus = true
+    local play_res_x, play_res_y = 0, 0
     local idx_name, idx_l, idx_r, idx_v = nil, nil, nil, nil
     local order, by_name = {}, {}
 
@@ -390,12 +399,27 @@ local function build_ass_margin_overrides(extradata, scale)
         if line ~= '' and line:sub(1, 1) ~= ';' and line:sub(1, 2) ~= '!:' then
             if line:sub(1, 1) == '[' and line:sub(-1) == ']' then
                 local sec = trim(line:sub(2, -2)):lower()
-                if sec == 'v4+ styles' or sec == 'v4 styles' or sec == 'v4+ styles+' then
+                if sec == 'script info' then
+                    in_info = true
+                    in_styles = false
+                elseif sec == 'v4+ styles' or sec == 'v4 styles' or sec == 'v4+ styles+' then
+                    in_info = false
                     in_styles = true
                     is_v4_plus = sec:sub(1, 3) == 'v4+'
                     idx_name, idx_l, idx_r, idx_v = nil, nil, nil, nil
                 elseif in_styles then
                     break
+                else
+                    in_info = false
+                end
+            elseif in_info then
+                local low = line:lower()
+                if low:sub(1, 9) == 'playresx:' then
+                    local n = tonumber(trim(line:sub(10)))
+                    if n and n > 0 then play_res_x = n end
+                elseif low:sub(1, 9) == 'playresy:' then
+                    local n = tonumber(trim(line:sub(10)))
+                    if n and n > 0 then play_res_y = n end
                 end
             elseif in_styles then
                 local low = line:lower()
@@ -435,17 +459,24 @@ local function build_ass_margin_overrides(extradata, scale)
     end
 
     if #order == 0 then return '' end
+    local max_lr = play_res_x > 0 and math.floor(play_res_x * 0.35 + 0.5) or nil
+    local max_v = play_res_y > 0 and math.floor(play_res_y * 0.45 + 0.5) or nil
+    local function scaled_margin(v, cap)
+        local out = math.max(0, math.floor(v * scale + 0.5))
+        if cap and out > cap then return cap end
+        return out
+    end
     local entries = {}
     for _, name in ipairs(order) do
         local m = by_name[name]
         if m.l > 0 then
-            entries[#entries + 1] = string.format('%s.MarginL=%d', name, math.max(0, math.floor(m.l * scale + 0.5)))
+            entries[#entries + 1] = string.format('%s.MarginL=%d', name, scaled_margin(m.l, max_lr))
         end
         if m.r > 0 then
-            entries[#entries + 1] = string.format('%s.MarginR=%d', name, math.max(0, math.floor(m.r * scale + 0.5)))
+            entries[#entries + 1] = string.format('%s.MarginR=%d', name, scaled_margin(m.r, max_lr))
         end
         if m.v > 0 then
-            entries[#entries + 1] = string.format('%s.MarginV=%d', name, math.max(0, math.floor(m.v * scale + 0.5)))
+            entries[#entries + 1] = string.format('%s.MarginV=%d', name, scaled_margin(m.v, max_v))
         end
     end
     return table.concat(entries, ',')
@@ -635,7 +666,9 @@ end
 
 local function build_scale_items()
     local items = {}
-    items[#items + 1] = m_act('字号 +10%', string.format('当前 %d%%', math.floor(cfg.scale * 100 + 0.5)), 'step_scale', '0.10')
+    items[#items + 1] = m_act('字号 +25%', string.format('当前 %d%%', math.floor(cfg.scale * 100 + 0.5)), 'step_scale', '0.25')
+    items[#items + 1] = m_act('字号 -25%', nil, 'step_scale', '-0.25')
+    items[#items + 1] = m_act('字号 +10%', nil, 'step_scale', '0.10')
     items[#items + 1] = m_act('字号 -10%', nil, 'step_scale', '-0.10')
     items[#items + 1] = m_act('微调 +5%', nil, 'step_scale', '0.05')
     items[#items + 1] = m_act('微调 -5%', nil, 'step_scale', '-0.05')
@@ -759,7 +792,7 @@ local function build_advanced_items()
     }
 end
 
-local function build_main_menu_props()
+local function build_main_menu_props(anchor)
     local color_hint = string.format('%s %d%%',
         color_label(cfg.color):gsub('（默认）', ''),
         math.floor(cfg.opacity * 100 + 0.5))
@@ -770,7 +803,7 @@ local function build_main_menu_props()
     return {
         type = MENU_TYPE,
         title = '字幕调节',
-        anchor = 'sub_track',
+        anchor = anchor or last_main_anchor or 'sub_settings',
         items = {
             { title = '字号大小', hint = string.format('%d%%', math.floor(cfg.scale * 100 + 0.5)), items = build_scale_items() },
             { title = '垂直位置', hint = tostring(cfg.pos), items = build_pos_items() },
@@ -814,12 +847,12 @@ end
 local function handle_action(op, arg1, arg2)
     if op == 'step_scale' then
         local d = tonumber(arg1) or 0
-        cfg.scale = clamp(round_step(cfg.scale + d, 0.05), 0.5, 2.5)
+        cfg.scale = clamp(round_step(cfg.scale + d, 0.05), SCALE_MIN, SCALE_MAX)
         apply_all_to_mpv(false)
         save_persisted()
         toast(string.format('字幕字号：%d%%', math.floor(cfg.scale * 100 + 0.5)))
     elseif op == 'set_scale' then
-        cfg.scale = clamp(round_step(tonumber(arg1) or 1.0, 0.05), 0.5, 2.5)
+        cfg.scale = clamp(round_step(tonumber(arg1) or 1.0, 0.05), SCALE_MIN, SCALE_MAX)
         apply_all_to_mpv(false)
         save_persisted()
         toast(string.format('字幕字号：%d%%', math.floor(cfg.scale * 100 + 0.5)))
@@ -981,7 +1014,7 @@ end)
 
 mp.observe_property('sub-scale', 'number', function(_, val)
     if applying_internal or not val then return end
-    local snapped = clamp(round_step(val, 0.05), 0.5, 2.5)
+    local snapped = clamp(round_step(val, 0.05), SCALE_MIN, SCALE_MAX)
     if math.abs(snapped - cfg.scale) >= 0.005 then
         cfg.scale = snapped
         schedule_save()
@@ -1016,8 +1049,20 @@ end)
 
 -- ─────────────────────── 脚本消息端点 ───────────────────────
 
-mp.register_script_message('open-menu', function()
-    push_menu(build_main_menu_props(), false)
+local function open_main_menu(anchor)
+    if anchor and anchor ~= '' then
+        last_main_anchor = anchor
+    end
+    push_menu(build_main_menu_props(last_main_anchor), false)
+end
+
+mp.register_script_message('open-menu', function(anchor)
+    open_main_menu(anchor or 'sub_track')
+end)
+
+-- 供 modernz 底部控件栏「字幕调节」按钮（sub_settings）悬停即弹对接
+mp.register_script_message('open-subtitle-menu', function(anchor)
+    open_main_menu(anchor or 'sub_settings')
 end)
 
 mp.register_script_message('open-secondary-menu', function()

@@ -2,26 +2,30 @@
 /**
  * tools/patch-subtitle-controls.mjs
  *
- * 构建期幂等补丁：为桌面端 MPV 补齐完整字幕调节入口与默认 ASS 智能缩放支持。
+ * 构建期幂等补丁：为桌面端 MPV 补齐底部控件栏字幕调节按钮、完整字幕调节菜单与默认 ASS 智能缩放。
  *
  * 为什么必须做成入库补丁：
  *   `third_party/` 按仓库规则不入库，CI 每次从 R2 配置包解压覆盖；
  *   核心逻辑放在 `tools/mpv-scripts/anibox_subtitle.lua`（由 install-mpv-scripts.mjs 同步），
  *   上游皮肤与配置文件的接线由本脚本幂等注入并在 stage-bundle-resources.mjs 自动调用。
  *
- * 四处补丁（全部幂等、严格唯一靶串）：
- *   1. modernz.lua：
- *      - 字幕菜单加入「字幕样式与调节…」「次字幕（双语）…」，并将延迟微调升级为带实时 OSD 反馈的 ±0.5s/归零；
- *      - 解除无内封字幕时 `sub_track` 按钮禁用/隐藏限制，无内封字幕也可随时点击加载外挂/调节样式；
+ * 五处补丁（全部幂等、严格唯一靶串，并兼容从原版或 lc-3151 增量升级）：
+ *   1. modernz.lua（clear 透明皮肤 / glass 液态玻璃皮肤）：
+ *      - 新增同源 Lucide SlidersHorizontal 24×24 图标 `anibox_sub_tune`；
+ *      - 底部控件栏新增独立「字幕调节」按钮 `sub_settings`（紧邻 `sub_track`，悬停即弹完整字幕调节面板，
+ *        点击打开、滚轮上下直接步进字号 50%~500%、右键一键重置 100%）；
+ *      - 字幕弹窗本身新增字号放大/缩小、字幕调节与样式、次字幕（双语）及 ±0.5s 延迟微调；
+ *      - 解除无内封字幕时 `sub_track` 在各布局与右键菜单中的禁用/隐藏限制；
  *      - 零新增 top-level local（避免触碰 LuaJIT 200 local 上限）。
  *   2. mpv.conf：
  *      - `sub-ass-override=no` → `sub-ass-override=scale`（配合 anibox_subtitle.lua 的每样式 Margin 缩放）。
  *   3. input.conf：
- *      - 右键字幕菜单增加「字幕样式与调节…」与「次字幕（双语）…」入口；
- *      - `CTRL+z` / `CTRL+x` 接入 anibox_subtitle 步进并落盘（避免被 modernz 底栏避让污染）；
- *      - 修正 `CTRL+e` 原有标签笔误（主字幕样式 → 次字幕样式）。
+ *      - 右键字幕菜单增加「字幕调节与样式…」与「次字幕（双语）…」入口；
+ *      - 快捷键接入 anibox_subtitle 步进并落盘（支持 50%~500% 字号与位置防污染）。
  *   4. uosc/lib/menus.lua：
- *      - uosc 皮肤下的字幕列表头部补充「字幕调节…」直达项。
+ *      - uosc 皮肤下字幕列表头部补充「字幕调节与样式…」直达项。
+ *   5. script-opts/uosc.conf：
+ *      - uosc 皮肤底部控件栏新增独立「字幕调节」按钮（`tune` 图标，紧邻字幕轨按钮）。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -49,17 +53,26 @@ function patchFile(relPath, marker, edits) {
   const crlf = text.includes("\r\n");
   const fix = (s) => (crlf ? s.replace(/\r?\n/g, "\r\n") : s);
   for (const e of edits) {
-    const from = fix(e.from);
-    const idx = text.indexOf(from);
-    if (idx < 0) {
+    const candidates = Array.isArray(e.from) ? e.from : [e.from];
+    let matched = null;
+    for (const cand of candidates) {
+      const from = fix(cand);
+      const idx = text.indexOf(from);
+      if (idx >= 0) {
+        if (idx !== text.lastIndexOf(from)) {
+          console.error(`[patch-subtitle-controls] ${relPath} 靶串不唯一（${e.name}）`);
+          return false;
+        }
+        matched = { idx, len: from.length };
+        break;
+      }
+    }
+    if (!matched) {
+      if (e.optional && text.includes(fix(e.to))) continue;
       console.error(`[patch-subtitle-controls] ${relPath} 找不到靶串（${e.name}）`);
       return false;
     }
-    if (idx !== text.lastIndexOf(from)) {
-      console.error(`[patch-subtitle-controls] ${relPath} 靶串不唯一（${e.name}）`);
-      return false;
-    }
-    text = text.slice(0, idx) + fix(e.to) + text.slice(idx + from.length);
+    text = text.slice(0, matched.idx) + fix(e.to) + text.slice(matched.idx + matched.len);
   }
   fs.writeFileSync(target, text, "utf8");
   console.log(`[patch-subtitle-controls] 已更新：${relPath}（${edits.length} 处，${marker}）`);
@@ -68,11 +81,49 @@ function patchFile(relPath, marker, edits) {
 
 let ok = true;
 
-// ── 1. modernz.lua：字幕弹窗补全调节入口 + 无内封轨也可点击字幕按钮 ────────
-ok = patchFile("scripts/modernz.lua", "lc-3151-sub-controls", [
+// ── 1. modernz.lua：底部控件栏新增独立「字幕调节」按钮 + 增强字幕弹窗 + 无内封轨可用 ──
+ok = patchFile("scripts/modernz.lua", "lc-3152-sub-bar", [
   {
-    name: "modernz 字幕菜单功能行扩展",
-    from: `        -- [lc-2024] 字幕功能行：加载文件（本地浏览器；代理播放自动委托 NAS 字幕菜单）、
+    name: "modernz 图标表新增同源 Lucide SlidersHorizontal（anibox_sub_tune）",
+    from: `    -- AniBox 自绘图标：层叠多版本（Material layers 风格，24x24 ASS drawing）
+    ["anibox_version"] = "m 12 2.5 l 21 8.5 l 12 14.5 l 3 8.5 l 12 2.5 m 12 4.5 l 5.8 8.5 l 12 12.5 l 18.2 8.5 l 12 4.5 m 4.4 12.6 l 12 17.6 l 19.6 12.6 l 21 13.5 l 12 19.5 l 3 13.5 l 4.4 12.6 m 4.4 16.3 l 12 21.3 l 19.6 16.3 l 21 17.2 l 12 23.2 l 3 17.2 l 4.4 16.3",`,
+    to: `    -- AniBox 自绘图标：层叠多版本（Material layers 风格，24x24 ASS drawing）
+    ["anibox_version"] = "m 12 2.5 l 21 8.5 l 12 14.5 l 3 8.5 l 12 2.5 m 12 4.5 l 5.8 8.5 l 12 12.5 l 18.2 8.5 l 12 4.5 m 4.4 12.6 l 12 17.6 l 19.6 12.6 l 21 13.5 l 12 19.5 l 3 13.5 l 4.4 12.6 m 4.4 16.3 l 12 21.3 l 19.6 16.3 l 21 17.2 l 12 23.2 l 3 17.2 l 4.4 16.3",
+    -- [lc-3152-sub-bar] 同源 Lucide SlidersHorizontal 图标（字幕调节底栏按钮，24x24 无交叠 ASS drawing）
+    ["anibox_sub_tune"] = "m 2.5 3.6 l 10.2 3.6 10.2 5.4 2.5 5.4 m 13.1 2 l 14.9 2 14.9 7 13.1 7 m 14.9 3.6 l 21.5 3.6 21.5 5.4 14.9 5.4 m 2.5 11.1 l 7.1 11.1 7.1 12.9 2.5 12.9 m 7.1 9.5 l 8.9 9.5 8.9 14.5 7.1 14.5 m 11.8 11.1 l 21.5 11.1 21.5 12.9 11.8 12.9 m 2.5 18.6 l 12.2 18.6 12.2 20.4 2.5 20.4 m 15.1 17 l 16.9 17 16.9 22 15.1 22 m 16.9 18.6 l 21.5 18.6 21.5 20.4 16.9 20.4",`,
+  },
+  {
+    name: "modernz icon_names 映射 sub_tune",
+    from: `    ["fluent_version"] = "anibox_version",
+    ["fluent_version_filled"] = "anibox_version",`,
+    to: `    ["fluent_version"] = "anibox_version",
+    ["fluent_version_filled"] = "anibox_version",
+    ["fluent_sub_tune"] = "anibox_sub_tune",
+    ["fluent_sub_tune_filled"] = "anibox_sub_tune",`,
+  },
+  {
+    name: "modernz build_icons 注册 sub_tune",
+    from: `        -- 多版本切换按钮：层叠图标（24x24 自绘 drawing）
+        version         = o("version"),`,
+    to: `        -- 多版本切换按钮：层叠图标（24x24 自绘 drawing）
+        version         = o("version"),
+        -- 字幕调节按钮：Lucide SlidersHorizontal 同源滑块图标
+        sub_tune        = o("sub_tune"),`,
+  },
+  {
+    name: "modernz skin_menu_buttons 挂载 sub_settings 悬停即弹",
+    from: `local skin_menu_buttons = {
+    danmaku = "danmaku",
+    sub_track = "sub",`,
+    to: `local skin_menu_buttons = {
+    danmaku = "danmaku",
+    sub_track = "sub",
+    sub_settings = "msg:open-subtitle-menu",`,
+  },
+  {
+    name: "modernz 字幕弹窗功能行扩展（字号 ±10%、完整调节面板、次字幕与 ±0.5s 延迟）",
+    from: [
+      `        -- [lc-2024] 字幕功能行：加载文件（本地浏览器；代理播放自动委托 NAS 字幕菜单）、
         -- 在线搜索/下载（Assrt）、字幕延迟微调 —— 与弹幕弹窗同构
         if kind == "sub" then
             items[#items + 1] = {label = "加载字幕文件…", sep = true,
@@ -86,7 +137,7 @@ ok = patchFile("scripts/modernz.lua", "lc-3151-sub-controls", [
             items[#items + 1] = {label = "字幕延迟清零", keep_open = true,
                 action = function() mp.commandv("no-osd", "set", "sub-delay", "0") end}
         end`,
-    to: `        -- [lc-3151-sub-controls] 字幕完整调节入口：样式调节面板（字号/位置/延迟/颜色/描边/底框/字体/ASS缩放）、
+      `        -- [lc-3151-sub-controls] 字幕完整调节入口：样式调节面板（字号/位置/延迟/颜色/描边/底框/字体/ASS缩放）、
         -- 次字幕（双语）、外挂/在线加载与带实时 OSD 反馈的快捷时间偏移
         if kind == "sub" then
             items[#items + 1] = {label = "字幕调节与样式…", sep = true, keep_open = true,
@@ -104,24 +155,121 @@ ok = patchFile("scripts/modernz.lua", "lc-3151-sub-controls", [
             items[#items + 1] = {label = "字幕延迟清零", keep_open = true,
                 action = function() mp.commandv("script-message-to", "anibox_subtitle", "act", "set_delay", "0") end}
         end`,
+    ],
+    to: `        -- [lc-3152-sub-bar] 字幕弹窗完整调节入口：快捷字号 ±10%（最高 500%）、样式调节面板、
+        -- 次字幕（双语）、外挂/在线加载与带实时 OSD 反馈的快捷时间偏移
+        if kind == "sub" then
+            items[#items + 1] = {label = "字幕调节与样式…", sep = true, keep_open = true,
+                action = function() mp.commandv("script-message-to", "anibox_subtitle", "open-menu", "sub_track") end}
+            items[#items + 1] = {label = "次字幕（双语）…", keep_open = true,
+                action = function() mp.commandv("script-message-to", "anibox_subtitle", "open-secondary-menu") end}
+            items[#items + 1] = {label = "字号放大 +10%", sep = true, keep_open = true,
+                action = function() mp.commandv("script-message-to", "anibox_subtitle", "act", "step_scale", "0.10") end}
+            items[#items + 1] = {label = "字号缩小 -10%", keep_open = true,
+                action = function() mp.commandv("script-message-to", "anibox_subtitle", "act", "step_scale", "-0.10") end}
+            items[#items + 1] = {label = "加载字幕文件…", sep = true,
+                action = function() mp.commandv("script-binding", "uosc/load-subtitles") end}
+            items[#items + 1] = {label = "搜索/下载字幕",
+                action = function() mp.commandv("script-message-to", "sub_assrt", "open-search-menu") end}
+            items[#items + 1] = {label = "字幕延迟 +0.5 秒", keep_open = true,
+                action = function() mp.commandv("script-message-to", "anibox_subtitle", "act", "step_delay", "0.5") end}
+            items[#items + 1] = {label = "字幕延迟 -0.5 秒", keep_open = true,
+                action = function() mp.commandv("script-message-to", "anibox_subtitle", "act", "step_delay", "-0.5") end}
+            items[#items + 1] = {label = "字幕延迟清零", keep_open = true,
+                action = function() mp.commandv("script-message-to", "anibox_subtitle", "act", "set_delay", "0") end}
+        end`,
   },
   {
-    name: "modernz 字幕按钮无内封字幕时也保持可点击",
-    from: `    --sub_track
+    name: "modernz 底部控件栏（clear/glass）左侧新增独立「字幕调节」按钮",
+    from: `    local left = {
+        {"danmaku", btn, 82, icon, true, 0},
+        {"sub_track", btn, 80, icon, user_opts.subtitles_button, 0},`,
+    to: `    local left = {
+        {"danmaku", btn, 82, icon, true, 0},
+        {"sub_track", btn, 80, icon, user_opts.subtitles_button, 0},
+        {"sub_settings", btn, 78, icon, user_opts.subtitles_button, 0},`,
+  },
+  {
+    name: "modernz bottombar 布局无内封字幕时也保留 sub_track",
+    from: `    if playlist_button then left_side_button("playlist", 550) end
+    if audio_track and user_opts.audio_tracks_button then left_side_button("audio_track", 650) end
+    if subtitle_track and user_opts.subtitles_button then left_side_button("sub_track", 750) end`,
+    to: `    if playlist_button then left_side_button("playlist", 550) end
+    if audio_track and user_opts.audio_tracks_button then left_side_button("audio_track", 650) end
+    if not state.is_image and user_opts.subtitles_button then left_side_button("sub_track", 750) end`,
+  },
+  {
+    name: "modernz slim 布局无内封字幕时也保留 sub_track",
+    from: `    right_side_button("sub_track", 500, user_opts.subtitles_button and state.sub_track_count > 0)`,
+    to: `    right_side_button("sub_track", 500, user_opts.subtitles_button and not state.is_image)`,
+  },
+  {
+    name: "modernz mini 布局无内封字幕时也保留 sub_track",
+    from: `    right_side_button("sub_track", 400, user_opts.subtitles_button and state.sub_track_count > 0)`,
+    to: `    right_side_button("sub_track", 400, user_opts.subtitles_button and not state.is_image)`,
+  },
+  {
+    name: "modernz 新增 sub_settings 元素并解除 sub_track 无内封轨禁用",
+    from: [
+      `    --sub_track
     ne = new_element("sub_track", "button")
     ne.enabled = state.sub_track_count > 0
-    ne.off = state.sub_track_count == 0 or not mp.get_property_native("sid")`,
+    ne.off = state.sub_track_count == 0 or not mp.get_property_native("sid")
+    ne.content = icons.subtitle
+    ne.tooltipF = function () return track_tooltip(locale.subtitle, "sub", "sid", state.sub_track_count) end
+    ne.nothingavailable = locale.no_subs
+    bind_buttons("sub_track")`,
+      `    --sub_track（无内封字幕时仍允许点击以加载外挂字幕或调节字幕样式）
+    ne = new_element("sub_track", "button")
+    ne.enabled = not state.is_image
+    ne.off = state.sub_track_count == 0 or not mp.get_property_native("sid")
+    ne.content = icons.subtitle
+    ne.tooltipF = function () return track_tooltip(locale.subtitle, "sub", "sid", state.sub_track_count) end
+    ne.nothingavailable = locale.no_subs
+    bind_buttons("sub_track")`,
+    ],
     to: `    --sub_track（无内封字幕时仍允许点击以加载外挂字幕或调节字幕样式）
     ne = new_element("sub_track", "button")
     ne.enabled = not state.is_image
-    ne.off = state.sub_track_count == 0 or not mp.get_property_native("sid")`,
+    ne.off = state.sub_track_count == 0 or not mp.get_property_native("sid")
+    ne.content = icons.subtitle
+    ne.tooltipF = function () return track_tooltip(locale.subtitle, "sub", "sid", state.sub_track_count) end
+    ne.nothingavailable = locale.no_subs
+    bind_buttons("sub_track")
+
+    --sub_settings（底部控件栏独立字幕调节按钮：悬停即弹完整调节菜单，滚轮直调字号 50%~500%，右键恢复 100%）
+    ne = new_element("sub_settings", "button")
+    ne.enabled = not state.is_image
+    ne.content = icons.sub_tune
+    ne.tooltipF = function ()
+        local pct = math.floor((mp.get_property_number("sub-scale") or 1.0) * 100 + 0.5)
+        return "字幕调节（字号 " .. tostring(pct) .. "%）"
+    end
+    ne.eventresponder["mbtn_left_up"] = function ()
+        mp.commandv("script-message-to", "anibox_subtitle", "open-menu", "sub_settings")
+    end
+    ne.eventresponder["mbtn_right_up"] = function ()
+        mp.commandv("script-message-to", "anibox_subtitle", "act", "set_scale", "1.0")
+    end
+    ne.eventresponder["wheel_up_press"] = function ()
+        mp.commandv("script-message-to", "anibox_subtitle", "act", "step_scale", "0.10")
+    end
+    ne.eventresponder["wheel_down_press"] = function ()
+        mp.commandv("script-message-to", "anibox_subtitle", "act", "step_scale", "-0.10")
+    end`,
   },
   {
     name: "modernz 右键菜单无内封字幕时也保留字幕入口",
-    from: `        if count.sub > 0 then
+    from: [
+      `        if count.sub > 0 then
             add({icon = glyph_of(icons.subtitle), label = locale.subtitles, submenu = "sub",
                  meta = track_name(mp.get_property_native("current-tracks/sub"))})
         end`,
+      `        if not state.is_image then
+            add({icon = glyph_of(icons.subtitle), label = locale.subtitles, submenu = "sub",
+                 meta = track_name(mp.get_property_native("current-tracks/sub"))})
+        end`,
+    ],
     to: `        if not state.is_image then
             add({icon = glyph_of(icons.subtitle), label = locale.subtitles, submenu = "sub",
                  meta = track_name(mp.get_property_native("current-tracks/sub"))})
@@ -235,6 +383,16 @@ ok = patchFile("scripts/uosc/lib/menus.lua", "lc-3151-uosc-sub", [
 			mp.commandv('script-message-to', 'anibox_subtitle', 'open-menu')
 		elseif event.value == '{load}' then
 			mp.command(event.action == 'download' and opts.download_command or opts.load_command)`,
+  },
+]) && ok;
+
+// ── 5. script-opts/uosc.conf：uosc 皮肤底部控件栏新增独立「字幕调节」按钮 ──
+ok = patchFile("script-opts/uosc.conf", "lc-3152-uosc-sub-btn", [
+  {
+    name: "uosc 底栏 controls 新增字幕调节按钮",
+    from: `controls=open-file,<video,audio>gap:0.24,<video,audio>audio,<video,audio>gap:0.24,<video,audio>subtitles,`,
+    to: `# [lc-3152-uosc-sub-btn] uosc 底栏紧邻字幕按钮新增独立字幕调节入口
+controls=open-file,<video,audio>gap:0.24,<video,audio>audio,<video,audio>gap:0.24,<video,audio>subtitles,<video,audio>gap:0.24,<video,audio>command:tune:script-message-to anibox_subtitle open-menu?字幕调节,`,
   },
 ]) && ok;
 

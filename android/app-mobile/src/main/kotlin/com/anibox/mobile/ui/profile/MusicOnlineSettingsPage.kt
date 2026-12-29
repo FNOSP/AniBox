@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +43,8 @@ import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.music.data.MusicOnlineClient
 import com.anibox.mobile.music.data.MusicOnlineStatus
 import com.anibox.mobile.ui.components.AniBoxToast
+import com.anibox.mobile.ui.music.theme.MusicPlayerStyle
+import com.anibox.mobile.ui.music.theme.MusicUiPreferences
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.launch
 
@@ -101,15 +105,69 @@ fun MusicOnlineSettingsPage(
     }
 
     LaunchedEffect(Unit) {
+        MusicUiPreferences.ensureLoaded(context)
         probeNow()
     }
 
+    val musicUiSettings by MusicUiPreferences.settings.collectAsState()
     val effectiveEndpoint = config.effectiveMusicOnlineEndpoint()
 
     ProfileSubPageScaffold(
         title = "音乐源引擎",
         onBack = onDismiss,
     ) {
+        // 0. 音乐播放器界面样式切换（Namida ↔ YumaPlayer 两套完整复刻随时互切）
+        Column {
+            SettingsSectionTitle("音乐播放器界面样式")
+            SettingsGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MusicPlayerStyle.entries.forEach { style ->
+                            val active = musicUiSettings.playerStyle == style
+                            val shape = RoundedCornerShape(12.dp)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(shape)
+                                    .background(if (active) palette.primary.copy(alpha = 0.14f) else palette.bg2.copy(alpha = 0.6f))
+                                    .border(
+                                        width = if (active) 1.4.dp else 0.8.dp,
+                                        color = if (active) palette.primary else palette.text1.copy(alpha = 0.16f),
+                                        shape = shape,
+                                    )
+                                    .clickable {
+                                        MusicUiPreferences.setPlayerStyle(context, style)
+                                        AniBoxToast.show("已切换至 ${style.displayName} 播放器")
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = style.displayName,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) palette.primary else palette.text0,
+                                )
+                                Text(
+                                    text = style.subtitle,
+                                    fontSize = 11.5.sp,
+                                    color = palette.text1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. 接入状态总览与 Web 端链接展示
         Column {
             SettingsSectionTitle("Web 端音乐源接入状态")

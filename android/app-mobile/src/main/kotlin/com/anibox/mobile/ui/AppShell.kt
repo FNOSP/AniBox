@@ -68,10 +68,13 @@ import com.anibox.mobile.ui.library.LibraryScreen
 import com.anibox.mobile.ui.music.auth.FnMusicLoginDialog
 import com.anibox.mobile.ui.music.detail.CollectionKind
 import com.anibox.mobile.ui.music.detail.MusicDetailPage
-import com.anibox.mobile.ui.music.detail.YumaMusicDetailScreen
-import com.anibox.mobile.ui.music.home.YumaMusicHomeScreen
-import com.anibox.mobile.ui.music.library.YumaMusicLibraryScreen
-import com.anibox.mobile.ui.music.player.YumaFullPlayerSheet
+import com.anibox.mobile.ui.music.detail.NamidaMusicDetailScreen
+import com.anibox.mobile.ui.music.home.NamidaMusicHomeScreen
+import com.anibox.mobile.ui.music.library.NamidaMusicLibraryScreen
+import com.anibox.mobile.ui.music.player.MusicFullPlayerHost
+import com.anibox.mobile.ui.music.theme.MusicPlayerStyle
+import com.anibox.mobile.ui.music.theme.MusicUiPreferences
+import com.anibox.mobile.ui.music.theme.rememberNamidaColors
 import com.anibox.mobile.ui.music.theme.rememberYumaMusicColors
 import com.anibox.mobile.ui.navigation.AnimatedHamburgerButton
 import com.anibox.mobile.ui.navigation.AppOverlayHost
@@ -157,6 +160,7 @@ fun AppShell(
 
     LaunchedEffect(Unit) {
         DeviceShellPrefStore.ensureLoaded(context)
+        MusicUiPreferences.ensureLoaded(context)
         val recovery = PlayerCrashGuard.checkAndRecoverIfNeeded(context, prefStore)
         if (recovery != null) {
             playerPrefs = recovery.updatedPrefs
@@ -262,16 +266,19 @@ fun AppShell(
     val contentMode = deviceShellConfig.contentMode
     val isNovelMode = contentMode == AppContentMode.NOVEL
     val isMusicMode = contentMode == AppContentMode.MUSIC
+    val musicUiSettings by MusicUiPreferences.settings.collectAsState()
     val yumaColors = rememberYumaMusicColors(
         isDark = isDark,
         accent = musicState.palette.vibrantColor,
     )
-    val homeHasDarkHero = currentTab == MainTab.HOME && (
-        (contentMode == AppContentMode.VIDEO && session != null) ||
-            (isMusicMode && (isDark || musicSession?.isValid == true))
-        )
+    val namidaColors = rememberNamidaColors(
+        isDark = isDark,
+        rawAccent = musicState.palette.vibrantColor,
+    )
+    val homeHasDarkHero = currentTab == MainTab.HOME && (contentMode == AppContentMode.VIDEO && session != null)
     val useDarkStatusBarIcons = when {
-        r is AppRoute.Player || showMusicFullPlayer -> false
+        r is AppRoute.Player -> false
+        showMusicFullPlayer -> musicUiSettings.playerStyle == MusicPlayerStyle.NAMIDA && !isDark
         showProfileDrawer -> !isDark
         deviceShellConfig.statusBarTone == StatusBarTone.DARK -> true
         deviceShellConfig.statusBarTone == StatusBarTone.LIGHT -> false
@@ -553,10 +560,10 @@ fun AppShell(
                             ) { (tab, activeMode) ->
                                 when {
                                     activeMode == AppContentMode.MUSIC -> when (tab) {
-                                        MainTab.HOME -> YumaMusicHomeScreen(
+                                        MainTab.HOME -> NamidaMusicHomeScreen(
                                             repository = musicRepository,
                                             engine = musicEngine,
-                                            colors = yumaColors,
+                                            colors = namidaColors,
                                             scrollToTopSignal = scrollToTopSignal,
                                             refreshSignal = musicRefreshSignal,
                                             onOpenLogin = { showMusicLoginDialog = true },
@@ -566,17 +573,23 @@ fun AppShell(
                                             onOpenAllTracks = {
                                                 musicDetailStack = musicDetailStack + MusicDetailPage.Collection(
                                                     CollectionKind.ALL_TRACKS,
-                                                    "全部歌曲",
+                                                    "全部曲目",
+                                                )
+                                            },
+                                            onOpenHistory = {
+                                                musicDetailStack = musicDetailStack + MusicDetailPage.Collection(
+                                                    CollectionKind.HISTORY,
+                                                    "最近播放",
                                                 )
                                             },
                                             onOpenNasSettings = openProfileMusicOnlineSettings,
                                             onExpandPlayer = { showMusicFullPlayer = true },
                                         )
 
-                                        else -> YumaMusicLibraryScreen(
+                                        else -> NamidaMusicLibraryScreen(
                                             repository = musicRepository,
                                             engine = musicEngine,
-                                            colors = yumaColors,
+                                            colors = namidaColors,
                                             refreshSignal = musicRefreshSignal,
                                             onOpenLogin = { showMusicLoginDialog = true },
                                             onOpenMusicOnlineSettings = openProfileMusicOnlineSettings,
@@ -595,7 +608,7 @@ fun AppShell(
                                             onOpenAllTracks = {
                                                 musicDetailStack = musicDetailStack + MusicDetailPage.Collection(
                                                     CollectionKind.ALL_TRACKS,
-                                                    "全部歌曲",
+                                                    "全部曲目",
                                                 )
                                             },
                                             onOpenFolders = {
@@ -735,7 +748,7 @@ fun AppShell(
                             }
                         }
 
-                        // 音乐二级详情页覆盖层（专辑 / 歌手 / 歌单 / 合集 / 文件夹）
+                        // Namida 音乐二级详情页覆盖层（专辑 / 歌手 / 歌单 / 合集 / 文件夹）
                         val activeMusicDetail = musicDetailStack.lastOrNull()
                         androidx.compose.animation.AnimatedVisibility(
                             visible = isMusicMode && activeMusicDetail != null,
@@ -743,11 +756,11 @@ fun AppShell(
                             exit = GlasmioMotion.popExit(),
                         ) {
                             if (activeMusicDetail != null) {
-                                YumaMusicDetailScreen(
+                                NamidaMusicDetailScreen(
                                     page = activeMusicDetail,
                                     repository = musicRepository,
                                     engine = musicEngine,
-                                    colors = yumaColors,
+                                    colors = namidaColors,
                                     onBack = {
                                         if (musicDetailStack.isNotEmpty()) {
                                             musicDetailStack = musicDetailStack.dropLast(1)
@@ -843,15 +856,16 @@ fun AppShell(
                     onDismiss = { showModePicker = false },
                 )
 
-                // YumaPlayer 全屏音乐播放详情页（点击底部圆形进度球即可随时展开）
+                // 双样式全屏音乐播放器宿主（Namida 完整播放器 ↔ YumaPlayer 完整播放器随时一键互切）
                 AnimatedVisibility(
                     visible = showMusicFullPlayer && musicState.hasActiveTrack,
                     enter = slideInVertically(tween(280)) { it } + fadeIn(tween(200)),
                     exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
                 ) {
-                    YumaFullPlayerSheet(
+                    MusicFullPlayerHost(
                         repository = musicRepository,
                         engine = musicEngine,
+                        isDark = isDark,
                         onCollapse = { showMusicFullPlayer = false },
                     )
                 }

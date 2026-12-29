@@ -67,6 +67,9 @@ pub struct SubtitleStyleConfig {
     /// PGS 图形字幕输出到黑边（stretch-image-subs-to-screen，默认 true，还原 16:9 蓝光原盘比例）
     #[serde(default = "default_true")]
     pub stretch_image_subs: bool,
+    /// PGS 高分屏 1:1 物理原像素锐利映射（默认 true，解决 4K 屏下 vo=gpu-next 双线性拉伸蓝光字幕发糊）
+    #[serde(default = "default_true")]
+    pub pgs_native_sharp: bool,
 }
 
 fn default_scale() -> f64 {
@@ -130,6 +133,7 @@ impl Default for SubtitleStyleConfig {
             use_margins: true,
             ass_force_margins: true,
             stretch_image_subs: true,
+            pgs_native_sharp: true,
         }
     }
 }
@@ -213,6 +217,7 @@ impl SubtitleStyleConfig {
             use_margins: if migrated { true } else { self.use_margins },
             ass_force_margins: if migrated { true } else { self.ass_force_margins },
             stretch_image_subs: if migrated { true } else { self.stretch_image_subs },
+            pgs_native_sharp: self.pgs_native_sharp,
         }
     }
 
@@ -255,6 +260,7 @@ mod tests {
         assert!(cfg.use_margins);
         assert!(cfg.ass_force_margins);
         assert!(cfg.stretch_image_subs);
+        assert!(cfg.pgs_native_sharp);
     }
 
     #[test]
@@ -278,6 +284,7 @@ mod tests {
             use_margins: false,
             ass_force_margins: false,
             stretch_image_subs: false,
+            pgs_native_sharp: false,
         }
         .sanitized();
 
@@ -299,6 +306,7 @@ mod tests {
         assert!(!raw.use_margins);
         assert!(!raw.ass_force_margins);
         assert!(!raw.stretch_image_subs);
+        assert!(!raw.pgs_native_sharp);
     }
 
     #[test]
@@ -324,12 +332,13 @@ mod tests {
     #[test]
     fn bottom_bilingual_layout_roundtrips_cleanly() {
         let parsed = SubtitleStyleConfig::from_json_str(
-            r##"{"schemaVersion":2,"pos":114,"secondaryLayout":"bottom","secondaryScale":0.8,"secondaryGap":"wide","stretchImageSubs":false}"##,
+            r##"{"schemaVersion":2,"pos":114,"secondaryLayout":"bottom","secondaryScale":0.8,"secondaryGap":"wide","stretchImageSubs":false,"pgsNativeSharp":false}"##,
         );
         assert_eq!(parsed.pos, 114);
         assert_eq!(parsed.secondary_layout, "bottom");
         assert_eq!(parsed.secondary_scale, 0.8);
         assert_eq!(parsed.secondary_gap, "wide");
         assert!(!parsed.stretch_image_subs);
+        assert!(!parsed.pgs_native_sharp);
     }
 }

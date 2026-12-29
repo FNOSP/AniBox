@@ -43,6 +43,7 @@ import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
 import com.anibox.tv.ui.components.TvQrCodeImage
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.components.rememberTvVerticalFocusChain
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -90,6 +91,15 @@ fun TvProfileOnlineSourcesPane() {
         }
     }
 
+    val focusRows = buildList {
+        add("ops_primary" to 3)
+        add("ops_secondary" to 2)
+        onlineState.vodSources.forEachIndexed { idx, _ ->
+            add("source_$idx" to 1)
+        }
+    }
+    val focusChain = rememberTvVerticalFocusChain(focusRows)
+
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         ProfileSectionCard(title = "手机扫码同步在线源") {
             Row(
@@ -122,122 +132,132 @@ fun TvProfileOnlineSourcesPane() {
                         color = palette.textSecondary,
                         fontSize = 14.sp,
                     )
+                }
+            }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        TvActionPill(
-                            onClick = {
-                                val next = !onlineState.panelEnabled
-                                container.onlineSourceStore.setPanelEnabled(next)
-                                TvToastBus.show(if (next) "已开启在线源" else "已关闭在线源")
-                            },
-                            primary = !onlineState.panelEnabled,
-                            selected = onlineState.panelEnabled,
-                            horizontalPadding = 18.dp,
-                            verticalPadding = 10.dp,
-                        ) { _, fg ->
-                            TvAnimatedIcon(Icons.Rounded.Public, null, tint = fg, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = if (onlineState.panelEnabled) "在线源：已开启" else "开启在线源",
-                                color = fg,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TvActionPill(
+                    onClick = {
+                        val next = !onlineState.panelEnabled
+                        container.onlineSourceStore.setPanelEnabled(next)
+                        TvToastBus.show(if (next) "已开启在线源" else "已关闭在线源")
+                    },
+                    primary = !onlineState.panelEnabled,
+                    selected = onlineState.panelEnabled,
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("ops_primary", 0),
+                ) { _, fg ->
+                    TvAnimatedIcon(Icons.Rounded.Public, null, tint = fg, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (onlineState.panelEnabled) "在线源：已开启" else "开启在线源",
+                        color = fg,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                TvActionPill(
+                    onClick = {
+                        if (testing) return@TvActionPill
+                        val targets = onlineState.vodSources.filter { it.enabled }
+                        if (targets.isEmpty()) {
+                            TvToastBus.show("请先至少启用 1 个在线源")
+                            return@TvActionPill
                         }
-
-                        TvActionPill(
-                            onClick = {
-                                if (testing) return@TvActionPill
-                                val targets = onlineState.vodSources.filter { it.enabled }
-                                if (targets.isEmpty()) {
-                                    TvToastBus.show("请先至少启用 1 个在线源")
-                                    return@TvActionPill
-                                }
-                                testing = true
-                                probeResults = emptyMap()
-                                scope.launch {
-                                    val acc = LinkedHashMap<String, TvSourceProbeState>()
-                                    try {
-                                        container.tvboxEngine.searchStream(targets, "斗罗大陆").collect { g ->
-                                            val st = if (g.items.isNotEmpty()) {
-                                                TvSourceProbeState(ok = true, count = g.items.size)
-                                            } else {
-                                                TvSourceProbeState(
-                                                    ok = false,
-                                                    error = g.error.ifBlank { "无结果" },
-                                                )
-                                            }
-                                            acc[g.source.id] = st
-                                            probeResults = acc.toMap()
-                                        }
-                                        val okCount = acc.values.count { it.ok }
-                                        TvToastBus.show("测速完成，$okCount / ${targets.size} 个源可用")
-                                    } finally {
-                                        testing = false
+                        testing = true
+                        probeResults = emptyMap()
+                        scope.launch {
+                            val acc = LinkedHashMap<String, TvSourceProbeState>()
+                            try {
+                                container.tvboxEngine.searchStream(targets, "斗罗大陆").collect { g ->
+                                    val st = if (g.items.isNotEmpty()) {
+                                        TvSourceProbeState(ok = true, count = g.items.size)
+                                    } else {
+                                        TvSourceProbeState(
+                                            ok = false,
+                                            error = g.error.ifBlank { "无结果" },
+                                        )
                                     }
+                                    acc[g.source.id] = st
+                                    probeResults = acc.toMap()
                                 }
-                            },
-                            horizontalPadding = 18.dp,
-                            verticalPadding = 10.dp,
-                        ) { _, fg ->
-                            if (testing) {
-                                CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                            } else {
-                                TvAnimatedIcon(Icons.Rounded.FlashOn, null, tint = fg, modifier = Modifier.size(18.dp))
+                                val okCount = acc.values.count { it.ok }
+                                TvToastBus.show("测速完成，$okCount / ${targets.size} 个源可用")
+                            } finally {
+                                testing = false
                             }
-                            Text(if (testing) "测速中" else "一键测速", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                         }
-
-                        TvActionPill(
-                            onClick = {
-                                val next = onlineState.enabledCount < onlineState.vodSources.size
-                                container.onlineSourceStore.setAllEnabled(next)
-                                TvToastBus.show(if (next) "已启用全部在线源" else "已停用全部在线源")
-                            },
-                            horizontalPadding = 18.dp,
-                            verticalPadding = 10.dp,
-                        ) { _, fg ->
-                            Text(
-                                text = if (onlineState.enabledCount < onlineState.vodSources.size) "全部启用" else "全部停用",
-                                color = fg,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-
-                        TvActionPill(
-                            onClick = {
-                                val added = container.onlineSourceStore.restoreBuiltins()
-                                TvToastBus.show(if (added > 0) "已补齐 $added 个预置在线源" else "预置在线源已完整")
-                            },
-                            horizontalPadding = 18.dp,
-                            verticalPadding = 10.dp,
-                        ) { _, fg ->
-                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(18.dp))
-                            Text("恢复预置源", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        }
-
-                        TvActionPill(
-                            onClick = {
-                                val wait = container.lanPushServer.createSession(
-                                    TvPairPurpose.CONFIG,
-                                    manual = true,
-                                    owner = sessionOwner,
-                                )
-                                if (wait > 0) {
-                                    TvToastBus.show("刷新太频繁，请 $wait 秒后再试")
-                                } else {
-                                    TvToastBus.show("已刷新动态配对码")
-                                }
-                            },
-                            horizontalPadding = 18.dp,
-                            verticalPadding = 10.dp,
-                        ) { _, fg ->
-                            Text("刷新二维码", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        }
+                    },
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("ops_primary", 1),
+                ) { _, fg ->
+                    if (testing) {
+                        CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    } else {
+                        TvAnimatedIcon(Icons.Rounded.FlashOn, null, tint = fg, modifier = Modifier.size(18.dp))
                     }
+                    Text(if (testing) "测速中" else "一键测速", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+
+                TvActionPill(
+                    onClick = {
+                        val next = onlineState.enabledCount < onlineState.vodSources.size
+                        container.onlineSourceStore.setAllEnabled(next)
+                        TvToastBus.show(if (next) "已启用全部在线源" else "已停用全部在线源")
+                    },
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("ops_primary", 2),
+                ) { _, fg ->
+                    Text(
+                        text = if (onlineState.enabledCount < onlineState.vodSources.size) "全部启用" else "全部停用",
+                        color = fg,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TvActionPill(
+                    onClick = {
+                        val added = container.onlineSourceStore.restoreBuiltins()
+                        TvToastBus.show(if (added > 0) "已补齐 $added 个预置在线源" else "预置在线源已完整")
+                    },
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("ops_secondary", 0),
+                ) { _, fg ->
+                    TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(18.dp))
+                    Text("恢复预置源", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+
+                TvActionPill(
+                    onClick = {
+                        val wait = container.lanPushServer.createSession(
+                            TvPairPurpose.CONFIG,
+                            manual = true,
+                            owner = sessionOwner,
+                        )
+                        if (wait > 0) {
+                            TvToastBus.show("刷新太频繁，请 $wait 秒后再试")
+                        } else {
+                            TvToastBus.show("已刷新动态配对码")
+                        }
+                    },
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("ops_secondary", 1),
+                ) { _, fg ->
+                    Text("刷新二维码", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -251,7 +271,7 @@ fun TvProfileOnlineSourcesPane() {
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    onlineState.vodSources.forEach { src ->
+                    onlineState.vodSources.forEachIndexed { idx, src ->
                         val probe = probeResults[src.id]
                         TvFocusCard(
                             onClick = { container.onlineSourceStore.toggleSource(src.id) },
@@ -259,7 +279,9 @@ fun TvProfileOnlineSourcesPane() {
                             focusedScale = 1.018f,
                             unfocusedBg = palette.surface1,
                             focusedBg = palette.surface2,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(focusChain.itemModifier("source_$idx", 0)),
                         ) {
                             Row(
                                 modifier = Modifier

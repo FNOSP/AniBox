@@ -18,6 +18,7 @@ import com.anibox.tv.data.TvPerformanceMode
 import com.anibox.tv.player.TvAfrMode
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.components.rememberTvVerticalFocusChain
 import com.anibox.tv.ui.theme.TvThemeTokens
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -27,6 +28,37 @@ fun TvProfilePlaybackPane() {
     val palette = TvThemeTokens.palette
     val prefs by container.prefStore.playerPrefs.collectAsState()
 
+    val engineModes = PlaybackEngineMode.entries
+    val hwdecModes = listOf(
+        "mediacodec-copy" to "硬解兼容",
+        "auto-copy" to "自动回退",
+        "mediacodec" to "硬解直通",
+        "no" to "纯软解",
+    )
+    val afrModes = TvAfrMode.entries
+    val perfModes = TvPerformanceMode.entries
+    val shaders = ShaderPreset.entries.filter { it.tvRecommended }.take(4)
+    val seekSteps = listOf(5, 10, 15, 30)
+    val skipIntroOpts = listOf(0 to "关闭", 60 to "60秒", 85 to "85秒", 90 to "90秒", 120 to "120秒")
+    val skipOutroOpts = listOf(0 to "关闭", 60 to "60秒", 90 to "90秒", 120 to "120秒")
+
+    val focusChain = rememberTvVerticalFocusChain(
+        listOf(
+            "engine" to engineModes.size,
+            "hwdec" to hwdecModes.size,
+            "audio_pass" to 1,
+            "afr" to afrModes.size,
+            "perf" to perfModes.size,
+            "shader" to shaders.size,
+            "anime_next" to 2,
+            "nas_skip" to 1,
+            "skip_behavior" to 2,
+            "seek_step" to seekSteps.size,
+            "skip_intro" to skipIntroOpts.size,
+            "skip_outro" to skipOutroOpts.size,
+        ),
+    )
+
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         ProfileSectionCard(title = "双引擎播放与音频直通") {
             Text("默认内核（自动：杜比视界/HDR/直播走 ExoPlayer，番剧/ASS 走 libmpv）", color = palette.textSecondary, fontSize = 15.sp)
@@ -34,7 +66,7 @@ fun TvProfilePlaybackPane() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                PlaybackEngineMode.entries.forEach { mode ->
+                engineModes.forEachIndexed { idx, mode ->
                     TvActionPill(
                         onClick = {
                             container.prefStore.updatePlayerPrefs { it.copy(engineMode = mode) }
@@ -44,6 +76,7 @@ fun TvProfilePlaybackPane() {
                         selected = prefs.engineMode == mode,
                         horizontalPadding = 18.dp,
                         verticalPadding = 10.dp,
+                        modifier = focusChain.itemModifier("engine", idx),
                     ) { _, fg ->
                         Text(mode.displayName, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -55,13 +88,7 @@ fun TvProfilePlaybackPane() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val modes = listOf(
-                    "mediacodec-copy" to "硬解兼容",
-                    "auto-copy" to "自动回退",
-                    "mediacodec" to "硬解直通",
-                    "no" to "纯软解",
-                )
-                modes.forEach { (value, label) ->
+                hwdecModes.forEachIndexed { idx, (value, label) ->
                     TvActionPill(
                         onClick = {
                             container.prefStore.updatePlayerPrefs { it.copy(hwdecMode = value) }
@@ -71,6 +98,7 @@ fun TvProfilePlaybackPane() {
                         selected = prefs.hwdecMode == value,
                         horizontalPadding = 18.dp,
                         verticalPadding = 10.dp,
+                        modifier = focusChain.itemModifier("hwdec", idx),
                     ) { _, fg ->
                         Text(label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
@@ -91,6 +119,7 @@ fun TvProfilePlaybackPane() {
                     selected = prefs.audioPassthrough,
                     horizontalPadding = 18.dp,
                     verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("audio_pass", 0),
                 ) { _, fg ->
                     Text(
                         text = if (prefs.audioPassthrough) "HDMI 音频源码透传：开" else "HDMI 音频源码透传：关",
@@ -108,7 +137,7 @@ fun TvProfilePlaybackPane() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                TvAfrMode.entries.forEach { mode ->
+                afrModes.forEachIndexed { idx, mode ->
                     TvActionPill(
                         onClick = {
                             container.prefStore.updatePlayerPrefs { it.copy(afrMode = mode) }
@@ -117,6 +146,7 @@ fun TvProfilePlaybackPane() {
                         selected = prefs.afrMode == mode,
                         horizontalPadding = 18.dp,
                         verticalPadding = 10.dp,
+                        modifier = focusChain.itemModifier("afr", idx),
                     ) { _, fg ->
                         Text(mode.label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -128,7 +158,7 @@ fun TvProfilePlaybackPane() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                TvPerformanceMode.entries.forEach { mode ->
+                perfModes.forEachIndexed { idx, mode ->
                     TvActionPill(
                         onClick = {
                             container.prefStore.updatePlayerPrefs { it.copy(performanceMode = mode) }
@@ -137,6 +167,7 @@ fun TvProfilePlaybackPane() {
                         selected = prefs.performanceMode == mode,
                         horizontalPadding = 18.dp,
                         verticalPadding = 10.dp,
+                        modifier = focusChain.itemModifier("perf", idx),
                     ) { _, fg ->
                         Text(mode.label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -149,7 +180,7 @@ fun TvProfilePlaybackPane() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                ShaderPreset.entries.filter { it.tvRecommended }.take(4).forEach { preset ->
+                shaders.forEachIndexed { idx, preset ->
                     TvActionPill(
                         onClick = {
                             container.prefStore.updatePlayerPrefs { it.copy(defaultShader = preset) }
@@ -159,6 +190,7 @@ fun TvProfilePlaybackPane() {
                         selected = prefs.defaultShader == preset,
                         horizontalPadding = 16.dp,
                         verticalPadding = 10.dp,
+                        modifier = focusChain.itemModifier("shader", idx),
                     ) { _, fg ->
                         Text(preset.displayName, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
@@ -176,6 +208,7 @@ fun TvProfilePlaybackPane() {
                     selected = prefs.autoAnimeShader,
                     horizontalPadding = 18.dp,
                     verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("anime_next", 0),
                 ) { _, fg ->
                     Text(
                         text = if (prefs.autoAnimeShader) "番剧自动开启 Anime4K：开" else "番剧自动开启 Anime4K：关",
@@ -192,6 +225,7 @@ fun TvProfilePlaybackPane() {
                     selected = prefs.autoPlayNext,
                     horizontalPadding = 18.dp,
                     verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("anime_next", 1),
                 ) { _, fg ->
                     Text(
                         text = if (prefs.autoPlayNext) "自动连播下一集：开" else "自动连播下一集：关",
@@ -216,6 +250,7 @@ fun TvProfilePlaybackPane() {
                     selected = prefs.useNasSmartSkip,
                     horizontalPadding = 18.dp,
                     verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("nas_skip", 0),
                 ) { _, fg ->
                     Text(
                         text = if (prefs.useNasSmartSkip) "NAS 智能片头片尾：开" else "NAS 智能片头片尾：关",
@@ -224,6 +259,12 @@ fun TvProfilePlaybackPane() {
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 TvActionPill(
                     onClick = {
                         val next = !prefs.autoSkipIntro
@@ -233,6 +274,7 @@ fun TvProfilePlaybackPane() {
                     selected = prefs.autoSkipIntro,
                     horizontalPadding = 18.dp,
                     verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("skip_behavior", 0),
                 ) { _, fg ->
                     Text(
                         text = if (prefs.autoSkipIntro) "片头：自动跳过" else "片头：按 OK 键跳过",
@@ -250,6 +292,7 @@ fun TvProfilePlaybackPane() {
                     selected = prefs.autoSkipOutro,
                     horizontalPadding = 18.dp,
                     verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("skip_behavior", 1),
                 ) { _, fg ->
                     Text(
                         text = if (prefs.autoSkipOutro) "片尾：自动跳过" else "片尾：按 OK 键跳过",
@@ -265,12 +308,13 @@ fun TvProfilePlaybackPane() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                listOf(5, 10, 15, 30).forEach { sec ->
+                seekSteps.forEachIndexed { idx, sec ->
                     TvActionPill(
                         onClick = { container.prefStore.updatePlayerPrefs { it.copy(seekStepSec = sec) } },
                         selected = prefs.seekStepSec == sec,
                         horizontalPadding = 18.dp,
                         verticalPadding = 10.dp,
+                        modifier = focusChain.itemModifier("seek_step", idx),
                     ) { _, fg ->
                         Text("${sec}秒", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
@@ -282,12 +326,13 @@ fun TvProfilePlaybackPane() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                listOf(0 to "关闭", 60 to "60秒", 85 to "85秒", 90 to "90秒", 120 to "120秒").forEach { (sec, label) ->
+                skipIntroOpts.forEachIndexed { idx, (sec, label) ->
                     TvActionPill(
                         onClick = { container.prefStore.updatePlayerPrefs { it.copy(skipIntroSec = sec) } },
                         selected = prefs.skipIntroSec == sec,
                         horizontalPadding = 16.dp,
                         verticalPadding = 10.dp,
+                        modifier = focusChain.itemModifier("skip_intro", idx),
                     ) { _, fg ->
                         Text(label, color = fg, fontSize = 16.sp)
                     }
@@ -299,12 +344,13 @@ fun TvProfilePlaybackPane() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                listOf(0 to "关闭", 60 to "60秒", 90 to "90秒", 120 to "120秒").forEach { (sec, label) ->
+                skipOutroOpts.forEachIndexed { idx, (sec, label) ->
                     TvActionPill(
                         onClick = { container.prefStore.updatePlayerPrefs { it.copy(skipOutroSec = sec) } },
                         selected = prefs.skipOutroSec == sec,
                         horizontalPadding = 16.dp,
                         verticalPadding = 10.dp,
+                        modifier = focusChain.itemModifier("skip_outro", idx),
                     ) { _, fg ->
                         Text(label, color = fg, fontSize = 16.sp)
                     }

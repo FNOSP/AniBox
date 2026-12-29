@@ -31,6 +31,7 @@ import com.anibox.tv.data.TvUpdateChecker
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.components.rememberTvVerticalFocusChain
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -52,6 +53,14 @@ fun TvProfileAboutPane() {
         val total = runCatching { am?.getMemoryInfo(info); info.totalMem }.getOrDefault(0L)
         if (total > 0L) String.format(Locale.US, "%.1f GB", total / (1024.0 * 1024.0 * 1024.0)) else "未知"
     }
+
+    val downloadable = releaseInfo?.takeIf { it.hasUpdate && it.downloadUrl.isNotBlank() }
+    val focusChain = rememberTvVerticalFocusChain(
+        listOf(
+            "update_ops" to if (downloadable != null) 2 else 1,
+            "clear_cache" to 1,
+        ),
+    )
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         ProfileSectionCard(title = "应用版本与更新") {
@@ -92,6 +101,7 @@ fun TvProfileAboutPane() {
                     enabled = !checking,
                     horizontalPadding = 22.dp,
                     verticalPadding = 12.dp,
+                    modifier = focusChain.itemModifier("update_ops", 0),
                 ) { _, fg ->
                     if (checking) {
                         CircularProgressIndicator(color = fg, strokeWidth = 2.dp, modifier = Modifier.size(19.dp))
@@ -101,7 +111,6 @@ fun TvProfileAboutPane() {
                     Text(if (checking) "检测中" else "检查更新", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
 
-                val downloadable = releaseInfo?.takeIf { it.hasUpdate && it.downloadUrl.isNotBlank() }
                 if (downloadable != null) {
                     TvActionPill(
                         onClick = {
@@ -120,6 +129,7 @@ fun TvProfileAboutPane() {
                         enabled = !downloading,
                         horizontalPadding = 22.dp,
                         verticalPadding = 12.dp,
+                        modifier = focusChain.itemModifier("update_ops", 1),
                     ) { _, fg ->
                         val label = if (downloading) "下载中 ${(downloadProgress * 100).toInt()}%" else "立即下载安装"
                         Text(label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -141,6 +151,7 @@ fun TvProfileAboutPane() {
                 },
                 horizontalPadding = 20.dp,
                 verticalPadding = 11.dp,
+                modifier = focusChain.itemModifier("clear_cache", 0),
             ) { _, fg ->
                 TvAnimatedIcon(Icons.Rounded.CleaningServices, null, tint = fg, modifier = Modifier.size(19.dp))
                 Text("清理海报内存缓存", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)

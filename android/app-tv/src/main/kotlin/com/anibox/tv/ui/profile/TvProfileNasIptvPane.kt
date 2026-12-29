@@ -28,6 +28,7 @@ import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvQrCodeImage
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.components.rememberTvVerticalFocusChain
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.launch
 
@@ -53,6 +54,15 @@ fun TvProfileNasIptvPane(
             container.lanPushServer.clearSession(owner = sessionOwner)
         }
     }
+
+    val libRows = remember(libraries) { libraries.chunked(3) }
+    val focusRows = buildList {
+        add("iptv_ops" to 2)
+        libRows.forEachIndexed { idx, row ->
+            add("lib_row_$idx" to row.size)
+        }
+    }
+    val focusChain = rememberTvVerticalFocusChain(focusRows)
 
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         ProfileSectionCard(title = "AniBox 手机扫码同步直播 / 短剧 / 在线源 / NAS") {
@@ -110,72 +120,80 @@ fun TvProfileNasIptvPane(
                             fontSize = 14.sp,
                         )
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        TvActionPill(
-                            onClick = {
-                                scope.launch {
-                                    TvToastBus.show("正在同步直播频道")
-                                    container.iptvRepository.sync(nasPrefs, force = true)
-                                        .onSuccess { count ->
-                                            TvToastBus.show(if (count > 0) "已同步 $count 个直播频道" else "未拉取到可用频道")
-                                        }
-                                        .onFailure { err ->
-                                            TvToastBus.show(err.message.orEmpty().ifBlank { "同步失败" })
-                                        }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TvActionPill(
+                    onClick = {
+                        scope.launch {
+                            TvToastBus.show("正在同步直播频道")
+                            container.iptvRepository.sync(nasPrefs, force = true)
+                                .onSuccess { count ->
+                                    TvToastBus.show(if (count > 0) "已同步 $count 个直播频道" else "未拉取到可用频道")
                                 }
-                            },
-                            horizontalPadding = 18.dp,
-                            verticalPadding = 10.dp,
-                        ) { _, fg ->
-                            TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(18.dp))
-                            Text("立即同步直播源", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        }
-                        TvActionPill(
-                            onClick = {
-                                val wait = container.lanPushServer.createSession(
-                                    TvPairPurpose.CONFIG,
-                                    manual = true,
-                                    owner = sessionOwner,
-                                )
-                                if (wait > 0) {
-                                    TvToastBus.show("刷新太频繁，请 $wait 秒后再试")
-                                } else {
-                                    TvToastBus.show("已刷新动态配对码")
+                                .onFailure { err ->
+                                    TvToastBus.show(err.message.orEmpty().ifBlank { "同步失败" })
                                 }
-                            },
-                            horizontalPadding = 18.dp,
-                            verticalPadding = 10.dp,
-                        ) { _, fg ->
-                            Text("刷新二维码", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                         }
-                    }
+                    },
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("iptv_ops", 0),
+                ) { _, fg ->
+                    TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(18.dp))
+                    Text("立即同步直播源", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+                TvActionPill(
+                    onClick = {
+                        val wait = container.lanPushServer.createSession(
+                            TvPairPurpose.CONFIG,
+                            manual = true,
+                            owner = sessionOwner,
+                        )
+                        if (wait > 0) {
+                            TvToastBus.show("刷新太频繁，请 $wait 秒后再试")
+                        } else {
+                            TvToastBus.show("已刷新动态配对码")
+                        }
+                    },
+                    horizontalPadding = 18.dp,
+                    verticalPadding = 10.dp,
+                    modifier = focusChain.itemModifier("iptv_ops", 1),
+                ) { _, fg ->
+                    Text("刷新二维码", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
 
-        if (libraries.isNotEmpty()) {
+        if (libRows.isNotEmpty()) {
             ProfileSectionCard(title = "首页显示的媒体库") {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    libraries.forEach { lib ->
-                        val visible = lib.guid !in nasPrefs.hiddenLibraryGuids
-                        TvActionPill(
-                            onClick = { container.prefStore.toggleHiddenLibrary(lib.guid) },
-                            selected = visible,
-                            horizontalPadding = 18.dp,
-                            verticalPadding = 10.dp,
-                        ) { _, fg ->
-                            Text(
-                                text = if (visible) "${lib.name} 显示" else "${lib.name} 隐藏",
-                                color = fg,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    libRows.forEachIndexed { rowIdx, rowLibs ->
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            rowLibs.forEachIndexed { colIdx, lib ->
+                                val visible = lib.guid !in nasPrefs.hiddenLibraryGuids
+                                TvActionPill(
+                                    onClick = { container.prefStore.toggleHiddenLibrary(lib.guid) },
+                                    selected = visible,
+                                    horizontalPadding = 18.dp,
+                                    verticalPadding = 10.dp,
+                                    modifier = focusChain.itemModifier("lib_row_$rowIdx", colIdx),
+                                ) { _, fg ->
+                                    Text(
+                                        text = if (visible) "${lib.name} 显示" else "${lib.name} 隐藏",
+                                        color = fg,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

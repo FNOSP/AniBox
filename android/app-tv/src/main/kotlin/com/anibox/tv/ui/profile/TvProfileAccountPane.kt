@@ -1,7 +1,5 @@
 package com.anibox.tv.ui.profile
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,7 +20,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +33,7 @@ import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvFocusCard
 import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.components.rememberTvVerticalFocusChain
 import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
@@ -51,12 +50,39 @@ fun TvProfileAccountPane(
     val container = LocalTvContainer.current
     val palette = TvThemeTokens.palette
     val history by container.prefStore.watchHistory.collectAsState()
+    val visibleHistory = history.take(6)
+
+    val modes = listOf(
+        FnRouteMode.AUTO to "自动优选",
+        FnRouteMode.LAN to "优先内网",
+        FnRouteMode.WAN to "优先外网",
+    )
+
+    val focusRows = buildList {
+        if (session == null) {
+            add("guest_login" to 1)
+        } else {
+            add("route" to modes.size)
+            add("account_actions" to 2)
+        }
+        visibleHistory.forEachIndexed { idx, _ ->
+            add("history_$idx" to 1)
+        }
+        if (visibleHistory.isNotEmpty()) {
+            add("clear_history" to 1)
+        }
+    }
+    val focusChain = rememberTvVerticalFocusChain(focusRows)
 
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         ProfileSectionCard(title = "飞牛影视连接") {
             if (session == null) {
                 Text("尚未连接飞牛服务器", color = palette.textSecondary, fontSize = 16.sp)
-                TvActionPill(onClick = onOpenLogin, primary = true) { _, fg ->
+                TvActionPill(
+                    onClick = onOpenLogin,
+                    primary = true,
+                    modifier = focusChain.itemModifier("guest_login", 0),
+                ) { _, fg ->
                     TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(21.dp))
                     Text("扫码或直连登录", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
@@ -71,13 +97,8 @@ fun TvProfileAccountPane(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    val modes = listOf(
-                        FnRouteMode.AUTO to "自动优选",
-                        FnRouteMode.LAN to "优先内网",
-                        FnRouteMode.WAN to "优先外网",
-                    )
                     val curMode = FnRouteMode.fromWire(session.routeMode)
-                    modes.forEach { (mode, label) ->
+                    modes.forEachIndexed { idx, (mode, label) ->
                         TvActionPill(
                             onClick = {
                                 val next = container.sessionStore.saveRoutes(session, session.lanServer, session.wanServer, mode)
@@ -87,6 +108,7 @@ fun TvProfileAccountPane(
                             selected = curMode == mode,
                             horizontalPadding = 18.dp,
                             verticalPadding = 10.dp,
+                            modifier = focusChain.itemModifier("route", idx),
                         ) { _, fg ->
                             Text(label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
@@ -97,29 +119,47 @@ fun TvProfileAccountPane(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    TvActionPill(onClick = onOpenLogin, horizontalPadding = 20.dp, verticalPadding = 11.dp) { _, fg ->
+                    TvActionPill(
+                        onClick = onOpenLogin,
+                        horizontalPadding = 20.dp,
+                        verticalPadding = 11.dp,
+                        modifier = focusChain.itemModifier("account_actions", 0),
+                    ) { _, fg ->
                         TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(20.dp))
                         Text("切换服务器", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
-                    TvActionPill(onClick = onSignOut, horizontalPadding = 20.dp, verticalPadding = 11.dp) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Logout, null, tint = palette.danger, modifier = Modifier.size(20.dp))
-                        Text("退出登录", color = palette.danger, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    TvActionPill(
+                        onClick = onSignOut,
+                        horizontalPadding = 20.dp,
+                        verticalPadding = 11.dp,
+                        modifier = focusChain.itemModifier("account_actions", 1),
+                    ) { focused, _ ->
+                        val dangerTint = if (focused) Color(0xFFD93830) else palette.danger
+                        TvAnimatedIcon(Icons.Rounded.Logout, null, tint = dangerTint, modifier = Modifier.size(20.dp))
+                        Text(
+                            "退出登录",
+                            color = dangerTint,
+                            fontSize = 16.sp,
+                            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
+                        )
                     }
                 }
             }
         }
 
-        if (history.isNotEmpty()) {
+        if (visibleHistory.isNotEmpty()) {
             ProfileSectionCard(title = "最近观看") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    history.take(6).forEach { rec ->
+                    visibleHistory.forEachIndexed { idx, rec ->
                         TvFocusCard(
                             onClick = { onPlayWatchRecord(rec.guid, rec.title) },
                             shape = RoundedCornerShape(14.dp),
                             focusedScale = 1.02f,
                             unfocusedBg = palette.surface1,
                             focusedBg = palette.surface2,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(focusChain.itemModifier("history_$idx", 0)),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -156,6 +196,7 @@ fun TvProfileAccountPane(
                         },
                         horizontalPadding = 18.dp,
                         verticalPadding = 10.dp,
+                        modifier = focusChain.itemModifier("clear_history", 0),
                     ) { _, fg ->
                         TvAnimatedIcon(Icons.Rounded.DeleteOutline, null, tint = fg, modifier = Modifier.size(19.dp))
                         Text("清空本地记录", color = fg, fontSize = 16.sp)

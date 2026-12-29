@@ -91,7 +91,7 @@ const NAS_TABS: SettingsTabItem[] = [
   { key: "iptv-engine", label: "直播源引擎", icon: IcoTv },
   { key: "duanju-engine", label: "短剧源引擎", icon: IcoDuanju },
   { key: "webrs-engine", label: "在线源引擎", icon: IcoWebrs },
-  { key: "music-engine", label: "音乐在线源", icon: IcoMusic },
+  { key: "music-engine", label: "音乐源引擎", icon: IcoMusic },
 ];
 
 const TABS: SettingsTabItem[] = [...PRIMARY_TABS, ...NAS_TABS];

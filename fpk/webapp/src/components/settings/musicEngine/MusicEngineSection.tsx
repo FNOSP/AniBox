@@ -1,34 +1,36 @@
-// components/settings/musicEngine/MusicEngineSection.tsx —— 「音乐在线源」Web 端服务端管理面板。
-// 统一由 AniBox 服务端托管在线音乐源协议、音质与自定义上游接口，供手机端与桌面端通过 ABK1_ 授权码直连消费。
+// components/settings/musicEngine/MusicEngineSection.tsx —— 「音乐源引擎」总控工作台。
+// 分层组织四大工作台子页：基础与策略 / 社区音源与插件（LX & MusicFree）/ 网易云与歌单导入 / 边听边存与试搜。
 import { useCallback, useEffect, useState } from "react";
-import { Copy as IcoCopy, RefreshCw as IcoRefresh, Zap as IcoTest } from "@/components/icons";
-import { copyTextWithToast } from "../../../lib/builtinDanmu/logParser";
 import {
+  DEFAULT_MUSIC_CONFIG,
+  fetchImportedPlaylists,
   fetchMusicOnlineStatus,
+  fetchMusicPluginsAndPresets,
+  fetchSavedMusicList,
   saveMusicOnlineConfig,
-  testMusicOnlineSource,
+  saveMusicTrackToNas,
+  type ImportedPlaylistInfo,
+  type MusicCommunityPresetInfo,
   type MusicOnlineConfigInfo,
+  type MusicOnlineStatusResponse,
+  type MusicOnlineTrackInfo,
+  type MusicPluginInfo,
+  type SavedMusicRecordInfo,
 } from "../../../lib/musicOnlineApi";
 import { showAppToast } from "../../../lib/metaApply";
-import { SettingsGroup, SettingsRow, SettingsSwitch } from "../SettingsControls";
+import { SettingsSegmented } from "../SettingsControls";
+import { MusicAccountsPanel } from "./MusicAccountsPanel";
+import { MusicBasicPanel } from "./MusicBasicPanel";
+import { MusicPluginsPanel } from "./MusicPluginsPanel";
+import { MusicStoragePanel } from "./MusicStoragePanel";
 
-const SOURCE_OPTIONS = [
-  { value: "netease", label: "网易云音乐（推荐）" },
-  { value: "tencent", label: "QQ 音乐" },
-  { value: "kugou", label: "酷狗音乐" },
-  { value: "kuwo", label: "酷我音乐" },
-  { value: "migu", label: "咪咕音乐" },
-  { value: "joox", label: "JOOX" },
-  { value: "ytmusic", label: "YouTube Music" },
-  { value: "tidal", label: "Tidal" },
-];
+type SubTab = "basic" | "plugins" | "accounts" | "storage";
 
-const QUALITY_OPTIONS: Array<{ value: MusicOnlineConfigInfo["quality"]; label: string }> = [
-  { value: "128", label: "标准 128 kbps" },
-  { value: "192", label: "较高 192 kbps" },
-  { value: "320", label: "极高 320 kbps" },
-  { value: "740", label: "无损 FLAC (740k)" },
-  { value: "999", label: "母带 Hi-Res (999k)" },
+const SUB_TABS: Array<{ value: SubTab; label: string }> = [
+  { value: "basic", label: "基础与策略" },
+  { value: "plugins", label: "音源与插件" },
+  { value: "accounts", label: "网易云与歌单" },
+  { value: "storage", label: "边听边存" },
 ];
 
 export function MusicEngineSection({
@@ -38,39 +40,61 @@ export function MusicEngineSection({
   canEditSources: boolean;
   refreshSeq?: number;
 }) {
-  const [cfg, setCfg] = useState<MusicOnlineConfigInfo>({
-    enabled: true,
-    provider: "gdstudio",
-    source: "netease",
-    customApi: "",
-    quality: "320",
+  const [subTab, setSubTab] = useState<SubTab>("basic");
+  const [status, setStatus] = useState<MusicOnlineStatusResponse>({
+    ok: true,
+    config: DEFAULT_MUSIC_CONFIG,
+    endpoint: "/api/v1/music-online",
+    nodeReady: false,
+    pluginCount: 0,
+    enabledPluginCount: 0,
+    neteaseAccount: { loggedIn: false },
+    playlistCount: 0,
+    savedCount: 0,
+    savedBytes: 0,
+    effectiveSaveDir: "",
   });
-  const [endpoint, setEndpoint] = useState("/api/v1/music-online");
+  const [plugins, setPlugins] = useState<MusicPluginInfo[]>([]);
+  const [presets, setPresets] = useState<MusicCommunityPresetInfo[]>([]);
+  const [playlists, setPlaylists] = useState<ImportedPlaylistInfo[]>([]);
+  const [savedList, setSavedList] = useState<SavedMusicRecordInfo[]>([]);
+  const [savedBytes, setSavedBytes] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [testMsg, setTestMsg] = useState("");
 
-  const reload = useCallback(async () => {
+  const reloadAll = useCallback(async () => {
     try {
-      const st = await fetchMusicOnlineStatus();
-      setCfg(st.config);
-      setEndpoint(st.endpoint);
+      const [st, pp, pls, sv] = await Promise.all([
+        fetchMusicOnlineStatus(),
+        fetchMusicPluginsAndPresets(),
+        fetchImportedPlaylists(),
+        fetchSavedMusicList(),
+      ]);
+      setStatus(st);
+      setPlugins(pp.plugins);
+      setPresets(pp.presets);
+      setPlaylists(pls);
+      setSavedList(sv.list);
+      setSavedBytes(sv.totalBytes);
     } catch {
       /* ignore */
     }
   }, []);
 
   useEffect(() => {
-    void reload();
-  }, [reload, refreshSeq]);
+    void reloadAll();
+  }, [reloadAll, refreshSeq]);
 
-  const persist = async (next: MusicOnlineConfigInfo, toastText?: string) => {
+  const handleSaveConfig = async (next: MusicOnlineConfigInfo, toast?: string) => {
     if (!canEditSources || busy) return;
     setBusy(true);
     try {
       const saved = await saveMusicOnlineConfig(next);
-      setCfg(saved);
-      if (toastText) showAppToast(toastText);
+      setStatus((prev) => ({
+        ...prev,
+        config: saved.config,
+        effectiveSaveDir: saved.effectiveSaveDir || prev.effectiveSaveDir,
+      }));
+      if (toast) showAppToast(toast);
     } catch (e) {
       showAppToast(`保存失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -78,168 +102,142 @@ export function MusicEngineSection({
     }
   };
 
-  const handleTest = async () => {
-    if (testing) return;
-    setTesting(true);
-    setTestMsg("");
+  const handleSaveTrack = async (track: MusicOnlineTrackInfo) => {
     try {
-      const res = await testMusicOnlineSource("晴天");
-      if (res.ok) {
-        const msg = `连通正常（返回 ${res.count ?? 0} 首，耗时 ${res.latency ?? 0} ms）`;
-        setTestMsg(msg);
-        showAppToast(msg);
-      } else {
-        const msg = `连通失败：${res.error || "上游不可用"}`;
-        setTestMsg(msg);
-        showAppToast(msg);
-      }
+      const res = await saveMusicTrackToNas(track, status.config.quality);
+      setSavedList(res.list);
+      setSavedBytes(res.totalBytes);
+      setStatus((prev) => ({ ...prev, savedCount: res.list.length, savedBytes: res.totalBytes }));
+      showAppToast(`已转存至 NAS：${res.record.title}`);
     } catch (e) {
-      const msg = `测试异常：${e instanceof Error ? e.message : String(e)}`;
-      setTestMsg(msg);
-      showAppToast(msg);
-    } finally {
-      setTesting(false);
+      showAppToast(`转存失败：${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
-  const fullEndpoint = `${origin}${endpoint}`;
+  const enabledPluginCount = plugins.filter((p) => p.enabled).length;
 
   return (
     <div className="spg-section">
-      <SettingsGroup title="服务端在线音乐源">
-        <SettingsRow
-          label="启用在线音乐源"
-          value="由 NAS 服务端代理在线搜歌、封面、歌词与防盗链音频流"
-          control={
-            <SettingsSwitch
-              checked={cfg.enabled}
-              ariaLabel="启用在线音乐源"
-              disabled={!canEditSources || busy}
-              onChange={(next) =>
-                void persist({ ...cfg, enabled: next }, next ? "已开启在线音乐源" : "已关闭在线音乐源")
-              }
-            />
-          }
+      {/* 顶部四格概览指标条 */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+          gap: 10,
+          marginBottom: 14,
+        }}
+      >
+        <MetricCard
+          title="引擎状态"
+          value={status.config.enabled ? "运行中" : "已停用"}
+          sub={status.nodeReady ? `Node ${status.nodeVersion || "就绪"}` : "未检出 Node"}
         />
+        <MetricCard
+          title="社区插件"
+          value={`${enabledPluginCount} / ${plugins.length}`}
+          sub="LX & MusicFree"
+        />
+        <MetricCard
+          title="网易云账号"
+          value={status.neteaseAccount.loggedIn ? status.neteaseAccount.nickname || "已登录" : "未登录"}
+          sub={status.neteaseAccount.loggedIn ? "日推与高品可用" : "可扫码登录"}
+        />
+        <MetricCard
+          title="NAS 本地曲库"
+          value={`${savedList.length} 首`}
+          sub={`${playlists.length} 个导入歌单`}
+        />
+      </div>
 
-        <SettingsRow
-          label="接口协议"
-          value="默认使用社区 GDStudio 聚合源，也可切换自建 Meting 接口"
-          control={
-            <select
-              className="spg-select"
-              value={cfg.provider}
-              disabled={!canEditSources || busy}
-              onChange={(e) =>
-                void persist(
-                  { ...cfg, provider: e.target.value === "meting" ? "meting" : "gdstudio" },
-                  "已更新音源协议",
-                )
-              }
-            >
-              <option value="gdstudio">GDStudio 聚合协议</option>
-              <option value="meting">Meting 兼容协议</option>
-            </select>
-          }
+      {/* 子分区切换胶囊 */}
+      <div style={{ marginBottom: 14 }}>
+        <SettingsSegmented
+          value={subTab}
+          options={SUB_TABS}
+          ariaLabel="音乐源引擎分区"
+          onChange={(v) => setSubTab(v as SubTab)}
         />
+      </div>
 
-        <SettingsRow
-          label="默认音源平台"
-          value="手机端未指定音源时默认检索的平台"
-          control={
-            <select
-              className="spg-select"
-              value={cfg.source}
-              disabled={!canEditSources || busy}
-              onChange={(e) => void persist({ ...cfg, source: e.target.value }, "已切换默认音源")}
-            >
-              {SOURCE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          }
+      {subTab === "basic" && (
+        <MusicBasicPanel
+          cfg={status.config}
+          endpoint={status.endpoint}
+          canEditSources={canEditSources}
+          busy={busy}
+          onSave={handleSaveConfig}
+          onReload={reloadAll}
         />
+      )}
 
-        <SettingsRow
-          label="默认音质档位"
-          value="无损不可用时由上游自动回落至最高可用码率"
-          control={
-            <select
-              className="spg-select"
-              value={cfg.quality}
-              disabled={!canEditSources || busy}
-              onChange={(e) =>
-                void persist(
-                  { ...cfg, quality: e.target.value as MusicOnlineConfigInfo["quality"] },
-                  "已更新音质偏好",
-                )
-              }
-            >
-              {QUALITY_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          }
+      {subTab === "plugins" && (
+        <MusicPluginsPanel
+          plugins={plugins}
+          presets={presets}
+          nodeReady={status.nodeReady}
+          canEditSources={canEditSources}
+          onChanged={(nextPlugins, nextPresets) => {
+            setPlugins(nextPlugins);
+            if (nextPresets) setPresets(nextPresets);
+          }}
         />
+      )}
 
-        <SettingsRow
-          label="自定义接口地址"
-          value="留空使用内置 GDStudio 接口，填 http(s):// 地址可覆写"
-          stack
-          control={
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <input
-                type="text"
-                className="spg-input"
-                style={{ width: 240 }}
-                placeholder="https://music-api.gdstudio.xyz/api.php"
-                value={cfg.customApi}
-                disabled={!canEditSources || busy}
-                onChange={(e) => setCfg((prev) => ({ ...prev, customApi: e.target.value }))}
-                onBlur={() => void persist(cfg, "已保存接口地址")}
-              />
-              <button
-                type="button"
-                className="spg-btn"
-                disabled={testing}
-                onClick={() => void handleTest()}
-              >
-                <IcoTest size={14} />
-                <span>{testing ? "测试中…" : "测试连通"}</span>
-              </button>
-            </div>
-          }
+      {subTab === "accounts" && (
+        <MusicAccountsPanel
+          account={status.neteaseAccount}
+          playlists={playlists}
+          canEditSources={canEditSources}
+          onAccountChange={(next) => setStatus((prev) => ({ ...prev, neteaseAccount: next }))}
+          onPlaylistsChange={(next) => setPlaylists(next)}
+          onSaveTrack={handleSaveTrack}
         />
-      </SettingsGroup>
+      )}
 
-      <SettingsGroup title="跨端接入地址">
-        <SettingsRow
-          label="手机端 / 桌面端统一入口"
-          value={testMsg || "手机端配对 AniBox NAS 增强服务后自动接入，无需重复配置"}
-          stack
-          control={
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <code className="spg-code">{fullEndpoint}</code>
-              <button
-                type="button"
-                className="spg-btn"
-                onClick={() => void copyTextWithToast(fullEndpoint, "已复制音乐在线源地址")}
-              >
-                <IcoCopy size={14} />
-                <span>复制</span>
-              </button>
-              <button type="button" className="spg-btn" onClick={() => void reload()}>
-                <IcoRefresh size={14} />
-              </button>
-            </div>
-          }
+      {subTab === "storage" && (
+        <MusicStoragePanel
+          cfg={status.config}
+          effectiveSaveDir={status.effectiveSaveDir}
+          savedList={savedList}
+          savedBytes={savedBytes}
+          canEditSources={canEditSources}
+          busy={busy}
+          onSaveConfig={handleSaveConfig}
+          onSaveTrack={handleSaveTrack}
+          onSavedChanged={(list, totalBytes) => {
+            setSavedList(list);
+            setSavedBytes(totalBytes);
+          }}
         />
-      </SettingsGroup>
+      )}
+    </div>
+  );
+}
+
+function MetricCard({ title, value, sub }: { title: string; value: string; sub: string }) {
+  return (
+    <div
+      style={{
+        padding: "10px 12px",
+        borderRadius: 12,
+        background: "var(--bg2)",
+        border: "1px solid var(--bd1)",
+      }}
+    >
+      <div style={{ fontSize: 12, color: "var(--tx2)" }}>{title}</div>
+      <div
+        style={{
+          fontSize: 16,
+          fontWeight: 600,
+          marginTop: 4,
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {value}
+      </div>
+      <div style={{ fontSize: 12, color: "var(--tx2)", marginTop: 2 }}>{sub}</div>
     </div>
   );
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -197,70 +198,76 @@ fun NamidaMusicLibraryScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // 1. 顶部固定栏（严格对齐小说「书城」与左上角汉堡按钮：top=8dp、start=62dp、end=20dp、height=42dp、22sp Bold 系统无衬线）
+            // 1. 顶部固定栏：1:1 严格照抄小说「书城 / 书架」对齐规范（displayCutoutPadding + start=62dp + end=20dp + top=8dp + height=40dp + 22sp Bold）
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 62.dp, end = 20.dp, top = 8.dp)
-                        .height(42.dp),
+                        .displayCutoutPadding()
+                        .padding(start = 62.dp, end = 20.dp, top = 8.dp),
                 ) {
-                    Text(
-                        text = "曲库",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textLarge,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f),
-                    )
-                    // 右上角合并「在线音乐源 + 账号副标题 + 源设置入口」为一体的精致浅蓝玻璃胶囊
-                    val statusShape = RoundedCornerShape(12.dp)
-                    val onlineSub = when {
-                        snapshot.onlineNeteaseNickname.isNotBlank() -> "网易云 ${snapshot.onlineNeteaseNickname}"
-                        snapshot.onlineSourceReady && snapshot.onlineSourceLabel.isNotBlank() -> snapshot.onlineSourceLabel
-                        else -> ""
-                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
-                            .yumaClickable(pressedScale = 0.94f, onClick = onOpenMusicOnlineSettings)
-                            .clip(statusShape)
-                            .background(colors.cardElevated)
-                            .border(0.8.dp, colors.glassBorder, statusShape)
-                            .padding(horizontal = 10.dp, vertical = if (onlineSub.isNotBlank()) 4.dp else 6.dp),
+                            .fillMaxWidth()
+                            .height(40.dp),
                     ) {
-                        Icon(
-                            imageVector = if (snapshot.onlineSourceReady) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                            contentDescription = null,
-                            tint = if (snapshot.onlineSourceReady) Color(0xFF2B9A66) else colors.icon,
-                            modifier = Modifier.size(16.dp),
+                        Text(
+                            text = "曲库",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textLarge,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f),
                         )
-                        Column {
-                            Text(
-                                text = if (snapshot.onlineSourceReady) "在线音乐源" else "接入音乐源",
-                                fontFamily = NamidaLexendFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.5.sp,
-                                lineHeight = 13.5.sp,
-                                color = colors.textLarge,
-                                maxLines = 1,
+                        // 右上角合并「在线音乐源 + 账号副标题 + 源设置入口」为一体的精致浅蓝玻璃胶囊
+                        val statusShape = RoundedCornerShape(12.dp)
+                        val onlineSub = when {
+                            snapshot.onlineNeteaseNickname.isNotBlank() -> "网易云 ${snapshot.onlineNeteaseNickname}"
+                            snapshot.onlineSourceReady && snapshot.onlineSourceLabel.isNotBlank() -> snapshot.onlineSourceLabel
+                            else -> ""
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .yumaClickable(pressedScale = 0.94f, onClick = onOpenMusicOnlineSettings)
+                                .clip(statusShape)
+                                .background(colors.cardElevated)
+                                .border(0.8.dp, colors.glassBorder, statusShape)
+                                .padding(horizontal = 10.dp, vertical = if (onlineSub.isNotBlank()) 4.dp else 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (snapshot.onlineSourceReady) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                                contentDescription = null,
+                                tint = if (snapshot.onlineSourceReady) Color(0xFF2B9A66) else colors.icon,
+                                modifier = Modifier.size(16.dp),
                             )
-                            if (onlineSub.isNotBlank()) {
+                            Column {
                                 Text(
-                                    text = onlineSub,
+                                    text = if (snapshot.onlineSourceReady) "在线音乐源" else "接入音乐源",
                                     fontFamily = NamidaLexendFont,
-                                    fontSize = 9.5.sp,
-                                    lineHeight = 11.5.sp,
-                                    color = colors.textSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 13.5.sp,
+                                    color = colors.textLarge,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                if (onlineSub.isNotBlank()) {
+                                    Text(
+                                        text = onlineSub,
+                                        fontFamily = NamidaLexendFont,
+                                        fontSize = 9.5.sp,
+                                        lineHeight = 11.5.sp,
+                                        color = colors.textSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -399,7 +406,52 @@ fun NamidaMusicLibraryScreen(
                                         }
                                     }
 
-                                    // 默认置顶「我喜欢的」歌单大卡片（参照网易云音乐「我喜欢的音乐」，无需登录即可用并融合飞牛红心）
+                                    // 歌单管理头（统计含置顶「我喜欢的」+ 新建 + 导入）
+                                    item(key = "nlib_pl_count") {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 2.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(colors.card)
+                                                    .border(0.8.dp, colors.glassBorder, RoundedCornerShape(10.dp))
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.LibraryMusic, null, tint = colors.iconTinted, modifier = Modifier.size(15.dp))
+                                                Text(
+                                                    text = "歌单（${1 + userLocalPlaylists.size + externalPlaylists.size}）",
+                                                    fontFamily = NamidaLexendFont,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 12.sp,
+                                                    color = colors.textLarge,
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.weight(1f))
+                                            NamidaChip(
+                                                text = "新建",
+                                                leadingIcon = Icons.Rounded.Add,
+                                                selected = true,
+                                                colors = colors,
+                                                onClick = { showCreatePlaylist = true },
+                                            )
+                                            NamidaChip(
+                                                text = "导入",
+                                                leadingIcon = Icons.Rounded.FileDownload,
+                                                selected = false,
+                                                colors = colors,
+                                                onClick = { showImportPlaylist = true },
+                                            )
+                                        }
+                                    }
+
+                                    // 作为歌单列表第一位默认置顶的「我喜欢的」歌单（位于歌单栏下方，融合本地与飞牛红心）
                                     item(key = "nlib_default_favorites_pl") {
                                         val favCovers = remember(mergedFavoriteTracks) {
                                             mergedFavoriteTracks.mapNotNull { resolveTrackCoverForUi(it) }.take(4)
@@ -464,13 +516,29 @@ fun NamidaMusicLibraryScreen(
                                             }
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "我喜欢的",
-                                                    fontFamily = NamidaLexendFont,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 15.sp,
-                                                    color = colors.textLarge,
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = "我喜欢的",
+                                                        fontFamily = NamidaLexendFont,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 15.sp,
+                                                        color = colors.textLarge,
+                                                    )
+                                                    Text(
+                                                        text = "置顶",
+                                                        fontFamily = NamidaLexendFont,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 10.sp,
+                                                        color = colors.primary,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(5.dp))
+                                                            .background(colors.primary.copy(alpha = 0.12f))
+                                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                                    )
+                                                }
                                                 Spacer(modifier = Modifier.height(2.dp))
                                                 Text(
                                                     text = if (favTotalCount > 0) "$favTotalCount 首曲目" else "点亮任意歌曲红心即自动收入",
@@ -493,51 +561,6 @@ fun NamidaMusicLibraryScreen(
                                                     },
                                                 )
                                             }
-                                        }
-                                    }
-
-                                    // 自建歌单管理头（统计 + 新建 + 导入）
-                                    item(key = "nlib_pl_count") {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 2.dp),
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(colors.card)
-                                                    .border(0.8.dp, colors.glassBorder, RoundedCornerShape(10.dp))
-                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                            ) {
-                                                Icon(Icons.Rounded.LibraryMusic, null, tint = colors.iconTinted, modifier = Modifier.size(15.dp))
-                                                Text(
-                                                    text = "歌单（${userLocalPlaylists.size + externalPlaylists.size}）",
-                                                    fontFamily = NamidaLexendFont,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 12.sp,
-                                                    color = colors.textLarge,
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.weight(1f))
-                                            NamidaChip(
-                                                text = "新建",
-                                                leadingIcon = Icons.Rounded.Add,
-                                                selected = true,
-                                                colors = colors,
-                                                onClick = { showCreatePlaylist = true },
-                                            )
-                                            NamidaChip(
-                                                text = "导入",
-                                                leadingIcon = Icons.Rounded.FileDownload,
-                                                selected = false,
-                                                colors = colors,
-                                                onClick = { showImportPlaylist = true },
-                                            )
                                         }
                                     }
 
@@ -565,24 +588,6 @@ fun NamidaMusicLibraryScreen(
                                                 colors = colors,
                                                 onClick = { onOpenPlaylist(pl) },
                                             )
-                                        }
-                                    }
-
-                                    if (userLocalPlaylists.isEmpty() && externalPlaylists.isEmpty()) {
-                                        item(key = "nlib_pl_empty") {
-                                            Box(
-                                                modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = "点击上方「新建」创建个人歌单，或「导入」网易云 / QQ / 文本歌单",
-                                                    fontFamily = NamidaLexendFont,
-                                                    fontSize = 12.sp,
-                                                    color = colors.textSmall,
-                                                    textAlign = TextAlign.Center,
-                                                    modifier = Modifier.padding(horizontal = 24.dp),
-                                                )
-                                            }
                                         }
                                     }
                                 }

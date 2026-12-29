@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -209,51 +210,57 @@ fun NamidaMusicHomeScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // 1. 极简顶栏：左侧「音乐」标题严格与曲库/书城及全局汉堡按钮光学齐平（start=62dp, top=8dp, height=42dp, 22sp Bold），右侧播放器风格切换胶囊
+            // 1. 顶栏：1:1 严格照抄小说「书城 / 书架」对齐规范（displayCutoutPadding + top=8dp + start=62dp + end=20dp + height=40dp + 22sp Bold）
             item(key = "namida_home_header") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, start = 62.dp, end = 16.dp)
-                        .height(42.dp),
+                        .displayCutoutPadding()
+                        .padding(start = 62.dp, end = 20.dp, top = 8.dp, bottom = 6.dp),
                 ) {
-                    Text(
-                        text = "音乐",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textLarge,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f),
-                    )
-                    val chipShape = RoundedCornerShape(12.dp)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
-                            .yumaClickable(pressedScale = 0.92f) {
-                                val next = MusicUiPreferences.togglePlayerStyle(context)
-                                AniBoxToast.show("已切换播放器风格：${next.displayName}")
-                            }
-                            .clip(chipShape)
-                            .background(colors.cardElevated)
-                            .border(0.8.dp, colors.glassBorder, chipShape)
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .fillMaxWidth()
+                            .height(40.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SwapHoriz,
-                            contentDescription = "切换播放器",
-                            tint = colors.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
                         Text(
-                            text = uiSettings.playerStyle.displayName,
-                            fontFamily = NamidaLexendFont,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.5.sp,
+                            text = "音乐",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
                             color = colors.textLarge,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f),
                         )
+                        val chipShape = RoundedCornerShape(12.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .yumaClickable(pressedScale = 0.92f) {
+                                    val next = MusicUiPreferences.togglePlayerStyle(context)
+                                    AniBoxToast.show("已切换播放器风格：${next.displayName}")
+                                }
+                                .clip(chipShape)
+                                .background(colors.cardElevated)
+                                .border(0.8.dp, colors.glassBorder, chipShape)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SwapHoriz,
+                                contentDescription = "切换播放器",
+                                tint = colors.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = uiSettings.playerStyle.displayName,
+                                fontFamily = NamidaLexendFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                color = colors.textLarge,
+                            )
+                        }
                     }
                 }
             }

@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -418,17 +419,20 @@ private fun NamidaPlayerMainContent(
             }
         }
 
-        // 2. 封面 + NamidaVisualizer.aroundArtwork 外圈动效 + 全宽无硬框原地毛玻璃歌词层
-        // 严格 1:1 复刻 miniplayer_base.dart lines 1070-1082 & 1665-1736 + lyrics_lrc_parsed_view.dart lines 1022-1041 & 2368-2410：
-        // - 封面最大宽度遵循 imageMaxWidthPre = screenWidth - max(screenWidth * 0.22, 84.dp)，四周留足外圈频谱/波纹空间
-        // - 开启原地歌词时，封面在中心原地施以柔和模糊并羽化边缘融入背景（LyricsOverlayBackdrop），歌词横跨整屏宽（左右各 24dp），绝不关进硬方框！
+        // 2. 封面模式 ↔ 歌词模式丝滑连续硬件过渡（单击封面即切歌词，单击当前歌词/空白处或封面按钮即切回封面）
+        // 封面清晰层与轻量模糊氛围层分离渲染，避免开关 RenderEffect 掉帧闪烁，全程 60/120fps 顺滑流畅
         val coverRadius = 14.dp
         val coverShape = RoundedCornerShape(coverRadius)
-        val lyricsMaskAlpha by animateFloatAsState(
+        val lyricsProgress by animateFloatAsState(
             targetValue = if (showInlineLyrics) 1f else 0f,
-            animationSpec = tween(360),
-            label = "namidaLyricsVis",
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f),
+            label = "namidaLyricsProgress",
         )
+        val coverUrlForUi = if (track.source == MusicTrackSource.ONLINE_SERVER) {
+            track.coverUrl.ifBlank { track.coverId }
+        } else {
+            track.coverId.ifBlank { track.coverUrl }
+        }
 
         BoxWithConstraints(
             modifier = Modifier
@@ -442,8 +446,35 @@ private fun NamidaPlayerMainContent(
                 (maxHeight - 56.dp).coerceAtLeast(172.dp),
             ).coerceAtMost(292.dp)
 
-            // 2a. 封面外圈音频反应动效（NamidaVisualizer.aroundArtwork：放射频谱/节拍波纹/呼吸光晕/粒子，严禁裁切）
-            if (!showInlineLyrics && visualizerStyle != NamidaVisualizerStyle.OFF) {
+            // 2a. 歌词模式轻量模糊彩雾氛围底（与清晰封面分层，随 lyricsProgress 平滑淡入，零重建卡顿）
+            if (lyricsProgress > 0.01f) {
+                YumaCoverImage(
+                    repository = repository,
+                    coverIdOrUrl = coverUrlForUi,
+                    sizePx = 220,
+                    shape = RoundedCornerShape(0.dp),
+                    accentFallback = colors.accent.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .size(coverSide * 1.12f)
+                        .then(
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                Modifier.blur(32.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .graphicsLayer {
+                            val s = 0.92f + 0.14f * lyricsProgress
+                            scaleX = s
+                            scaleY = s
+                            alpha = lyricsProgress * (if (colors.isDark) 0.42f else 0.50f)
+                            clip = false
+                        },
+                )
+            }
+
+            // 2b. 封面外圈音频反应动效（随进入歌词平滑淡隐）
+            if (lyricsProgress < 0.98f && visualizerStyle != NamidaVisualizerStyle.OFF) {
                 NamidaArtworkVisualizer(
                     trackKey = track.guid,
                     isPlaying = state.isPlaying,
@@ -456,134 +487,128 @@ private fun NamidaPlayerMainContent(
                         .fillMaxSize()
                         .graphicsLayer {
                             translationX = dragX.value
+                            alpha = (1f - lyricsProgress).coerceIn(0f, 1f)
+                            val s = 1f - 0.06f * lyricsProgress
+                            scaleX = s
+                            scaleY = s
                             clip = false
                         },
                 )
             }
 
-            // 2b. 居中封面卡：用纯 drawBehind 软阴影替代 Modifier.shadow，杜绝非整数缩放 + RenderNode 隐式白底在封面四周渗出白边；
-            // 同时开启 bleedCropScale=1.035f 自动裁除老专辑封面自带的 1-3px 扫描白框
-            val activeBreathScale = if (showInlineLyrics) 1.06f else if (state.isPlaying) thumbBreathScale else 1f
-            val softShadowTint = if (colors.isDark) Color.Black else colors.shadow
-            Box(
-                modifier = Modifier
-                    .size(coverSide)
-                    .graphicsLayer {
-                        translationX = dragX.value
-                        scaleX = activeBreathScale
-                        scaleY = activeBreathScale
-                        clip = false
-                    }
-                    .then(
-                        if (!showInlineLyrics) {
-                            Modifier.drawBehind {
-                                val r = coverRadius.toPx()
-                                val layers = listOf(
-                                    Triple(14.dp.toPx(), 10.dp.toPx(), 0.08f),
-                                    Triple(8.dp.toPx(), 6.dp.toPx(), 0.11f),
-                                    Triple(3.dp.toPx(), 3.dp.toPx(), 0.12f),
-                                )
-                                for ((spread, dy, alpha) in layers) {
-                                    drawRoundRect(
-                                        color = softShadowTint.copy(alpha = alpha),
-                                        topLeft = Offset(-spread * 0.45f, dy - spread * 0.35f),
-                                        size = Size(size.width + spread * 0.9f, size.height + spread * 0.85f),
-                                        cornerRadius = CornerRadius(r + spread * 0.45f, r + spread * 0.45f),
-                                    )
-                                }
-                            }
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .pointerInput(track.guid, showInlineLyrics) {
-                        if (!showInlineLyrics) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { accumDrag = 0f },
-                                onHorizontalDrag = { change, delta ->
-                                    change.consume()
-                                    accumDrag += delta
-                                    scope.launch {
-                                        dragX.snapTo((accumDrag * 0.35f).coerceIn(-120f, 120f))
-                                    }
-                                },
-                                onDragEnd = {
-                                    if (accumDrag < -110f) engine.skipNext()
-                                    else if (accumDrag > 110f) engine.skipPrevious()
-                                    accumDrag = 0f
-                                    scope.launch {
-                                        dragX.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow))
-                                    }
-                                },
-                                onDragCancel = {
-                                    accumDrag = 0f
-                                    scope.launch { dragX.animateTo(0f, tween(200)) }
-                                },
+            // 2c. 居中清晰封面卡：单击封面丝滑进入歌词模式，左右滑切歌；使用 drawBehind 无白底软阴影 + 1.035f 吃边零白边
+            if (lyricsProgress < 0.98f) {
+                val activeBreathScale = if (state.isPlaying) thumbBreathScale else 1f
+                val coverScale = activeBreathScale * (1f - 0.10f * lyricsProgress)
+                val coverAlpha = (1f - lyricsProgress).coerceIn(0f, 1f)
+                val softShadowTint = if (colors.isDark) Color.Black else colors.shadow
+                Box(
+                    modifier = Modifier
+                        .size(coverSide)
+                        .graphicsLayer {
+                            translationX = dragX.value
+                            scaleX = coverScale
+                            scaleY = coverScale
+                            alpha = coverAlpha
+                            clip = false
+                        }
+                        .drawBehind {
+                            val r = coverRadius.toPx()
+                            val layers = listOf(
+                                Triple(14.dp.toPx(), 10.dp.toPx(), 0.08f),
+                                Triple(8.dp.toPx(), 6.dp.toPx(), 0.11f),
+                                Triple(3.dp.toPx(), 3.dp.toPx(), 0.12f),
                             )
+                            for ((spread, dy, a) in layers) {
+                                drawRoundRect(
+                                    color = softShadowTint.copy(alpha = a),
+                                    topLeft = Offset(-spread * 0.45f, dy - spread * 0.35f),
+                                    size = Size(size.width + spread * 0.9f, size.height + spread * 0.85f),
+                                    cornerRadius = CornerRadius(r + spread * 0.45f, r + spread * 0.45f),
+                                )
+                            }
+                        }
+                        .pointerInput(track.guid, showInlineLyrics) {
+                            if (!showInlineLyrics) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { accumDrag = 0f },
+                                    onHorizontalDrag = { change, delta ->
+                                        change.consume()
+                                        accumDrag += delta
+                                        scope.launch {
+                                            dragX.snapTo((accumDrag * 0.35f).coerceIn(-120f, 120f))
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        if (accumDrag < -110f) engine.skipNext()
+                                        else if (accumDrag > 110f) engine.skipPrevious()
+                                        accumDrag = 0f
+                                        scope.launch {
+                                            dragX.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow))
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        accumDrag = 0f
+                                        scope.launch { dragX.animateTo(0f, tween(200)) }
+                                    },
+                                )
+                            }
+                        }
+                        .pointerInput(track.guid, showInlineLyrics) {
+                            if (!showInlineLyrics) {
+                                detectTapGestures(
+                                    onTap = { onToggleInlineLyrics() },
+                                )
+                            }
+                        },
+                ) {
+                    YumaCoverImage(
+                        repository = repository,
+                        coverIdOrUrl = coverUrlForUi,
+                        sizePx = 900,
+                        shape = coverShape,
+                        bleedCropScale = 1.035f,
+                        accentFallback = colors.accent.copy(alpha = 0.4f),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
+                    if (state.isBuffering) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.42f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(color = colors.primary, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                         }
                     }
-                    .pointerInput(track.guid, showInlineLyrics) {
-                        detectTapGestures(
-                            onDoubleTap = { onToggleInlineLyrics() },
-                            onLongPress = { if (showInlineLyrics) onOpenFullLyrics() },
-                        )
-                    },
-            ) {
-                // 原地封面：单一 clip(coverShape) + bleedCropScale=1.035f 吃边，彻底消除四周白边；歌词态保持 Unbounded 无界柔模糊
-                val blurModifier = if (showInlineLyrics && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    Modifier.blur(30.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                } else {
-                    Modifier
-                }
-                YumaCoverImage(
-                    repository = repository,
-                    coverIdOrUrl = if (track.source == MusicTrackSource.ONLINE_SERVER) {
-                        track.coverUrl.ifBlank { track.coverId }
-                    } else {
-                        track.coverId.ifBlank { track.coverUrl }
-                    },
-                    sizePx = 900,
-                    shape = if (showInlineLyrics) RoundedCornerShape(0.dp) else coverShape,
-                    bleedCropScale = if (showInlineLyrics) 1.0f else 1.035f,
-                    accentFallback = colors.accent.copy(alpha = 0.4f),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurModifier)
-                        .graphicsLayer {
-                            alpha = if (showInlineLyrics) (if (colors.isDark) 0.58f else 0.72f) else 1f
-                            clip = false
-                        },
-                )
-
-                if (state.isBuffering && !showInlineLyrics) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp)
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.42f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(color = colors.primary, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                    }
                 }
             }
 
-            // 2c. 全宽通栏原地毛玻璃同步歌词层（1:1 复刻 collection_light_3.webp 中间图 + OverflowBox 全宽排版！）
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showInlineLyrics,
-                enter = fadeIn(tween(340)),
-                exit = fadeOut(tween(220)),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                NamidaInCardLyricsOverlay(
-                    state = state,
-                    activeLyricIndex = activeLyricIndex,
-                    colors = colors,
-                    onSeekLine = { engine.seekTo(it) },
-                    onExpandFullScreen = onOpenFullLyrics,
-                )
+            // 2d. 居中无底框高亮同步歌词层（随 lyricsProgress 丝滑浮现；单击当前行/空白或切回按钮平滑回到封面）
+            if (lyricsProgress > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = lyricsProgress
+                            val s = 0.95f + 0.05f * lyricsProgress
+                            scaleX = s
+                            scaleY = s
+                        },
+                ) {
+                    NamidaInCardLyricsOverlay(
+                        state = state,
+                        activeLyricIndex = activeLyricIndex,
+                        colors = colors,
+                        onSeekLine = { engine.seekTo(it) },
+                        onReturnToCover = onToggleInlineLyrics,
+                        onExpandFullScreen = onOpenFullLyrics,
+                    )
+                }
             }
         }
 
@@ -970,12 +995,10 @@ private fun NamidaTransportRow(
 }
 
 /**
- * 1:1 复刻 Namida `collection_light_3.webp` 中间图与 `lyrics_lrc_parsed_view.dart`（lines 540-1060 & 1660-1830）：
- * - 横跨全宽（左右 `24.dp`，`OverflowBox` 视觉通透，绝不关进硬切小方框），背后透出柔和模糊的封面色彩
- * - 当前行稳定停留在视口 **40%**（`_LyricsEffects.listAlignment = 0.4`），套在 `RoundedCornerShape(8.dp)`、
- *   背景 `lerp(scaffold, primary, 0.55f).copy(alpha = 0.50f)`、`padding(horizontal = 8.dp, vertical = 8.dp)` 的宽长条胶囊中
- * - 相邻行精确透明度递减：`dist=1 → 0.50, dist=2 → 0.40, dist>=3 → 0.25`，叠加 `_LyricsFocalEffect` 焦距缩放（`1.0f → 0.92f`）与轻量景深模糊
- * - 顶部和底部 `ShaderFadingWidget` 羽化渐隐，右下角提供 `OpenInFull` 展开至全屏歌词
+ * 纯净无底框、严格垂直+水平居中的同步歌词层：
+ * - 当前正在唱的行稳稳居中在视口正中央（`contentPadding = top/bottom 44%` + `scrollOffset = 0`），彻底去掉行级背景底框；
+ * - 仅用高亮主色 + 加粗放大（`18.5sp Bold` vs `14.5sp` 半透明）凸显正在唱的歌词，观感干净通透；
+ * - 交互：单击当前居中行或任意空白处即丝滑切回封面模式；单击其他非当前行跳转该句进度；右下角保留返回封面与全屏歌词快捷钮。
  */
 @Composable
 private fun NamidaInCardLyricsOverlay(
@@ -983,9 +1006,9 @@ private fun NamidaInCardLyricsOverlay(
     activeLyricIndex: Int,
     colors: NamidaColorScheme,
     onSeekLine: (Long) -> Unit,
+    onReturnToCover: () -> Unit,
     onExpandFullScreen: () -> Unit,
 ) {
-    val density = LocalDensity.current
     val listState = rememberLazyListState()
     var userScrollUntilMs by remember(state.currentTrack?.guid) { mutableLongStateOf(0L) }
     val isManualScrolling = userScrollUntilMs > 0L
@@ -1008,28 +1031,28 @@ private fun NamidaInCardLyricsOverlay(
         }
     }
 
-    // 1:1 对齐 lyrics_lrc_parsed_view.dart:988：Color.alphaBlend(miniplayerColor.withOpacity(0.55), colors.scaffold).withOpacity(0.50)
-    val capsuleColor = lerp(colors.scaffold, colors.accent, 0.55f).copy(alpha = if (colors.isDark) 0.54f else 0.50f)
+    val highlightTextColor = if (colors.isDark) Color.White else colors.primary
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(nestedScroll),
+            .nestedScroll(nestedScroll)
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { onReturnToCover() })
+            },
     ) {
-        val viewportHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        // _LyricsEffects.listAlignment = 0.4
-        val focalOffsetPx = (viewportHeightPx * 0.40f).toInt()
+        val centerPad = (maxHeight * 0.44f).coerceAtLeast(64.dp)
 
-        LaunchedEffect(activeLyricIndex, isManualScrolling, focalOffsetPx) {
+        LaunchedEffect(activeLyricIndex, isManualScrolling, state.lyrics.lines.size) {
             if (!isManualScrolling && activeLyricIndex >= 0 && state.lyrics.lines.isNotEmpty()) {
                 listState.animateScrollToItem(
-                    index = activeLyricIndex,
-                    scrollOffset = -(focalOffsetPx - with(density) { 26.dp.roundToPx() }).coerceAtLeast(0),
+                    index = activeLyricIndex.coerceIn(0, state.lyrics.lines.lastIndex),
+                    scrollOffset = 0,
                 )
             }
         }
 
-        // ShaderFadingWidget 上下柔和羽化
+        // 上下柔和羽化渐隐
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1059,85 +1082,73 @@ private fun NamidaInCardLyricsOverlay(
                 state.lyrics.synced && state.lyrics.lines.isNotEmpty() -> {
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(vertical = 112.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        contentPadding = PaddingValues(top = centerPad, bottom = centerPad),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         itemsIndexed(state.lyrics.lines, key = { i, l -> "nlrc_${i}_${l.timeMs}" }) { idx, line ->
                             val isSelected = idx == activeLyricIndex
                             val dist = if (activeLyricIndex >= 0) abs(idx - activeLyricIndex) else idx + 1
-                            // 严格照抄 lyrics_lrc_parsed_view.dart:915-921（0.5 / 0.4 / 0.25）
-                            val textAlpha = when {
-                                isSelected -> 0.96f
-                                dist == 1 -> 0.50f
-                                dist == 2 -> 0.40f
-                                else -> 0.25f
+                            val targetColor = when {
+                                isSelected -> highlightTextColor
+                                dist == 1 -> colors.onSurface.copy(alpha = 0.46f)
+                                dist == 2 -> colors.onSurface.copy(alpha = 0.34f)
+                                else -> colors.onSurface.copy(alpha = 0.22f)
                             }
-                            // 严格照抄 _RenderLyricsFocalEffect（_minScale = 0.92, _maxBlurSigma = 1.2）
-                            val focalDist = (dist / 4f).coerceIn(0f, 1f)
-                            val targetScale = if (isSelected) 1.0f else (1.0f - 0.08f * focalDist)
+                            val animColor by animateColorAsState(
+                                targetValue = targetColor,
+                                animationSpec = tween(240),
+                                label = "nlrcColor",
+                            )
+                            val targetScale = if (isSelected) 1.08f else (0.96f - (dist.coerceAtMost(3) * 0.02f))
                             val animScale by animateFloatAsState(
                                 targetValue = targetScale,
-                                animationSpec = tween(260),
+                                animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
                                 label = "nlrcScale",
                             )
-                            val rowBg by animateColorAsState(
-                                targetValue = if (isSelected) capsuleColor else Color.Transparent,
-                                animationSpec = tween(300),
-                                label = "nlrcBg",
-                            )
-                            val blurPx = if (!isSelected && !isManualScrolling && dist >= 2 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                with(density) { (0.65f + 0.55f * focalDist).dp.toPx() }
-                            } else {
-                                0f
-                            }
 
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
                                     .graphicsLayer {
                                         scaleX = animScale
                                         scaleY = animScale
-                                        if (blurPx > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                            renderEffect = android.graphics.RenderEffect.createBlurEffect(
-                                                blurPx,
-                                                blurPx,
-                                                android.graphics.Shader.TileMode.DECAL,
-                                            ).asComposeRenderEffect()
-                                        }
                                     }
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(rowBg)
-                                    .pointerInput(line.timeMs) {
+                                    .pointerInput(line.timeMs, isSelected) {
                                         detectTapGestures(
                                             onTap = {
-                                                userScrollUntilMs = 0L
-                                                onSeekLine(line.timeMs)
+                                                if (isSelected) {
+                                                    onReturnToCover()
+                                                } else {
+                                                    userScrollUntilMs = 0L
+                                                    onSeekLine(line.timeMs)
+                                                }
                                             },
                                             onLongPress = { onExpandFullScreen() },
                                         )
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
                             ) {
                                 Text(
                                     text = line.text,
                                     fontFamily = NamidaLexendFont,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 15.sp,
-                                    lineHeight = 22.5.sp,
-                                    color = colors.onSurface.copy(alpha = textAlpha),
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = if (isSelected) 17.5.sp else 14.5.sp,
+                                    lineHeight = if (isSelected) 25.sp else 21.sp,
+                                    color = animColor,
                                     textAlign = TextAlign.Center,
                                 )
                                 if (line.translation.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = line.translation,
                                         fontFamily = NamidaLexendFont,
-                                        fontSize = 12.75.sp,
+                                        fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                        fontSize = if (isSelected) 13.5.sp else 12.sp,
                                         lineHeight = 18.sp,
-                                        color = colors.onSurface.copy(alpha = textAlpha * 0.80f),
+                                        color = animColor.copy(alpha = if (isSelected) 0.85f else 0.78f),
                                         textAlign = TextAlign.Center,
                                     )
                                 }
@@ -1165,33 +1176,55 @@ private fun NamidaInCardLyricsOverlay(
                 }
                 else -> {
                     Text(
-                        text = "暂无同步歌词",
+                        text = "暂无同步歌词，轻点返回封面",
                         fontFamily = NamidaLexendFont,
-                        fontSize = 14.5.sp,
+                        fontSize = 14.sp,
                         color = colors.textMedium,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.align(Alignment.Center),
                     )
                 }
             }
         }
 
-        // 右下角全屏展开按钮（严格对齐 lyrics_lrc_parsed_view.dart:1066 bottom=8.dp, right=12.dp）
-        Box(
+        // 右下角轻量操作双键：返回封面 + 全屏歌词
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 8.dp)
-                .size(34.dp)
-                .yumaClickable(pressedScale = 0.88f, onClick = onExpandFullScreen)
-                .clip(CircleShape)
-                .background(colors.scaffold.copy(alpha = 0.65f)),
-            contentAlignment = Alignment.Center,
+                .padding(end = 14.dp, bottom = 8.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.OpenInFull,
-                contentDescription = "全屏歌词",
-                tint = colors.onSurface.copy(alpha = 0.84f),
-                modifier = Modifier.size(16.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .yumaClickable(pressedScale = 0.88f, onClick = onReturnToCover)
+                    .clip(CircleShape)
+                    .background(colors.scaffold.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Album,
+                    contentDescription = "返回封面",
+                    tint = colors.onSurface.copy(alpha = 0.84f),
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .yumaClickable(pressedScale = 0.88f, onClick = onExpandFullScreen)
+                    .clip(CircleShape)
+                    .background(colors.scaffold.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.OpenInFull,
+                    contentDescription = "全屏歌词",
+                    tint = colors.onSurface.copy(alpha = 0.84f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }
@@ -1341,21 +1374,21 @@ private fun NamidaFullScreenLyricsOverlay(
                 }
             }
 
-            // 主体 26sp 全屏歌词（上下羽化 + 焦距缩放 + 8dp 圆角 0.40 胶囊）
+            // 主体全屏居中无底框纯净高亮歌词（上下柔和羽化 + 当前行垂直与水平双重居中）
+            val fullHighlightColor = if (colors.isDark) Color.White else colors.primary
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .nestedScroll(nestedScroll),
             ) {
-                val viewportHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-                val focalOffsetPx = (viewportHeightPx * 0.40f).toInt()
+                val centerPad = (maxHeight * 0.44f).coerceAtLeast(88.dp)
 
-                LaunchedEffect(activeLyricIndex, isManualScrolling, focalOffsetPx) {
+                LaunchedEffect(activeLyricIndex, isManualScrolling, state.lyrics.lines.size) {
                     if (!isManualScrolling && activeLyricIndex >= 0 && state.lyrics.lines.isNotEmpty()) {
                         listState.animateScrollToItem(
-                            index = activeLyricIndex,
-                            scrollOffset = -(focalOffsetPx - with(density) { 40.dp.roundToPx() }).coerceAtLeast(0),
+                            index = activeLyricIndex.coerceIn(0, state.lyrics.lines.lastIndex),
+                            scrollOffset = 0,
                         )
                     }
                 }
@@ -1380,64 +1413,76 @@ private fun NamidaFullScreenLyricsOverlay(
                     if (state.lyrics.synced && state.lyrics.lines.isNotEmpty()) {
                         LazyColumn(
                             state = listState,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 140.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(
+                                start = 18.dp,
+                                end = 18.dp,
+                                top = centerPad,
+                                bottom = centerPad,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             itemsIndexed(state.lyrics.lines, key = { i, l -> "nflrc_${i}_${l.timeMs}" }) { idx, line ->
                                 val isSelected = idx == activeLyricIndex
                                 val dist = if (activeLyricIndex >= 0) abs(idx - activeLyricIndex) else idx + 1
-                                val alpha = when {
-                                    isSelected -> 0.98f
-                                    dist == 1 -> 0.50f
-                                    dist == 2 -> 0.40f
-                                    else -> 0.25f
+                                val targetColor = when {
+                                    isSelected -> fullHighlightColor
+                                    dist == 1 -> colors.onSurface.copy(alpha = 0.45f)
+                                    dist == 2 -> colors.onSurface.copy(alpha = 0.32f)
+                                    else -> colors.onSurface.copy(alpha = 0.20f)
                                 }
-                                val focalDist = (dist / 4f).coerceIn(0f, 1f)
-                                val rowScale by animateFloatAsState(
-                                    targetValue = if (isSelected) 1.0f else (1.0f - 0.08f * focalDist),
-                                    animationSpec = tween(260),
-                                    label = "nflrcScale",
+                                val animColor by animateColorAsState(
+                                    targetValue = targetColor,
+                                    animationSpec = tween(240),
+                                    label = "nflrcColor",
                                 )
-                                val rowBg by animateColorAsState(
-                                    targetValue = if (isSelected) fullCapsuleColor else Color.Transparent,
-                                    animationSpec = tween(300),
-                                    label = "nflrcBg",
+                                val rowScale by animateFloatAsState(
+                                    targetValue = if (isSelected) 1.06f else (0.95f - dist.coerceAtMost(3) * 0.02f),
+                                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
+                                    label = "nflrcScale",
                                 )
 
                                 Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
                                         .graphicsLayer {
                                             scaleX = rowScale
                                             scaleY = rowScale
                                         }
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(rowBg)
-                                        .clickable {
-                                            userScrollUntilMs = 0L
-                                            engine.seekTo(line.timeMs)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            if (isSelected) {
+                                                onClose()
+                                            } else {
+                                                userScrollUntilMs = 0L
+                                                engine.seekTo(line.timeMs)
+                                            }
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
                                 ) {
                                     Text(
                                         text = line.text,
                                         fontFamily = NamidaLexendFont,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 24.sp,
-                                        lineHeight = 35.sp,
-                                        color = colors.onSurface.copy(alpha = alpha),
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = if (isSelected) 25.sp else 19.sp,
+                                        lineHeight = if (isSelected) 35.sp else 27.sp,
+                                        color = animColor,
+                                        textAlign = TextAlign.Center,
                                     )
                                     if (line.translation.isNotBlank()) {
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
                                             text = line.translation,
                                             fontFamily = NamidaLexendFont,
-                                            fontWeight = FontWeight.Medium,
-                                            fontSize = 18.sp,
-                                            lineHeight = 26.sp,
-                                            color = colors.onSurface.copy(alpha = alpha * 0.78f),
+                                            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                            fontSize = if (isSelected) 17.sp else 14.5.sp,
+                                            lineHeight = 24.sp,
+                                            color = animColor.copy(alpha = if (isSelected) 0.84f else 0.76f),
+                                            textAlign = TextAlign.Center,
                                         )
                                     }
                                 }
@@ -1450,6 +1495,7 @@ private fun NamidaFullScreenLyricsOverlay(
                             fontSize = 18.sp,
                             lineHeight = 32.sp,
                             color = colors.textMedium,
+                            textAlign = TextAlign.Center,
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .padding(horizontal = 24.dp),
@@ -1457,7 +1503,7 @@ private fun NamidaFullScreenLyricsOverlay(
                     }
                 }
 
-                // 手动滑动后右下角显示 Jump 回到当前行按钮（对齐 lyrics_lrc_parsed_view.dart:1076）
+                // 手动滑动后右下角显示回到当前行按钮
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isManualScrolling && activeLyricIndex >= 0,
                     enter = fadeIn(tween(240)),
@@ -1472,8 +1518,8 @@ private fun NamidaFullScreenLyricsOverlay(
                                 userScrollUntilMs = 0L
                                 scope.launch {
                                     listState.animateScrollToItem(
-                                        index = activeLyricIndex,
-                                        scrollOffset = -(focalOffsetPx - with(density) { 40.dp.roundToPx() }).coerceAtLeast(0),
+                                        index = activeLyricIndex.coerceIn(0, state.lyrics.lines.lastIndex),
+                                        scrollOffset = 0,
                                     )
                                 }
                             }

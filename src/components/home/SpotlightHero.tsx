@@ -6,10 +6,13 @@
  *      并轻微过冲回弹停稳，旧银幕同步反向视差退缩压暗；双槽独立 gen 键控确保快速连切零闪烁，
  *      外层滑轨与内层 Ken Burns 呼吸完全解耦；
  *   2. 无框柔糊浅底主舞台：去掉硬边框与圆角卡片壳，采用与 mpv 透明悬浮上下控件（clear 皮肤）
- *      同款的大半径高斯柔糊无边浅底衬托，托起 2:3 悬浮海报立卡 + 透明 Logo / 渐变大标题
- *      + 新详情页同源无框元信息与双行药丸播放键；
- *   3. 物理弹簧前景交接：旧前景顺切换方向干脆抽离（幽灵快照层 320ms 自动回收），
- *      新海报立卡与四层信息以透明度独立快显 + 欠阻尼弹簧位移/缩放错峰弹入缓冲落位；
+ *      同款的大半径高斯柔糊无边浅底衬托：
+ *      - 全屏沉浸态：上方通栏独立承载大气透明 Logo / 渐变大标题，下方为 2:3 悬浮海报立卡
+ *        + 右侧无框元信息、4~5 行舒展剧集简介与双行药丸播放键；
+ *      - 下滚展开「继续观看」态：隐藏剧集简介，整体收拢为与封面顶底对齐的紧凑左右两栏——
+ *        左为 2:3 封面立卡，右自上而下依次为 Logo、紧邻剧集数据与左右各占一半的双操作按钮；
+ *   3. 物理弹簧前景交接：旧前景顺切换方向干脆抽离（幽灵快照层 760ms 自动回收），
+ *      上方/右侧标题 Logo、左侧海报立卡与右侧信息以透明度独立快显 + 欠阻尼弹簧位移/缩放错峰弹入落位；
  *   4. 右侧极简竖排进度点（SpotlightDock）+ 单源轮播时钟（spotlightTimer），进度走满精准切换。
  */
 
@@ -192,6 +195,15 @@ export function SpotlightHero({
     },
     [],
   );
+
+  // 全屏沉浸态 ⇄ 下滚展开态切变时，清理尚未回收的旧前景幽灵快照，避免跨态锁定宽高产生残影
+  useEffect(() => {
+    if (exitTimerRef.current != null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+    setExiting(null);
+  }, [immersive]);
 
   const paused = infoHover || dockHover || docHidden || !active;
 
@@ -465,6 +477,26 @@ export function SpotlightHero({
       }
       aria-hidden={isGhost || undefined}
     >
+      <button
+        type="button"
+        className={`sphot-title-btn${snap.logoSrc ? " has-logo" : ""}`}
+        title={isGhost ? undefined : "查看详情"}
+        aria-label={isGhost ? undefined : `查看「${snap.item.title}」详情`}
+        tabIndex={isGhost ? -1 : 0}
+        onClick={isGhost ? undefined : () => onDetail(snap.item)}
+      >
+        {snap.logoSrc ? (
+          <img
+            className="sphot-logo"
+            src={snap.logoSrc}
+            alt={isGhost ? "" : snap.item.title}
+            draggable={false}
+          />
+        ) : (
+          <h1 className="sphot-title">{snap.item.title}</h1>
+        )}
+      </button>
+
       {snap.posterSrc && (
         <button
           type="button"
@@ -479,26 +511,6 @@ export function SpotlightHero({
       )}
 
       <div className="sphot-info">
-        <button
-          type="button"
-          className={`sphot-title-btn${snap.logoSrc ? " has-logo" : ""}`}
-          title={isGhost ? undefined : "查看详情"}
-          aria-label={isGhost ? undefined : `查看「${snap.item.title}」详情`}
-          tabIndex={isGhost ? -1 : 0}
-          onClick={isGhost ? undefined : () => onDetail(snap.item)}
-        >
-          {snap.logoSrc ? (
-            <img
-              className="sphot-logo"
-              src={snap.logoSrc}
-              alt={isGhost ? "" : snap.item.title}
-              draggable={false}
-            />
-          ) : (
-            <h1 className="sphot-title">{snap.item.title}</h1>
-          )}
-        </button>
-
         <SpotlightMetaBar meta={snap.meta} segments={snap.segments} />
 
         {snap.item.overview ? (

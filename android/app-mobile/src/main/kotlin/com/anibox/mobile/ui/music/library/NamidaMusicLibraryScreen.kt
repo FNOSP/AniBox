@@ -91,6 +91,7 @@ import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.music.components.MusicAddToPlaylistSheet
 import com.anibox.mobile.ui.music.components.MusicCreatePlaylistDialog
 import com.anibox.mobile.ui.music.components.MusicImportPlaylistDialog
+import com.anibox.mobile.ui.music.components.MusicOnlineDisclaimerDialog
 import com.anibox.mobile.ui.music.components.NamidaAlbumCard
 import com.anibox.mobile.ui.music.components.NamidaChip
 import com.anibox.mobile.ui.music.components.NamidaMultiArtworkGrid
@@ -169,8 +170,16 @@ fun NamidaMusicLibraryScreen(
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var editingPlaylist by remember { mutableStateOf<LocalMusicPlaylistEntry?>(null) }
     var showImportPlaylist by remember { mutableStateOf(false) }
+    var showOnlineTermsDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(session?.musicToken, session?.server, refreshSignal, nasRev) {
+    LaunchedEffect(
+        session?.musicToken,
+        session?.server,
+        refreshSignal,
+        nasRev,
+        musicUiSettings.onlineModeTermsAccepted,
+        musicUiSettings.homeMode,
+    ) {
         snapshot = repository.loadHomeSnapshot()
     }
 
@@ -422,11 +431,8 @@ fun NamidaMusicLibraryScreen(
                                     // 歌单管理头（左：歌单占 2 份 + 主页模式切换占 1 份；右：「导入」+ 最右侧「新建」）
                                     item(key = "nlib_pl_count") {
                                         val totalPlaylistCount = 1 + userLocalPlaylists.size + externalPlaylists.size
-                                        val showingOnlineHome = when (musicUiSettings.homeMode) {
-                                            MusicHomeMode.ONLINE -> true
-                                            MusicHomeMode.FN_NATIVE -> false
-                                            MusicHomeMode.AUTO -> snapshot.onlineSourceReady
-                                        }
+                                        val showingOnlineHome = musicUiSettings.onlineModeTermsAccepted &&
+                                            musicUiSettings.homeMode == MusicHomeMode.ONLINE
                                         val chipShape = RoundedCornerShape(10.dp)
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -478,17 +484,20 @@ fun NamidaMusicLibraryScreen(
                                                         .weight(1f)
                                                         .height(34.dp)
                                                         .yumaClickable(pressedScale = 0.94f) {
-                                                            val next = MusicUiPreferences.toggleHomeMode(
-                                                                context = context,
-                                                                currentlyShowingOnline = showingOnlineHome,
-                                                            )
-                                                            AniBoxToast.show(
-                                                                if (next == MusicHomeMode.FN_NATIVE) {
-                                                                    "已切换至原版音乐界面"
-                                                                } else {
-                                                                    "已切换至在线源界面"
-                                                                },
-                                                            )
+                                                            if (showingOnlineHome) {
+                                                                MusicUiPreferences.setHomeMode(context, MusicHomeMode.FN_NATIVE)
+                                                                AniBoxToast.show("已切换至原版音乐界面")
+                                                            } else if (!musicUiSettings.onlineModeTermsAccepted) {
+                                                                showOnlineTermsDialog = true
+                                                            } else {
+                                                                val nasStore = NasServiceStore(context)
+                                                                val cfg = nasStore.load()
+                                                                if (!cfg.useMusicOnline) {
+                                                                    nasStore.save(cfg.copy(useMusicOnline = true))
+                                                                }
+                                                                MusicUiPreferences.setHomeMode(context, MusicHomeMode.ONLINE)
+                                                                AniBoxToast.show("已切换至在线源界面")
+                                                            }
                                                         }
                                                         .clip(chipShape)
                                                         .background(colors.card)
@@ -824,6 +833,23 @@ fun NamidaMusicLibraryScreen(
                 onOpenPlaylist(created.toMusicPlaylist())
             },
         )
+
+        if (showOnlineTermsDialog) {
+            MusicOnlineDisclaimerDialog(
+                actionLabel = "确认并开启在线模式",
+                onConfirm = {
+                    showOnlineTermsDialog = false
+                    val nasStore = NasServiceStore(context)
+                    val cfg = nasStore.load()
+                    if (!cfg.useMusicOnline) {
+                        nasStore.save(cfg.copy(useMusicOnline = true))
+                    }
+                    MusicUiPreferences.acceptOnlineModeTermsAndEnableOnline(context)
+                    AniBoxToast.show("已同意条款并切换至在线源界面")
+                },
+                onDismiss = { showOnlineTermsDialog = false },
+            )
+        }
     }
 }
 

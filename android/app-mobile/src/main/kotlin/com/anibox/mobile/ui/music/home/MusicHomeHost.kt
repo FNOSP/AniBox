@@ -58,24 +58,24 @@ fun MusicHomeHost(
     var localRefresh by remember { mutableIntStateOf(0) }
     var snapshot by remember { mutableStateOf(MusicHomeSnapshot()) }
     var loading by remember { mutableStateOf(true) }
-    // 本地未配置或关闭开关时首帧零闪烁直接落入飞牛纯本地主页；已配置时先按探测结果收敛
-    var probedOnlineReady by remember(nasRev) {
-        mutableStateOf(repository.isOnlineModeConfiguredLocally())
-    }
 
-    LaunchedEffect(musicSession?.musicToken, musicSession?.server, refreshSignal, localRefresh, nasRev) {
+    LaunchedEffect(
+        musicSession?.musicToken,
+        musicSession?.server,
+        refreshSignal,
+        localRefresh,
+        nasRev,
+        uiSettings.onlineModeTermsAccepted,
+        uiSettings.homeMode,
+    ) {
         loading = true
         val loaded = repository.loadHomeSnapshot()
         snapshot = loaded
-        probedOnlineReady = loaded.onlineSourceReady
         loading = false
     }
 
-    val showOnlineHome = when (uiSettings.homeMode) {
-        MusicHomeMode.ONLINE -> true
-        MusicHomeMode.FN_NATIVE -> false
-        MusicHomeMode.AUTO -> probedOnlineReady
-    }
+    // 合规强守卫：初次打开一律默认原版飞牛界面，必须用户阅读并手动确认免责条款后才可进入在线源主页
+    val showOnlineHome = uiSettings.onlineModeTermsAccepted && uiSettings.homeMode == MusicHomeMode.ONLINE
 
     AnimatedContent(
         targetState = showOnlineHome,

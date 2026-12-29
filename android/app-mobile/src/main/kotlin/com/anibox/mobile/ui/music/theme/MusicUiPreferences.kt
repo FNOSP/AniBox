@@ -107,7 +107,7 @@ enum class MusicHomeMode(val id: String, val label: String) {
 
     companion object {
         fun fromId(raw: String?): MusicHomeMode =
-            entries.firstOrNull { it.id == raw?.trim()?.lowercase() } ?: AUTO
+            entries.firstOrNull { it.id == raw?.trim()?.lowercase() } ?: FN_NATIVE
     }
 }
 
@@ -155,8 +155,10 @@ data class MusicPlayerUiSettings(
     val namidaVisualizerStyle: NamidaVisualizerStyle = NamidaVisualizerStyle.OUTLINE_AND_GLOW,
     // 首页每日推荐与榜单当前选中的音乐软件源
     val onlineFeedSource: MusicOnlineFeedSource = MusicOnlineFeedSource.NETEASE,
-    // 音乐主页界面模式（自动 / 原版飞牛界面 / 在线源界面）
-    val homeMode: MusicHomeMode = MusicHomeMode.AUTO,
+    // 音乐主页界面模式（默认初次打开为原版飞牛界面，在线模式需手动同意条款后开启）
+    val homeMode: MusicHomeMode = MusicHomeMode.FN_NATIVE,
+    // 是否已阅读并手动确认「在线音乐模式免责声明」条款
+    val onlineModeTermsAccepted: Boolean = false,
     // 音乐通知栏控件皮肤样式（清透融合 / 专辑染色 / 系统原生）
     val notificationStyle: MusicNotificationStyle = MusicNotificationStyle.CLEAN_ADAPTIVE,
 )
@@ -185,6 +187,7 @@ object MusicUiPreferences {
     private const val KEY_NAMIDA_VISUALIZER = "namida_visualizer"
     private const val KEY_ONLINE_FEED_SOURCE = "online_feed_source"
     private const val KEY_HOME_MODE = "home_mode"
+    private const val KEY_ONLINE_TERMS_ACCEPTED = "online_mode_terms_accepted"
     private const val KEY_NOTIFICATION_STYLE = "notification_style"
 
     @Volatile
@@ -222,8 +225,9 @@ object MusicUiPreferences {
                     sp.getString(KEY_ONLINE_FEED_SOURCE, MusicOnlineFeedSource.NETEASE.id),
                 ),
                 homeMode = MusicHomeMode.fromId(
-                    sp.getString(KEY_HOME_MODE, MusicHomeMode.AUTO.id),
+                    sp.getString(KEY_HOME_MODE, MusicHomeMode.FN_NATIVE.id),
                 ),
+                onlineModeTermsAccepted = sp.getBoolean(KEY_ONLINE_TERMS_ACCEPTED, false),
                 notificationStyle = MusicNotificationStyle.fromId(
                     sp.getString(KEY_NOTIFICATION_STYLE, MusicNotificationStyle.CLEAN_ADAPTIVE.id),
                 ),
@@ -257,12 +261,21 @@ object MusicUiPreferences {
             .putString(KEY_NAMIDA_VISUALIZER, next.namidaVisualizerStyle.id)
             .putString(KEY_ONLINE_FEED_SOURCE, next.onlineFeedSource.id)
             .putString(KEY_HOME_MODE, next.homeMode.id)
+            .putBoolean(KEY_ONLINE_TERMS_ACCEPTED, next.onlineModeTermsAccepted)
             .putString(KEY_NOTIFICATION_STYLE, next.notificationStyle.id)
             .apply()
     }
 
     fun setHomeMode(context: Context, mode: MusicHomeMode) {
         update(context) { it.copy(homeMode = mode) }
+    }
+
+    fun acceptOnlineModeTerms(context: Context) {
+        update(context) { it.copy(onlineModeTermsAccepted = true) }
+    }
+
+    fun acceptOnlineModeTermsAndEnableOnline(context: Context) {
+        update(context) { it.copy(onlineModeTermsAccepted = true, homeMode = MusicHomeMode.ONLINE) }
     }
 
     fun setNotificationStyle(context: Context, style: MusicNotificationStyle) {

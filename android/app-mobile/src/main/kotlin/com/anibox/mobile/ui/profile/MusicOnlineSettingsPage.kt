@@ -43,6 +43,8 @@ import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.music.data.MusicOnlineClient
 import com.anibox.mobile.music.data.MusicOnlineStatus
 import com.anibox.mobile.ui.components.AniBoxToast
+import com.anibox.mobile.ui.music.components.MusicOnlineDisclaimerDialog
+import com.anibox.mobile.ui.music.theme.MusicHomeMode
 import com.anibox.mobile.ui.music.theme.MusicPlayerStyle
 import com.anibox.mobile.ui.music.theme.MusicUiPreferences
 import com.anibox.mobile.ui.theme.AniBoxColors
@@ -81,6 +83,7 @@ fun MusicOnlineSettingsPage(
 
     var debugging by remember { mutableStateOf(false) }
     var debugReport by remember { mutableStateOf<NasDebugReport?>(null) }
+    var showOnlineTermsDialog by remember { mutableStateOf(false) }
 
     fun persist(next: NasServiceConfig) {
         config = next
@@ -319,15 +322,36 @@ fun MusicOnlineSettingsPage(
                         )
                     }
                     Switch(
-                        checked = config.useMusicOnline,
+                        checked = config.useMusicOnline && musicUiSettings.onlineModeTermsAccepted,
                         onCheckedChange = { on ->
-                            persist(config.copy(useMusicOnline = on))
-                            probeNow()
+                            if (on && !musicUiSettings.onlineModeTermsAccepted) {
+                                showOnlineTermsDialog = true
+                            } else {
+                                persist(config.copy(useMusicOnline = on))
+                                if (!on) {
+                                    MusicUiPreferences.setHomeMode(context, MusicHomeMode.FN_NATIVE)
+                                }
+                                probeNow()
+                            }
                         },
                         colors = SwitchDefaults.colors(
                             checkedTrackColor = palette.primary,
                             checkedThumbColor = Color.White,
                         ),
+                    )
+                }
+
+                if (showOnlineTermsDialog) {
+                    MusicOnlineDisclaimerDialog(
+                        actionLabel = "确认并启用在线音乐源",
+                        onConfirm = {
+                            showOnlineTermsDialog = false
+                            MusicUiPreferences.acceptOnlineModeTerms(context)
+                            persist(config.copy(useMusicOnline = true))
+                            probeNow()
+                            AniBoxToast.show("已同意条款并启用在线音乐源")
+                        },
+                        onDismiss = { showOnlineTermsDialog = false },
                     )
                 }
 

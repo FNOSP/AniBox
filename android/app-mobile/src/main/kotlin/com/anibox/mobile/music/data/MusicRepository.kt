@@ -14,6 +14,7 @@ import com.anibox.core.model.MusicSysConfig
 import com.anibox.core.model.MusicTrack
 import com.anibox.core.model.MusicTrackSource
 import com.anibox.core.network.FnMusicApiClient
+import com.anibox.mobile.ui.music.theme.MusicUiPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -34,11 +35,15 @@ class MusicRepository(
     val onlineClient: MusicOnlineClient = MusicOnlineClient(context),
     val localPlaylists: LocalMusicPlaylistStore = LocalMusicPlaylistStore(context),
 ) {
+    private val appContext = context.applicationContext
     private val knownMetaByGuid = ConcurrentHashMap<String, MusicTrack>()
 
     fun currentSession(): MusicSession? = sessionStore.load()
 
-    fun isOnlineModeConfiguredLocally(): Boolean = onlineClient.isPaired()
+    fun isOnlineModeConfiguredLocally(): Boolean {
+        MusicUiPreferences.ensureLoaded(appContext)
+        return MusicUiPreferences.settings.value.onlineModeTermsAccepted && onlineClient.isPaired()
+    }
 
     suspend fun probeSysConfig(rawServer: String): Result<MusicSysConfig> =
         apiClient.fetchSysConfig(rawServer)
@@ -130,9 +135,16 @@ class MusicRepository(
 
     suspend fun loadHomeSnapshot(): MusicHomeSnapshot = coroutineScope {
         val session = sessionStore.load()
-        val onlineStatusDef = async { onlineClient.probeStatus() }
-        val onlineHotDef = async { onlineClient.fetchHotTracks("热门华语").getOrDefault(emptyList()) }
-        val onlinePlsDef = async { onlineClient.fetchImportedPlaylists().getOrDefault(emptyList()) }
+        val allowOnline = isOnlineModeConfiguredLocally()
+        val onlineStatusDef = async {
+            if (allowOnline) onlineClient.probeStatus() else MusicOnlineStatus(ready = false, message = "未开启在线音乐模式")
+        }
+        val onlineHotDef = async {
+            if (allowOnline) onlineClient.fetchHotTracks("热门华语").getOrDefault(emptyList()) else emptyList()
+        }
+        val onlinePlsDef = async {
+            if (allowOnline) onlineClient.fetchImportedPlaylists().getOrDefault(emptyList()) else emptyList()
+        }
 
         if (session == null || !session.isValid) {
             val st = onlineStatusDef.await()
@@ -369,7 +381,13 @@ class MusicRepository(
                 null
             }
         }
-        val onlineDef = async { onlineClient.searchTracks(q) }
+        val onlineDef = async {
+            if (isOnlineModeConfiguredLocally()) {
+                onlineClient.searchTracks(q)
+            } else {
+                Result.success(emptyList())
+            }
+        }
         val fn = fnDef.await()
         val onlineRes = onlineDef.await()
         MusicSearchResult(

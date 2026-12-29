@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
@@ -99,7 +98,6 @@ fun FnMusicNativeHomeScreen(
     engine: MusicPlaybackEngine,
     colors: NamidaColorScheme,
     scrollToTopSignal: Int = 0,
-    onSwitchToOnlineHome: (() -> Unit)? = null,
     onRefresh: () -> Unit,
     onOpenLogin: () -> Unit,
     onOpenFavorites: () -> Unit,
@@ -174,65 +172,35 @@ fun FnMusicNativeHomeScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // 1. 顶栏：与汉堡键 0px 对齐，标题「飞牛音乐」，右侧一键切在线源 + 播放器风格切换 + 飞牛同款圆形玻璃搜索键
+            // 1. 顶栏：与汉堡键 0px 对齐，标题「音乐」，右侧播放器风格切换 + 飞牛同款圆形玻璃搜索键
             item(key = "fn_home_header") {
                 val playerShortLabel = if (uiSettings.playerStyle == com.anibox.mobile.ui.music.theme.MusicPlayerStyle.NAMIDA) "Namida" else "Yuma"
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .displayCutoutPadding()
-                        .padding(start = 62.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
+                        .padding(start = 62.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(40.dp),
                     ) {
                         Text(
-                            text = "飞牛音乐",
-                            fontSize = 21.sp,
+                            text = "音乐",
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                             color = colors.textLarge,
                             maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
 
                         val styleShape = RoundedCornerShape(12.dp)
-                        if (onSwitchToOnlineHome != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier
-                                    .yumaClickable(pressedScale = 0.92f, onClick = onSwitchToOnlineHome)
-                                    .clip(styleShape)
-                                    .background(searchBtnBg)
-                                    .border(0.8.dp, colors.glassBorder, styleShape)
-                                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = "切换在线源界面",
-                                    tint = FnMusicHomePalette.BrandRed,
-                                    modifier = Modifier.size(13.5.dp),
-                                )
-                                Text(
-                                    text = "在线源",
-                                    fontFamily = NamidaLexendFont,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.5.sp,
-                                    color = colors.textLarge,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .yumaClickable(pressedScale = 0.92f) {
                                     val next = MusicUiPreferences.togglePlayerStyle(context)
@@ -241,19 +209,19 @@ fun FnMusicNativeHomeScreen(
                                 .clip(styleShape)
                                 .background(searchBtnBg)
                                 .border(0.8.dp, colors.glassBorder, styleShape)
-                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SwapHoriz,
                                 contentDescription = "切换播放器风格",
                                 tint = FnMusicHomePalette.BrandRed,
-                                modifier = Modifier.size(13.5.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                             Text(
                                 text = playerShortLabel,
                                 fontFamily = NamidaLexendFont,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 color = colors.textLarge,
                                 maxLines = 1,
                                 softWrap = false,
@@ -264,7 +232,7 @@ fun FnMusicNativeHomeScreen(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
                                 .yumaClickable(pressedScale = 0.90f) { showLocalSearch = true }
                                 .clip(CircleShape)
                                 .background(searchBtnBg)
@@ -274,7 +242,7 @@ fun FnMusicNativeHomeScreen(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = "搜索本地音乐",
                                 tint = colors.textLarge,
-                                modifier = Modifier.size(19.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }

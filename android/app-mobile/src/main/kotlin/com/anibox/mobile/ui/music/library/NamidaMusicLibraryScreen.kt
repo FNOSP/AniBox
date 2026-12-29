@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,6 +70,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +99,8 @@ import com.anibox.mobile.ui.music.components.NamidaTrackTile
 import com.anibox.mobile.ui.music.components.YumaCoverImage
 import com.anibox.mobile.ui.music.components.resolveTrackCoverForUi
 import com.anibox.mobile.ui.music.player.namida.NamidaTrackActionDialog
+import com.anibox.mobile.ui.music.theme.MusicHomeMode
+import com.anibox.mobile.ui.music.theme.MusicUiPreferences
 import com.anibox.mobile.ui.music.theme.NamidaColorScheme
 import com.anibox.mobile.ui.music.theme.NamidaDimens
 import com.anibox.mobile.ui.music.theme.NamidaLexendFont
@@ -139,10 +143,12 @@ fun NamidaMusicLibraryScreen(
     onExpandPlayer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val session by repository.sessionStore.session.collectAsState()
     val playbackState by engine.state.collectAsState()
     val localPlaylistsSnap by repository.localPlaylists.state.collectAsState()
+    val musicUiSettings by MusicUiPreferences.settings.collectAsState()
     val nasRev by NasServiceStore.configRevision.collectAsState()
 
     var snapshot by remember { mutableStateOf(MusicHomeSnapshot()) }
@@ -413,12 +419,18 @@ fun NamidaMusicLibraryScreen(
                                         }
                                     }
 
-                                    // 歌单管理头（左侧宽裕歌单统计区防多歌单溢出；右侧「导入」+ 最右侧「新建」）
+                                    // 歌单管理头（左：歌单占 2 份 + 主页模式切换占 1 份；右：「导入」+ 最右侧「新建」）
                                     item(key = "nlib_pl_count") {
                                         val totalPlaylistCount = 1 + userLocalPlaylists.size + externalPlaylists.size
+                                        val showingOnlineHome = when (musicUiSettings.homeMode) {
+                                            MusicHomeMode.ONLINE -> true
+                                            MusicHomeMode.FN_NATIVE -> false
+                                            MusicHomeMode.AUTO -> snapshot.onlineSourceReady
+                                        }
+                                        val chipShape = RoundedCornerShape(10.dp)
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 14.dp, vertical = 2.dp),
@@ -427,28 +439,79 @@ fun NamidaMusicLibraryScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(colors.card)
-                                                    .border(0.8.dp, colors.glassBorder, RoundedCornerShape(10.dp))
-                                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                                    .weight(1f),
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.LibraryMusic,
-                                                    contentDescription = null,
-                                                    tint = colors.iconTinted,
-                                                    modifier = Modifier.size(15.dp),
-                                                )
-                                                Text(
-                                                    text = "歌单（$totalPlaylistCount）",
-                                                    fontFamily = NamidaLexendFont,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 12.5.sp,
-                                                    color = colors.textLarge,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
+                                                // 歌单统计（占 2 份）
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                    modifier = Modifier
+                                                        .weight(2f)
+                                                        .height(34.dp)
+                                                        .clip(chipShape)
+                                                        .background(colors.card)
+                                                        .border(0.8.dp, colors.glassBorder, chipShape)
+                                                        .padding(horizontal = 10.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.LibraryMusic,
+                                                        contentDescription = null,
+                                                        tint = colors.iconTinted,
+                                                        modifier = Modifier.size(15.dp),
+                                                    )
+                                                    Text(
+                                                        text = "歌单（$totalPlaylistCount）",
+                                                        fontFamily = NamidaLexendFont,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 12.sp,
+                                                        color = colors.textLarge,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                // 原版 / 在线源主页切换按钮（占 1 份，紧贴歌单右侧）
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(34.dp)
+                                                        .yumaClickable(pressedScale = 0.94f) {
+                                                            val next = MusicUiPreferences.toggleHomeMode(
+                                                                context = context,
+                                                                currentlyShowingOnline = showingOnlineHome,
+                                                            )
+                                                            AniBoxToast.show(
+                                                                if (next == MusicHomeMode.FN_NATIVE) {
+                                                                    "已切换至原版音乐界面"
+                                                                } else {
+                                                                    "已切换至在线源界面"
+                                                                },
+                                                            )
+                                                        }
+                                                        .clip(chipShape)
+                                                        .background(colors.card)
+                                                        .border(0.8.dp, colors.glassBorder, chipShape)
+                                                        .padding(horizontal = 4.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.SwapHoriz,
+                                                        contentDescription = "切换原版与在线源主页",
+                                                        tint = colors.primary,
+                                                        modifier = Modifier.size(13.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(2.dp))
+                                                    Text(
+                                                        text = if (showingOnlineHome) "在线" else "原版",
+                                                        fontFamily = NamidaLexendFont,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 11.5.sp,
+                                                        color = colors.textLarge,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                    )
+                                                }
                                             }
                                             NamidaChip(
                                                 text = "导入",

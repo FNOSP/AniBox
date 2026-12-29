@@ -756,6 +756,52 @@ func (n *neteaseNativeClient) GetLyrics(ctx context.Context, trackID string) (st
 	return anyToString(lrcObj["lyric"]), anyToString(tlrcObj["lyric"]), nil
 }
 
+// FetchSongsDetail 批量按网易云歌曲 ID 查询真实元信息（歌名、歌手、专辑、封面、时长），
+// 用于手机端自动补全飞牛播放历史中缺失标题与艺术家的 online:netease:* / online:lx:wy:* 曲目。
+func (n *neteaseNativeClient) FetchSongsDetail(ctx context.Context, ids []string) ([]MusicOnlineTrack, error) {
+	clean := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		if _, err := strconv.ParseInt(id, 10, 64); err != nil {
+			continue
+		}
+		seen[id] = true
+		clean = append(clean, id)
+		if len(clean) >= 50 {
+			break
+		}
+	}
+	if len(clean) == 0 {
+		return []MusicOnlineTrack{}, nil
+	}
+	cItems := make([]map[string]int64, 0, len(clean))
+	for _, id := range clean {
+		num, _ := strconv.ParseInt(id, 10, 64)
+		cItems = append(cItems, map[string]int64{"id": num})
+	}
+	cRaw, _ := json.Marshal(cItems)
+	obj, err := n.eapiPost(ctx, "/api/v3/song/detail", map[string]any{
+		"c": string(cRaw),
+	})
+	if err != nil {
+		return nil, err
+	}
+	rows, _ := obj["songs"].([]any)
+	out := make([]MusicOnlineTrack, 0, len(rows))
+	for _, r := range rows {
+		if m, ok := r.(map[string]any); ok {
+			if tr, ok2 := parseNeteaseSongMap(m); ok2 {
+				out = append(out, tr)
+			}
+		}
+	}
+	return out, nil
+}
+
 func anyToInt64(v any) int64 {
 	switch x := v.(type) {
 	case float64:

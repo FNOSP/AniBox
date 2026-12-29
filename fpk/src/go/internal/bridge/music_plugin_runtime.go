@@ -69,7 +69,7 @@ type MusicCommunityPreset struct {
 var musicCommunityPresets = []MusicCommunityPreset{
 	{
 		ID:          "lumen-lx",
-		Name:        "拾光音源 · LX 五平台一体",
+		Name:        "拾光音源 LX 五平台一体",
 		Repo:        "Miao-moe/Lumen-Music-Source",
 		Kind:        "lx",
 		Description: "覆盖网易/QQ/酷狗/酷我/咪咕五平台，支持无损/Hi-Res 优先与失效自动降级",
@@ -82,7 +82,7 @@ var musicCommunityPresets = []MusicCommunityPreset{
 	},
 	{
 		ID:          "lumen-mf",
-		Name:        "拾光音源 · MusicFree 订阅（5 插件）",
+		Name:        "拾光音源 MusicFree 订阅（5 插件）",
 		Repo:        "Miao-moe/Lumen-Music-Source",
 		Kind:        "musicfree-sub",
 		Description: "MusicFree 官方单平台插件集合（网易/QQ/酷狗/酷我/咪咕），支持搜歌、取流与歌词",
@@ -95,7 +95,7 @@ var musicCommunityPresets = []MusicCommunityPreset{
 	},
 	{
 		ID:          "pdone-allinone",
-		Name:        "pdone 洛雪聚合源 · All in One",
+		Name:        "pdone 洛雪聚合源 All in One",
 		Repo:        "pdone/lx-music-source",
 		Kind:        "lx",
 		Description: "整合仓库内全部可用 LX 音源，播放时按实时可用性自动切换回退",
@@ -108,7 +108,7 @@ var musicCommunityPresets = []MusicCommunityPreset{
 	},
 	{
 		ID:          "huibq-lx",
-		Name:        "Huibq Keep-Alive · LX 音源",
+		Name:        "Huibq Keep-Alive LX 音源",
 		Repo:        "Huibq/keep-alive",
 		Kind:        "lx",
 		Description: "长期维护的 LX 洛雪五平台自定义音源脚本",
@@ -121,7 +121,7 @@ var musicCommunityPresets = []MusicCommunityPreset{
 	},
 	{
 		ID:          "huibq-mf",
-		Name:        "Huibq Keep-Alive · MusicFree 订阅",
+		Name:        "Huibq Keep-Alive MusicFree 订阅",
 		Repo:        "Huibq/keep-alive",
 		Kind:        "musicfree-sub",
 		Description: "小秋/小蜗/小芸/小枸/小蜜五平台 MusicFree 插件订阅集合",
@@ -134,7 +134,7 @@ var musicCommunityPresets = []MusicCommunityPreset{
 	},
 	{
 		ID:          "playlistout-native",
-		Name:        "PlaylistOut · 多平台歌单解析（已内置）",
+		Name:        "PlaylistOut 多平台歌单解析",
 		Repo:        "LengxiQwQ/playlistout",
 		Kind:        "builtin",
 		Description: "参考 playlistout 内置 Go 原生解析网易云 / QQ / 汽水 / 酷狗 / 酷我歌单分享链接",
@@ -144,7 +144,7 @@ var musicCommunityPresets = []MusicCommunityPreset{
 	},
 	{
 		ID:          "musicdl-native",
-		Name:        "MusicDL / fnos-music-ext · 多平台聚合引擎（已内置）",
+		Name:        "MusicDL / fnos-music-ext 多平台聚合引擎",
 		Repo:        "CharlesPikachu/musicdl",
 		Kind:        "builtin",
 		Description: "参考 musicdl 与 fnos-music-ext 内置网易云扫码、QQ 原生搜索、多平台并发聚合与边听边存",

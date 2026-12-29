@@ -194,7 +194,13 @@ func (b *Bridge) musicOnlineUpstreamBase(cfg MusicOnlineConfig) string {
 }
 
 func (b *Bridge) fetchUpstreamJSON(rawURL string) ([]byte, int, error) {
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	return b.fetchUpstreamJSONWithContext(ctx, rawURL)
+}
+
+func (b *Bridge) fetchUpstreamJSONWithContext(ctx context.Context, rawURL string) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -256,8 +262,9 @@ func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source st
 	}
 
 	// 智能聚合模式：参考 musicdl / fnos-music-ext，并发融合插件 + 原生网易云 + 原生 QQ + GDStudio
+	// 为每个子源加独立短超时，防止任一上游（如 GDStudio）卡顿拖垮整次搜索超时。
 	if cfg.Provider == "auto" || src == "all" {
-		ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 		defer cancel()
 
 		var wg sync.WaitGroup
@@ -268,7 +275,9 @@ func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source st
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			res := b.searchMusicViaMusicFreePlugins(ctx, q, src, page)
+			pCtx, pCancel := context.WithTimeout(ctx, 6*time.Second)
+			defer pCancel()
+			res := b.searchMusicViaMusicFreePlugins(pCtx, q, src, page)
 			if len(res) > 0 {
 				mu.Lock()
 				pluginTracks = res
@@ -281,11 +290,13 @@ func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source st
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if res, err := b.neteaseClient().Search(ctx, q, page, count); err == nil && len(res) > 0 {
+				nCtx, nCancel := context.WithTimeout(ctx, 5*time.Second)
+				defer nCancel()
+				if res, err := b.neteaseClient().Search(nCtx, q, page, count); err == nil && len(res) > 0 {
 					mu.Lock()
 					neteaseTracks = res
 					mu.Unlock()
-				} else if fb, fbErr := b.fallbackNeteaseSearch(q, page, count); fbErr == nil && len(fb) > 0 {
+				} else if fb, fbErr := b.fallbackNeteaseSearchWithContext(nCtx, q, page, count); fbErr == nil && len(fb) > 0 {
 					mu.Lock()
 					neteaseTracks = fb
 					mu.Unlock()
@@ -298,7 +309,9 @@ func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source st
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if res, err := b.searchQQMusicNative(ctx, q, page, count); err == nil && len(res) > 0 {
+				qCtx, qCancel := context.WithTimeout(ctx, 5*time.Second)
+				defer qCancel()
+				if res, err := b.searchQQMusicNative(qCtx, q, page, count); err == nil && len(res) > 0 {
 					mu.Lock()
 					qqTracks = res
 					mu.Unlock()
@@ -306,7 +319,7 @@ func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source st
 			}()
 		}
 
-		// 4) GDStudio / Meting 聚合兜底（覆盖酷狗/酷我/咪咕/JOOX/Tidal/YTMusic 等）
+		// 4) GDStudio / Meting 聚合兜底（覆盖酷狗/酷我/咪咕/JOOX/Tidal/YTMusic 等，4 秒独立上限绝不拖死搜索）
 		gdSrc := src
 		if gdSrc == "all" {
 			gdSrc = "kuwo"
@@ -314,7 +327,9 @@ func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source st
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if res, err := b.searchViaGDStudioOrMeting(cfg, q, gdSrc, page, count); err == nil && len(res) > 0 {
+			gCtx, gCancel := context.WithTimeout(ctx, 4*time.Second)
+			defer gCancel()
+			if res, err := b.searchViaGDStudioOrMetingWithContext(gCtx, cfg, q, gdSrc, page, count); err == nil && len(res) > 0 {
 				mu.Lock()
 				gdTracks = res
 				mu.Unlock()
@@ -357,6 +372,12 @@ func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source st
 }
 
 func (b *Bridge) searchViaGDStudioOrMeting(cfg MusicOnlineConfig, q, src string, page, count int) ([]MusicOnlineTrack, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	return b.searchViaGDStudioOrMetingWithContext(ctx, cfg, q, src, page, count)
+}
+
+func (b *Bridge) searchViaGDStudioOrMetingWithContext(ctx context.Context, cfg MusicOnlineConfig, q, src string, page, count int) ([]MusicOnlineTrack, error) {
 	base := b.musicOnlineUpstreamBase(cfg)
 	var list []MusicOnlineTrack
 	if cfg.Provider == "meting" && cfg.CustomAPI != "" {
@@ -369,7 +390,7 @@ func (b *Bridge) searchViaGDStudioOrMeting(cfg MusicOnlineConfig, q, src string,
 		qs.Set("type", "search")
 		qs.Set("id", q)
 		u.RawQuery = qs.Encode()
-		body, st, err := b.fetchUpstreamJSON(u.String())
+		body, st, err := b.fetchUpstreamJSONWithContext(ctx, u.String())
 		if err != nil {
 			return nil, err
 		}
@@ -424,12 +445,12 @@ func (b *Bridge) searchViaGDStudioOrMeting(cfg MusicOnlineConfig, q, src string,
 	qs.Set("count", strconv.Itoa(count))
 	qs.Set("pages", strconv.Itoa(page))
 	u.RawQuery = qs.Encode()
-	body, st, err := b.fetchUpstreamJSON(u.String())
+	body, st, err := b.fetchUpstreamJSONWithContext(ctx, u.String())
 	if err != nil {
 		return nil, err
 	}
 	if st >= 400 {
-		if fallback, fbErr := b.fallbackNeteaseSearch(q, page, count); fbErr == nil && len(fallback) > 0 {
+		if fallback, fbErr := b.fallbackNeteaseSearchWithContext(ctx, q, page, count); fbErr == nil && len(fallback) > 0 {
 			return fallback, nil
 		}
 		return nil, fmt.Errorf("上游音乐源返回 HTTP %d", st)
@@ -480,12 +501,18 @@ func (b *Bridge) searchViaGDStudioOrMeting(cfg MusicOnlineConfig, q, src string,
 }
 
 func (b *Bridge) fallbackNeteaseSearch(q string, page, count int) ([]MusicOnlineTrack, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return b.fallbackNeteaseSearchWithContext(ctx, q, page, count)
+}
+
+func (b *Bridge) fallbackNeteaseSearchWithContext(ctx context.Context, q string, page, count int) ([]MusicOnlineTrack, error) {
 	offset := (page - 1) * count
 	rawURL := fmt.Sprintf(
 		"https://music.163.com/api/search/get/web?s=%s&type=1&offset=%d&limit=%d",
 		url.QueryEscape(q), offset, count,
 	)
-	body, st, err := b.fetchUpstreamJSON(rawURL)
+	body, st, err := b.fetchUpstreamJSONWithContext(ctx, rawURL)
 	if err != nil || st >= 400 {
 		return nil, fmt.Errorf("netease fallback failed: status=%d err=%v", st, err)
 	}
@@ -1363,16 +1390,89 @@ func (b *Bridge) handleV1MusicOnline(w http.ResponseWriter, r *http.Request) {
 				enabledCount++
 			}
 		}
+		nodePath, nodeVer := b.detectMusicNodeBinary()
+		acct := b.neteaseClient().CachedStatus()
+		playlists := b.ListImportedPlaylists()
+		savedList, savedBytes := b.ListSavedMusicTracks()
 		writeClientAPIJSON(w, map[string]any{
-			"enabled":        cfg.Enabled,
-			"provider":       cfg.Provider,
-			"source":         cfg.Source,
-			"quality":        cfg.Quality,
-			"ready":          cfg.Enabled,
-			"pluginCount":    enabledCount,
-			"neteaseLoggedIn": b.neteaseClient().CachedStatus().LoggedIn,
-			"saveOnPlay":     cfg.SaveOnPlay,
+			"enabled":          cfg.Enabled,
+			"provider":         cfg.Provider,
+			"source":           cfg.Source,
+			"quality":          cfg.Quality,
+			"ready":            cfg.Enabled,
+			"endpoint":         "/api/v1/music-online",
+			"nodeReady":        nodePath != "",
+			"nodeVersion":      nodeVer,
+			"pluginCount":      enabledCount,
+			"totalPlugins":     len(plugins),
+			"neteaseLoggedIn":  acct.LoggedIn,
+			"neteaseNickname":  acct.Nickname,
+			"playlistCount":    len(playlists),
+			"savedCount":       len(savedList),
+			"savedBytes":       savedBytes,
+			"saveOnPlay":       cfg.SaveOnPlay,
+			"losslessFallback": cfg.LosslessFallback,
+			"localFirst":       cfg.LocalFirst,
 		})
+	case "detail":
+		rawIDs := strings.TrimSpace(r.URL.Query().Get("ids"))
+		if rawIDs == "" {
+			writeClientAPIJSON(w, map[string]any{"list": []MusicOnlineTrack{}})
+			return
+		}
+		parts := strings.Split(rawIDs, ",")
+		neteaseIDs := make([]string, 0, len(parts))
+		for _, p := range parts {
+			s := strings.TrimSpace(p)
+			if s == "" {
+				continue
+			}
+			// 兼容 online:netease:123 / online:lx:wy:123 / netease:123 / 纯数字 ID
+			lower := strings.ToLower(s)
+			switch {
+			case strings.HasPrefix(lower, "online:netease:"):
+				neteaseIDs = append(neteaseIDs, s[len("online:netease:"):])
+			case strings.HasPrefix(lower, "online:lx:wy:"):
+				neteaseIDs = append(neteaseIDs, s[len("online:lx:wy:"):])
+			case strings.HasPrefix(lower, "online:wy:"):
+				neteaseIDs = append(neteaseIDs, s[len("online:wy:"):])
+			case strings.HasPrefix(lower, "netease:"):
+				neteaseIDs = append(neteaseIDs, s[len("netease:"):])
+			case strings.HasPrefix(lower, "wy:"):
+				neteaseIDs = append(neteaseIDs, s[len("wy:"):])
+			default:
+				if _, err := strconv.ParseInt(s, 10, 64); err == nil {
+					neteaseIDs = append(neteaseIDs, s)
+				}
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		tracks, err := b.neteaseClient().FetchSongsDetail(ctx, neteaseIDs)
+		if err != nil {
+			writeClientAPIJSON(w, map[string]any{"list": []MusicOnlineTrack{}, "error": err.Error()})
+			return
+		}
+		writeClientAPIJSON(w, map[string]any{"list": tracks})
+	case "save":
+		if r.Method != http.MethodPost {
+			writeClientAPIError(w, http.StatusMethodNotAllowed, 4005, "仅支持 POST")
+			return
+		}
+		var req struct {
+			Track   MusicOnlineTrack `json:"track"`
+			Quality string           `json:"quality"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req); err != nil {
+			writeClientAPIError(w, http.StatusBadRequest, 4000, "请求体格式错误")
+			return
+		}
+		rec, err := b.SaveTrackToNASLibrary(r.Context(), cfg, req.Track, req.Quality)
+		if err != nil {
+			writeClientAPIError(w, http.StatusBadGateway, 5106, err.Error())
+			return
+		}
+		writeClientAPIJSON(w, map[string]any{"record": rec})
 	case "search":
 		if !cfg.Enabled {
 			writeClientAPIError(w, http.StatusServiceUnavailable, 5101, "NAS 服务端音乐源引擎未启用")

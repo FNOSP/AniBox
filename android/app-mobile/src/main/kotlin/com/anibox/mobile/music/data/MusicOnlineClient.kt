@@ -4,6 +4,7 @@ import android.content.Context
 import com.anibox.core.model.MusicArtistRef
 import com.anibox.core.model.MusicAudioSpec
 import com.anibox.core.model.MusicLyricsDocument
+import com.anibox.core.model.MusicPlaylist
 import com.anibox.core.model.MusicTrack
 import com.anibox.core.model.MusicTrackSource
 import com.anibox.core.network.FnMusicApiClient
@@ -13,40 +14,65 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 data class MusicOnlineStatus(
     val ready: Boolean = false,
     val paired: Boolean = false,
+    val enabledInApp: Boolean = true,
+    val endpointUrl: String = "",
     val provider: String = "",
     val source: String = "",
     val quality: String = "",
+    val pluginCount: Int = 0,
+    val totalPlugins: Int = 0,
+    val nodeReady: Boolean = false,
+    val neteaseLoggedIn: Boolean = false,
+    val neteaseNickname: String = "",
+    val playlistCount: Int = 0,
+    val savedCount: Int = 0,
+    val saveOnPlay: Boolean = false,
     val message: String = "",
 )
 
 /**
- * 服务器端在线音乐源客户端：
- * - 所有在线搜歌、热榜、封面代理、LRC 歌词与防盗链音频流均经由 AniBox NAS 服务端（`/api/v1/music-online/...`）提供；
- * - 复用 `NasServiceStore` 的 ABK1_ 签名协议，流/封面 URL 附带 `?token=` 供 Media3 与图片缓存直连。
+ * 服务器端「音乐源引擎」客户端：
+ * - 对接 AniBox NAS 服务端 `/api/v1/music-online/...`（LX/MusicFree 插件、网易云日推、多平台歌单、聚合搜歌、边听边存、批量元数据补全）；
+ * - 复用 `NasServiceStore` 的 ABK1_ 签名协议，音频流 URL 附带元信息参数以便 NAS 边听边存自动落盘封面与 `.lrc` 歌词。
  */
 class MusicOnlineClient(context: Context) {
     private val nasStore = NasServiceStore(context.applicationContext)
+    private val detailCache = ConcurrentHashMap<String, MusicTrack>()
 
-    fun isPaired(): Boolean = nasStore.load().isPairedReady()
+    fun isPaired(): Boolean = nasStore.load().isMusicOnlineReady()
+
+    fun currentEndpointUrl(): String = nasStore.load().effectiveMusicOnlineEndpoint()
 
     fun buildStreamUrl(track: MusicTrack): String {
         val cfg = nasStore.load()
-        if (!cfg.isPairedReady()) return ""
+        if (!cfg.isMusicOnlineReady()) return ""
         val base = cfg.normalizedBaseUrl()
-        val id = track.onlineUrlId.ifBlank { track.guid.removePrefix("online:") }
+        val id = track.onlineUrlId.ifBlank { track.guid.substringAfterLast(':') }
         val src = track.onlineSourcePlatform.ifBlank { "netease" }
         val tok = urlEncode(cfg.authCode.trim())
-        return "$base/api/v1/music-online/stream?id=${urlEncode(id)}&source=${urlEncode(src)}&token=$tok"
+        return buildString {
+            append(base)
+            append("/api/v1/music-online/stream?id=").append(urlEncode(id))
+            append("&source=").append(urlEncode(src))
+            append("&token=").append(tok)
+            if (track.title.isNotBlank()) append("&title=").append(urlEncode(track.title))
+            if (track.displayArtist.isNotBlank()) append("&artist=").append(urlEncode(track.displayArtist))
+            if (track.album.isNotBlank()) append("&album=").append(urlEncode(track.album))
+            if (track.coverUrl.startsWith("http")) append("&coverUrl=").append(urlEncode(track.coverUrl))
+        }
     }
 
     fun buildCoverUrl(cfg: NasServiceConfig, picId: String, source: String, directCover: String): String {
         if (directCover.startsWith("http://") || directCover.startsWith("https://")) return directCover
-        if (picId.isBlank() || !cfg.isPairedReady()) return ""
+        if (picId.isBlank() || !cfg.isMusicOnlineReady()) return ""
         val base = cfg.normalizedBaseUrl()
         val tok = urlEncode(cfg.authCode.trim())
         return "$base/api/v1/music-online/cover?picId=${urlEncode(picId)}&source=${urlEncode(source)}&size=500&token=$tok"
@@ -54,42 +80,84 @@ class MusicOnlineClient(context: Context) {
 
     suspend fun probeStatus(): MusicOnlineStatus = withContext(Dispatchers.IO) {
         val cfg = nasStore.load()
+        val endpoint = cfg.effectiveMusicOnlineEndpoint()
         if (!cfg.isPairedReady()) {
             return@withContext MusicOnlineStatus(
                 ready = false,
                 paired = false,
-                message = "请在「我的 → NAS 增强服务」配对服务端以启用在线音乐源",
+                enabledInApp = cfg.useMusicOnline,
+                endpointUrl = endpoint,
+                message = "请在「我的 → 音乐源引擎」接入 Web 端链接",
+            )
+        }
+        if (!cfg.useMusicOnline) {
+            return@withContext MusicOnlineStatus(
+                ready = false,
+                paired = true,
+                enabledInApp = false,
+                endpointUrl = endpoint,
+                message = "已在手机端暂停音乐源引擎联动",
             )
         }
         nasStore.musicOnlineSignedGet("/api/v1/music-online/status", timeoutMs = 6_000, cfg = cfg).fold(
             onSuccess = { data ->
                 val enabled = data.optBoolean("enabled", false)
-                val provider = data.optString("provider", "gdstudio")
-                val source = data.optString("source", "netease")
+                val provider = data.optString("provider", "auto")
+                val source = data.optString("source", "all")
                 val quality = data.optString("quality", "320")
+                val pluginCount = data.optInt("pluginCount", 0)
+                val totalPlugins = data.optInt("totalPlugins", pluginCount)
+                val nodeReady = data.optBoolean("nodeReady", false)
+                val neLogged = data.optBoolean("neteaseLoggedIn", false)
+                val neNick = data.optString("neteaseNickname", "")
+                val playlistCount = data.optInt("playlistCount", 0)
+                val savedCount = data.optInt("savedCount", 0)
+                val saveOnPlay = data.optBoolean("saveOnPlay", false)
+                val summary = if (enabled) {
+                    buildList {
+                        if (pluginCount > 0) add("$pluginCount 个插件")
+                        else add(if (provider == "auto") "多源聚合" else provider)
+                        if (neLogged && neNick.isNotBlank()) add("网易云 $neNick")
+                        add("${quality}k")
+                    }.joinToString(" / ")
+                } else {
+                    "请在 Web 端「音乐源引擎」开启服务"
+                }
                 MusicOnlineStatus(
                     ready = enabled,
                     paired = true,
+                    enabledInApp = true,
+                    endpointUrl = endpoint,
                     provider = provider,
                     source = source,
                     quality = quality,
-                    message = if (enabled) "服务端在线源已就绪（$source · ${quality}k）" else "请在 Web 端开启在线音乐源",
+                    pluginCount = pluginCount,
+                    totalPlugins = totalPlugins,
+                    nodeReady = nodeReady,
+                    neteaseLoggedIn = neLogged,
+                    neteaseNickname = neNick,
+                    playlistCount = playlistCount,
+                    savedCount = savedCount,
+                    saveOnPlay = saveOnPlay,
+                    message = summary,
                 )
             },
             onFailure = { err ->
                 val raw = err.message.orEmpty()
                 val friendly = when {
                     raw.contains("HTTP 404") || raw.contains("404") ->
-                        "NAS 服务端尚未升级至含在线音乐源的新版 fpk"
+                        "NAS 服务端尚未升级至含音乐源引擎的新版 fpk"
                     raw.contains("HTTP 401") || raw.contains("401") ->
                         "NAS 授权码已失效，请在设置中重新配对"
                     raw.contains("timed out", ignoreCase = true) || raw.contains("Timeout", ignoreCase = true) ->
-                        "连接 NAS 在线音乐源超时"
-                    else -> "在线音乐源暂不可用"
+                        "连接 NAS 音乐源引擎超时"
+                    else -> raw.ifBlank { "在线音乐源暂不可用" }
                 }
                 MusicOnlineStatus(
                     ready = false,
                     paired = true,
+                    enabledInApp = true,
+                    endpointUrl = endpoint,
                     message = friendly,
                 )
             },
@@ -99,14 +167,56 @@ class MusicOnlineClient(context: Context) {
     suspend fun fetchHotTracks(query: String = "热门华语"): Result<List<MusicTrack>> = withContext(Dispatchers.IO) {
         runCatching {
             val cfg = nasStore.load()
-            if (!cfg.isPairedReady()) return@runCatching emptyList()
+            if (!cfg.isMusicOnlineReady()) return@runCatching emptyList()
             val data = nasStore.musicOnlineSignedGet(
-                path = "/api/v1/music-online/hot",
+                path = "/api/v1/music-online/daily",
                 query = mapOf("q" to query),
-                timeoutMs = 15_000,
+                timeoutMs = 12_000,
                 cfg = cfg,
             ).getOrThrow()
             parseTracks(cfg, data.optJSONArray("list"))
+        }
+    }
+
+    suspend fun fetchImportedPlaylists(): Result<List<MusicPlaylist>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cfg = nasStore.load()
+            if (!cfg.isMusicOnlineReady()) return@runCatching emptyList()
+            val data = nasStore.musicOnlineSignedGet(
+                path = "/api/v1/music-online/playlists",
+                timeoutMs = 10_000,
+                cfg = cfg,
+            ).getOrThrow()
+            val arr = data.optJSONArray("list") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "").trim()
+                    val title = o.optString("title", "").trim()
+                    if (id.isEmpty() || title.isEmpty()) continue
+                    val tracks = parseTracks(cfg, o.optJSONArray("tracks"))
+                    val cover = o.optString("coverUrl", "").trim()
+                        .ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() }
+                    val platform = o.optString("platform", "").trim()
+                    val creator = o.optString("creator", "").trim()
+                    add(
+                        MusicPlaylist(
+                            guid = "nas_pl:$id",
+                            name = title,
+                            coverId = cover,
+                            coverUrl = cover,
+                            trackCount = o.optInt("trackCount", tracks.size).takeIf { it > 0 } ?: tracks.size,
+                            description = listOfNotNull(
+                                platform.takeIf { it.isNotBlank() }?.uppercase(),
+                                creator.takeIf { it.isNotBlank() }?.let { "创建者 $it" },
+                            ).joinToString(" / "),
+                            isOnlineImported = true,
+                            platform = platform,
+                            preloadedTracks = tracks,
+                        ),
+                    )
+                }
+            }
         }
     }
 
@@ -120,7 +230,8 @@ class MusicOnlineClient(context: Context) {
             val q = query.trim()
             if (q.isEmpty()) return@runCatching emptyList()
             val cfg = nasStore.load()
-            if (!cfg.isPairedReady()) error("未配对 AniBox NAS 增强服务")
+            if (!cfg.isPairedReady()) error("未接入 Web 端音乐源引擎")
+            if (!cfg.useMusicOnline) error("已在设置中关闭 NAS 音乐源引擎")
             val params = linkedMapOf(
                 "q" to q,
                 "page" to page.toString(),
@@ -137,11 +248,167 @@ class MusicOnlineClient(context: Context) {
         }
     }
 
+    suspend fun saveTrackToNas(track: MusicTrack): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cfg = nasStore.load()
+            if (!cfg.isMusicOnlineReady()) error("未接入 NAS 音乐源引擎")
+            val id = track.onlineUrlId.ifBlank { track.guid.substringAfterLast(':') }
+            val src = track.onlineSourcePlatform.ifBlank { "netease" }
+            val trackJson = JSONObject().apply {
+                put("id", id)
+                put("title", track.displayTitle)
+                put("artist", track.displayArtist)
+                put("album", track.album)
+                put("source", src)
+                put("picId", track.onlinePicId.ifBlank { track.coverId })
+                put("urlId", id)
+                put("lyricId", track.onlineLyricId.ifBlank { id })
+                put("coverUrl", track.coverUrl)
+                put("durationMs", track.durationMs)
+            }
+            val body = JSONObject().apply {
+                put("track", trackJson)
+            }
+            val data = nasStore.musicOnlineSignedPost(
+                path = "/api/v1/music-online/save",
+                bodyJson = body,
+                timeoutMs = 30_000,
+                cfg = cfg,
+            ).getOrThrow()
+            val rec = data.optJSONObject("record")
+            rec?.optString("title").orEmpty().ifBlank { track.displayTitle }
+        }
+    }
+
+    /**
+     * 批量补全飞牛播放历史中丢失标题/艺术家的 `online:netease:<id>` / `online:lx:wy:<id>` 曲目元信息：
+     * 1. 优先命中内存缓存；
+     * 2. 优先经 NAS 服务端 `/api/v1/music-online/detail` 一次批量查询；
+     * 3. 未接入 NAS 或旧版 fpk 返回 404 时，自动回落直连网易云公开 song/detail 接口补全。
+     */
+    suspend fun fetchTrackDetailsBatch(onlineGuids: List<String>): Map<String, MusicTrack> =
+        withContext(Dispatchers.IO) {
+            val guidToNeteaseId = linkedMapOf<String, String>()
+            val result = linkedMapOf<String, MusicTrack>()
+
+            onlineGuids.forEach { guid ->
+                val nid = extractNeteaseIdFromGuid(guid) ?: return@forEach
+                val cached = detailCache[nid]
+                if (cached != null) {
+                    result[guid] = cached
+                } else {
+                    guidToNeteaseId[guid] = nid
+                }
+            }
+            if (guidToNeteaseId.isEmpty()) return@withContext result
+
+            val uniqueIds = guidToNeteaseId.values.distinct().take(40)
+            var resolvedById: Map<String, MusicTrack> = emptyMap()
+
+            val cfg = nasStore.load()
+            if (cfg.isMusicOnlineReady()) {
+                val nasRes = nasStore.musicOnlineSignedGet(
+                    path = "/api/v1/music-online/detail",
+                    query = mapOf("ids" to uniqueIds.joinToString(",")),
+                    timeoutMs = 8_000,
+                    cfg = cfg,
+                )
+                nasRes.onSuccess { data ->
+                    val parsed = parseTracks(cfg, data.optJSONArray("list"))
+                    if (parsed.isNotEmpty()) {
+                        resolvedById = parsed.associateBy { it.onlineUrlId.ifBlank { it.guid.substringAfterLast(':') } }
+                    }
+                }
+            }
+
+            if (resolvedById.isEmpty()) {
+                resolvedById = fetchNeteaseDetailsDirectFallback(uniqueIds)
+            }
+
+            resolvedById.forEach { (nid, tr) -> detailCache[nid] = tr }
+            guidToNeteaseId.forEach { (guid, nid) ->
+                resolvedById[nid]?.let { result[guid] = it }
+            }
+            result
+        }
+
+    private fun extractNeteaseIdFromGuid(guid: String): String? {
+        val lower = guid.trim().lowercase()
+        val raw = when {
+            lower.startsWith("online:netease:") -> guid.trim().substring("online:netease:".length)
+            lower.startsWith("online:lx:wy:") -> guid.trim().substring("online:lx:wy:".length)
+            lower.startsWith("online:wy:") -> guid.trim().substring("online:wy:".length)
+            else -> return null
+        }.trim()
+        return raw.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+    }
+
+    private fun fetchNeteaseDetailsDirectFallback(ids: List<String>): Map<String, MusicTrack> {
+        if (ids.isEmpty()) return emptyMap()
+        return runCatching {
+            val idsParam = ids.joinToString(prefix = "[", postfix = "]")
+            val urlStr = "https://music.163.com/api/song/detail?ids=${urlEncode(idsParam)}"
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6_000
+                readTimeout = 6_000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AniBoxMusic/1.0")
+                setRequestProperty("Referer", "https://music.163.com/")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching emptyMap()
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val root = JSONObject(raw)
+                val songs = root.optJSONArray("songs") ?: return@runCatching emptyMap()
+                buildMap {
+                    for (i in 0 until songs.length()) {
+                        val s = songs.optJSONObject(i) ?: continue
+                        val id = s.optLong("id", 0L).takeIf { it > 0L }?.toString() ?: continue
+                        val name = s.optString("name", "").trim()
+                        if (name.isEmpty()) continue
+                        val artArr = s.optJSONArray("artists") ?: s.optJSONArray("ar")
+                        val refs = buildList {
+                            if (artArr != null) {
+                                for (j in 0 until artArr.length()) {
+                                    val ao = artArr.optJSONObject(j) ?: continue
+                                    val an = ao.optString("name", "").trim()
+                                    if (an.isNotEmpty()) add(MusicArtistRef(name = an))
+                                }
+                            }
+                        }
+                        val albumObj = s.optJSONObject("album") ?: s.optJSONObject("al")
+                        val cover = albumObj?.optString("picUrl", "").orEmpty()
+                            .replace("http://", "https://")
+                        put(
+                            id,
+                            MusicTrack(
+                                guid = "online:netease:$id",
+                                title = name,
+                                artist = refs.joinToString(" / ") { it.name },
+                                artists = refs,
+                                album = albumObj?.optString("name", "").orEmpty(),
+                                coverId = cover,
+                                coverUrl = cover,
+                                durationMs = s.optLong("duration", 0L).takeIf { it > 0L } ?: s.optLong("dt", 0L),
+                                source = MusicTrackSource.ONLINE_SERVER,
+                                onlineSourcePlatform = "netease",
+                                onlineUrlId = id,
+                                onlineLyricId = id,
+                            ),
+                        )
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(emptyMap())
+    }
+
     suspend fun fetchLyrics(track: MusicTrack): Result<MusicLyricsDocument> = withContext(Dispatchers.IO) {
         runCatching {
             val cfg = nasStore.load()
-            if (!cfg.isPairedReady()) return@runCatching MusicLyricsDocument()
-            val id = track.onlineLyricId.ifBlank { track.guid.removePrefix("online:") }
+            if (!cfg.isMusicOnlineReady()) return@runCatching MusicLyricsDocument()
+            val id = track.onlineLyricId.ifBlank { track.guid.substringAfterLast(':') }
             val src = track.onlineSourcePlatform.ifBlank { "netease" }
             val data = nasStore.musicOnlineSignedGet(
                 path = "/api/v1/music-online/lyric",

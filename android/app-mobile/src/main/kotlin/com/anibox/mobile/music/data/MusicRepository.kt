@@ -18,11 +18,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 统一音乐数据仓库（单向依赖下层客户端，供音乐各页面与播放器消费）：
  * - 核心曲库/歌单/专辑/歌手/文件夹/收藏/历史/私人漫游 100% 走飞牛音乐 `/music/api/v1/...`；
- * - 在线热歌与全网在线搜歌走服务器端 `/api/v1/music-online/...`（`MusicOnlineClient`）。
+ * - 在线日推/热歌、Web 端导入歌单、全网聚合搜歌与边听边存走服务器端 `/api/v1/music-online/...`；
+ * - 内置缺失元数据自动补全管线：优先关联曲库/每日歌单、其次批量查 `/api/v1/music-online/detail`（及网易云回落），
+ *   彻底消除飞牛播放历史中 `online:*` 空壳记录导致的「未知歌曲 / 未知艺术家」。
  */
 class MusicRepository(
     context: Context,
@@ -30,6 +33,8 @@ class MusicRepository(
     val sessionStore: MusicSessionStore = MusicSessionStore(context),
     val onlineClient: MusicOnlineClient = MusicOnlineClient(context),
 ) {
+    private val knownMetaByGuid = ConcurrentHashMap<String, MusicTrack>()
+
     fun currentSession(): MusicSession? = sessionStore.load()
 
     suspend fun probeSysConfig(rawServer: String): Result<MusicSysConfig> =
@@ -49,26 +54,100 @@ class MusicRepository(
 
     fun logout() {
         sessionStore.clear()
+        knownMetaByGuid.clear()
         MusicCoverCache.clearAll()
+    }
+
+    private fun indexKnownTracks(tracks: List<MusicTrack>) {
+        tracks.forEach { t ->
+            if (t.hasResolvedTitle) {
+                knownMetaByGuid[t.guid] = t
+            }
+        }
+    }
+
+    private suspend fun enrichTracks(
+        session: MusicSession?,
+        tracks: List<MusicTrack>,
+        playlists: List<MusicPlaylist> = emptyList(),
+        dropUnresolvableEmpty: Boolean = false,
+    ): List<MusicTrack> {
+        if (tracks.isEmpty()) return emptyList()
+        val hasMissing = tracks.any { !it.hasResolvedTitle || it.artist.isBlank() }
+        if (!hasMissing) {
+            indexKnownTracks(tracks)
+            return tracks
+        }
+
+        // 若有空壳 online:* 记录，且飞牛存在每日推荐歌单，先顺手拉取其曲目入池（如 online:lx:wy:2082329068）
+        if (session != null && session.isValid && tracks.any { !it.hasResolvedTitle && it.guid.startsWith("online:") }) {
+            val dailyPl = playlists.firstOrNull { it.guid.startsWith("online:playlist:daily:", ignoreCase = true) }
+            if (dailyPl != null) {
+                apiClient.fetchPlaylistTracks(session, dailyPl.guid).onSuccess { (_, dailyList) ->
+                    indexKnownTracks(dailyList)
+                }
+            }
+        }
+
+        val stillMissingGuids = tracks
+            .filter { (!it.hasResolvedTitle || it.artist.isBlank()) && !knownMetaByGuid.containsKey(it.guid) }
+            .map { it.guid }
+            .distinct()
+
+        val remoteDetails = if (stillMissingGuids.isNotEmpty()) {
+            onlineClient.fetchTrackDetailsBatch(stillMissingGuids)
+        } else {
+            emptyMap()
+        }
+
+        val enriched = tracks.mapNotNull { orig ->
+            if (orig.hasResolvedTitle && orig.artist.isNotBlank()) {
+                return@mapNotNull orig
+            }
+            val ref = knownMetaByGuid[orig.guid] ?: remoteDetails[orig.guid]
+            if (ref != null && ref.hasResolvedTitle) {
+                orig.copy(
+                    title = orig.title.ifBlank { ref.title },
+                    artist = orig.artist.ifBlank { ref.artist },
+                    artists = orig.artists.ifEmpty { ref.artists },
+                    album = orig.album.ifBlank { ref.album },
+                    coverId = orig.coverId.ifBlank { ref.coverId },
+                    coverUrl = if (orig.coverId.isBlank() && orig.coverUrl.isBlank()) ref.coverUrl else orig.coverUrl,
+                    durationMs = if (orig.durationMs > 0L) orig.durationMs else ref.durationMs,
+                )
+            } else if (dropUnresolvableEmpty && !orig.hasResolvedTitle) {
+                null
+            } else {
+                orig
+            }
+        }
+        indexKnownTracks(enriched)
+        return enriched
     }
 
     suspend fun loadHomeSnapshot(): MusicHomeSnapshot = coroutineScope {
         val session = sessionStore.load()
         val onlineStatusDef = async { onlineClient.probeStatus() }
         val onlineHotDef = async { onlineClient.fetchHotTracks("热门华语").getOrDefault(emptyList()) }
+        val onlinePlsDef = async { onlineClient.fetchImportedPlaylists().getOrDefault(emptyList()) }
 
         if (session == null || !session.isValid) {
             val st = onlineStatusDef.await()
             val hot = onlineHotDef.await()
+            val onlinePls = onlinePlsDef.await()
             return@coroutineScope MusicHomeSnapshot(
+                onlinePlaylists = onlinePls,
                 onlineHotTracks = hot,
                 onlineSourceReady = st.ready,
                 onlineSourceLabel = st.message,
+                onlinePluginCount = st.pluginCount,
+                onlineNeteaseNickname = st.neteaseNickname,
+                onlineEndpointUrl = st.endpointUrl,
             )
         }
 
         val roamDef = async { apiClient.roamStart(session).getOrNull()?.first }
-        val recentDef = async { apiClient.fetchPlayHistory(session, page = 1, size = 24).getOrDefault(emptyList()) }
+        val recentDef = async { apiClient.fetchPlayHistory(session, page = 1, size = 30).getOrDefault(emptyList()) }
         val favDef = async { apiClient.fetchFavoriteTracks(session, page = 1, size = 40).getOrNull() }
         val albumsDef = async { apiClient.fetchAlbums(session, page = 1, size = 24).getOrNull() }
         val playlistsDef = async { apiClient.fetchPlaylists(session).getOrDefault(emptyList()) }
@@ -79,15 +158,35 @@ class MusicRepository(
         val albumPair = albumsDef.await()
         val artistPair = artistsDef.await()
         val trackPair = tracksDef.await()
+        val playlists = playlistsDef.await()
         val onlineSt = onlineStatusDef.await()
         val onlineHot = onlineHotDef.await()
+        val onlinePls = onlinePlsDef.await()
+
+        indexKnownTracks(favPair?.first.orEmpty())
+        indexKnownTracks(trackPair?.first.orEmpty())
+        indexKnownTracks(onlineHot)
+        onlinePls.forEach { indexKnownTracks(it.preloadedTracks) }
+
+        val rawRecent = recentDef.await()
+        val cleanRecent = enrichTracks(
+            session = session,
+            tracks = rawRecent,
+            playlists = playlists,
+            dropUnresolvableEmpty = true,
+        )
+        val rawRoam = roamDef.await()
+        val cleanRoam = rawRoam?.let {
+            enrichTracks(session, listOf(it), playlists, dropUnresolvableEmpty = false).firstOrNull()
+        }
 
         MusicHomeSnapshot(
-            roamTrack = roamDef.await(),
-            recentTracks = recentDef.await(),
+            roamTrack = cleanRoam,
+            recentTracks = cleanRecent,
             favoriteTracks = favPair?.first.orEmpty(),
             recentAlbums = albumPair?.first.orEmpty(),
-            playlists = playlistsDef.await(),
+            playlists = playlists,
+            onlinePlaylists = onlinePls,
             artists = artistPair?.first.orEmpty(),
             allTracksPreview = trackPair?.first.orEmpty(),
             totalTracks = trackPair?.second ?: 0,
@@ -97,22 +196,33 @@ class MusicRepository(
             onlineHotTracks = onlineHot,
             onlineSourceReady = onlineSt.ready,
             onlineSourceLabel = onlineSt.message,
+            onlinePluginCount = onlineSt.pluginCount,
+            onlineNeteaseNickname = onlineSt.neteaseNickname,
+            onlineEndpointUrl = onlineSt.endpointUrl,
         )
     }
 
     suspend fun loadAllTracks(page: Int = 1, size: Int = 80): Result<Pair<List<MusicTrack>, Int>> {
         val s = sessionStore.load() ?: return Result.failure(IllegalStateException("请先登录飞牛音乐"))
-        return apiClient.fetchTracks(s, page = page, size = size)
+        return apiClient.fetchTracks(s, page = page, size = size).map { (list, total) ->
+            indexKnownTracks(list)
+            list to total
+        }
     }
 
     suspend fun loadFavorites(): Result<List<MusicTrack>> {
         val s = sessionStore.load() ?: return Result.failure(IllegalStateException("请先登录飞牛音乐"))
-        return apiClient.fetchFavoriteTracks(s, page = 1, size = 200).map { it.first }
+        return apiClient.fetchFavoriteTracks(s, page = 1, size = 200).map { (list, _) ->
+            enrichTracks(s, list, dropUnresolvableEmpty = false)
+        }
     }
 
     suspend fun loadHistory(): Result<List<MusicTrack>> {
         val s = sessionStore.load() ?: return Result.failure(IllegalStateException("请先登录飞牛音乐"))
-        return apiClient.fetchPlayHistory(s, page = 1, size = 80)
+        val playlists = apiClient.fetchPlaylists(s).getOrDefault(emptyList())
+        return apiClient.fetchPlayHistory(s, page = 1, size = 80).map { list ->
+            enrichTracks(s, list, playlists = playlists, dropUnresolvableEmpty = true)
+        }
     }
 
     suspend fun loadAlbums(): Result<List<MusicAlbum>> {
@@ -140,9 +250,14 @@ class MusicRepository(
         return apiClient.fetchArtistDetail(s, artistGuid)
     }
 
-    suspend fun loadPlaylistDetail(playlistGuid: String): Result<Pair<MusicPlaylist?, List<MusicTrack>>> {
+    suspend fun loadPlaylistDetail(playlist: MusicPlaylist): Result<Pair<MusicPlaylist?, List<MusicTrack>>> {
+        if (playlist.isOnlineImported) {
+            return Result.success(playlist to playlist.preloadedTracks)
+        }
         val s = sessionStore.load() ?: return Result.failure(IllegalStateException("请先登录飞牛音乐"))
-        return apiClient.fetchPlaylistTracks(s, playlistGuid)
+        return apiClient.fetchPlaylistTracks(s, playlist.guid).map { (pl, list) ->
+            pl to enrichTracks(s, list, dropUnresolvableEmpty = false)
+        }
     }
 
     suspend fun loadFolderEntries(parentPath: String = ""): Result<List<MusicFolderEntry>> {
@@ -174,6 +289,9 @@ class MusicRepository(
         )
     }
 
+    suspend fun saveOnlineTrackToNas(track: MusicTrack): Result<String> =
+        onlineClient.saveTrackToNas(track)
+
     suspend fun toggleFavorite(track: MusicTrack): Result<Boolean> {
         if (track.source != MusicTrackSource.FN_NAS) {
             return Result.failure(IllegalStateException("仅飞牛音乐曲库支持云端红心收藏"))
@@ -197,11 +315,12 @@ class MusicRepository(
 
     suspend fun nextRoamTrack(relativeRoamId: String): MusicTrack? {
         val s = sessionStore.load() ?: return null
-        return if (relativeRoamId.isBlank()) {
+        val track = if (relativeRoamId.isBlank()) {
             apiClient.roamStart(s).getOrNull()?.first
         } else {
             apiClient.roamNext(s, relativeRoamId).getOrNull()?.let { it.second ?: it.first }
         }
+        return track?.let { enrichTracks(s, listOf(it), dropUnresolvableEmpty = false).firstOrNull() }
     }
 
     suspend fun reportTrackPlay(track: MusicTrack) {

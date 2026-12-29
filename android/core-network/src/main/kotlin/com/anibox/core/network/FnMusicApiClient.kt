@@ -372,47 +372,94 @@ class FnMusicApiClient {
         parentPath: String = "",
     ): Result<List<MusicFolderEntry>> = withContext(Dispatchers.IO) {
         runCatching {
-            val q = if (parentPath.isBlank()) emptyMap() else mapOf("parentPath" to parentPath)
-            val res = callJson(session.normalizedServer, "/music/api/v1/folder-view/list", "GET", session.musicToken, q).getOrThrow()
-            val data = res.obj("data") ?: res
-            val out = mutableListOf<MusicFolderEntry>()
-            val folders = data.arr("folders") ?: data.arr("dirs") ?: JsonArray(emptyList())
-            folders.forEach { el ->
-                val o = el as? JsonObject ?: return@forEach
-                val p = o.str("path").ifBlank { o.str("folderPath") }
-                val n = o.str("name").ifBlank { p.substringAfterLast('/') }
-                if (n.isNotBlank()) {
-                    out += MusicFolderEntry(
-                        name = n,
-                        path = p,
-                        isDir = true,
-                        trackCount = o.int("trackCount"),
-                    )
-                }
-            }
-            val tracks = data.arr("tracks") ?: data.arr("list") ?: JsonArray(emptyList())
-            tracks.forEach { el ->
-                val o = el as? JsonObject ?: return@forEach
-                if (o.bool("isDir") == true || o.str("type").equals("folder", true)) {
-                    val p = o.str("path")
+            val q = if (parentPath.isBlank()) mapOf("parentPath" to "/") else mapOf("parentPath" to parentPath)
+            val apiRes = callJson(session.normalizedServer, "/music/api/v1/folder-view/list", "GET", session.musicToken, q)
+            if (apiRes.isSuccess) {
+                val res = apiRes.getOrThrow()
+                val data = res.obj("data") ?: res
+                val folderNode = data.obj("folder") ?: data
+                val out = mutableListOf<MusicFolderEntry>()
+                val folders = folderNode.arr("folders") ?: folderNode.arr("dirs") ?: JsonArray(emptyList())
+                folders.forEach { el ->
+                    val o = el as? JsonObject ?: return@forEach
+                    val p = o.str("path").ifBlank { o.str("folderPath") }
                     val n = o.str("name").ifBlank { p.substringAfterLast('/') }
                     if (n.isNotBlank()) {
-                        out += MusicFolderEntry(name = n, path = p, isDir = true, trackCount = o.int("trackCount"))
-                    }
-                } else {
-                    val t = parseTrack(session.normalizedServer, o.obj("track") ?: o)
-                    if (t != null) {
                         out += MusicFolderEntry(
-                            name = t.title,
-                            path = t.audioSpec.path,
-                            isDir = false,
-                            track = t,
+                            name = n,
+                            path = p,
+                            isDir = true,
+                            trackCount = o.int("itemCount").takeIf { it > 0 } ?: o.int("trackCount"),
                         )
                     }
                 }
+                val tracks = folderNode.arr("tracks") ?: folderNode.arr("list") ?: JsonArray(emptyList())
+                tracks.forEach { el ->
+                    val o = el as? JsonObject ?: return@forEach
+                    if (o.bool("isDir") == true || o.str("type").equals("folder", true)) {
+                        val p = o.str("path")
+                        val n = o.str("name").ifBlank { p.substringAfterLast('/') }
+                        if (n.isNotBlank()) {
+                            out += MusicFolderEntry(
+                                name = n,
+                                path = p,
+                                isDir = true,
+                                trackCount = o.int("itemCount").takeIf { it > 0 } ?: o.int("trackCount"),
+                            )
+                        }
+                    } else {
+                        val t = parseTrack(session.normalizedServer, o.obj("track") ?: o)
+                        if (t != null) {
+                            out += MusicFolderEntry(
+                                name = t.displayTitle,
+                                path = t.audioSpec.path,
+                                isDir = false,
+                                track = t,
+                            )
+                        }
+                    }
+                }
+                return@runCatching out
             }
-            out
+            // 飞牛部分版本根路径传空或 `/` 报 invalid arguments，使用全部歌曲路径动态聚合虚拟目录树作为无缝兜底
+            val (allTracks, _) = fetchTracks(session, page = 1, size = 300).getOrDefault(emptyList<MusicTrack>() to 0)
+            buildVirtualFolderEntries(allTracks, parentPath)
         }
+    }
+
+    private fun buildVirtualFolderEntries(
+        tracks: List<MusicTrack>,
+        parentPath: String,
+    ): List<MusicFolderEntry> {
+        val localTracks = tracks.filter {
+            val p = it.audioSpec.path.trim()
+            p.isNotEmpty() && !p.startsWith("online/", ignoreCase = true)
+        }
+        if (parentPath.isBlank()) {
+            val byDir = linkedMapOf<String, MutableList<MusicTrack>>()
+            localTracks.forEach { t ->
+                val dir = t.audioSpec.path.substringBeforeLast('/', "").ifBlank { "/" }
+                byDir.getOrPut(dir) { mutableListOf() }.add(t)
+            }
+            return byDir.entries.sortedByDescending { it.value.size }.map { (dir, list) ->
+                MusicFolderEntry(
+                    name = dir.substringAfterLast('/').ifBlank { dir },
+                    path = dir,
+                    isDir = true,
+                    trackCount = list.size,
+                )
+            }
+        }
+        return localTracks
+            .filter { it.audioSpec.path.substringBeforeLast('/', "") == parentPath }
+            .map { t ->
+                MusicFolderEntry(
+                    name = t.displayTitle,
+                    path = t.audioSpec.path,
+                    isDir = false,
+                    track = t,
+                )
+            }
     }
 
     suspend fun roamStart(session: MusicSession): Result<Pair<MusicTrack?, MusicTrack?>> = withContext(Dispatchers.IO) {
@@ -613,25 +660,67 @@ class FnMusicApiClient {
         return list to total
     }
 
-    private fun parseTrack(server: String, o: JsonObject): MusicTrack? {
-        val guid = o.str("guid").ifBlank { o.str("id") }
-        if (guid.isBlank()) return null
-        val artists = o.arr("artists")?.mapNotNull { el ->
+    private fun parseArtistsArray(arr: JsonArray?): List<MusicArtistRef> =
+        arr?.mapNotNull { el ->
             when (el) {
                 is JsonObject -> {
-                    val name = el.str("name")
+                    val name = el.str("name").ifBlank { el.str("artistName") }
                     if (name.isBlank()) null else MusicArtistRef(
-                        guid = el.str("guid"),
+                        guid = el.str("guid").ifBlank { el.str("id") },
                         name = name,
                         coverId = el.str("coverId"),
                     )
                 }
-                is JsonPrimitive -> el.contentOrNull?.takeIf(String::isNotBlank)?.let { MusicArtistRef(name = it) }
+                is JsonPrimitive -> el.contentOrNull?.trim()?.takeIf(String::isNotBlank)?.let { MusicArtistRef(name = it) }
                 else -> null
             }
         }.orEmpty()
+
+    private fun parseTrack(server: String, o: JsonObject): MusicTrack? {
+        val guid = o.str("guid").ifBlank { o.str("id") }
+        if (guid.isBlank()) return null
         val albumObj = o.obj("album")
         val specObj = o.obj("audioSpec")
+
+        // 1. 优先读取 track.artists，为空时回退 album.artists 与顶层 artist/artistName
+        var artists = parseArtistsArray(o.arr("artists"))
+        if (artists.isEmpty()) {
+            artists = parseArtistsArray(albumObj?.arr("artists"))
+        }
+        var artistText = artists.joinToString(" / ") { it.name }
+            .ifBlank { o.str("artist").ifBlank { o.str("artistName") } }
+
+        // 2. 读取标题；若为空则仅从本地真实文件名提取（绝不把 online/.../online:...mp3 占位路径当歌名）
+        val rawPath = specObj?.str("path").orEmpty().ifBlank { o.str("path") }
+        val isOnlinePlaceholderPath = rawPath.startsWith("online/", ignoreCase = true) ||
+            rawPath.contains("online:", ignoreCase = true)
+        val localFileStem = if (!isOnlinePlaceholderPath && rawPath.isNotBlank()) {
+            rawPath.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.').trim()
+        } else {
+            ""
+        }
+        var rawTitle = o.str("title")
+            .ifBlank { o.str("name") }
+            .ifBlank { o.str("filename").takeUnless { it.startsWith("online:", ignoreCase = true) }.orEmpty() }
+            .ifBlank { localFileStem }
+            .trim()
+
+        // 3. 若歌手缺失且标题/文件名呈「歌手 - 歌名」格式（如 "周杰伦 - 七里香 (DJ Bo版)"），自动拆分出歌手与干净歌名
+        if (artistText.isBlank() && rawTitle.isNotBlank()) {
+            val sep = listOf(" - ", " – ", " — ").firstOrNull { rawTitle.contains(it) }
+            if (sep != null) {
+                val left = rawTitle.substringBefore(sep).trim()
+                val right = rawTitle.substringAfter(sep).trim()
+                if (left.isNotBlank() && right.isNotBlank() && !left.equals("unknown", ignoreCase = true)) {
+                    artistText = left
+                    rawTitle = right
+                    if (artists.isEmpty()) {
+                        artists = listOf(MusicArtistRef(name = left))
+                    }
+                }
+            }
+        }
+
         val rawCoverId = o.str("coverId").ifBlank { albumObj?.str("coverId").orEmpty() }
         val durationRaw = o.long("duration").takeIf { it > 0 } ?: specObj?.long("duration") ?: 0L
         val durationMs = if (durationRaw in 1..10_000L) durationRaw * 1000L else durationRaw
@@ -639,8 +728,8 @@ class FnMusicApiClient {
         val endSec = o.double("cueEndTime") ?: o.double("endTime") ?: 0.0
         return MusicTrack(
             guid = guid,
-            title = o.str("title").ifBlank { o.str("name").ifBlank { o.str("filename").ifBlank { "未知歌曲" } } },
-            artist = artists.joinToString(" / ") { it.name }.ifBlank { o.str("artist") },
+            title = rawTitle,
+            artist = artistText,
             artists = artists,
             album = albumObj?.str("name").orEmpty().ifBlank { o.str("albumName") },
             albumGuid = albumObj?.str("guid").orEmpty().ifBlank { o.str("albumGUID") },
@@ -662,7 +751,7 @@ class FnMusicApiClient {
                 bitDepth = specObj?.int("bitDepth") ?: 0,
                 channels = specObj?.int("channels") ?: 0,
                 sizeBytes = specObj?.long("size") ?: 0L,
-                path = specObj?.str("path").orEmpty().ifBlank { o.str("path") },
+                path = rawPath,
             ),
             source = MusicTrackSource.FN_NAS,
         )

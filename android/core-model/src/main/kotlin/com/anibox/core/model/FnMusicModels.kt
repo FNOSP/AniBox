@@ -78,13 +78,30 @@ data class MusicTrack(
     val onlineLyricId: String = "",
     val roamId: String = "",
 ) {
+    val hasResolvedTitle: Boolean
+        get() = title.isNotBlank() &&
+            !title.equals("未知歌曲", ignoreCase = true) &&
+            !title.startsWith("online:", ignoreCase = true)
+
+    val displayTitle: String
+        get() = title.trim().ifBlank {
+            if (guid.startsWith("online:", ignoreCase = true)) "在线历史曲目" else "未命名曲目"
+        }
+
     val displayArtist: String
         get() = artist.ifBlank {
             artists.mapNotNull { it.name.takeIf(String::isNotBlank) }.joinToString(" / ")
-        }.ifBlank { "未知艺术家" }
+        }.ifBlank {
+            album.takeIf { it.isNotBlank() && !it.equals("音乐", ignoreCase = true) && !it.equals("未知专辑", ignoreCase = true) }
+                ?: if (source == MusicTrackSource.ONLINE_SERVER || guid.startsWith("online:", ignoreCase = true)) {
+                    onlineSourcePlatform.takeIf { it.isNotBlank() }?.uppercase() ?: "在线音乐"
+                } else {
+                    "本地曲库"
+                }
+        }
 
     val displayAlbum: String
-        get() = album.ifBlank { "未知专辑" }
+        get() = album.ifBlank { "单曲" }
 
     val isLossless: Boolean
         get() {
@@ -123,6 +140,9 @@ data class MusicPlaylist(
     val coverUrl: String = "",
     val trackCount: Int = 0,
     val description: String = "",
+    val isOnlineImported: Boolean = false,
+    val platform: String = "",
+    val preloadedTracks: List<MusicTrack> = emptyList(),
 )
 
 @Serializable
@@ -183,6 +203,7 @@ data class MusicHomeSnapshot(
     val favoriteTracks: List<MusicTrack> = emptyList(),
     val recentAlbums: List<MusicAlbum> = emptyList(),
     val playlists: List<MusicPlaylist> = emptyList(),
+    val onlinePlaylists: List<MusicPlaylist> = emptyList(),
     val artists: List<MusicArtist> = emptyList(),
     val allTracksPreview: List<MusicTrack> = emptyList(),
     val totalTracks: Int = 0,
@@ -192,6 +213,9 @@ data class MusicHomeSnapshot(
     val onlineHotTracks: List<MusicTrack> = emptyList(),
     val onlineSourceReady: Boolean = false,
     val onlineSourceLabel: String = "",
+    val onlinePluginCount: Int = 0,
+    val onlineNeteaseNickname: String = "",
+    val onlineEndpointUrl: String = "",
 )
 
 data class MusicSearchResult(

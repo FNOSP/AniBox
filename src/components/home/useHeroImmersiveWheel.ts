@@ -14,11 +14,16 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { prefersReducedMotion } from "../../lib/motion";
 
-const SPRING_STIFFNESS = 250;
+const SPRING_STIFFNESS = 180;
 const SPRING_EPSILON = 0.0005;
 const TRACKPAD_IDLE_SETTLE_MS = 90;
 const REACH_TOP_GUARD_MS = 240;
 const EXPAND_SETTLE_GUARD_MS = 320;
+
+function smoothstepRange(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
 
 function stepCriticalSpring(
   current: number,
@@ -81,11 +86,25 @@ export function useHeroImmersiveWheel({
       // · 过渡中途（如 p=0.10..0.30）羽化宽度仍保持缩进距离的 3~4 倍且物理边恒定 alpha=0，绝不露方正硬边；
       // · 停泊终态（p>=0.9995）切入 data-dock-state="docked" 使用零 calc() 纯静态遮罩，由 GPU 永久缓存。
       const fp = p <= 0.0004 ? 0 : p >= 0.9996 ? 1 : 1 - Math.pow(1 - p, 2.6);
+      // 分阶段平滑编舞进度（全程纯 GPU 连续驱动，彻底消灭 p=0.5 一帧硬切跳变）：
+      // · ovOp / ovShift：前 34% 率先柔和收拢隐去简介，腾出右侧中段舞台防文字撞车；
+      // · morphX 比 morphY 提前 6% 起步，让 Logo 沿轻柔上拱弧线顺滑滑落并缩放停靠右列顶部；
+      // · contOp：S 曲线平滑托起底部继续观看，收尾零折角。
+      const ovOp = p <= 0.0004 ? 1 : p >= 0.34 ? 0 : 1 - smoothstepRange(0, 0.34, p);
+      const ovShift = p <= 0.0004 ? 0 : p >= 0.38 ? 1 : smoothstepRange(0, 0.38, p);
+      const morphX = p <= 0.0004 ? 0 : p >= 0.9996 ? 1 : smoothstepRange(0.04, 0.88, p);
+      const morphY = p <= 0.0004 ? 0 : p >= 0.9996 ? 1 : smoothstepRange(0.1, 0.98, p);
+      const contOp = p <= 0.0004 ? 0 : p >= 0.9996 ? 1 : smoothstepRange(0.08, 0.86, p);
       const nextState = p <= 0.0004 ? "full" : p >= 0.9996 ? "docked" : "moving";
       const stage = stageRef.current;
       if (stage) {
         stage.style.setProperty("--sphot-dock-p", p.toFixed(4));
         stage.style.setProperty("--sphot-feather-p", fp.toFixed(4));
+        stage.style.setProperty("--sphot-ov-op", ovOp.toFixed(4));
+        stage.style.setProperty("--sphot-ov-shift", ovShift.toFixed(4));
+        stage.style.setProperty("--sphot-morph-x", morphX.toFixed(4));
+        stage.style.setProperty("--sphot-morph-y", morphY.toFixed(4));
+        stage.style.setProperty("--sphot-cont-op", contOp.toFixed(4));
         if (stage.dataset.dockState !== nextState) {
           stage.dataset.dockState = nextState;
         }

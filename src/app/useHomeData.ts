@@ -32,6 +32,7 @@ import {
   imgUrl,
   NAS_HERO_IMG_WIDTH,
   pickImgStr,
+  pickLandscapeLogo,
   pickLargestImg,
   syncTmdbBackdropQuality,
   tmdbBackdropSize,
@@ -399,7 +400,7 @@ export function useHomeData({
               if (bd) fnBds[it.guid] = imgUrl(bd, NAS_HERO_IMG_WIDTH);
               const ps = pickLargestImg(d.posters) || pickImgStr(d, ["posters", "poster"]);
               if (ps) fnPosters[it.guid] = ps;
-              const lg = pickImgStr(d, ["logos", "logo"]);
+              const lg = pickLandscapeLogo(d.logos) || pickImgStr(d, ["logos", "logo"]);
               if (lg) fnLogos[it.guid] = lg;
 
               const trim = str(pick(d, ["trim_id", "trimId"]));

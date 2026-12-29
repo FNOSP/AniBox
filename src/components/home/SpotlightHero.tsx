@@ -16,7 +16,7 @@
  *   4. 右侧极简竖排进度点（SpotlightDock）+ 单源轮播时钟（spotlightTimer），进度走满精准切换。
  */
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { ArrowUpRight } from "@/components/icons";
 import { PlayGlyph } from "../common/PlayGlyph";
 import { HeroRippleBackdrop, prefetchRippleImage } from "./HeroRippleBackdrop";
@@ -37,6 +37,13 @@ import {
 import { imgUrl, NAS_HERO_IMG_WIDTH } from "../../lib/images";
 import { getBlurredHeroUrl, peekBlurredHeroUrl } from "../../lib/heroBlurCache";
 import { prefersReducedMotion } from "../../lib/motion";
+import {
+  computeSpotlightDockGeometry,
+  DEFAULT_DOCK_VARS,
+  dockVarsToCss,
+  type LayoutBox,
+  type SpotlightDockVars,
+} from "../../lib/spotlightDockGeometry";
 import {
   createCycleClock,
   pauseCycleClock,
@@ -79,7 +86,18 @@ type StageSnapshot = {
   playProgressPct: number;
   lockedHeight?: number;
   lockedWidth?: number;
+  dockVars?: SpotlightDockVars;
 };
+
+function readOffsetBox(el: HTMLElement | null): LayoutBox | null {
+  if (!el) return null;
+  return {
+    left: el.offsetLeft,
+    top: el.offsetTop,
+    width: el.offsetWidth,
+    height: el.offsetHeight,
+  };
+}
 
 function buildSnapshot(
   key: number,
@@ -172,7 +190,9 @@ export function SpotlightHero({
   const [exiting, setExiting] = useState<StageSnapshot | null>(null);
   const exitTimerRef = useRef<number | null>(null);
   const lastSwapAtRef = useRef<number>(0);
+  const infoShellRef = useRef<HTMLDivElement | null>(null);
   const curCardRef = useRef<HTMLElement | null>(null);
+  const dockVarsRef = useRef<SpotlightDockVars>(DEFAULT_DOCK_VARS);
   const [infoHover, setInfoHover] = useState(false);
   const [dockHover, setDockHover] = useState(false);
   const [docHidden, setDocHidden] = useState(
@@ -196,14 +216,43 @@ export function SpotlightHero({
     [],
   );
 
-  // 全屏沉浸态 ⇄ 下滚展开态切变时，清理尚未回收的旧前景幽灵快照，避免跨态锁定宽高产生残影
-  useEffect(() => {
-    if (exitTimerRef.current != null) {
-      window.clearTimeout(exitTimerRef.current);
-      exitTimerRef.current = null;
+  // 测量当前卡片基准布局盒（offsetLeft/Top/Width/Height 免疫一切 CSS transform），
+  // 将精确连续滑移与缩放目标写入自定义属性，实现全屏态 ⇄ 展开态 120fps 纯 GPU 零跳变衔接。
+  const syncDockGeometry = useCallback(() => {
+    const card = curCardRef.current;
+    if (!card) return;
+    const titleSlot = card.querySelector<HTMLElement>(".sphot-title-slot");
+    const posterEl = card.querySelector<HTMLElement>(".sphot-poster-card");
+    const infoEl = card.querySelector<HTMLElement>(".sphot-info");
+    const metaSlot = card.querySelector<HTMLElement>(".sphot-meta-slot");
+    const actionsSlot = card.querySelector<HTMLElement>(".sphot-actions-slot");
+    const titleBox = readOffsetBox(titleSlot);
+    const infoBox = readOffsetBox(infoEl);
+    if (!titleBox || !infoBox || titleBox.height <= 0) return;
+
+    const posterBox = readOffsetBox(posterEl);
+    const hasVisiblePoster = Boolean(posterBox && posterBox.width > 0 && posterBox.height > 0);
+    const isTextTitle = Boolean(card.querySelector(".sphot-title"));
+
+    const vars = computeSpotlightDockGeometry({
+      hasPoster: hasVisiblePoster,
+      titleBox,
+      posterBox,
+      infoBox,
+      metaBox: readOffsetBox(metaSlot),
+      actionsBox: readOffsetBox(actionsSlot),
+      isTextTitle,
+    });
+    dockVarsRef.current = vars;
+
+    const cssVars = dockVarsToCss(vars);
+    for (const [k, v] of Object.entries(cssVars)) {
+      card.style.setProperty(k, v);
     }
-    setExiting(null);
-  }, [immersive]);
+    if (infoShellRef.current) {
+      infoShellRef.current.style.setProperty("--sphot-scrim-shrink", String(vars.scrimShrink));
+    }
+  }, []);
 
   const paused = infoHover || dockHover || docHidden || !active;
 
@@ -246,6 +295,7 @@ export function SpotlightHero({
             if (curEl.offsetHeight > 0) ghost.lockedHeight = curEl.offsetHeight;
             if (curEl.offsetWidth > 0) ghost.lockedWidth = curEl.offsetWidth;
           }
+          ghost.dockVars = { ...dockVarsRef.current };
           setExiting(ghost);
         }
         if (exitTimerRef.current != null) window.clearTimeout(exitTimerRef.current);
@@ -443,6 +493,30 @@ export function SpotlightHero({
     };
   }, [activeSrc, onTone]);
 
+  // 首帧绘制前及窗口/Logo/海报尺寸变化时重算连续过渡目标，零 React 重渲染、零闪跳
+  const activeGuid = activeItem?.guid ?? "";
+  const activeLogoKey = activeGuid ? logos[activeGuid] ?? "" : "";
+  const activePosterKey = activeGuid ? posters?.[activeGuid] ?? activeItem?.poster ?? "" : "";
+  useLayoutEffect(() => {
+    if (n === 0 || !activeGuid) return;
+    syncDockGeometry();
+    const card = curCardRef.current;
+    if (!card || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => syncDockGeometry());
+    ro.observe(card);
+    const titleSlot = card.querySelector<HTMLElement>(".sphot-title-slot");
+    const posterEl = card.querySelector<HTMLElement>(".sphot-poster-card");
+    const infoEl = card.querySelector<HTMLElement>(".sphot-info");
+    if (titleSlot) ro.observe(titleSlot);
+    if (posterEl) ro.observe(posterEl);
+    if (infoEl) ro.observe(infoEl);
+    window.addEventListener("resize", syncDockGeometry);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", syncDockGeometry);
+    };
+  }, [n, activeGuid, copyKey, activeLogoKey, activePosterKey, hasContinue, syncDockGeometry]);
+
   if (n === 0 || !activeItem) return null;
 
   const currentSnap = buildSnapshot(
@@ -471,31 +545,35 @@ export function SpotlightHero({
       style={
         {
           "--sphot-dir": snap.dir,
+          ...(isGhost && snap.dockVars ? dockVarsToCss(snap.dockVars) : null),
           ...(isGhost && snap.lockedHeight ? { height: `${snap.lockedHeight}px` } : null),
           ...(isGhost && snap.lockedWidth ? { width: `${snap.lockedWidth}px` } : null),
         } as CSSProperties
       }
       aria-hidden={isGhost || undefined}
     >
-      <button
-        type="button"
-        className={`sphot-title-btn${snap.logoSrc ? " has-logo" : ""}`}
-        title={isGhost ? undefined : "查看详情"}
-        aria-label={isGhost ? undefined : `查看「${snap.item.title}」详情`}
-        tabIndex={isGhost ? -1 : 0}
-        onClick={isGhost ? undefined : () => onDetail(snap.item)}
-      >
-        {snap.logoSrc ? (
-          <img
-            className="sphot-logo"
-            src={snap.logoSrc}
-            alt={isGhost ? "" : snap.item.title}
-            draggable={false}
-          />
-        ) : (
-          <h1 className="sphot-title">{snap.item.title}</h1>
-        )}
-      </button>
+      <div className="sphot-title-slot">
+        <button
+          type="button"
+          className={`sphot-title-btn${snap.logoSrc ? " has-logo" : ""}`}
+          title={isGhost ? undefined : "查看详情"}
+          aria-label={isGhost ? undefined : `查看「${snap.item.title}」详情`}
+          tabIndex={isGhost ? -1 : 0}
+          onClick={isGhost ? undefined : () => onDetail(snap.item)}
+        >
+          {snap.logoSrc ? (
+            <img
+              className="sphot-logo"
+              src={snap.logoSrc}
+              alt={isGhost ? "" : snap.item.title}
+              draggable={false}
+              onLoad={isGhost ? undefined : syncDockGeometry}
+            />
+          ) : (
+            <h1 className="sphot-title">{snap.item.title}</h1>
+          )}
+        </button>
+      </div>
 
       {snap.posterSrc && (
         <button
@@ -511,56 +589,62 @@ export function SpotlightHero({
       )}
 
       <div className="sphot-info">
-        <SpotlightMetaBar meta={snap.meta} segments={snap.segments} />
+        <div className="sphot-meta-slot">
+          <SpotlightMetaBar meta={snap.meta} segments={snap.segments} />
+        </div>
 
         {snap.item.overview ? (
-          <p className="sphot-overview">{snap.item.overview}</p>
+          <div className="sphot-overview-slot">
+            <p className="sphot-overview">{snap.item.overview}</p>
+          </div>
         ) : null}
 
-        <div className="sphot-actions">
-          <button
-            type="button"
-            className="sphot-play-pill"
-            disabled={!isGhost && playingGuid === snap.item.guid}
-            aria-label={snap.playTitle}
-            tabIndex={isGhost ? -1 : 0}
-            onClick={
-              isGhost
-                ? undefined
-                : () => {
-                    if (onPlayHero) {
-                      onPlayHero(snap.item);
-                    } else {
-                      onPlay(buildHeroPlayTarget(snap.item, resumeMap?.[snap.item.guid]));
+        <div className="sphot-actions-slot">
+          <div className="sphot-actions">
+            <button
+              type="button"
+              className="sphot-play-pill"
+              disabled={!isGhost && playingGuid === snap.item.guid}
+              aria-label={snap.playTitle}
+              tabIndex={isGhost ? -1 : 0}
+              onClick={
+                isGhost
+                  ? undefined
+                  : () => {
+                      if (onPlayHero) {
+                        onPlayHero(snap.item);
+                      } else {
+                        onPlay(buildHeroPlayTarget(snap.item, resumeMap?.[snap.item.guid]));
+                      }
                     }
-                  }
-            }
-          >
-            <span className="sphot-play-circle" aria-hidden="true">
-              <PlayGlyph size={16} />
-            </span>
-            <span className="sphot-play-stack">
-              <span className="sphot-play-title">
-                {!isGhost && playingGuid === snap.item.guid ? "打开中…" : snap.playTitle}
+              }
+            >
+              <span className="sphot-play-circle" aria-hidden="true">
+                <PlayGlyph size={16} />
               </span>
-              {snap.playSub && <span className="sphot-play-sub">{snap.playSub}</span>}
-            </span>
-            {snap.playProgressPct > 0 && (
-              <span className="sphot-play-progress" aria-hidden="true">
-                <i style={{ width: `${snap.playProgressPct}%` }} />
+              <span className="sphot-play-stack">
+                <span className="sphot-play-title">
+                  {!isGhost && playingGuid === snap.item.guid ? "打开中…" : snap.playTitle}
+                </span>
+                {snap.playSub && <span className="sphot-play-sub">{snap.playSub}</span>}
               </span>
-            )}
-          </button>
+              {snap.playProgressPct > 0 && (
+                <span className="sphot-play-progress" aria-hidden="true">
+                  <i style={{ width: `${snap.playProgressPct}%` }} />
+                </span>
+              )}
+            </button>
 
-          <button
-            type="button"
-            className="sphot-detail-pill"
-            tabIndex={isGhost ? -1 : 0}
-            onClick={isGhost ? undefined : () => onDetail(snap.item)}
-          >
-            <span>详情</span>
-            <ArrowUpRight size={16} strokeWidth={2.2} aria-hidden="true" />
-          </button>
+            <button
+              type="button"
+              className="sphot-detail-pill"
+              tabIndex={isGhost ? -1 : 0}
+              onClick={isGhost ? undefined : () => onDetail(snap.item)}
+            >
+              <span>详情</span>
+              <ArrowUpRight size={16} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </div>
     </article>
@@ -617,6 +701,7 @@ export function SpotlightHero({
       {/* 3. 无框柔糊浅底主舞台：底层柔糊浅托纹丝不动，前景新旧作品物理弹簧错峰弹入交接 */}
       <div className="sphot-deck">
         <div
+          ref={infoShellRef}
           className="sphot-info-shell"
           onMouseEnter={() => setInfoHover(true)}
           onMouseLeave={() => setInfoHover(false)}

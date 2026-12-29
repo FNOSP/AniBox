@@ -175,6 +175,39 @@ export function pickLargestImg(v: unknown): string | undefined {
   return s || undefined;
 }
 
+/** 从飞牛/媒体元数据 `logos` 数组中优先挑选横版 Logo，无横版时直接回退选用竖版或首张。 */
+export function pickLandscapeLogo(v: unknown): string | undefined {
+  const extract = (it: unknown): string => {
+    if (typeof it === "string") return it;
+    if (!it || typeof it !== "object") return "";
+    const o = it as Record<string, unknown>;
+    const p = o.file_path ?? o.url ?? o.path ?? o.image ?? o.src;
+    return typeof p === "string" ? p : "";
+  };
+  if (typeof v === "string") return v || undefined;
+  if (!Array.isArray(v) || !v.length) return undefined;
+
+  let bestUrl = "";
+  let bestRank = -1;
+  let bestArea = -1;
+  for (const it of v) {
+    const url = extract(it);
+    if (!url) continue;
+    const o = (it && typeof it === "object" ? it : null) as Record<string, unknown> | null;
+    const w = Number(o?.width ?? o?.w ?? 0) || 0;
+    const h = Number(o?.height ?? o?.h ?? 0) || 0;
+    const ar = w > 0 && h > 0 ? w / h : Number(o?.aspect_ratio ?? o?.aspectRatio ?? 0) || 0;
+    const rank = ar >= 1.35 ? 2 : ar > 1.0 ? 1 : 0;
+    const area = w > 0 && h > 0 ? w * h : 0;
+    if (rank > bestRank || (rank === bestRank && area > bestArea)) {
+      bestRank = rank;
+      bestArea = area;
+      bestUrl = url;
+    }
+  }
+  return bestUrl || extract(v[0]) || undefined;
+}
+
 /** 库内容加载：库根=ancestor 查询（Episode 由服务端白名单滤掉）；文件夹钻取=parent 查询。
  *  形状依据见 lib.rs get_items 注释（实测：库根传 parent_guid=库guid 返回 0 条，勿兜底）。 */
 

@@ -55,6 +55,7 @@ import kotlinx.coroutines.launch
 fun NasServiceSettingsPage(
     onConfigChanged: (NasServiceConfig) -> Unit = {},
     onOpenSmartSkip: () -> Unit = {},
+    onOpenMusicOnline: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -201,9 +202,14 @@ fun NasServiceSettingsPage(
                                             } else {
                                                 "短剧=未启动"
                                             }
+                                            val musicSummary = if (r.musicOnline) {
+                                                "音乐源=运行中"
+                                            } else {
+                                                "音乐源=未启用"
+                                            }
                                             statusError = false
                                             statusText =
-                                                "激活成功 / v${r.serverVersion.ifBlank { "1.5.81" }} / 弹幕=${if (r.danmuApi) "运行中" else "未启动"} / $iptvSummary / $djSummary"
+                                                "激活成功 / v${r.serverVersion.ifBlank { "2.0" }} / 弹幕=${if (r.danmuApi) "运行中" else "未启动"} / $iptvSummary / $djSummary / $musicSummary"
                                         }.onFailure { e ->
                                             statusError = true
                                             statusText = e.message ?: "连接失败"
@@ -260,6 +266,31 @@ fun NasServiceSettingsPage(
                     checked = config.useDuanju,
                     onCheckedChange = { persist(config.copy(useDuanju = it)) },
                 )
+                NasToggleRow(
+                    title = "自动接入 NAS 音乐源引擎",
+                    subtitle = config.effectiveMusicOnlineEndpoint().ifBlank { "配对后共享 Web 端 LX/MusicFree 音源、网易云日推与导入歌单" },
+                    checked = config.useMusicOnline,
+                    onCheckedChange = { persist(config.copy(useMusicOnline = it)) },
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenMusicOnline() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("音乐源引擎链接与状态", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.text0)
+                        Text(
+                            text = config.effectiveMusicOnlineEndpoint().ifBlank { "查看链接、粘贴快捷配对或测试聚合搜歌" },
+                            fontSize = 11.5.sp,
+                            fontFamily = if (config.effectiveMusicOnlineEndpoint().isNotBlank()) FontFamily.Monospace else FontFamily.Default,
+                            color = palette.text1,
+                        )
+                    }
+                    Text("管理 ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.primary)
+                }
                 NasToggleRow(
                     title = "共享 NAS 内置多平台弹幕源",
                     subtitle = "播放时自动合并 NAS 内置 danmu_api 弹幕",
@@ -392,28 +423,56 @@ fun NasServiceSettingsPage(
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.bg2)
-                            .clickable(enabled = !debugging) {
-                                debugging = true
-                                debugReport = null
-                                scope.launch {
-                                    debugReport = store.debugIptvEndpoint(config)
-                                    debugging = false
-                                }
-                            }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            text = if (debugging) "测试中..." else "测试直播源接口（IPTV）",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.text0,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.bg2)
+                                .clickable(enabled = !debugging) {
+                                    debugging = true
+                                    debugReport = null
+                                    scope.launch {
+                                        debugReport = store.debugIptvEndpoint(config)
+                                        debugging = false
+                                    }
+                                }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (debugging) "测试中..." else "测试直播源 (IPTV)",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.text0,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.bg2)
+                                .clickable(enabled = !debugging) {
+                                    debugging = true
+                                    debugReport = null
+                                    scope.launch {
+                                        debugReport = store.debugMusicOnlineEndpoint(config)
+                                        debugging = false
+                                    }
+                                }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (debugging) "测试中..." else "测试音乐源引擎",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.text0,
+                            )
+                        }
                     }
 
                     debugReport?.let { rep ->

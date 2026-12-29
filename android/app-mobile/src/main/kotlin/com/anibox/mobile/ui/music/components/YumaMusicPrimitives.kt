@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
@@ -316,6 +317,7 @@ fun YumaTrackRow(
     segmentPosition: YumaSegmentPosition = YumaSegmentPosition.Single,
     trackIndex: Int? = null,
     onToggleFavorite: (() -> Unit)? = null,
+    onSaveToNas: (() -> Unit)? = null,
     onMoreClick: (() -> Unit)? = null,
 ) {
     val shape = if (segmented) yumaSegmentShape(segmentPosition) else RoundedCornerShape(14.dp)
@@ -402,7 +404,7 @@ fun YumaTrackRow(
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = track.title,
+                    text = track.displayTitle,
                     fontFamily = YumaPoppinsFont,
                     fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                     fontSize = 15.sp,
@@ -419,7 +421,7 @@ fun YumaTrackRow(
                             .padding(horizontal = 5.dp, vertical = 1.dp),
                     ) {
                         Text(
-                            text = "在线",
+                            text = track.onlineSourcePlatform.takeIf { it.isNotBlank() }?.uppercase() ?: "在线",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.primary,
@@ -471,6 +473,22 @@ fun YumaTrackRow(
                     imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = "收藏",
                     tint = if (track.isFavorite) colors.primary else colors.textSecondary,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+        if (onSaveToNas != null && track.source == MusicTrackSource.ONLINE_SERVER) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .yumaClickable(pressedScale = 0.85f, onClick = onSaveToNas)
+                    .clip(CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = "存至 NAS 曲库",
+                    tint = colors.textSecondary,
                     modifier = Modifier.size(19.dp),
                 )
             }

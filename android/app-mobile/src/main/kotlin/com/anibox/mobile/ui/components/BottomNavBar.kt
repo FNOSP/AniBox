@@ -131,10 +131,7 @@ fun BottomNavBar(
     val hasRealtimeBlur = backdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val visibleTabs = remember(contentMode) {
-        when (contentMode) {
-            AppContentMode.MUSIC -> listOf(MainTab.HOME, MainTab.DISCOVER, MainTab.PROFILE)
-            AppContentMode.VIDEO, AppContentMode.NOVEL -> listOf(MainTab.HOME, MainTab.DISCOVER)
-        }
+        listOf(MainTab.HOME, MainTab.DISCOVER)
     }
     val totalSlots = visibleTabs.size + 1
     val targetSlotWidth = if (totalSlots >= 4) 58.dp else 66.dp
@@ -383,7 +380,7 @@ fun BottomNavBar(
                                         }
                                         AppContentMode.MUSIC -> when (tab) {
                                             MainTab.HOME -> Icons.Rounded.Home
-                                            MainTab.DISCOVER -> Icons.Rounded.Search
+                                            MainTab.DISCOVER -> Icons.Rounded.LibraryMusic
                                             MainTab.PROFILE -> Icons.Rounded.LibraryMusic
                                         }
                                         AppContentMode.VIDEO -> tab.icon
@@ -396,7 +393,7 @@ fun BottomNavBar(
                                         }
                                         AppContentMode.MUSIC -> when (tab) {
                                             MainTab.HOME -> "首页"
-                                            MainTab.DISCOVER -> "搜索"
+                                            MainTab.DISCOVER -> "曲库"
                                             MainTab.PROFILE -> "曲库"
                                         }
                                         AppContentMode.VIDEO -> tab.label

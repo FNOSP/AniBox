@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PersonOutline
@@ -157,6 +158,7 @@ fun ProfileScreen(
     reopenDiagnosticsLab: Boolean = false,
     onConsumeReopenDiagnosticsLab: () -> Unit = {},
     openNasSettingsSignal: Int = 0,
+    openMusicOnlineSettingsSignal: Int = 0,
     onOpenDetail: (String) -> Unit = {},
     onPlayDuanju: (com.anibox.mobile.ui.duanju.DuanjuPlaySession) -> Unit = {},
     onSubPageOpenChange: (Boolean) -> Unit = {},
@@ -213,6 +215,7 @@ fun ProfileScreen(
     var showPlaybackSettingsPage by remember { mutableStateOf(false) }
     var showSubtitleApiPage by remember { mutableStateOf(false) }
     var showNasServicePage by remember { mutableStateOf(false) }
+    var showMusicOnlinePage by remember { mutableStateOf(false) }
     var showNasSmartSkipPage by remember { mutableStateOf(false) }
     var showDeviceShellPage by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
@@ -276,6 +279,11 @@ fun ProfileScreen(
             showNasServicePage = true
         }
     }
+    LaunchedEffect(openMusicOnlineSettingsSignal) {
+        if (openMusicOnlineSettingsSignal > 0) {
+            showMusicOnlinePage = true
+        }
+    }
     var showShaderDialog by remember { mutableStateOf(false) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
     var showSponsorDialog by remember { mutableStateOf(false) }
@@ -285,7 +293,7 @@ fun ProfileScreen(
 
     val hasAnySubPageOpen = showFnAccountPage || showTvLinkPage || showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
         showPlatformDialog || showTvboxDialog || showDanmakuDialog || showOfflineDialog || showSettingsDialog ||
-        showPlaybackSettingsPage || showSubtitleApiPage || showNasServicePage || showNasSmartSkipPage ||
+        showPlaybackSettingsPage || showSubtitleApiPage || showNasServicePage || showMusicOnlinePage || showNasSmartSkipPage ||
         showDeviceShellPage || showBackupDialog ||
         showDiagnosticsLab || showShaderDialog || showFeedbackDialog ||
         showSponsorDialog || showUpdateDialog || showPrivacyDialog || showAboutDialog
@@ -418,6 +426,18 @@ fun ProfileScreen(
             icon = Icons.Rounded.Dns,
             iconBgColor = Color(0xFF0A84FF),
             onClick = { showNasServicePage = true },
+        ),
+        SettingsRowSpec(
+            title = "音乐源引擎",
+            keywords = "music online nas lx musicfree 网易云 歌单 音乐源 链接 配对 边听边存",
+            trailingText = when {
+                nasServiceConfig.isMusicOnlineReady() -> "已接入"
+                nasServiceConfig.isPairedReady() && !nasServiceConfig.useMusicOnline -> "已暂停"
+                else -> "未接入"
+            },
+            icon = Icons.Rounded.LibraryMusic,
+            iconBgColor = Color(0xFFE93D82),
+            onClick = { showMusicOnlinePage = true },
         ),
         SettingsRowSpec(
             title = "NAS 片头片尾分析",
@@ -626,6 +646,11 @@ fun ProfileScreen(
                 accountStatus = accountStatus,
                 historyStatus = historyStatus,
                 nasStatus = nasServiceConfig.summaryText(),
+                musicOnlineStatus = when {
+                    nasServiceConfig.isMusicOnlineReady() -> "已接入"
+                    nasServiceConfig.isPairedReady() && !nasServiceConfig.useMusicOnline -> "已暂停"
+                    else -> "未接入"
+                },
                 offlineStatus = offlineSummary,
                 tvboxStatus = tvboxStatus,
                 platformStatus = platformStatus,
@@ -675,6 +700,11 @@ fun ProfileScreen(
                         TabletProfilePane.NAS_SERVICE -> NasServiceSettingsPage(
                             onConfigChanged = { nasServiceConfig = it },
                             onOpenSmartSkip = { showNasSmartSkipPage = true },
+                            onOpenMusicOnline = { showMusicOnlinePage = true },
+                            onDismiss = { nasServiceConfig = nasServiceStore.load() },
+                        )
+                        TabletProfilePane.MUSIC_ONLINE -> MusicOnlineSettingsPage(
+                            onConfigChanged = { nasServiceConfig = it },
                             onDismiss = { nasServiceConfig = nasServiceStore.load() },
                         )
                         TabletProfilePane.OFFLINE_CACHE -> com.anibox.mobile.ui.offline.OfflineDownloadsPage(
@@ -1246,9 +1276,27 @@ fun ProfileScreen(
                 showNasServicePage = false
                 showNasSmartSkipPage = true
             },
+            onOpenMusicOnline = {
+                showNasServicePage = false
+                showMusicOnlinePage = true
+            },
             onDismiss = {
                 nasServiceConfig = nasServiceStore.load()
                 showNasServicePage = false
+            },
+        )
+    }
+
+    AnimatedVisibility(
+        visible = showMusicOnlinePage,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
+        MusicOnlineSettingsPage(
+            onConfigChanged = { nasServiceConfig = it },
+            onDismiss = {
+                nasServiceConfig = nasServiceStore.load()
+                showMusicOnlinePage = false
             },
         )
     }

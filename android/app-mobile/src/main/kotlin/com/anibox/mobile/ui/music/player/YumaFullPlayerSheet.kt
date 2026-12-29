@@ -357,7 +357,7 @@ private fun YumaPlayerCoverPane(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = track.title,
+                    text = track.displayTitle,
                     fontFamily = YumaDotMatrixFont,
                     fontWeight = FontWeight.Bold,
                     fontSize = 22.sp,
@@ -415,7 +415,7 @@ private fun YumaPlayerCoverPane(
         // 星尘粒子进度条（对齐 PlayerProgressSlider.kt）
         val badge = remember(track) {
             if (track.source == MusicTrackSource.ONLINE_SERVER) {
-                "ONLINE · ${track.onlineSourcePlatform.uppercase().ifBlank { "WEB" }}"
+                "ONLINE ${track.onlineSourcePlatform.uppercase().ifBlank { "WEB" }}"
             } else {
                 track.audioSpec.qualityBadge()
             }
@@ -699,7 +699,7 @@ private fun YumaPlayerLyricsPane(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = track.title,
+                    text = track.displayTitle,
                     fontFamily = YumaPoppinsFont,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,

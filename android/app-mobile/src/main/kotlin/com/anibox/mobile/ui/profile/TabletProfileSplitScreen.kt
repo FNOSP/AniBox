@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Public
@@ -86,6 +87,7 @@ internal enum class TabletProfilePane {
     HISTORY,
     COMMUNITY_ACCOUNT,
     NAS_SERVICE,
+    MUSIC_ONLINE,
     OFFLINE_CACHE,
     TVBOX,
     PLATFORM_SYNC,
@@ -121,6 +123,7 @@ internal fun TabletProfileSplitScreen(
     accountStatus: String,
     historyStatus: String,
     nasStatus: String = "未连接",
+    musicOnlineStatus: String = "未连接",
     offlineStatus: String? = null,
     tvboxStatus: String,
     platformStatus: String,
@@ -182,6 +185,13 @@ internal fun TabletProfileSplitScreen(
             badge = nasStatus,
             icon = Icons.Rounded.Dns,
             iconBg = Color(0xFF0A84FF),
+        ),
+        SplitNavItem(
+            pane = TabletProfilePane.MUSIC_ONLINE,
+            title = "音乐源引擎",
+            badge = musicOnlineStatus,
+            icon = Icons.Rounded.LibraryMusic,
+            iconBg = Color(0xFFE93D82),
         ),
         SplitNavItem(
             pane = TabletProfilePane.OFFLINE_CACHE,

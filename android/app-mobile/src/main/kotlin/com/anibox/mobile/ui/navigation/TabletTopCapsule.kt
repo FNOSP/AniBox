@@ -132,10 +132,7 @@ fun TabletTopCapsule(
     )
 
     val visibleItems = remember(contentMode) {
-        when (contentMode) {
-            AppContentMode.MUSIC -> TABLET_CAPSULE_ITEMS
-            AppContentMode.VIDEO, AppContentMode.NOVEL -> TABLET_CAPSULE_ITEMS.take(2)
-        }
+        TABLET_CAPSULE_ITEMS.take(2)
     }
     val totalSlots = visibleItems.size + 1
     val activeIndex = if (modePickerOpen) {
@@ -204,7 +201,7 @@ fun TabletTopCapsule(
                         }
                         AppContentMode.MUSIC -> when (item.tab) {
                             MainTab.HOME -> Icons.Rounded.Home
-                            MainTab.DISCOVER -> Icons.Rounded.Search
+                            MainTab.DISCOVER -> Icons.Rounded.LibraryMusic
                             MainTab.PROFILE -> Icons.Rounded.LibraryMusic
                         }
                         AppContentMode.VIDEO -> item.icon
@@ -217,7 +214,7 @@ fun TabletTopCapsule(
                         }
                         AppContentMode.MUSIC -> when (item.tab) {
                             MainTab.HOME -> "首页"
-                            MainTab.DISCOVER -> "搜索"
+                            MainTab.DISCOVER -> "曲库"
                             MainTab.PROFILE -> "曲库"
                         }
                         AppContentMode.VIDEO -> item.label

@@ -72,7 +72,6 @@ import com.anibox.mobile.ui.music.detail.YumaMusicDetailScreen
 import com.anibox.mobile.ui.music.home.YumaMusicHomeScreen
 import com.anibox.mobile.ui.music.library.YumaMusicLibraryScreen
 import com.anibox.mobile.ui.music.player.YumaFullPlayerSheet
-import com.anibox.mobile.ui.music.search.YumaMusicSearchScreen
 import com.anibox.mobile.ui.music.theme.rememberYumaMusicColors
 import com.anibox.mobile.ui.navigation.AnimatedHamburgerButton
 import com.anibox.mobile.ui.navigation.AppOverlayHost
@@ -178,6 +177,7 @@ fun AppShell(
     var discoverScrollToTopSignal by remember { mutableIntStateOf(0) }
     var discoverRefreshSignal by remember { mutableIntStateOf(0) }
     var openNasSettingsSignal by remember { mutableIntStateOf(0) }
+    var openMusicOnlineSettingsSignal by remember { mutableIntStateOf(0) }
     var reopenDiagnosticsLab by remember { mutableStateOf(false) }
     var profileSubPageOpen by remember { mutableStateOf(false) }
     var pendingUpdatePrompt by remember { mutableStateOf<MobileReleaseResult?>(null) }
@@ -371,6 +371,11 @@ fun AppShell(
                 showProfileDrawer = true
                 openNasSettingsSignal++
             }
+            val openProfileMusicOnlineSettings: () -> Unit = {
+                showModePicker = false
+                showProfileDrawer = true
+                openMusicOnlineSettingsSignal++
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 val selectOrRefreshTab: (MainTab) -> Unit = { clicked ->
                     showModePicker = false
@@ -479,6 +484,7 @@ fun AppShell(
                             reopenDiagnosticsLab = reopenDiagnosticsLab,
                             onConsumeReopenDiagnosticsLab = { reopenDiagnosticsLab = false },
                             openNasSettingsSignal = openNasSettingsSignal,
+                            openMusicOnlineSettingsSignal = openMusicOnlineSettingsSignal,
                             onOpenDetail = { itemGuid ->
                                 showProfileDrawer = false
                                 route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
@@ -563,26 +569,17 @@ fun AppShell(
                                                     "全部歌曲",
                                                 )
                                             },
-                                            onOpenNasSettings = openProfileNasSettings,
+                                            onOpenNasSettings = openProfileMusicOnlineSettings,
                                             onExpandPlayer = { showMusicFullPlayer = true },
                                         )
 
-                                        MainTab.DISCOVER -> YumaMusicSearchScreen(
+                                        else -> YumaMusicLibraryScreen(
                                             repository = musicRepository,
                                             engine = musicEngine,
                                             colors = yumaColors,
-                                            onOpenAlbum = { musicDetailStack = musicDetailStack + MusicDetailPage.Album(it) },
-                                            onOpenArtist = { musicDetailStack = musicDetailStack + MusicDetailPage.Artist(it) },
-                                            onOpenPlaylist = { musicDetailStack = musicDetailStack + MusicDetailPage.Playlist(it) },
-                                            onOpenNasSettings = openProfileNasSettings,
-                                            onExpandPlayer = { showMusicFullPlayer = true },
-                                        )
-
-                                        MainTab.PROFILE -> YumaMusicLibraryScreen(
-                                            repository = musicRepository,
-                                            colors = yumaColors,
                                             refreshSignal = musicRefreshSignal,
                                             onOpenLogin = { showMusicLoginDialog = true },
+                                            onOpenMusicOnlineSettings = openProfileMusicOnlineSettings,
                                             onOpenFavorites = {
                                                 musicDetailStack = musicDetailStack + MusicDetailPage.Collection(
                                                     CollectionKind.FAVORITES,
@@ -607,6 +604,7 @@ fun AppShell(
                                             onOpenAlbum = { musicDetailStack = musicDetailStack + MusicDetailPage.Album(it) },
                                             onOpenArtist = { musicDetailStack = musicDetailStack + MusicDetailPage.Artist(it) },
                                             onOpenPlaylist = { musicDetailStack = musicDetailStack + MusicDetailPage.Playlist(it) },
+                                            onExpandPlayer = { showMusicFullPlayer = true },
                                         )
                                     }
 

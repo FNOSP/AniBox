@@ -126,10 +126,7 @@ fun SideNavRail(
     )
 
     val tabs = remember(contentMode) {
-        when (contentMode) {
-            AppContentMode.MUSIC -> listOf(MainTab.HOME, MainTab.DISCOVER, MainTab.PROFILE)
-            AppContentMode.VIDEO, AppContentMode.NOVEL -> listOf(MainTab.HOME, MainTab.DISCOVER)
-        }
+        listOf(MainTab.HOME, MainTab.DISCOVER)
     }
     val selectedIndex = if (modePickerOpen) tabs.size else tabs.indexOf(activeTab).coerceAtLeast(0)
     val itemHeight = if (ultraCompactHeight) 46.dp else 54.dp
@@ -203,7 +200,7 @@ fun SideNavRail(
                             }
                             AppContentMode.MUSIC -> when (tab) {
                                 MainTab.HOME -> Icons.Rounded.Home
-                                MainTab.DISCOVER -> Icons.Rounded.Search
+                                MainTab.DISCOVER -> Icons.Rounded.LibraryMusic
                                 MainTab.PROFILE -> Icons.Rounded.LibraryMusic
                             }
                             AppContentMode.VIDEO -> tab.icon
@@ -216,7 +213,7 @@ fun SideNavRail(
                             }
                             AppContentMode.MUSIC -> when (tab) {
                                 MainTab.HOME -> "首页"
-                                MainTab.DISCOVER -> "搜索"
+                                MainTab.DISCOVER -> "曲库"
                                 MainTab.PROFILE -> "曲库"
                             }
                             AppContentMode.VIDEO -> tab.label

@@ -60,6 +60,7 @@ import com.anibox.core.model.MusicPlaylist
 import com.anibox.core.model.MusicTrack
 import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.music.playback.MusicPlaybackEngine
+import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.music.components.YumaAmbientPixelSnow
 import com.anibox.mobile.ui.music.components.YumaCoverImage
 import com.anibox.mobile.ui.music.components.YumaSectionHeader
@@ -207,7 +208,7 @@ private fun YumaMusicHeroDetailBody(
                     .onFailure { errorMsg = it.message }
             }
             is MusicDetailPage.Playlist -> {
-                repository.loadPlaylistDetail(page.playlist.guid)
+                repository.loadPlaylistDetail(page.playlist)
                     .onSuccess { (pl, list) ->
                         if (pl != null) {
                             title = pl.name
@@ -501,6 +502,15 @@ private fun YumaMusicHeroDetailBody(
                                     engine.updateTrackFavoriteLocally(track.guid, fav)
                                     tracks = tracks.map { if (it.guid == track.guid) it.copy(isFavorite = fav) else it }
                                 }
+                            }
+                        },
+                        onSaveToNas = {
+                            scope.launch {
+                                AniBoxToast.show("正在转存至 NAS：${track.displayTitle}")
+                                repository.saveOnlineTrackToNas(track).fold(
+                                    onSuccess = { savedName -> AniBoxToast.show("已存至 NAS 曲库：$savedName") },
+                                    onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
+                                )
                             }
                         },
                     )

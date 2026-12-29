@@ -29,6 +29,7 @@ data class NasServiceConfig(
     val autoSkipIntro: Boolean = true,
     val useIptv: Boolean = true,
     val useDuanju: Boolean = true,
+    val useMusicOnline: Boolean = true,
     val iptvRelayMode: String = "2",
     val iptvPlaylistPath: String = "/iptv/interface.m3u",
     val iptvEpgPath: String = "/iptv/playback.xml",
@@ -37,7 +38,11 @@ data class NasServiceConfig(
     fun normalizedBaseUrl(): String {
         val raw = serverUrl.trim().trimEnd('/')
         if (raw.isEmpty()) return ""
-        return if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "http://$raw"
+        val withScheme = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "http://$raw"
+        return withScheme
+            .replace(Regex("/api/v1/music-online(?:/.*)?$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("/api/v1(?:/.*)?$", RegexOption.IGNORE_CASE), "")
+            .trimEnd('/')
     }
 
     fun effectiveDanmuBase(): String {
@@ -45,6 +50,13 @@ data class NasServiceConfig(
         val base = normalizedBaseUrl()
         return if (base.isEmpty()) "" else "$base/danmu-api"
     }
+
+    fun effectiveMusicOnlineEndpoint(): String {
+        val base = normalizedBaseUrl()
+        return if (base.isEmpty()) "" else "$base/api/v1/music-online"
+    }
+
+    fun isMusicOnlineReady(): Boolean = isPairedReady() && useMusicOnline
 
     fun effectiveIptvPlaylistUrl(): String {
         if (!enabled || !useIptv) return ""
@@ -82,6 +94,7 @@ data class NasActivateResult(
     val duanjuVersion: String = "",
     val musicOnline: Boolean = false,
     val musicOnlineSource: String = "",
+    val musicOnlineEndpoint: String = "/api/v1/music-online",
     val instanceId: String,
     val message: String,
 )
@@ -154,6 +167,7 @@ class NasServiceStore(context: Context) {
             autoSkipIntro = prefs.getBoolean("auto_skip_intro", true),
             useIptv = prefs.getBoolean("use_iptv", true),
             useDuanju = prefs.getBoolean("use_duanju", true),
+            useMusicOnline = prefs.getBoolean("use_music_online", true),
             iptvRelayMode = prefs.getString("iptv_relay_mode", "2").orEmpty().ifBlank { "2" },
             iptvPlaylistPath = prefs.getString("iptv_playlist_path", "/iptv/interface.m3u").orEmpty()
                 .ifBlank { "/iptv/interface.m3u" },
@@ -175,6 +189,7 @@ class NasServiceStore(context: Context) {
             .putBoolean("auto_skip_intro", config.autoSkipIntro)
             .putBoolean("use_iptv", config.useIptv)
             .putBoolean("use_duanju", config.useDuanju)
+            .putBoolean("use_music_online", config.useMusicOnline)
             .putString("iptv_relay_mode", config.iptvRelayMode.ifBlank { "2" })
             .putString("iptv_playlist_path", config.iptvPlaylistPath.ifBlank { "/iptv/interface.m3u" })
             .putString("iptv_epg_path", config.iptvEpgPath.ifBlank { "/iptv/playback.xml" })
@@ -354,6 +369,8 @@ class NasServiceStore(context: Context) {
                 duanjuVersion = data.optString("duanjuVersion", ""),
                 musicOnline = data.optBoolean("musicOnline", false),
                 musicOnlineSource = data.optString("musicOnlineSource", ""),
+                musicOnlineEndpoint = data.optString("musicOnlineEndpoint", "/api/v1/music-online")
+                    .ifBlank { "/api/v1/music-online" },
                 instanceId = inst,
                 message = "连接并激活成功",
             )
@@ -385,6 +402,131 @@ class NasServiceStore(context: Context) {
             }
             root.optJSONObject("data") ?: root
         }
+    }
+
+    /**
+     * 通过 ABK1 签名请求 NAS 服务端在线音乐源接口（POST `/api/v1/music-online/...`）。
+     */
+    suspend fun musicOnlineSignedPost(
+        path: String,
+        bodyJson: JSONObject,
+        timeoutMs: Int = 25_000,
+        cfg: NasServiceConfig = load(),
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureEnabled(cfg)
+            val (st, root) = signedRequest(
+                cfg = cfg,
+                method = "POST",
+                path = path,
+                bodyJson = bodyJson,
+                timeoutMs = timeoutMs,
+            )
+            if (st !in 200..299 || root.optInt("code", -1) != 0) {
+                val msg = root.optString("msg")
+                    .ifBlank { root.optString("error") }
+                    .ifBlank { "NAS 在线音乐源返回异常 (HTTP $st)" }
+                error(msg)
+            }
+            root.optJSONObject("data") ?: root
+        }
+    }
+
+    /**
+     * 一键诊断 NAS 音乐源引擎全链路：能力探测 → 状态详情 → 聚合搜歌实测。
+     */
+    suspend fun debugMusicOnlineEndpoint(cfg: NasServiceConfig): NasDebugReport = withContext(Dispatchers.IO) {
+        val steps = mutableListOf<NasDebugStep>()
+        val base = cfg.normalizedBaseUrl()
+        steps += NasDebugStep(
+            step = "0. 音乐源客户端配置检查",
+            ok = base.isNotEmpty() && cfg.authCode.isNotBlank(),
+            ms = 0,
+            summary = "NAS服务=${cfg.enabled} / 音乐源联动=${cfg.useMusicOnline}",
+            detail = "serverUrl=$base\nendpoint=${cfg.effectiveMusicOnlineEndpoint()}",
+        )
+        if (base.isEmpty() || cfg.authCode.isBlank()) {
+            return@withContext NasDebugReport("NAS 音乐源引擎全链路诊断", false, steps)
+        }
+
+        val t0 = System.currentTimeMillis()
+        val stOk = musicOnlineSignedGet("/api/v1/music-online/status", timeoutMs = 8_000, cfg = cfg).fold(
+            onSuccess = { d ->
+                val enabled = d.optBoolean("enabled", false)
+                val provider = d.optString("provider", "auto")
+                val source = d.optString("source", "all")
+                val plugins = d.optInt("pluginCount", 0)
+                val neNick = d.optString("neteaseNickname", "")
+                val pls = d.optInt("playlistCount", 0)
+                val saved = d.optInt("savedCount", 0)
+                steps += NasDebugStep(
+                    step = "1. 探测服务端音乐源状态 (/api/v1/music-online/status)",
+                    ok = enabled,
+                    ms = System.currentTimeMillis() - t0,
+                    summary = if (enabled) {
+                        "已启用（模式=$provider 平台=$source 启用插件=$plugins 歌单=$pls 已存=$saved）"
+                    } else {
+                        "服务端音乐源引擎处于停用状态，请在 Web 端开启"
+                    },
+                    detail = buildString {
+                        append("endpoint=").append(cfg.effectiveMusicOnlineEndpoint())
+                        if (neNick.isNotBlank()) append("\nnetease=").append(neNick)
+                    },
+                )
+                enabled
+            },
+            onFailure = { e ->
+                steps += NasDebugStep(
+                    step = "1. 探测服务端音乐源状态 (/api/v1/music-online/status)",
+                    ok = false,
+                    ms = System.currentTimeMillis() - t0,
+                    summary = e.message ?: "请求失败",
+                    detail = e.toString(),
+                )
+                false
+            },
+        )
+        if (!stOk) {
+            return@withContext NasDebugReport("NAS 音乐源引擎全链路诊断", false, steps)
+        }
+
+        val t1 = System.currentTimeMillis()
+        val searchOk = musicOnlineSignedGet(
+            path = "/api/v1/music-online/search",
+            query = mapOf("q" to "晴天", "count" to "5"),
+            timeoutMs = 12_000,
+            cfg = cfg,
+        ).fold(
+            onSuccess = { d ->
+                val arr = d.optJSONArray("list") ?: JSONArray()
+                val preview = buildList {
+                    for (i in 0 until minOf(arr.length(), 4)) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        add("[${o.optString("source")}] ${o.optString("title")} - ${o.optString("artist")}")
+                    }
+                }
+                val ok = arr.length() > 0
+                steps += NasDebugStep(
+                    step = "2. 多源聚合搜歌实测 (/api/v1/music-online/search)",
+                    ok = ok,
+                    ms = System.currentTimeMillis() - t1,
+                    summary = "命中 ${arr.length()} 首曲目",
+                    detail = preview.joinToString("\n"),
+                )
+                ok
+            },
+            onFailure = { e ->
+                steps += NasDebugStep(
+                    step = "2. 多源聚合搜歌实测 (/api/v1/music-online/search)",
+                    ok = false,
+                    ms = System.currentTimeMillis() - t1,
+                    summary = e.message ?: "搜索失败",
+                    detail = e.toString(),
+                )
+                false
+            },
+        )
+        NasDebugReport("NAS 音乐源引擎全链路诊断", searchOk, steps)
     }
 
     /**
@@ -1191,6 +1333,39 @@ class NasServiceStore(context: Context) {
 
         fun notifyConfigChanged() {
             _configRevision.value = _configRevision.value + 1
+        }
+
+        /**
+         * 解析用户从 Web 端「音乐源引擎」复制的任意接入链接：
+         * - `anibox-music://pair?server=http%3A%2F%2F192.168.31.170%3A22350&auth=ABK1_...`
+         * - `http://192.168.31.170:22350/api/v1/music-online`
+         * - `http://192.168.31.170:22350`
+         * 返回 Pair(normalizedServerUrl, optionalAuthCode)。
+         */
+        fun parseMusicLinkOrPair(rawInput: String): Pair<String, String> {
+            val trimmed = rawInput.trim()
+            if (trimmed.isEmpty()) return "" to ""
+            if (trimmed.startsWith("anibox-music://", ignoreCase = true) ||
+                trimmed.startsWith("anibox://", ignoreCase = true)
+            ) {
+                val queryPart = trimmed.substringAfter('?', "")
+                var srv = ""
+                var auth = ""
+                queryPart.split('&').forEach { pair ->
+                    val k = pair.substringBefore('=', "").lowercase()
+                    val v = runCatching {
+                        java.net.URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8")
+                    }.getOrDefault(pair.substringAfter('=', ""))
+                    when (k) {
+                        "server", "url", "host" -> srv = v
+                        "auth", "code", "token", "key" -> auth = v
+                    }
+                }
+                val cleanSrv = NasServiceConfig(serverUrl = srv).normalizedBaseUrl()
+                return cleanSrv to auth.trim()
+            }
+            val cleanSrv = NasServiceConfig(serverUrl = trimmed).normalizedBaseUrl()
+            return cleanSrv to ""
         }
 
         private fun generateInstanceId(): String {

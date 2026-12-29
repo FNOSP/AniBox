@@ -65,6 +65,7 @@ import com.anibox.core.model.MusicPlaylist
 import com.anibox.core.model.MusicTrack
 import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.music.playback.MusicPlaybackEngine
+import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.music.components.YumaAmbientPixelSnow
 import com.anibox.mobile.ui.music.components.YumaCoverImage
 import com.anibox.mobile.ui.music.components.YumaSectionHeader
@@ -77,6 +78,7 @@ import com.anibox.mobile.ui.music.theme.YumaPoppinsFont
 import com.anibox.mobile.ui.music.theme.YumaSegmentPosition
 import com.anibox.mobile.ui.music.theme.yumaClickable
 import com.anibox.mobile.ui.music.theme.yumaGlassCard
+import com.anibox.mobile.ui.profile.NasServiceStore
 import kotlinx.coroutines.launch
 
 /**
@@ -107,6 +109,7 @@ fun YumaMusicHomeScreen(
     val listState = rememberLazyListState()
     val musicSession by repository.sessionStore.session.collectAsState()
     val playbackState by engine.state.collectAsState()
+    val nasRev by NasServiceStore.configRevision.collectAsState()
 
     var snapshot by remember { mutableStateOf(MusicHomeSnapshot()) }
     var loading by remember { mutableStateOf(true) }
@@ -116,23 +119,23 @@ fun YumaMusicHomeScreen(
         if (scrollToTopSignal > 0) listState.animateScrollToItem(0)
     }
 
-    LaunchedEffect(musicSession?.musicToken, musicSession?.server, refreshSignal, localRefresh) {
+    LaunchedEffect(musicSession?.musicToken, musicSession?.server, refreshSignal, localRefresh, nasRev) {
         loading = true
         snapshot = repository.loadHomeSnapshot()
         loading = false
     }
 
-    // 组合 Hero 轮播曲目（优先私人漫游 → 最近播放 → 飞牛精选 → 服务端在线热歌）
+    // 组合 Hero 轮播曲目（严格过滤掉无有效标题的脏记录，优先私人漫游 → 最近播放 → 飞牛精选 → 服务端在线热歌）
     val heroTracks = remember(snapshot) {
         buildList {
-            snapshot.roamTrack?.let { add("私人漫游" to it) }
-            snapshot.recentTracks.take(4).forEach { t ->
+            snapshot.roamTrack?.takeIf { it.hasResolvedTitle }?.let { add("私人漫游" to it) }
+            snapshot.recentTracks.filter { it.hasResolvedTitle }.take(4).forEach { t ->
                 if (none { it.second.guid == t.guid }) add("继续聆听" to t)
             }
-            snapshot.allTracksPreview.take(4).forEach { t ->
+            snapshot.allTracksPreview.filter { it.hasResolvedTitle }.take(4).forEach { t ->
                 if (none { it.second.guid == t.guid }) add("曲库精选" to t)
             }
-            snapshot.onlineHotTracks.take(4).forEach { t ->
+            snapshot.onlineHotTracks.filter { it.hasResolvedTitle }.take(4).forEach { t ->
                 if (none { it.second.guid == t.guid }) add("在线热歌" to t)
             }
         }.take(6)
@@ -237,7 +240,7 @@ fun YumaMusicHomeScreen(
                 }
             }
 
-            // 2. Yuma Recap / 飞牛音乐与在线源状态玻璃卡（对齐 main_screen.png 中部圆角玻璃条）
+            // 2. Yuma Recap / 飞牛音乐与 Web 端音乐源引擎状态玻璃卡
             item(key = "yuma_status_banner") {
                 Spacer(modifier = Modifier.height(10.dp))
                 YumaStatusGlassCard(
@@ -256,15 +259,11 @@ fun YumaMusicHomeScreen(
                             onOpenLogin()
                         }
                     },
-                    onActionClick = {
-                        if (musicSession?.isValid != true) onOpenLogin()
-                        else if (!snapshot.onlineSourceReady) onOpenNasSettings()
-                        else onOpenAllTracks()
-                    },
+                    onActionClick = onOpenNasSettings,
                 )
             }
 
-            // 3. Keep listening 横向大封面流（对齐 main_screen.png 底部双列横滑圆角卡）
+            // 3. Keep listening 横向大封面流（优先已完整补全元数据的曲目）
             val keepListeningTracks = if (snapshot.recentTracks.isNotEmpty()) snapshot.recentTracks else snapshot.allTracksPreview
             if (keepListeningTracks.isNotEmpty()) {
                 item(key = "sec_keep_listening") {
@@ -319,20 +318,21 @@ fun YumaMusicHomeScreen(
                 }
             }
 
-            // 5. 歌单精选
-            if (snapshot.playlists.isNotEmpty()) {
+            // 5. 歌单精选（融合飞牛歌单 + Web 端音乐源引擎导入歌单）
+            val combinedPlaylists = snapshot.playlists + snapshot.onlinePlaylists
+            if (combinedPlaylists.isNotEmpty()) {
                 item(key = "sec_playlists") {
                     Spacer(modifier = Modifier.height(14.dp))
                     YumaSectionHeader(
                         title = "Playlists",
-                        label = "你的歌单",
+                        label = "歌单精选",
                         colors = colors,
                     )
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = YumaDimens.ScreenHorizontalPadding),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(snapshot.playlists, key = { "pl_${it.guid}" }) { pl ->
+                        items(combinedPlaylists, key = { "pl_${it.guid}" }) { pl ->
                             YumaPlaylistCard(
                                 playlist = pl,
                                 repository = repository,
@@ -344,13 +344,17 @@ fun YumaMusicHomeScreen(
                 }
             }
 
-            // 6. 服务端在线源热门曲目（由 Web 端 / NAS 服务器提供）
+            // 6. 服务端在线源热门曲目（由 Web 端音乐源引擎提供，支持一键存至 NAS）
             if (snapshot.onlineHotTracks.isNotEmpty()) {
                 item(key = "sec_online_hot_hdr") {
                     Spacer(modifier = Modifier.height(14.dp))
                     YumaSectionHeader(
                         title = "Online Picks",
-                        label = "服务端在线音乐源",
+                        label = if (snapshot.onlineNeteaseNickname.isNotBlank()) {
+                            "网易云日推 (${snapshot.onlineNeteaseNickname})"
+                        } else {
+                            "服务端音乐源引擎精选"
+                        },
                         colors = colors,
                     )
                 }
@@ -364,6 +368,15 @@ fun YumaMusicHomeScreen(
                         colors = colors,
                         isActive = playbackState.currentTrack?.guid == track.guid,
                         isPlaying = playbackState.isPlaying,
+                        onSaveToNas = {
+                            scope.launch {
+                                AniBoxToast.show("正在转存至 NAS：${track.displayTitle}")
+                                repository.saveOnlineTrackToNas(track).fold(
+                                    onSuccess = { savedName -> AniBoxToast.show("已存至 NAS 曲库：$savedName") },
+                                    onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
+                                )
+                            }
+                        },
                         onClick = {
                             engine.playQueue(snapshot.onlineHotTracks, idx, sourceTitle = "在线热歌")
                             onExpandPlayer()
@@ -524,7 +537,7 @@ private fun YumaHeroSlideCard(
                 maxLines = 1,
             )
             Text(
-                text = track.title,
+                text = track.displayTitle,
                 fontFamily = YumaPoppinsFont,
                 fontWeight = FontWeight.Bold,
                 fontSize = 24.sp,
@@ -759,7 +772,7 @@ private fun YumaStatusGlassCard(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = if (loggedIn) {
-                    "飞牛音乐 · ${serverName.ifBlank { "已连接" }}"
+                    "飞牛音乐 ${serverName.ifBlank { "已连接" }}"
                 } else {
                     "未连接飞牛音乐曲库"
                 },
@@ -773,9 +786,14 @@ private fun YumaStatusGlassCard(
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = if (loggedIn) {
-                    "$totalTracks 首歌曲  $totalAlbums 张专辑  ${if (onlineReady) "在线源就绪" else "在线源未配对"}"
+                    val onlinePart = if (onlineReady) {
+                        "音乐源已连 (${onlineLabel.ifBlank { "就绪" }})"
+                    } else {
+                        "点击接入 Web 端音乐源"
+                    }
+                    "$totalTracks 首  $totalAlbums 专辑  $onlinePart"
                 } else {
-                    onlineLabel.ifBlank { "点击登录飞牛音乐，或配对 NAS 服务端启用在线源" }
+                    onlineLabel.ifBlank { "点击接入 Web 端音乐源引擎或登录飞牛音乐" }
                 },
                 fontFamily = YumaPoppinsFont,
                 fontSize = 12.sp,
@@ -837,7 +855,7 @@ private fun YumaSquareTrackCard(
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = track.title,
+            text = track.displayTitle,
             fontFamily = YumaPoppinsFont,
             fontWeight = FontWeight.SemiBold,
             fontSize = 13.sp,

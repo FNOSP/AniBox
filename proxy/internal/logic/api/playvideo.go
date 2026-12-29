@@ -178,6 +178,15 @@ func looksLikeQuarkURL(raw string) bool {
 	return strings.Contains(host, "quark.cn") || strings.Contains(host, "uc.cn") || strings.Contains(host, "ucweb.com")
 }
 
+func looksLikeBaiduURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return strings.Contains(host, "baidupcs.com") || strings.Contains(host, "pan.baidu.com") || strings.Contains(host, "jomodns.com")
+}
+
 const quarkDesktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch"
 
 func buildCloudDirectHeaders(baseReq *http.Request, cloudInfo *CloudStorageInfo, streamData fnapi.StreamResponse) map[string]string {
@@ -458,6 +467,8 @@ func PlayVideoHandler(c *gin.Context) {
 		}
 		isQuarkDirect := useCloudDirect && cloudInfo != nil && !cloudInfo.IsM3U8 &&
 			(cloudInfo.CloudType == QuarkPan || looksLikeQuarkURL(targetUrl))
+		isBaiduDirect := useCloudDirect && cloudInfo != nil && !cloudInfo.IsM3U8 &&
+			(cloudInfo.CloudType == BaiduPan || looksLikeBaiduURL(targetUrl))
 		proxyOpts := utils.DynamicProxyOptions{
 			Refresh:              refresh,
 			Fallback:             fallback,
@@ -468,7 +479,11 @@ func PlayVideoHandler(c *gin.Context) {
 			// 对齐 FlyNarwhal quark_cdn_proxy / OpenList v4.2.6：
 			// 夸克 CDN（含 88VIP / SVIP）对单次 >10MiB 大 Range 会触发限速，
 			// 统一走 10MiB 分片 + 3 并发滑窗代理；非 206（如 M3U8）或失败自动降级透明代理+三级回退。
-			utils.ServeQuarkChunkedProxy(c, targetUrl, extraHeaders, skipVerify, proxyOpts)
+			utils.ServeCloudChunkedProxy(c, "quark", targetUrl, extraHeaders, skipVerify, proxyOpts)
+		} else if isBaiduDirect {
+			// 百度网盘 PCS/CDN 对单条整文件长 Range 常限速在 1.5~2.2MB/s（低于 4K 原盘码率），
+			// 启用同款 10MiB 分片 + 3 并发边下边吐滑窗加速；非 206 或风控自动降级透明代理+三级回退。
+			utils.ServeCloudChunkedProxy(c, "baidu", targetUrl, extraHeaders, skipVerify, proxyOpts)
 		} else {
 			utils.DynamicProxyWithOptions(c, targetUrl, extraHeaders, skipVerify, proxyOpts)
 		}

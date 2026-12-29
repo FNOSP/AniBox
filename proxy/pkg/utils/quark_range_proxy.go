@@ -222,12 +222,32 @@ func newStreamingChunk(id int, br byteRange) *streamingChunk {
 	}
 }
 
-// ServeQuarkChunkedProxy 夸克网盘专用 10MiB 分片 + 3 并发边下边吐滑窗代理。
-// 若探测发现上游返回 200（如 M3U8）或认证/回退场景，自动交由 DynamicProxyWithOptions 兜底。
+// ServeQuarkChunkedProxy 夸克网盘专用 10MiB 分片 + 3 并发边下边吐滑窗代理（兼容入口）。
 func ServeQuarkChunkedProxy(c *gin.Context, targetURL string, extraHeaders map[string]string, skipVerify bool, opts DynamicProxyOptions) {
+	ServeCloudChunkedProxy(c, "quark", targetURL, extraHeaders, skipVerify, opts)
+}
+
+// ServeCloudChunkedProxy 通用云盘（夸克 / 百度网盘等单连接限速 CDN）10MiB 分片 + 3 并发边下边吐滑窗代理。
+//   - 对前 16MB 旁路小范围请求优先直供 headCache（零额外网盘流量）；
+//   - 从文件头附近读取时顺路回填 headCache；
+//   - 首块拿到 206 响应头后才开放 3 并发滑窗（起播探测只开 1 条连接）；
+//   - 若探测发现上游返回 200（如 M3U8）或认证/风控失败，自动交由 DynamicProxyWithOptions 兜底（含重签与 NAS/HLS 三级回退）。
+func ServeCloudChunkedProxy(c *gin.Context, provider string, targetURL string, extraHeaders map[string]string, skipVerify bool, opts DynamicProxyOptions) {
 	if c.Request.Method != http.MethodGet {
 		DynamicProxyWithOptions(c, targetURL, extraHeaders, skipVerify, opts)
 		return
+	}
+	if strings.TrimSpace(provider) == "" {
+		provider = "cloud"
+	}
+	logTag := "[" + provider + "-chunk]"
+
+	// 旁路文件头缓存优先直供（例如外部工具/弹幕 hash 请求前 16MB，零网络开销）
+	rawRange := strings.TrimSpace(c.Request.Header.Get("Range"))
+	if rStart, rEnd, hasEnd, rangeOK := parseRangeHeader(rawRange); rangeOK && hasEnd {
+		if tryServeHeadFromCache(c, targetURL, rStart, rEnd) {
+			return
+		}
 	}
 
 	curURL := targetURL
@@ -237,7 +257,7 @@ func ServeQuarkChunkedProxy(c *gin.Context, targetURL string, extraHeaders map[s
 	// 1) 轻探文件总大小（bytes=0-0，带内存缓存）；若 401/403/410/412 先重签一次
 	meta, code, err := probeQuarkMeta(c.Request.Context(), client, curURL, cleanHdrs)
 	if err != nil && isAuthOrExpiredStatus(code) && opts.Refresh != nil {
-		logger.Warnf("[quark-chunk] 探活返回 %d，尝试重签直链", code)
+		logger.Warnf("%s 探活返回 %d，尝试重签直链", logTag, code)
 		if newURL, newHdrs, ok := opts.Refresh(); ok && newURL != "" {
 			curURL = newURL
 			cleanHdrs = normalizeQuarkHeaders(newHdrs)
@@ -245,13 +265,12 @@ func ServeQuarkChunkedProxy(c *gin.Context, targetURL string, extraHeaders map[s
 		}
 	}
 	if err != nil {
-		logger.Warnf("[quark-chunk] 探活降级到透明代理: code=%d err=%v", code, err)
+		logger.Warnf("%s 探活降级到透明代理: code=%d err=%v", logTag, code, err)
 		DynamicProxyWithOptions(c, curURL, extraHeaders, skipVerify, opts)
 		return
 	}
 
 	// 2) 解析客户端 Range
-	rawRange := strings.TrimSpace(c.Request.Header.Get("Range"))
 	rr, rerr := parseRange(rawRange)
 	if rerr != nil {
 		c.Header("Content-Range", fmt.Sprintf("bytes */%d", meta.Size))
@@ -274,14 +293,25 @@ func ServeQuarkChunkedProxy(c *gin.Context, targetURL string, extraHeaders map[s
 	reqRange := byteRange{Start: start, End: end}
 	parts := splitCdnRange(reqRange, quarkChunkSize)
 
+	// 若从文件头附近读流，顺路灌入 headCache（仅前 16MB，供后续零开销直供）
+	var headT *headTee
+	if start < headCacheBytes {
+		hb := getHeadBuffer(curURL)
+		hb.setMeta(meta.ContentType, true)
+		hb.setTotal(meta.Size)
+		if !hb.isFull() {
+			headT = &headTee{hb: hb, offset: start}
+		}
+	}
+
 	// 旁路极小 Range（<=10MiB 且只有 1 块）：直接单块流式转发
 	if len(parts) == 1 {
-		serveSingleQuarkPart(c, client, curURL, cleanHdrs, reqRange, meta, rawRange != "")
+		serveSingleQuarkPart(c, client, curURL, cleanHdrs, reqRange, meta, rawRange != "", headT)
 		return
 	}
 
-	logger.Infof("[quark-chunk] 启动边下边吐分片滑窗: total=%d req=%d-%d parts=%d conc=%d target=%s",
-		meta.Size, start, end, len(parts), quarkMaxChunksPerReader, briefURLOf(curURL))
+	logger.Infof("%s 启动边下边吐分片滑窗: total=%d req=%d-%d parts=%d conc=%d target=%s",
+		logTag, meta.Size, start, end, len(parts), quarkMaxChunksPerReader, briefURLOf(curURL))
 
 	// 3) 立刻写响应头并 flush，不阻塞 FFmpeg/mpv 打开连接
 	c.Header("Content-Type", meta.ContentType)
@@ -421,7 +451,7 @@ func ServeQuarkChunkedProxy(c *gin.Context, targetURL string, extraHeaders map[s
 		mu.Unlock()
 
 		if chunkErr != nil {
-			logger.Warnf("[quark-chunk] 分片 %d/%d 失败 (code=%d): %v", readingIdx+1, len(parts), chunkCode, chunkErr)
+			logger.Warnf("%s 分片 %d/%d 失败 (code=%d): %v", logTag, readingIdx+1, len(parts), chunkCode, chunkErr)
 			cancel()
 			wg.Wait()
 			return
@@ -434,6 +464,9 @@ func ServeQuarkChunkedProxy(c *gin.Context, targetURL string, extraHeaders map[s
 			wg.Wait()
 			return
 		}
+		if headT != nil {
+			_, _ = headT.Write(sliceBuf)
+		}
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -441,7 +474,7 @@ func ServeQuarkChunkedProxy(c *gin.Context, targetURL string, extraHeaders map[s
 	wg.Wait()
 }
 
-func serveSingleQuarkPart(c *gin.Context, client *http.Client, targetURL string, headers map[string]string, br byteRange, meta quarkMeta, wantPartial bool) {
+func serveSingleQuarkPart(c *gin.Context, client *http.Client, targetURL string, headers map[string]string, br byteRange, meta quarkMeta, wantPartial bool, headT *headTee) {
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid target url"})
@@ -469,7 +502,7 @@ func serveSingleQuarkPart(c *gin.Context, client *http.Client, targetURL string,
 	} else {
 		c.Status(http.StatusOK)
 	}
-	_ = copyStreaming(c.Writer, io.LimitReader(resp.Body, br.Len()), nil)
+	_ = copyStreaming(c.Writer, io.LimitReader(resp.Body, br.Len()), headT)
 }
 
 func downloadQuarkChunkStreaming(

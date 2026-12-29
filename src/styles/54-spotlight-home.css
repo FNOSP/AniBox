@@ -197,6 +197,7 @@
 .home-spotlight .hero-stage[data-dock-state="moving"] .sphot-backdrop-shell,
 .home-spotlight .hero-stage[data-dock-state="moving"] .sphot-deck,
 .home-spotlight .hero-stage[data-dock-state="moving"] .sphot-rail-zone,
+.home-spotlight .hero-stage[data-dock-state="moving"] .sphot-poster-slot,
 .home-spotlight .hero-stage[data-dock-state="moving"] .sphot-title-slot,
 .home-spotlight .hero-stage[data-dock-state="moving"] .sphot-meta-slot,
 .home-spotlight .hero-stage[data-dock-state="moving"] .sphot-actions-slot,
@@ -391,10 +392,10 @@
 
 @media (max-height: 720px) {
   .sphot-hero.has-continue .sphot-deck {
-    bottom: calc(var(--sphot-cont-h, 220px) + 10px);
+    bottom: calc(var(--sphot-cont-h, 220px) + 2px);
     transform: translate3d(
       0,
-      calc((1 - var(--sphot-dock-p, 0)) * (var(--sphot-cont-h, 220px) - 18px)),
+      calc((1 - var(--sphot-dock-p, 0)) * (var(--sphot-cont-h, 220px) - 24px)),
       0
     );
   }
@@ -598,13 +599,13 @@ html[data-ambient="on"] .sphot-ambient-glow {
 }
 
 /* 存在「继续观看」时，按其完整贴底实测高度实时让位，并由临界阻尼物理弹簧 --sphot-dock-p
-   连续平滑驱动上下位移（纯 CSS 直接与 --sphot-cont-h 精确抵消：p=0 恒定紧贴视口底缘 ~34px，
-   p=1 精准落在继续观看正上方 16px，绝不脱节留死空）。 */
+   连续平滑驱动上下位移（.home-sec-hero 自身带 24px padding-top，此处留 0~6px 缓冲即成清爽 24~30px 间距，
+   p=0 恒定贴视口底缘 ~34px，p=1 紧致落于继续观看标题正上方无大空隙）。 */
 .sphot-hero.has-continue .sphot-deck {
-  bottom: calc(var(--sphot-cont-h, 236px) + clamp(12px, 1.4vh, 20px));
+  bottom: calc(var(--sphot-cont-h, 236px) + clamp(0px, 0.4vh, 6px));
   transform: translate3d(
     0,
-    calc((1 - var(--sphot-dock-p, 0)) * (var(--sphot-cont-h, 236px) - clamp(16px, 2vh, 22px))),
+    calc((1 - var(--sphot-dock-p, 0)) * (var(--sphot-cont-h, 236px) - clamp(26px, 3vh, 36px))),
     0
   );
 }
@@ -876,14 +877,23 @@ html[data-ambient="on"] .sphot-ambient-glow {
   }
 }
 
-/* 左侧立式 2:3 高清海报立卡（align-self: flex-start 锁死精确 2:3 比例，绝不被右侧内容拉变形） */
-.sphot-poster-card {
+/* 左侧立式 2:3 高清海报立卡外槽位（以左下角为锚点随展开态自适应微缩，与内层 hover/切页动画彻底解耦） */
+.sphot-poster-slot {
   position: relative;
+  z-index: 2;
   grid-column: 1;
   grid-row: 2;
   width: 100%;
   aspect-ratio: 2 / 3;
   align-self: flex-start;
+  transform-origin: left bottom;
+}
+
+.sphot-poster-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
   padding: 0;
   border: 0;
   border-radius: 12px;
@@ -1021,14 +1031,14 @@ html[data-ambient="on"] .sphot-ambient-glow {
   user-select: none;
 }
 
-/* 元信息行：与新版详情页 `.pdt-meta` 同一视觉语言（位于右侧顶部，与海报上缘齐平） */
+/* 元信息行：与新版详情页 `.pdt-meta` 同一视觉语言（位于右侧顶部，与海报上缘齐平；下间距由外槽位承担防污染高度测量） */
 .sphot-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 14px;
   row-gap: 8px;
-  margin: 0 0 10px;
+  margin: 0;
   font-size: 14px;
   line-height: 1.2;
   color: rgba(244, 247, 252, 0.84);
@@ -1109,7 +1119,7 @@ html[data-ambient="on"] .sphot-ambient-glow {
 
 /* 简介正文：承接 Logo 上移释放的垂直空间，常规 4 行 / 中大屏扩充至 5 行完整舒展阅读 */
 .sphot-overview {
-  margin: 0 0 12px;
+  margin: 0;
   max-width: 100%;
   font-size: 16px;
   line-height: 1.54;
@@ -1129,11 +1139,13 @@ html[data-ambient="on"] .sphot-ambient-glow {
 
 .sphot-meta-slot {
   max-width: 100%;
+  margin: 0 0 10px;
 }
 
 .sphot-overview-slot {
   width: 100%;
   max-width: 100%;
+  margin: 0 0 12px;
 }
 
 .sphot-actions-slot {
@@ -1314,23 +1326,28 @@ html[data-ambient="on"] .sphot-ambient-glow {
 
 /* ── 3b. 全屏态 ⇄ 下滚展开「继续观看」态连续 GPU 物理编舞 ───────────────────
    零 p=0.5 硬切、零布局重排、按钮大小 100% 保持原样不动：
+   · 左侧封面（.sphot-poster-slot）：以左下角为锚点随右侧紧凑高度自适应轻柔微缩，左缘与底边不动；
    · 剧集简介（.sphot-overview-slot）：前 34% 率先柔和下沉隐去，提前腾空右侧中段；
    · Logo（.sphot-title-slot）：沿水平略先、垂直稍缓的优雅上拱弧线连续滑移并缩放落入封面右侧顶部；
-   · 剧集数据（.sphot-meta-slot）：同步顺右列下滑，精准紧贴展开态 Logo 下方 10px；
-   · 双操作按钮（.sphot-actions-slot）：保持原始自然尺寸，仅轻柔微调垂直位置与左侧封面居中平衡对齐。 */
+   · 剧集数据（.sphot-meta-slot）：同步贴近封面右缘并紧随展开态 Logo 下方 12px；
+   · 双操作按钮（.sphot-actions-slot）：保持原始自然尺寸，紧随剧集数据下方 16px 并与封面上下对称齐平。 */
+.sphot-hero.has-continue .sphot-poster-slot {
+  transform: scale(calc(1 - var(--sphot-morph-y, 0) * (1 - var(--sphot-poster-scale, 0.92))));
+}
+
 .sphot-hero.has-continue .sphot-title-slot {
   transform: translate3d(
-      calc(var(--sphot-morph-x, 0) * var(--sphot-logo-dx, 176px)),
-      calc(var(--sphot-morph-y, 0) * var(--sphot-logo-dy, 132px)),
+      calc(var(--sphot-morph-x, 0) * var(--sphot-logo-dx, 164px)),
+      calc(var(--sphot-morph-y, 0) * var(--sphot-logo-dy, 148px)),
       0
     )
-    scale(calc(1 - var(--sphot-morph-y, 0) * (1 - var(--sphot-logo-scale, 0.78))));
+    scale(calc(1 - var(--sphot-morph-y, 0) * (1 - var(--sphot-logo-scale, 0.88))));
 }
 
 .sphot-hero.has-continue .sphot-meta-slot {
   transform: translate3d(
-    0,
-    calc(var(--sphot-morph-y, 0) * var(--sphot-meta-dy, 96px)),
+    calc(var(--sphot-morph-x, 0) * var(--sphot-meta-dx, -12px)),
+    calc(var(--sphot-morph-y, 0) * var(--sphot-meta-dy, 118px)),
     0
   );
 }
@@ -1347,7 +1364,7 @@ html[data-ambient="on"] .sphot-ambient-glow {
 
 .sphot-hero.has-continue .sphot-actions-slot {
   transform: translate3d(
-    0,
+    calc(var(--sphot-morph-x, 0) * var(--sphot-actions-dx, -12px)),
     calc(var(--sphot-morph-y, 0) * var(--sphot-actions-dy, -8px)),
     0
   );
@@ -1378,7 +1395,7 @@ html[data-ambient="on"] .sphot-ambient-glow {
     max-width: min(100%, 420px);
     max-height: clamp(72px, 11vh, 108px);
   }
-  .sphot-hero .sphot-poster-card {
+  .sphot-hero .sphot-poster-slot {
     display: none;
   }
 }

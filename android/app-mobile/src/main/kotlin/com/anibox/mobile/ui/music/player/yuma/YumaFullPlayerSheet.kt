@@ -144,6 +144,7 @@ fun YumaCompletePlayerSheet(
     repository: MusicRepository,
     engine: MusicPlaybackEngine,
     onCollapse: () -> Unit,
+    onOpenAudioOutput: () -> Unit = {},
     onSwitchToNamida: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -354,6 +355,7 @@ fun YumaCompletePlayerSheet(
                 }
             } else null,
             onSwitchToNamida = onSwitchToNamida,
+            onOpenAudioOutput = onOpenAudioOutput,
             onDismiss = { optionsMenuScreen = null },
         )
 

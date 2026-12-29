@@ -67,6 +67,7 @@ import com.anibox.mobile.ui.home.HomeScreen
 import com.anibox.mobile.ui.iptv.IptvRepository
 import com.anibox.mobile.ui.library.LibraryScreen
 import com.anibox.mobile.ui.music.auth.FnMusicLoginDialog
+import com.anibox.mobile.ui.music.components.MusicAudioOutputSheet
 import com.anibox.mobile.ui.music.detail.CollectionKind
 import com.anibox.mobile.ui.music.detail.MusicDetailPage
 import com.anibox.mobile.ui.music.detail.NamidaMusicDetailScreen
@@ -114,6 +115,7 @@ fun AppShell(
     themeMode: ThemeMode = if (isDark) ThemeMode.DARK else ThemeMode.LIGHT,
     isInPipMode: Boolean = false,
     openMusicPlayerSignal: Int = 0,
+    openMusicAudioOutputSignal: Int = 0,
     onEnsureMusicNotificationPermission: () -> Unit = {},
     onPlayerActiveChanged: (Boolean) -> Unit = {},
     onToggleTheme: () -> Unit,
@@ -141,6 +143,7 @@ fun AppShell(
     var showModePicker by remember { mutableStateOf(false) }
     var modePickerAnchor by remember { mutableStateOf(Offset.Zero) }
     var showMusicFullPlayer by remember { mutableStateOf(false) }
+    var showMusicAudioOutputSheet by remember { mutableStateOf(false) }
     var showMusicLoginDialog by remember { mutableStateOf(false) }
     var musicDetailStack by remember { mutableStateOf<List<MusicDetailPage>>(emptyList()) }
     var musicRefreshSignal by remember { mutableIntStateOf(0) }
@@ -153,6 +156,13 @@ fun AppShell(
             showProfileDrawer = false
             showModePicker = false
             showMusicFullPlayer = true
+        }
+    }
+    LaunchedEffect(openMusicAudioOutputSignal) {
+        if (openMusicAudioOutputSignal > 0) {
+            showProfileDrawer = false
+            showModePicker = false
+            showMusicAudioOutputSheet = true
         }
     }
     LaunchedEffect(musicState.hasActiveTrack) {
@@ -258,6 +268,7 @@ fun AppShell(
             !showProfileDrawer &&
             !showModePicker &&
             !showMusicFullPlayer &&
+            !showMusicAudioOutputSheet &&
             musicDetailStack.isEmpty() &&
             pendingUpdatePrompt == null &&
             confirmDialogHost.activeRequest == null &&
@@ -908,8 +919,17 @@ fun AppShell(
                         engine = musicEngine,
                         isDark = isDark,
                         onCollapse = { showMusicFullPlayer = false },
+                        onOpenAudioOutput = { showMusicAudioOutputSheet = true },
                     )
                 }
+
+                // 零卡顿音频输出设备与通知栏样式切换玻璃面板
+                MusicAudioOutputSheet(
+                    visible = showMusicAudioOutputSheet,
+                    isDark = isDark,
+                    engine = musicEngine,
+                    onDismiss = { showMusicAudioOutputSheet = false },
+                )
 
                 // 飞牛音乐登录弹窗
                 if (showMusicLoginDialog) {

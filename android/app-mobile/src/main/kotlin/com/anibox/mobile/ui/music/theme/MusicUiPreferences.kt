@@ -111,6 +111,24 @@ enum class MusicHomeMode(val id: String, val label: String) {
     }
 }
 
+/**
+ * 音乐通知栏控件 UI 皮肤样式：
+ * - [GLASS_AURORA]：沉浸流光封面玻璃卡片（封面实时柔光模糊底图 + 16dp 大圆角封面 + 极细圆角进度条 + 纯白圆形居中主控 5 键 + 零卡顿设备切换胶囊，默认）；
+ * - [FROSTED_LIGHT]：冰川浅蓝磨砂玻璃卡片（与 AniBox 主界面同系浅蓝雾面 + 靛蓝居中主控 5 键）；
+ * - [SYSTEM_NATIVE]：Android 系统原生 MediaStyle 媒体卡片。
+ */
+enum class MusicNotificationStyle(val id: String, val label: String, val subtitle: String) {
+    GLASS_AURORA("glass_aurora", "流光沉浸卡", "封面氛围柔光玻璃 + 纯白主控圆球"),
+    FROSTED_LIGHT("frosted_light", "冰川浅蓝卡", "清透浅蓝磨砂 + 靛蓝主控圆球"),
+    SYSTEM_NATIVE("system_native", "系统原生", "使用系统默认 MediaStyle 媒体卡片"),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): MusicNotificationStyle =
+            entries.firstOrNull { it.id == raw?.trim()?.lowercase() } ?: GLASS_AURORA
+    }
+}
+
 data class MusicPlayerUiSettings(
     val playerStyle: MusicPlayerStyle = MusicPlayerStyle.NAMIDA,
     // YumaPlayer 完整播放器视觉定制项（对齐 CustomizationMenuContent.kt + ShowLyricsPlayerControlsKey）
@@ -135,6 +153,8 @@ data class MusicPlayerUiSettings(
     val onlineFeedSource: MusicOnlineFeedSource = MusicOnlineFeedSource.NETEASE,
     // 音乐主页界面模式（自动 / 原版飞牛界面 / 在线源界面）
     val homeMode: MusicHomeMode = MusicHomeMode.AUTO,
+    // 音乐通知栏控件皮肤样式（流光沉浸卡 / 冰川浅蓝卡 / 系统原生）
+    val notificationStyle: MusicNotificationStyle = MusicNotificationStyle.GLASS_AURORA,
 )
 
 /**
@@ -161,6 +181,7 @@ object MusicUiPreferences {
     private const val KEY_NAMIDA_VISUALIZER = "namida_visualizer"
     private const val KEY_ONLINE_FEED_SOURCE = "online_feed_source"
     private const val KEY_HOME_MODE = "home_mode"
+    private const val KEY_NOTIFICATION_STYLE = "notification_style"
 
     @Volatile
     private var initialized = false
@@ -199,6 +220,9 @@ object MusicUiPreferences {
                 homeMode = MusicHomeMode.fromId(
                     sp.getString(KEY_HOME_MODE, MusicHomeMode.AUTO.id),
                 ),
+                notificationStyle = MusicNotificationStyle.fromId(
+                    sp.getString(KEY_NOTIFICATION_STYLE, MusicNotificationStyle.GLASS_AURORA.id),
+                ),
             )
             initialized = true
         }
@@ -229,11 +253,16 @@ object MusicUiPreferences {
             .putString(KEY_NAMIDA_VISUALIZER, next.namidaVisualizerStyle.id)
             .putString(KEY_ONLINE_FEED_SOURCE, next.onlineFeedSource.id)
             .putString(KEY_HOME_MODE, next.homeMode.id)
+            .putString(KEY_NOTIFICATION_STYLE, next.notificationStyle.id)
             .apply()
     }
 
     fun setHomeMode(context: Context, mode: MusicHomeMode) {
         update(context) { it.copy(homeMode = mode) }
+    }
+
+    fun setNotificationStyle(context: Context, style: MusicNotificationStyle) {
+        update(context) { it.copy(notificationStyle = style) }
     }
 
     fun toggleHomeMode(context: Context, currentlyShowingOnline: Boolean): MusicHomeMode {

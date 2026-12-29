@@ -32,6 +32,7 @@ fun MusicFullPlayerHost(
     engine: MusicPlaybackEngine,
     isDark: Boolean,
     onCollapse: () -> Unit,
+    onOpenAudioOutput: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -53,6 +54,7 @@ fun MusicFullPlayerHost(
                 engine = engine,
                 isDark = isDark,
                 onCollapse = onCollapse,
+                onOpenAudioOutput = onOpenAudioOutput,
                 onSwitchToYuma = {
                     MusicUiPreferences.setPlayerStyle(context, MusicPlayerStyle.YUMA)
                     AniBoxToast.show("已切换至 YumaPlayer 播放器")
@@ -63,6 +65,7 @@ fun MusicFullPlayerHost(
                 repository = repository,
                 engine = engine,
                 onCollapse = onCollapse,
+                onOpenAudioOutput = onOpenAudioOutput,
                 onSwitchToNamida = {
                     MusicUiPreferences.setPlayerStyle(context, MusicPlayerStyle.NAMIDA)
                     AniBoxToast.show("已切换至 Namida 播放器")

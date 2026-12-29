@@ -30,6 +30,8 @@ import com.anibox.core.model.MusicTrackSource
 import com.anibox.mobile.music.data.MusicCoverPalette
 import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.ui.components.AniBoxToast
+import com.anibox.mobile.ui.music.theme.MusicNotificationStyle
+import com.anibox.mobile.ui.music.theme.MusicUiPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -127,6 +129,7 @@ class MusicPlaybackEngine(
     private val trialUnblockAttemptedGuids = mutableSetOf<String>()
     private var currentArtworkBitmap: Bitmap? = null
     private var currentArtworkGuid: String = ""
+    private var lastNotifProgressPushMs: Long = 0L
 
     private val mediaCallbacks = object : MusicMediaSessionBridge.Callbacks {
         override fun onPlay() {
@@ -825,12 +828,12 @@ class MusicPlaybackEngine(
             return
         }
         paletteJob = scope.launch {
-            val (bmp, palette) = repository.loadCoverBitmap(key, sizePx = 512)
+            val (bmp, palette) = repository.loadCoverBitmap(key, sizePx = 256)
             if (_state.value.currentTrack?.guid == track.guid) {
                 _state.update { it.copy(palette = palette) }
                 currentArtworkGuid = track.guid
-                currentArtworkBitmap = bmp?.let { MusicNotificationArtwork.prepareSquareArtwork(it, 512) }
-                syncForegroundService(_state.value.isPlaying)
+                currentArtworkBitmap = bmp?.let { MusicNotificationArtwork.prepareSquareArtwork(it, 256) }
+                syncForegroundService(_state.value.isPlaying, force = true)
             }
         }
     }
@@ -845,7 +848,15 @@ class MusicPlaybackEngine(
                 val dur = exo.duration
                 if (dur > 0L && dur != C.TIME_UNSET && _state.value.durationMs != dur) {
                     _state.update { it.copy(durationMs = dur) }
-                    syncForegroundService(_state.value.isPlaying)
+                    syncForegroundService(_state.value.isPlaying, force = true)
+                } else {
+                    // 自定义通知栏播放期间每 3 秒轻量微刷进度条（远低于系统 5次/秒 限流且复用缓存底图，零卡顿）
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val notifStyle = MusicUiPreferences.settings.value.notificationStyle
+                    if (notifStyle != MusicNotificationStyle.SYSTEM_NATIVE && now - lastNotifProgressPushMs >= 3000L) {
+                        lastNotifProgressPushMs = now
+                        syncForegroundService(playing = true, force = false)
+                    }
                 }
                 delay(200L)
             }
@@ -857,20 +868,25 @@ class MusicPlaybackEngine(
         tickerJob = null
     }
 
-    fun refreshMediaNotification() {
+    fun refreshMediaNotification(force: Boolean = false) {
         if (_state.value.hasActiveTrack) {
-            syncForegroundService(_state.value.isPlaying)
+            syncForegroundService(_state.value.isPlaying, force = force)
         }
     }
 
-    private fun syncForegroundService(playing: Boolean) {
+    private fun syncForegroundService(playing: Boolean, force: Boolean = false) {
         val st = _state.value
         val cur = st.currentTrack ?: return
+        MusicUiPreferences.ensureLoaded(appContext)
+        val notifStyle = MusicUiPreferences.settings.value.notificationStyle
         val accentArgb = st.palette.vibrantColor.toArgb()
         val artwork = currentArtworkBitmap
             ?.takeIf { !it.isRecycled && currentArtworkGuid == cur.guid }
-            ?: MusicNotificationArtwork.defaultVinylArtwork(accentColor = accentArgb, sizePx = 512)
+            ?: MusicNotificationArtwork.defaultVinylArtwork(accentColor = accentArgb, sizePx = 256)
         val isFav = repository.isTrackFavorite(cur)
+        val safeDur = st.durationMs.takeIf { it > 0L } ?: cur.durationMs
+        val badge = MusicNotificationArtwork.formatFriendlyBadge(cur)
+        val deviceShortName = MusicAudioOutputManager.activeShortDeviceName(appContext)
 
         mediaSessionBridge.updateState(
             track = cur,
@@ -878,12 +894,14 @@ class MusicPlaybackEngine(
             isPlaying = playing,
             isBuffering = st.isBuffering,
             positionMs = _positionMs.value,
-            durationMs = st.durationMs,
+            durationMs = safeDur,
             playbackSpeed = st.playbackSpeed,
             isFavorite = isFav,
             playMode = st.playMode,
+            forceStatePush = force,
         )
 
+        lastNotifProgressPushMs = android.os.SystemClock.elapsedRealtime()
         MusicPlaybackNotificationService.actionHandler = mediaCallbacks
         MusicPlaybackNotificationService.update(
             context = appContext,
@@ -891,14 +909,19 @@ class MusicPlaybackEngine(
                 title = cur.displayTitle,
                 artist = cur.displayArtist,
                 album = cur.displayAlbum,
-                qualityBadge = cur.audioSpec.qualityBadge(),
+                badge = badge,
+                outputDeviceName = deviceShortName,
+                positionMs = _positionMs.value,
+                durationMs = safeDur,
                 isPlaying = playing,
                 isFavorite = isFav,
                 playMode = st.playMode,
                 accentColorArgb = accentArgb,
                 artwork = artwork,
+                style = notifStyle,
                 sessionToken = mediaSessionBridge.tokenOrNull(),
             ),
+            force = force,
         )
     }
 

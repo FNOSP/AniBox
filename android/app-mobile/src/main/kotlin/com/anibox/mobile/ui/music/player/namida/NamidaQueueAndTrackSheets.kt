@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Person
@@ -333,6 +334,8 @@ fun NamidaTrackActionDialog(
     onAddToPlaylist: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
     onOpenSoundControl: (() -> Unit)? = null,
+    notificationStyleLabel: String? = null,
+    onOpenAudioOutput: (() -> Unit)? = null,
     onSwitchPlayerStyle: (() -> Unit)? = null,
     onSaveToNas: (() -> Unit)? = null,
     onGoToAlbum: (() -> Unit)? = null,
@@ -516,6 +519,16 @@ fun NamidaTrackActionDialog(
                             subtitle = "倍速、音调、10 段均衡与睡眠定时",
                             colors = colors,
                             onClick = { onDismiss(); onOpenSoundControl() },
+                        )
+                    }
+                    if (onOpenAudioOutput != null) {
+                        NamidaDialogActionRow(
+                            icon = Icons.Rounded.Headphones,
+                            title = "播放设备与通知栏样式",
+                            subtitle = notificationStyleLabel?.let { "当前通知栏：$it（切换设备与皮肤）" }
+                                ?: "切换扬声器、蓝牙耳机与通知栏样式",
+                            colors = colors,
+                            onClick = { onDismiss(); onOpenAudioOutput() },
                         )
                     }
                     val specInfo = if (activeTrack.source == MusicTrackSource.ONLINE_SERVER) {

@@ -147,6 +147,7 @@ fun NamidaFullPlayerSheet(
     engine: MusicPlaybackEngine,
     isDark: Boolean,
     onCollapse: () -> Unit,
+    onOpenAudioOutput: () -> Unit = {},
     onSwitchToYuma: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -294,6 +295,8 @@ fun NamidaFullPlayerSheet(
                 AniBoxToast.show("已添加到队尾")
             },
             onOpenSoundControl = { activeOverlay = NamidaOverlaySheet.SOUND_CONTROL },
+            notificationStyleLabel = uiSettings.notificationStyle.label,
+            onOpenAudioOutput = onOpenAudioOutput,
             onSwitchPlayerStyle = onSwitchToYuma,
             onSaveToNas = if (track.source == MusicTrackSource.ONLINE_SERVER) {
                 {

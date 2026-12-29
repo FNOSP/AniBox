@@ -16,9 +16,9 @@ import com.anibox.mobile.R
 
 /**
  * 音乐系统媒体会话桥（基于原生 Android MediaSession）：
- * - 统一驱动 Android 13–16 系统沉浸式全封面媒体卡片（动态波浪可拖动进度条、自适应取色、5 键满配）、
- *   锁屏媒体控制、蓝牙耳机线控与车载蓝牙 AVRCP 元数据同步；
- * - 标准传输键（上一首 / 播放暂停 / 下一首 / Seek）+ 两个高颜值自定义按钮（播放模式切换 + 红心收藏）。
+ * - 无论通知栏选用自定义皮肤还是系统原生样式，均保持后台 MediaSession 完整激活，
+ *   支持锁屏控制、蓝牙耳机线控、物理媒体键与车载蓝牙 AVRCP 歌名/歌手/封面/进度同步；
+ * - 严控 Binder 元数据载荷：仅写入单份 256px 高清封面（~256KB），彻底避免多份大图导致 Binder 阻塞卡顿。
  */
 class MusicMediaSessionBridge(
     context: Context,
@@ -39,6 +39,7 @@ class MusicMediaSessionBridge(
     private val appContext = context.applicationContext
     private var mediaSession: MediaSession? = null
     private var lastMetadataSignature: String = ""
+    private var lastPlaybackSignature: String = ""
 
     fun ensureSession(): MediaSession {
         mediaSession?.let { return it }
@@ -111,12 +112,14 @@ class MusicMediaSessionBridge(
         playbackSpeed: Float,
         isFavorite: Boolean,
         playMode: MusicPlayMode,
+        forceStatePush: Boolean = false,
     ) {
         val session = ensureSession()
         if (!session.isActive) session.isActive = true
 
         val safeDur = durationMs.coerceAtLeast(track.durationMs).coerceAtLeast(0L)
-        val metaSig = "${track.guid}|${track.displayTitle}|${track.displayArtist}|${track.displayAlbum}|$safeDur|${artwork.generationId}"
+        val badge = MusicNotificationArtwork.formatFriendlyBadge(track)
+        val metaSig = "${track.guid}|${track.displayTitle}|${track.displayArtist}|${track.displayAlbum}|$badge|$safeDur|${artwork.generationId}"
         if (metaSig != lastMetadataSignature) {
             lastMetadataSignature = metaSig
             val meta = MediaMetadata.Builder()
@@ -126,11 +129,10 @@ class MusicMediaSessionBridge(
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, track.displayArtist)
                 .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, track.displayArtist)
                 .putString(MediaMetadata.METADATA_KEY_ALBUM, track.displayAlbum)
-                .putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, track.audioSpec.qualityBadge().ifBlank { track.displayAlbum })
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, badge)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, if (safeDur > 0L) safeDur else -1L)
+                // 仅传单份 256px 封面，避免重复塞 3 份大图造成 Binder 事务超限与掉帧
                 .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork)
-                .putBitmap(MediaMetadata.METADATA_KEY_ART, artwork)
-                .putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, artwork)
                 .build()
             session.setMetadata(meta)
         }
@@ -141,6 +143,12 @@ class MusicMediaSessionBridge(
             else -> PlaybackState.STATE_PAUSED
         }
         val speed = if (isPlaying) playbackSpeed.coerceIn(0.5f, 2.5f) else 0f
+        val pbSig = "$pbState|$speed|$isFavorite|${playMode.name}|${positionMs / 2500L}"
+        if (!forceStatePush && pbSig == lastPlaybackSignature) {
+            return
+        }
+        lastPlaybackSignature = pbSig
+
         val actions = PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_PLAY_PAUSE or
@@ -180,6 +188,7 @@ class MusicMediaSessionBridge(
 
     fun deactivate() {
         lastMetadataSignature = ""
+        lastPlaybackSignature = ""
         mediaSession?.let { s ->
             runCatching {
                 s.setPlaybackState(

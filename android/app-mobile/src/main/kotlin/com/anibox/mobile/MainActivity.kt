@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
     private var isInPipMode by mutableStateOf(false)
     private var isPlayerActive by mutableStateOf(false)
     private var openMusicPlayerSignal by mutableStateOf(0)
+    private var openMusicAudioOutputSignal by mutableStateOf(0)
     private var musicNotifPermissionPrompted = false
     private var lastLightStatusIcons: Boolean? = null
     private var lastLightNavIcons: Boolean? = null
@@ -96,6 +97,10 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(MusicPlaybackNotificationService.EXTRA_OPEN_MUSIC_PLAYER, false) == true) {
             intent.removeExtra(MusicPlaybackNotificationService.EXTRA_OPEN_MUSIC_PLAYER)
             openMusicPlayerSignal++
+        }
+        if (intent?.getBooleanExtra(MusicPlaybackNotificationService.EXTRA_OPEN_MUSIC_AUDIO_OUTPUT, false) == true) {
+            intent.removeExtra(MusicPlaybackNotificationService.EXTRA_OPEN_MUSIC_AUDIO_OUTPUT)
+            openMusicAudioOutputSignal++
         }
     }
 
@@ -276,6 +281,7 @@ class MainActivity : ComponentActivity() {
                                 themeMode = themeMode,
                                 isInPipMode = isInPipMode,
                                 openMusicPlayerSignal = openMusicPlayerSignal,
+                                openMusicAudioOutputSignal = openMusicAudioOutputSignal,
                                 onEnsureMusicNotificationPermission = { ensureMusicNotificationPermissionOnce() },
                                 onPlayerActiveChanged = { active ->
                                     isPlayerActive = active

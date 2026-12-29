@@ -125,10 +125,10 @@ local SECONDARY_POS_PRESETS = {
 }
 
 local ASS_MODE_PRESETS = {
-    { val = 'scale', label = '智能缩放（推荐）', hint = '保留特效与歌词位置，字号与双语间距等比缩放' },
-    { val = 'no', label = '原样特效', hint = '严格按 ASS 脚本原始大小与样式渲染' },
-    { val = 'force', label = '强制自定义样式', hint = '用文字颜色、描边、底框与字体覆盖 ASS' },
-    { val = 'strip', label = '纯文本剥离', hint = '移除 ASS 特效标签按纯文本渲染' },
+    { val = 'scale', label = '智能缩放', hint = '推荐' },
+    { val = 'no', label = '原样特效', hint = 'ASS 原样式' },
+    { val = 'force', label = '强制自定义样式', hint = '覆写颜色底框' },
+    { val = 'strip', label = '纯文本剥离', hint = '仅留文本' },
 }
 
 local NON_ASS_CODECS = {
@@ -650,7 +650,7 @@ end
 
 -- ─────────────────────── 菜单构造（双皮肤通用） ───────────────────────
 
-local function m_act(title, hint, op, arg1, arg2, active, keep_open)
+local function m_act(title, hint, op, arg1, arg2, active, keep_open, sep)
     local cmd = { 'script-message-to', SCRIPT, 'act', op }
     if arg1 ~= nil then cmd[#cmd + 1] = tostring(arg1) end
     if arg2 ~= nil then cmd[#cmd + 1] = tostring(arg2) end
@@ -661,6 +661,7 @@ local function m_act(title, hint, op, arg1, arg2, active, keep_open)
         selected = active == true,
         active = active == true,
         keep_open = keep_open ~= false,
+        sep = sep == true,
     }
 end
 
@@ -701,8 +702,8 @@ local function build_delay_items()
     items[#items + 1] = m_act('提前 -0.5 秒', nil, 'step_delay', '-0.5')
     items[#items + 1] = m_act('延后 +1.0 秒', nil, 'step_delay', '1.0')
     items[#items + 1] = m_act('提前 -1.0 秒', nil, 'step_delay', '-1.0')
-    items[#items + 1] = m_act('时间偏移归零', nil, 'set_delay', '0', nil, cur == '0.0s')
-    items[#items + 1] = m_act('字幕自动对轴…', '匹配音频自动校准', 'tool', 'autosubsync', nil, false, false)
+    items[#items + 1] = m_act('时间偏移归零', nil, 'set_delay', '0', nil, cur == '0.0s', true, true)
+    items[#items + 1] = m_act('字幕自动对轴', '按音频校准', 'tool', 'autosubsync', nil, false, false)
     return items
 end
 
@@ -780,19 +781,20 @@ local function build_advanced_items()
     local vis = mp.get_property_bool('sub-visibility', true)
     return {
         m_act('显示字幕', vis and '显示中' or '已隐藏', 'toggle', 'visibility', nil, vis),
-        m_act('SRT 字幕输出到黑边', cfg.useMargins and '开' or '关', 'toggle', 'useMargins', nil, cfg.useMargins),
+        m_act('SRT 字幕输出到黑边', cfg.useMargins and '开' or '关', 'toggle', 'useMargins', nil, cfg.useMargins, true, true),
         m_act('ASS 字幕输出到黑边', cfg.assForceMargins and '开' or '关', 'toggle', 'assForceMargins', nil, cfg.assForceMargins),
         m_act('PGS 字幕输出到黑边', cfg.stretchImageSubs and '开' or '关', 'toggle', 'stretchImageSubs', nil, cfg.stretchImageSubs),
-        m_act('PGS 亮度：自动（HDR 自适应）', nil, 'pgs_mode', 'auto'),
+        m_act('PGS 亮度：自动', 'HDR 自适应', 'pgs_mode', 'auto', nil, false, true, true),
         m_act('PGS 亮度：跟随视频峰值', nil, 'pgs_mode', 'video'),
-        m_act('PGS 亮度：标准 203 nits', nil, 'pgs_nits', '203'),
-        m_act('PGS 亮度：明亮 300 nits', nil, 'pgs_nits', '300'),
-        m_act('字幕行列表跳转…', nil, 'tool', 'subtitle_lines', nil, false, false),
+        m_act('PGS 亮度：203 nits', '标准', 'pgs_nits', '203'),
+        m_act('PGS 亮度：300 nits', '明亮', 'pgs_nits', '300'),
+        m_act('字幕行列表跳转', nil, 'tool', 'subtitle_lines', nil, false, false, true),
         m_act('导出当前字幕', nil, 'tool', 'sub_export', nil, false, false),
     }
 end
 
-local function build_main_menu_props(anchor)
+local function build_main_menu_props(anchor, push_back)
+    local pct = string.format('%d%%', math.floor(cfg.scale * 100 + 0.5))
     local color_hint = string.format('%s %d%%',
         color_label(cfg.color):gsub('（默认）', ''),
         math.floor(cfg.opacity * 100 + 0.5))
@@ -804,26 +806,30 @@ local function build_main_menu_props(anchor)
         type = MENU_TYPE,
         title = '字幕调节',
         anchor = anchor or last_main_anchor or 'sub_settings',
+        push_back = push_back == true,
         items = {
-            { title = '字号大小', hint = string.format('%d%%', math.floor(cfg.scale * 100 + 0.5)), items = build_scale_items() },
+            m_act('字号放大 +10%', pct, 'step_scale', '0.10'),
+            m_act('字号缩小 -10%', nil, 'step_scale', '-0.10'),
+            { title = '字号预设（50%~500%）', hint = pct, sep = true, items = build_scale_items() },
             { title = '垂直位置', hint = tostring(cfg.pos), items = build_pos_items() },
             { title = '时间偏移', hint = delay_label(), items = build_delay_items() },
-            { title = '颜色与透明度', hint = color_hint, items = build_color_opacity_items() },
+            { title = '颜色与透明度', hint = color_hint, sep = true, items = build_color_opacity_items() },
             { title = '描边、阴影与底框', hint = stroke_hint, items = build_stroke_bg_items() },
             { title = '字体与加粗', hint = font_hint, items = build_font_items() },
             { title = 'ASS 渲染模式', hint = ass_mode_label(cfg.assOverride), items = build_ass_mode_items() },
-            { title = '次字幕（双语）', hint = secondary_summary(), items = build_secondary_items() },
-            { title = '黑边与工具', items = build_advanced_items() },
-            m_act('恢复默认字幕设置', '重置字号、位置与外观', 'reset_all'),
+            { title = '次字幕（双语）', hint = secondary_summary(), sep = true, items = build_secondary_items() },
+            { title = '黑边与字幕工具', items = build_advanced_items() },
+            m_act('恢复默认字幕设置', nil, 'reset_all', nil, nil, false, true, true),
         },
     }
 end
 
-local function build_secondary_menu_props()
+local function build_secondary_menu_props(push_back)
     return {
         type = SECONDARY_MENU_TYPE,
         title = '次字幕（双语）',
         anchor = 'sub_track',
+        push_back = push_back == true,
         items = build_secondary_items(),
     }
 end
@@ -1049,24 +1055,24 @@ end)
 
 -- ─────────────────────── 脚本消息端点 ───────────────────────
 
-local function open_main_menu(anchor)
+local function open_main_menu(anchor, push_back)
     if anchor and anchor ~= '' then
         last_main_anchor = anchor
     end
-    push_menu(build_main_menu_props(last_main_anchor), false)
+    push_menu(build_main_menu_props(last_main_anchor, push_back), false)
 end
 
-mp.register_script_message('open-menu', function(anchor)
-    open_main_menu(anchor or 'sub_track')
+mp.register_script_message('open-menu', function(anchor, push_flag)
+    open_main_menu(anchor or 'sub_track', push_flag == 'back')
 end)
 
 -- 供 modernz 底部控件栏「字幕调节」按钮（sub_settings）悬停即弹对接
 mp.register_script_message('open-subtitle-menu', function(anchor)
-    open_main_menu(anchor or 'sub_settings')
+    open_main_menu(anchor or 'sub_settings', false)
 end)
 
-mp.register_script_message('open-secondary-menu', function()
-    push_menu(build_secondary_menu_props(), false)
+mp.register_script_message('open-secondary-menu', function(push_flag)
+    push_menu(build_secondary_menu_props(push_flag == 'back'), false)
 end)
 
 mp.register_script_message('act', function(op, arg1, arg2)

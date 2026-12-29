@@ -34,6 +34,7 @@ data class TmdbHeroEnrich(
     val runtimeMin: Int = 0,
     val voteAverage: Double = 0.0,
     val genres: List<String> = emptyList(),
+    val backdropUrl: String? = null,
 )
 
 /**
@@ -90,6 +91,7 @@ class TmdbLogoClient(
             val bestLogo = logos?.let { pickBestLogo(it) }
             val logoUrl = bestLogo?.let { "$TMDB_MIRROR_BASE/img/t/p/w500$it" }
             val posterUrl = detail.str("poster_path")?.let { "$TMDB_MIRROR_BASE/img/t/p/w500$it" }
+            val backdropUrl = pickBestBackdropPath(detail)?.let { "$TMDB_MIRROR_BASE/img/t/p/w1280$it" }
 
             val rawStatus = detail.str("status").orEmpty()
             val isOngoing = rawStatus == "Returning Series" || rawStatus == "In Production" ||
@@ -123,6 +125,7 @@ class TmdbLogoClient(
                 runtimeMin = runtimeMin,
                 voteAverage = voteAverage,
                 genres = genres,
+                backdropUrl = backdropUrl,
             )
         }.getOrDefault(TmdbHeroEnrich())
     }
@@ -466,6 +469,37 @@ class TmdbLogoClient(
             ?: items.firstOrNull { it.first == "ja" }?.second
             ?: items.firstOrNull { it.first == "en" }?.second
             ?: items.firstOrNull()?.second
+    }
+
+    /**
+     * 对齐桌面端 `src-tauri/src/tmdb/normalize.rs::pick_hero_path`：
+     * 1. 优先取顶层主图 `backdrop_path`（TMDB 官方 16:9 横版默认剧照）；
+     * 2. 若顶层为空，再从 `images.backdrops` 中优先选横版（width > height）且分辨率最高的有效路径；
+     * 3. 均为空返回 null，交由上游回退飞牛横版剧照。
+     */
+    internal fun pickBestBackdropPath(detail: JsonObject): String? {
+        detail.str("backdrop_path")?.let { return it }
+        val arr = (detail["images"] as? JsonObject)?.get("backdrops") as? JsonArray ?: return null
+        var bestLandscapePath: String? = null
+        var bestLandscapeArea = -1L
+        var fallbackPath: String? = null
+        for (el in arr) {
+            val obj = el as? JsonObject ?: continue
+            val path = obj.str("file_path") ?: continue
+            if (fallbackPath == null) fallbackPath = path
+            val w = obj.int("width") ?: 0
+            val h = obj.int("height") ?: 0
+            val ratio = obj.double("aspect_ratio") ?: if (w > 0 && h > 0) w.toDouble() / h.toDouble() else 0.0
+            val isLandscape = (w > 0 && h > 0 && w > h) || ratio >= 1.2
+            if (isLandscape) {
+                val area = if (w > 0 && h > 0) w.toLong() * h.toLong() else 0L
+                if (bestLandscapePath == null || area > bestLandscapeArea) {
+                    bestLandscapePath = path
+                    bestLandscapeArea = area
+                }
+            }
+        }
+        return bestLandscapePath ?: fallbackPath
     }
 
     private fun getSigned(pathWithQuery: String): JsonObject? {

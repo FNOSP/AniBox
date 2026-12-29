@@ -163,7 +163,11 @@ class FnMediaRepository(
             apiClient.call(session.server, "/v/api/v1/item/${item.guid}", "GET", session.token, null)
         }.getOrNull() ?: return item
         val data = resp["data"] as? JsonObject ?: resp
-        val backdrop = extractImagePath(data, listOf("backdrops", "backdrop", "backdrop_path")) ?: item.backdropPath
+        val backdrop = extractImagePath(
+            data,
+            listOf("backdrops", "backdrop", "backdrop_path"),
+            preferLandscape = true,
+        ) ?: item.backdropPath
         val poster = extractImagePath(data, listOf("poster", "posters")) ?: item.posterPath
         val logo = extractImagePath(data, listOf("logo", "logo_path", "clearlogo")) ?: item.logoPath
         val overview = data.str("overview") ?: item.overview
@@ -2163,31 +2167,71 @@ class FnMediaRepository(
         }
     }
 
-    private fun extractImagePath(obj: JsonObject, keys: List<String>): String? {
+    private fun extractImagePath(
+        obj: JsonObject,
+        keys: List<String>,
+        preferLandscape: Boolean = false,
+    ): String? {
         for (k in keys) {
             val el = obj[k] ?: continue
-            when (el) {
-                is JsonPrimitive -> {
-                    val s = el.contentOrNull?.trim().orEmpty()
-                    if (s.isNotEmpty() && s != "null") return s
-                }
-                is JsonArray -> {
-                    val first = el.firstOrNull()
-                    if (first is JsonPrimitive) {
-                        val s = first.contentOrNull?.trim().orEmpty()
-                        if (s.isNotEmpty() && s != "null") return s
-                    } else if (first is JsonObject) {
-                        val s = first.str("path") ?: first.str("url")
-                        if (!s.isNullOrBlank()) return s
+            val picked = pickImagePathFromElement(el, preferLandscape = preferLandscape)
+            if (!picked.isNullOrBlank()) return picked
+        }
+        return null
+    }
+
+    /**
+     * 对齐桌面端 `src/lib/images.ts::pickLargestImg`：
+     * 飞牛 `backdrops` 数组首项常见为竖版小缩略图，大横版排在后面；
+     * 当 [preferLandscape] 为 true 时优先挑选 `width > height` 中面积最大的图片，无尺寸信息时回落首项。
+     */
+    internal fun pickImagePathFromElement(
+        el: JsonElement,
+        preferLandscape: Boolean = false,
+    ): String? {
+        fun extractFromObject(o: JsonObject): String? =
+            o.str("file_path") ?: o.str("url") ?: o.str("path") ?: o.str("image") ?: o.str("src")
+
+        return when (el) {
+            is JsonPrimitive -> el.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+            is JsonObject -> extractFromObject(el)
+            is JsonArray -> {
+                var firstValid: String? = null
+                var bestAnyPath: String? = null
+                var bestAnyArea = -1L
+                var bestLandscapePath: String? = null
+                var bestLandscapeArea = -1L
+                for (item in el) {
+                    when (item) {
+                        is JsonPrimitive -> {
+                            val s = item.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+                            if (s != null && firstValid == null) firstValid = s
+                        }
+                        is JsonObject -> {
+                            val s = extractFromObject(item) ?: continue
+                            if (firstValid == null) firstValid = s
+                            val w = item.int("width") ?: item.int("w") ?: 0
+                            val h = item.int("height") ?: item.int("h") ?: 0
+                            val area = if (w > 0 && h > 0) w.toLong() * h.toLong() else 0L
+                            if (area > bestAnyArea) {
+                                bestAnyArea = area
+                                bestAnyPath = s
+                            }
+                            if (preferLandscape && w > 0 && h > 0 && w > h && area > bestLandscapeArea) {
+                                bestLandscapeArea = area
+                                bestLandscapePath = s
+                            }
+                        }
+                        else -> Unit
                     }
                 }
-                is JsonObject -> {
-                    val s = el.str("path") ?: el.str("url")
-                    if (!s.isNullOrBlank()) return s
+                when {
+                    preferLandscape && bestLandscapePath != null -> bestLandscapePath
+                    bestAnyArea > 0L && bestAnyPath != null -> bestAnyPath
+                    else -> firstValid
                 }
             }
         }
-        return null
     }
 
     private fun parseMediaItem(el: JsonElement): FnMediaItem? {
@@ -2207,7 +2251,11 @@ class FnMediaRepository(
         val episodeTitle = if (type == "Episode" && rawTitle != mainTitle) rawTitle else ""
 
         val poster = extractImagePath(obj, listOf("poster", "still_path", "cover"))
-        val backdrop = extractImagePath(obj, listOf("backdrops", "backdrop", "backdrop_path")) ?: poster
+        val backdrop = extractImagePath(
+            obj,
+            listOf("backdrops", "backdrop", "backdrop_path"),
+            preferLandscape = true,
+        ) ?: poster
         val logo = extractImagePath(obj, listOf("logo", "logo_path", "clearlogo"))
         val airDate = obj.str("air_date") ?: obj.str("release_date") ?: ""
         val year = airDate.take(4).takeIf { it.length == 4 && it.all(Char::isDigit) }.orEmpty()

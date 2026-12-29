@@ -1,15 +1,17 @@
-// Package bridge —— music_online.go：服务端在线音乐源接入与跨端代理引擎。
+// Package bridge —— music_online.go：AniBox 服务端「音乐源引擎」总调度与跨端接口层。
 //
-// 职责：
-//  1. 由服务器端（AniBox NAS / Web 端）统一承载在线音乐源配置、聚合检索、播放地址解析、
-//     LRC 歌词拉取、高清封面代理与防盗链 Range 音频流转发，避免客户端重复造轮子与直连受限；
-//  2. 开箱即用对接社区公开音乐聚合接口（GDStudio API：netease/kuwo/kugou/migu/joox/tidal/ytmusic），
-//     同时支持自定义 GDStudio / Meting 兼容 API 地址，内置短时响应缓存降低上游 429 限流风险；
-//  3. 对内暴露 `/app/anibox/api/bridge/music-online/*` 供 Web 端设置中心配置、连通性测试与试搜；
-//  4. 对外暴露 `/api/v1/music-online/*`（ABK1_ 授权码）供 Android 手机端与桌面端直接调用。
+// 架构（分层解耦，全部零外部 Go 依赖，复用了飞牛前置 nodejs_v22 运行时）：
+//   - music_js_runner.cjs + music_plugin_runtime.go：LX 洛雪自定义源 & MusicFree 插件沙箱与社区预设目录
+//     （拾光 Lumen-Music-Source / pdone/lx-music-source / Huibq/keep-alive / 插件订阅一键导入更新测活）；
+//   - music_netease_native.go：参考 chenpingonline/fnos-music-ext 纯 Go 网易云 WEAPI 扫码登录、EAPI 搜索、每日推荐与高品音流；
+//   - music_qq_native.go：参考 chenpingonline/fnos-music-ext 纯 Go QQ 音乐 zzc 签名搜索与歌词解码；
+//   - music_playlist_import.go：参考 LengxiQwQ/playlistout 与 MusicFree 多平台歌单分享链接解析；
+//   - music_storage.go：参考 javycoder/fnos_music_ext 实现边听边存进 NAS 本地曲库并自动补全封面与 .lrc 歌词；
+//   - 本文件：统一配置、五平台并发聚合检索（参考 musicdl）、无损优先自动降级取流、Range 防盗链流代理与 Web/ABK1_ 路由。
 package bridge
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,25 +24,37 @@ import (
 )
 
 const (
-	musicOnlineSettingEnabled   = "music_online_enabled"
-	musicOnlineSettingProvider  = "music_online_provider"
-	musicOnlineSettingSource    = "music_online_source"
-	musicOnlineSettingCustomAPI = "music_online_custom_api"
-	musicOnlineSettingQuality   = "music_online_quality"
+	musicOnlineSettingEnabled          = "music_online_enabled"
+	musicOnlineSettingProvider         = "music_online_provider"
+	musicOnlineSettingSource           = "music_online_source"
+	musicOnlineSettingCustomAPI        = "music_online_custom_api"
+	musicOnlineSettingQuality          = "music_online_quality"
+	musicOnlineSettingLosslessFallback = "music_online_lossless_fallback"
+	musicOnlineSettingLocalFirst       = "music_online_local_first"
+	musicOnlineSettingSaveOnPlay       = "music_online_save_on_play"
+	musicOnlineSettingSaveDir          = "music_online_save_dir"
+	musicOnlineSettingSaveCover        = "music_online_save_cover"
+	musicOnlineSettingSaveLyric        = "music_online_save_lyric"
 
 	defaultGDStudioAPI = "https://music-api.gdstudio.xyz/api.php"
 )
 
-// MusicOnlineConfig 服务端在线音乐源配置快照。
+// MusicOnlineConfig 服务端「音乐源引擎」完整配置快照。
 type MusicOnlineConfig struct {
-	Enabled   bool   `json:"enabled"`
-	Provider  string `json:"provider"`  // "gdstudio" | "meting"
-	Source    string `json:"source"`    // "netease" | "tencent" | "kugou" | "kuwo" | "migu" | "joox" | "ytmusic" | "tidal"
-	CustomAPI string `json:"customApi"` // 可选自定义上游接口 URL
-	Quality   string `json:"quality"`   // "128" | "192" | "320" | "740" | "999"
+	Enabled          bool   `json:"enabled"`
+	Provider         string `json:"provider"`         // "auto" | "gdstudio" | "meting"
+	Source           string `json:"source"`           // "all" | "netease" | "tencent" | "kugou" | "kuwo" | "migu" | "joox" | "ytmusic" | "tidal"
+	CustomAPI        string `json:"customApi"`        // 可选自定义 GDStudio / Meting 接口 URL
+	Quality          string `json:"quality"`          // "128" | "192" | "320" | "740" | "999"
+	LosslessFallback bool   `json:"losslessFallback"` // 无损/Hi-Res 失效自动降级
+	LocalFirst       bool   `json:"localFirst"`       // 本地曲库优先
+	SaveOnPlay       bool   `json:"saveOnPlay"`       // 边听边存进 NAS 本地曲库
+	SaveDir          string `json:"saveDir"`          // NAS 本地曲库保存目录
+	SaveCover        bool   `json:"saveCover"`        // 自动补全封面 .jpg
+	SaveLyric        bool   `json:"saveLyric"`        // 自动补全 .lrc 歌词
 }
 
-// MusicOnlineTrack 统一在线曲目结构。
+// MusicOnlineTrack 统一在线曲目结构（兼容手机端与 Web 端）。
 type MusicOnlineTrack struct {
 	ID       string   `json:"id"`
 	Title    string   `json:"title"`
@@ -48,6 +62,7 @@ type MusicOnlineTrack struct {
 	Artists  []string `json:"artists"`
 	Album    string   `json:"album"`
 	Source   string   `json:"source"`
+	PluginID string   `json:"pluginId,omitempty"`
 	PicID    string   `json:"picId,omitempty"`
 	UrlID    string   `json:"urlId,omitempty"`
 	LyricID  string   `json:"lyricId,omitempty"`
@@ -89,21 +104,27 @@ func musicCacheSet(key string, val any, ttl time.Duration) {
 	musicOnlineCacheMu.Unlock()
 }
 
-// MusicOnlineConfigSnapshot 读取当前在线音乐源配置（默认开启 GDStudio 网易云 320k，开箱即用）。
-func (b *Bridge) MusicOnlineConfigSnapshot() MusicOnlineConfig {
-	enabled := true
-	if raw := strings.TrimSpace(getSetting(b.cfg, musicOnlineSettingEnabled)); raw != "" {
-		enabled = raw == "1" || strings.EqualFold(raw, "true")
+func getBoolSettingDefault(b *Bridge, key string, def bool) bool {
+	if b == nil || b.cfg == nil {
+		return def
 	}
+	raw := strings.TrimSpace(getSetting(b.cfg, key))
+	if raw == "" {
+		return def
+	}
+	return raw == "1" || strings.EqualFold(raw, "true")
+}
+
+// MusicOnlineConfigSnapshot 读取当前音乐源引擎配置（默认开箱即用：智能聚合 + 320k/无损降级）。
+func (b *Bridge) MusicOnlineConfigSnapshot() MusicOnlineConfig {
 	provider := strings.ToLower(strings.TrimSpace(getSetting(b.cfg, musicOnlineSettingProvider)))
-	if provider != "gdstudio" && provider != "meting" {
-		provider = "gdstudio"
+	if provider != "auto" && provider != "gdstudio" && provider != "meting" {
+		provider = "auto"
 	}
 	source := strings.ToLower(strings.TrimSpace(getSetting(b.cfg, musicOnlineSettingSource)))
 	if source == "" {
-		source = "netease"
+		source = "all"
 	}
-	customAPI := strings.TrimSpace(getSetting(b.cfg, musicOnlineSettingCustomAPI))
 	quality := strings.TrimSpace(getSetting(b.cfg, musicOnlineSettingQuality))
 	switch quality {
 	case "128", "192", "320", "740", "999":
@@ -111,38 +132,55 @@ func (b *Bridge) MusicOnlineConfigSnapshot() MusicOnlineConfig {
 		quality = "320"
 	}
 	return MusicOnlineConfig{
-		Enabled:   enabled,
-		Provider:  provider,
-		Source:    source,
-		CustomAPI: customAPI,
-		Quality:   quality,
+		Enabled:          getBoolSettingDefault(b, musicOnlineSettingEnabled, true),
+		Provider:         provider,
+		Source:           source,
+		CustomAPI:        strings.TrimSpace(getSetting(b.cfg, musicOnlineSettingCustomAPI)),
+		Quality:          quality,
+		LosslessFallback: getBoolSettingDefault(b, musicOnlineSettingLosslessFallback, true),
+		LocalFirst:       getBoolSettingDefault(b, musicOnlineSettingLocalFirst, true),
+		SaveOnPlay:       getBoolSettingDefault(b, musicOnlineSettingSaveOnPlay, false),
+		SaveDir:          strings.TrimSpace(getSetting(b.cfg, musicOnlineSettingSaveDir)),
+		SaveCover:        getBoolSettingDefault(b, musicOnlineSettingSaveCover, true),
+		SaveLyric:        getBoolSettingDefault(b, musicOnlineSettingSaveLyric, true),
 	}
 }
 
+func boolFlagStr(v bool) string {
+	if v {
+		return "1"
+	}
+	return "0"
+}
+
 func (b *Bridge) saveMusicOnlineConfig(cfg MusicOnlineConfig) MusicOnlineConfig {
-	if cfg.Provider != "gdstudio" && cfg.Provider != "meting" {
-		cfg.Provider = "gdstudio"
+	cfg.Provider = strings.ToLower(strings.TrimSpace(cfg.Provider))
+	if cfg.Provider != "auto" && cfg.Provider != "gdstudio" && cfg.Provider != "meting" {
+		cfg.Provider = "auto"
 	}
 	cfg.Source = strings.ToLower(strings.TrimSpace(cfg.Source))
 	if cfg.Source == "" {
-		cfg.Source = "netease"
+		cfg.Source = "all"
 	}
 	cfg.CustomAPI = strings.TrimSpace(cfg.CustomAPI)
+	cfg.SaveDir = strings.TrimSpace(cfg.SaveDir)
 	switch strings.TrimSpace(cfg.Quality) {
 	case "128", "192", "320", "740", "999":
 		cfg.Quality = strings.TrimSpace(cfg.Quality)
 	default:
 		cfg.Quality = "320"
 	}
-	enVal := "0"
-	if cfg.Enabled {
-		enVal = "1"
-	}
-	_ = b.cfg.SetSetting(musicOnlineSettingEnabled, enVal)
+	_ = b.cfg.SetSetting(musicOnlineSettingEnabled, boolFlagStr(cfg.Enabled))
 	_ = b.cfg.SetSetting(musicOnlineSettingProvider, cfg.Provider)
 	_ = b.cfg.SetSetting(musicOnlineSettingSource, cfg.Source)
 	_ = b.cfg.SetSetting(musicOnlineSettingCustomAPI, cfg.CustomAPI)
 	_ = b.cfg.SetSetting(musicOnlineSettingQuality, cfg.Quality)
+	_ = b.cfg.SetSetting(musicOnlineSettingLosslessFallback, boolFlagStr(cfg.LosslessFallback))
+	_ = b.cfg.SetSetting(musicOnlineSettingLocalFirst, boolFlagStr(cfg.LocalFirst))
+	_ = b.cfg.SetSetting(musicOnlineSettingSaveOnPlay, boolFlagStr(cfg.SaveOnPlay))
+	_ = b.cfg.SetSetting(musicOnlineSettingSaveDir, cfg.SaveDir)
+	_ = b.cfg.SetSetting(musicOnlineSettingSaveCover, boolFlagStr(cfg.SaveCover))
+	_ = b.cfg.SetSetting(musicOnlineSettingSaveLyric, boolFlagStr(cfg.SaveLyric))
 	return cfg
 }
 
@@ -171,6 +209,29 @@ func (b *Bridge) fetchUpstreamJSON(rawURL string) ([]byte, int, error) {
 	return body, resp.StatusCode, err
 }
 
+func dedupeMusicTracks(tracks []MusicOnlineTrack, limit int) []MusicOnlineTrack {
+	seen := map[string]bool{}
+	out := make([]MusicOnlineTrack, 0, len(tracks))
+	for _, t := range tracks {
+		if t.ID == "" || strings.TrimSpace(t.Title) == "" {
+			continue
+		}
+		key := strings.ToLower(t.Source + ":" + t.ID)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, t)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+// musicOnlineSearchTracks 多引擎聚合检索：
+//  1. provider == "auto" 时并发融合：已启用 MusicFree 插件 + 原生网易云 EAPI + 原生 QQ zzc + GDStudio 多源兜底；
+//  2. 支持 source == "all" 跨平台聚合或指定单平台（netease/tencent/kugou/kuwo/migu/joox/ytmusic/tidal）。
 func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source string, page, count int) ([]MusicOnlineTrack, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -187,13 +248,115 @@ func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source st
 		count = 20
 	}
 
-	cacheKey := fmt.Sprintf("search:%s:%s:%s:%d:%d", cfg.Provider, src, q, page, count)
+	cacheKey := fmt.Sprintf("search:v2:%s:%s:%s:%d:%d", cfg.Provider, src, q, page, count)
 	if cached, ok := musicCacheGet(cacheKey); ok {
 		if list, ok2 := cached.([]MusicOnlineTrack); ok2 {
 			return list, nil
 		}
 	}
 
+	// 智能聚合模式：参考 musicdl / fnos-music-ext，并发融合插件 + 原生网易云 + 原生 QQ + GDStudio
+	if cfg.Provider == "auto" || src == "all" {
+		ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
+		defer cancel()
+
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		var pluginTracks, neteaseTracks, qqTracks, gdTracks []MusicOnlineTrack
+
+		// 1) 已启用 MusicFree 插件
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res := b.searchMusicViaMusicFreePlugins(ctx, q, src, page)
+			if len(res) > 0 {
+				mu.Lock()
+				pluginTracks = res
+				mu.Unlock()
+			}
+		}()
+
+		// 2) 原生网易云 EAPI（chenpingonline/fnos-music-ext）
+		if src == "all" || src == "netease" || src == "wy" {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if res, err := b.neteaseClient().Search(ctx, q, page, count); err == nil && len(res) > 0 {
+					mu.Lock()
+					neteaseTracks = res
+					mu.Unlock()
+				} else if fb, fbErr := b.fallbackNeteaseSearch(q, page, count); fbErr == nil && len(fb) > 0 {
+					mu.Lock()
+					neteaseTracks = fb
+					mu.Unlock()
+				}
+			}()
+		}
+
+		// 3) 原生 QQ 音乐 zzc 搜索（chenpingonline/fnos-music-ext）
+		if src == "all" || src == "tencent" || src == "qq" || src == "tx" {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if res, err := b.searchQQMusicNative(ctx, q, page, count); err == nil && len(res) > 0 {
+					mu.Lock()
+					qqTracks = res
+					mu.Unlock()
+				}
+			}()
+		}
+
+		// 4) GDStudio / Meting 聚合兜底（覆盖酷狗/酷我/咪咕/JOOX/Tidal/YTMusic 等）
+		gdSrc := src
+		if gdSrc == "all" {
+			gdSrc = "kuwo"
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if res, err := b.searchViaGDStudioOrMeting(cfg, q, gdSrc, page, count); err == nil && len(res) > 0 {
+				mu.Lock()
+				gdTracks = res
+				mu.Unlock()
+			}
+		}()
+
+		wg.Wait()
+
+		// 交叉归并排序：让多平台结果均匀呈现，避免单一来源霸屏
+		buckets := [][]MusicOnlineTrack{pluginTracks, neteaseTracks, qqTracks, gdTracks}
+		merged := make([]MusicOnlineTrack, 0, count*2)
+		maxLen := 0
+		for _, bk := range buckets {
+			if len(bk) > maxLen {
+				maxLen = len(bk)
+			}
+		}
+		for i := 0; i < maxLen; i++ {
+			for _, bk := range buckets {
+				if i < len(bk) {
+					merged = append(merged, bk[i])
+				}
+			}
+		}
+		final := dedupeMusicTracks(merged, count)
+		if len(final) > 0 {
+			musicCacheSet(cacheKey, final, 3*time.Minute)
+			return final, nil
+		}
+		return nil, fmt.Errorf("未检索到匹配歌曲，请检查网络或导入社区音源插件")
+	}
+
+	// 显式指定 gdstudio 或 meting 协议
+	list, err := b.searchViaGDStudioOrMeting(cfg, q, src, page, count)
+	if err != nil {
+		return nil, err
+	}
+	musicCacheSet(cacheKey, list, 3*time.Minute)
+	return list, nil
+}
+
+func (b *Bridge) searchViaGDStudioOrMeting(cfg MusicOnlineConfig, q, src string, page, count int) ([]MusicOnlineTrack, error) {
 	base := b.musicOnlineUpstreamBase(cfg)
 	var list []MusicOnlineTrack
 	if cfg.Provider == "meting" && cfg.CustomAPI != "" {
@@ -218,27 +381,18 @@ func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source st
 			return nil, fmt.Errorf("解析 Meting 搜索响应失败: %w", err)
 		}
 		for _, r := range rows {
-			id := fmt.Sprint(r["id"])
-			title := strings.TrimSpace(fmt.Sprint(r["name"]))
-			if title == "" || title == "<nil>" {
-				title = strings.TrimSpace(fmt.Sprint(r["title"]))
+			id := anyToString(r["id"])
+			title := anyToString(r["name"])
+			if title == "" {
+				title = anyToString(r["title"])
 			}
-			artist := strings.TrimSpace(fmt.Sprint(r["artist"]))
-			if artist == "" || artist == "<nil>" {
-				artist = strings.TrimSpace(fmt.Sprint(r["author"]))
+			artist := anyToString(r["artist"])
+			if artist == "" {
+				artist = anyToString(r["author"])
 			}
-			cover := strings.TrimSpace(fmt.Sprint(r["pic"]))
-			if cover == "<nil>" {
-				cover = ""
-			}
-			urlField := strings.TrimSpace(fmt.Sprint(r["url"]))
-			if urlField == "<nil>" {
-				urlField = ""
-			}
-			lrcField := strings.TrimSpace(fmt.Sprint(r["lrc"]))
-			if lrcField == "<nil>" {
-				lrcField = ""
-			}
+			cover := anyToString(r["pic"])
+			urlField := anyToString(r["url"])
+			lrcField := anyToString(r["lrc"])
 			if title == "" {
 				continue
 			}
@@ -247,7 +401,7 @@ func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source st
 				Title:    title,
 				Artist:   artist,
 				Artists:  splitArtists(artist),
-				Album:    strings.TrimSpace(fmt.Sprint(r["album"])),
+				Album:    anyToString(r["album"]),
 				Source:   src,
 				PicID:    cover,
 				UrlID:    urlField,
@@ -255,77 +409,73 @@ func (b *Bridge) musicOnlineSearchTracks(cfg MusicOnlineConfig, query, source st
 				CoverURL: cover,
 			})
 		}
-	} else {
-		// GDStudio 聚合接口协议
-		u, err := url.Parse(base)
-		if err != nil {
-			return nil, err
-		}
-		qs := u.Query()
-		qs.Set("types", "search")
-		qs.Set("source", src)
-		qs.Set("name", q)
-		qs.Set("count", strconv.Itoa(count))
-		qs.Set("pages", strconv.Itoa(page))
-		u.RawQuery = qs.Encode()
-		body, st, err := b.fetchUpstreamJSON(u.String())
-		if err != nil {
-			return nil, err
-		}
-		if st >= 400 {
-			// 自动降级到网易云公开搜索接口，确保搜索可用
-			if fallback, fbErr := b.fallbackNeteaseSearch(q, page, count); fbErr == nil && len(fallback) > 0 {
-				musicCacheSet(cacheKey, fallback, 3*time.Minute)
-				return fallback, nil
-			}
-			return nil, fmt.Errorf("上游音乐源返回 HTTP %d", st)
-		}
-		var rows []struct {
-			ID      any      `json:"id"`
-			Name    string   `json:"name"`
-			Artist  []string `json:"artist"`
-			Album   string   `json:"album"`
-			PicID   any      `json:"pic_id"`
-			UrlID   any      `json:"url_id"`
-			LyricID any      `json:"lyric_id"`
-			Source  string   `json:"source"`
-		}
-		if err := json.Unmarshal(body, &rows); err != nil {
-			return nil, fmt.Errorf("解析音乐搜索结果失败: %w", err)
-		}
-		for _, r := range rows {
-			idStr := anyToString(r.ID)
-			if idStr == "" || strings.TrimSpace(r.Name) == "" {
-				continue
-			}
-			trackSrc := strings.TrimSpace(r.Source)
-			if trackSrc == "" {
-				trackSrc = src
-			}
-			urlID := anyToString(r.UrlID)
-			if urlID == "" {
-				urlID = idStr
-			}
-			lyricID := anyToString(r.LyricID)
-			if lyricID == "" {
-				lyricID = idStr
-			}
-			picID := anyToString(r.PicID)
-			list = append(list, MusicOnlineTrack{
-				ID:      idStr,
-				Title:   strings.TrimSpace(r.Name),
-				Artist:  strings.Join(r.Artist, " / "),
-				Artists: r.Artist,
-				Album:   strings.TrimSpace(r.Album),
-				Source:  trackSrc,
-				PicID:   picID,
-				UrlID:   urlID,
-				LyricID: lyricID,
-			})
-		}
+		return list, nil
 	}
 
-	musicCacheSet(cacheKey, list, 3*time.Minute)
+	// GDStudio 聚合接口协议
+	u, err := url.Parse(base)
+	if err != nil {
+		return nil, err
+	}
+	qs := u.Query()
+	qs.Set("types", "search")
+	qs.Set("source", src)
+	qs.Set("name", q)
+	qs.Set("count", strconv.Itoa(count))
+	qs.Set("pages", strconv.Itoa(page))
+	u.RawQuery = qs.Encode()
+	body, st, err := b.fetchUpstreamJSON(u.String())
+	if err != nil {
+		return nil, err
+	}
+	if st >= 400 {
+		if fallback, fbErr := b.fallbackNeteaseSearch(q, page, count); fbErr == nil && len(fallback) > 0 {
+			return fallback, nil
+		}
+		return nil, fmt.Errorf("上游音乐源返回 HTTP %d", st)
+	}
+	var rows []struct {
+		ID      any      `json:"id"`
+		Name    string   `json:"name"`
+		Artist  []string `json:"artist"`
+		Album   string   `json:"album"`
+		PicID   any      `json:"pic_id"`
+		UrlID   any      `json:"url_id"`
+		LyricID any      `json:"lyric_id"`
+		Source  string   `json:"source"`
+	}
+	if err := json.Unmarshal(body, &rows); err != nil {
+		return nil, fmt.Errorf("解析音乐搜索结果失败: %w", err)
+	}
+	for _, r := range rows {
+		idStr := anyToString(r.ID)
+		if idStr == "" || strings.TrimSpace(r.Name) == "" {
+			continue
+		}
+		trackSrc := strings.TrimSpace(r.Source)
+		if trackSrc == "" {
+			trackSrc = src
+		}
+		urlID := anyToString(r.UrlID)
+		if urlID == "" {
+			urlID = idStr
+		}
+		lyricID := anyToString(r.LyricID)
+		if lyricID == "" {
+			lyricID = idStr
+		}
+		list = append(list, MusicOnlineTrack{
+			ID:      idStr,
+			Title:   strings.TrimSpace(r.Name),
+			Artist:  strings.Join(r.Artist, " / "),
+			Artists: r.Artist,
+			Album:   strings.TrimSpace(r.Album),
+			Source:  trackSrc,
+			PicID:   anyToString(r.PicID),
+			UrlID:   urlID,
+			LyricID: lyricID,
+		})
+	}
 	return list, nil
 }
 
@@ -349,10 +499,10 @@ func (b *Bridge) fallbackNeteaseSearch(q string, page, count int) ([]MusicOnline
 					Name string `json:"name"`
 				} `json:"artists"`
 				Album struct {
-					Name      string `json:"name"`
-					PicURL    string `json:"picUrl"`
-					BlurPic   string `json:"blurPicUrl"`
-					PicID     int64  `json:"picId"`
+					Name    string `json:"name"`
+					PicURL  string `json:"picUrl"`
+					BlurPic string `json:"blurPicUrl"`
+					PicID   int64  `json:"picId"`
 				} `json:"album"`
 			} `json:"songs"`
 		} `json:"result"`
@@ -394,66 +544,113 @@ func (b *Bridge) fallbackNeteaseSearch(q string, page, count int) ([]MusicOnline
 	return out, nil
 }
 
-func (b *Bridge) musicOnlineResolveAudioURL(cfg MusicOnlineConfig, id, source, quality string) (string, int, error) {
+// musicOnlineResolveAudioURL 多级音频直链解析（无损优先 + 失效自动降级）：
+//  1. 已启用 LX 洛雪自定义音源 & MusicFree 插件；
+//  2. 已扫码登录的原生网易云 EAPI（netease 曲目）；
+//  3. GDStudio / 自定义接口兜底（开启 LosslessFallback 时自动从 999 -> 740 -> 320 -> 128 降级）。
+func (b *Bridge) musicOnlineResolveAudioURL(cfg MusicOnlineConfig, id, source, quality string) (string, string, error) {
 	if strings.HasPrefix(id, "http://") || strings.HasPrefix(id, "https://") {
-		return id, 320, nil
+		return id, "320", nil
 	}
 	src := strings.ToLower(strings.TrimSpace(source))
-	if src == "" {
-		src = cfg.Source
+	if src == "" || src == "all" {
+		src = "netease"
 	}
 	br := strings.TrimSpace(quality)
 	if br == "" {
 		br = cfg.Quality
 	}
-	cacheKey := fmt.Sprintf("url:%s:%s:%s:%s", cfg.Provider, src, id, br)
+	cacheKey := fmt.Sprintf("url:v2:%s:%s:%s:%s", cfg.Provider, src, id, br)
 	if cached, ok := musicCacheGet(cacheKey); ok {
-		if pair, ok2 := cached.(struct {
-			URL string
-			BR  int
-		}); ok2 {
-			return pair.URL, pair.BR, nil
+		if pair, ok2 := cached.([2]string); ok2 {
+			return pair[0], pair[1], nil
 		}
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	defer cancel()
+
+	// 1. 优先尝试已启用的 LX 洛雪自定义源 & MusicFree 社区插件
+	if u, qLabel, _, ok := b.resolveAudioURLViaPlugins(ctx, id, src, br); ok && strings.HasPrefix(u, "http") {
+		if qLabel == "" {
+			qLabel = br
+		}
+		musicCacheSet(cacheKey, [2]string{u, qLabel}, 10*time.Minute)
+		return u, qLabel, nil
+	}
+
+	// 2. 若已扫码登录网易云且曲目为网易云源，尝试官方 EAPI 权益直链
+	if (src == "netease" || src == "wy") && b.neteaseClient().CachedStatus().LoggedIn {
+		if u, qLabel, err := b.neteaseClient().ResolvePlayURL(ctx, id, br); err == nil && strings.HasPrefix(u, "http") {
+			musicCacheSet(cacheKey, [2]string{u, qLabel}, 10*time.Minute)
+			return u, qLabel, nil
+		}
+	}
+
+	// 3. GDStudio / 自定义 API 兜底（按需无损降级）
+	brOrder := []string{br}
+	if cfg.LosslessFallback {
+		for _, candidate := range []string{"999", "740", "320", "192", "128"} {
+			if candidate == br {
+				continue
+			}
+			// 仅向更低或同级降级
+			curN, _ := strconv.Atoi(br)
+			candN, _ := strconv.Atoi(candidate)
+			if curN == 0 || candN < curN {
+				brOrder = append(brOrder, candidate)
+			}
+		}
+	}
 	base := b.musicOnlineUpstreamBase(cfg)
-	u, err := url.Parse(base)
-	if err != nil {
-		return "", 0, err
+	var lastErr error
+	for _, tryBR := range brOrder {
+		u, err := url.Parse(base)
+		if err != nil {
+			return "", "", err
+		}
+		qs := u.Query()
+		qs.Set("types", "url")
+		qs.Set("source", src)
+		qs.Set("id", id)
+		qs.Set("br", tryBR)
+		u.RawQuery = qs.Encode()
+		body, st, err := b.fetchUpstreamJSON(u.String())
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if st >= 400 {
+			lastErr = fmt.Errorf("上游取流返回 HTTP %d", st)
+			continue
+		}
+		var res struct {
+			URL string `json:"url"`
+			BR  any    `json:"br"`
+		}
+		if err := json.Unmarshal(body, &res); err != nil {
+			lastErr = err
+			continue
+		}
+		audioURL := strings.TrimSpace(res.URL)
+		if audioURL == "" {
+			lastErr = fmt.Errorf("未获取到可用播放地址")
+			continue
+		}
+		if strings.HasPrefix(audioURL, "http://") && strings.Contains(audioURL, "music.126.net") {
+			audioURL = "https://" + strings.TrimPrefix(audioURL, "http://")
+		}
+		brLabel := anyToString(res.BR)
+		if brLabel == "" {
+			brLabel = tryBR
+		}
+		musicCacheSet(cacheKey, [2]string{audioURL, brLabel}, 10*time.Minute)
+		return audioURL, brLabel, nil
 	}
-	qs := u.Query()
-	qs.Set("types", "url")
-	qs.Set("source", src)
-	qs.Set("id", id)
-	qs.Set("br", br)
-	u.RawQuery = qs.Encode()
-	body, st, err := b.fetchUpstreamJSON(u.String())
-	if err != nil {
-		return "", 0, err
+	if lastErr == nil {
+		lastErr = fmt.Errorf("未获取到可用播放地址")
 	}
-	if st >= 400 {
-		return "", 0, fmt.Errorf("上游取流返回 HTTP %d", st)
-	}
-	var res struct {
-		URL string `json:"url"`
-		BR  any    `json:"br"`
-	}
-	if err := json.Unmarshal(body, &res); err != nil {
-		return "", 0, err
-	}
-	audioURL := strings.TrimSpace(res.URL)
-	if audioURL == "" {
-		return "", 0, fmt.Errorf("未获取到可用播放地址")
-	}
-	if strings.HasPrefix(audioURL, "http://") && strings.Contains(audioURL, "music.126.net") {
-		audioURL = "https://" + strings.TrimPrefix(audioURL, "http://")
-	}
-	brNum, _ := strconv.Atoi(anyToString(res.BR))
-	musicCacheSet(cacheKey, struct {
-		URL string
-		BR  int
-	}{URL: audioURL, BR: brNum}, 10*time.Minute)
-	return audioURL, brNum, nil
+	return "", "", lastErr
 }
 
 func (b *Bridge) musicOnlineResolveCoverURL(cfg MusicOnlineConfig, picID, source string, size int) (string, error) {
@@ -464,8 +661,11 @@ func (b *Bridge) musicOnlineResolveCoverURL(cfg MusicOnlineConfig, picID, source
 		return "", fmt.Errorf("缺少 picId")
 	}
 	src := strings.ToLower(strings.TrimSpace(source))
-	if src == "" {
-		src = cfg.Source
+	if src == "" || src == "all" {
+		src = "netease"
+	}
+	if src == "tencent" || src == "qq" || src == "tx" {
+		return qqAlbumCoverURL(picID), nil
 	}
 	if size <= 0 {
 		size = 500
@@ -513,15 +713,34 @@ func (b *Bridge) musicOnlineResolveLyric(cfg MusicOnlineConfig, lyricID, source 
 		return "", "", nil
 	}
 	src := strings.ToLower(strings.TrimSpace(source))
-	if src == "" {
-		src = cfg.Source
+	if src == "" || src == "all" {
+		src = "netease"
 	}
-	cacheKey := fmt.Sprintf("lrc:%s:%s:%s", cfg.Provider, src, lyricID)
+	cacheKey := fmt.Sprintf("lrc:v2:%s:%s", src, lyricID)
 	if cached, ok := musicCacheGet(cacheKey); ok {
 		if pair, ok2 := cached.([2]string); ok2 {
 			return pair[0], pair[1], nil
 		}
 	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// 1. 原生网易云 / QQ 音乐优先（含原文+翻译，无需依赖第三方配额）
+	if src == "netease" || src == "wy" {
+		if lrc, tlrc, err := b.neteaseClient().GetLyrics(ctx, lyricID); err == nil && strings.TrimSpace(lrc) != "" {
+			musicCacheSet(cacheKey, [2]string{lrc, tlrc}, 30*time.Minute)
+			return lrc, tlrc, nil
+		}
+	}
+	if src == "tencent" || src == "qq" || src == "tx" {
+		if lrc, tlrc, err := b.getQQMusicLyricsNative(ctx, lyricID); err == nil && strings.TrimSpace(lrc) != "" {
+			musicCacheSet(cacheKey, [2]string{lrc, tlrc}, 30*time.Minute)
+			return lrc, tlrc, nil
+		}
+	}
+
+	// 2. GDStudio 歌词兜底
 	base := b.musicOnlineUpstreamBase(cfg)
 	u, err := url.Parse(base)
 	if err != nil {
@@ -562,6 +781,8 @@ func (b *Bridge) proxyRemoteMedia(w http.ResponseWriter, r *http.Request, target
 	}
 	if strings.Contains(targetURL, "music.126.net") {
 		req.Header.Set("Referer", "https://music.163.com/")
+	} else if strings.Contains(targetURL, "qqmusic.qq.com") || strings.Contains(targetURL, "y.qq.com") {
+		req.Header.Set("Referer", "https://y.qq.com/")
 	}
 	resp, err := b.client.Do(req)
 	if err != nil {
@@ -615,6 +836,24 @@ func splitArtists(s string) []string {
 	return out
 }
 
+func qualityLabelToNumericBR(q string) int {
+	switch strings.ToLower(strings.TrimSpace(q)) {
+	case "jymaster", "hires", "flac24bit", "master", "atmos", "atmos_plus", "999":
+		return 999
+	case "lossless", "flac", "super", "740":
+		return 740
+	case "exhigh", "320k", "high", "320":
+		return 320
+	case "higher", "192k", "192":
+		return 192
+	default:
+		if n, err := strconv.Atoi(strings.TrimSuffix(strings.ToLower(q), "k")); err == nil && n > 0 {
+			return n
+		}
+		return 128
+	}
+}
+
 // ───────────────────────── Web 管理端路由（/app/anibox/api/bridge/music-online/*） ─────────────────────────
 
 func (b *Bridge) MountMusicOnline(mux *http.ServeMux) {
@@ -622,6 +861,35 @@ func (b *Bridge) MountMusicOnline(mux *http.ServeMux) {
 	mux.HandleFunc("/app/anibox/api/bridge/music-online/config", b.handleWebMusicOnlineConfig)
 	mux.HandleFunc("/app/anibox/api/bridge/music-online/test", b.handleWebMusicOnlineTest)
 	mux.HandleFunc("/app/anibox/api/bridge/music-online/search", b.handleWebMusicOnlineSearch)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/stream", b.handleWebMusicOnlineStream)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/daily", b.handleWebMusicOnlineDaily)
+
+	// LX / MusicFree 插件与社区预设管理
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/plugins", b.handleWebMusicPlugins)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/presets", b.handleWebMusicPresets)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/plugins/import-preset", b.handleWebMusicImportPreset)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/plugins/import-url", b.handleWebMusicImportURL)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/plugins/import-script", b.handleWebMusicImportScript)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/plugins/toggle", b.handleWebMusicTogglePlugin)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/plugins/update", b.handleWebMusicUpdatePlugin)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/plugins/test", b.handleWebMusicTestPlugin)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/plugins/delete", b.handleWebMusicDeletePlugin)
+
+	// 网易云扫码登录（chenpingonline/fnos-music-ext）
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/netease/status", b.handleWebNeteaseStatus)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/netease/qr/create", b.handleWebNeteaseQRCreate)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/netease/qr/check", b.handleWebNeteaseQRCheck)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/netease/logout", b.handleWebNeteaseLogout)
+
+	// 多平台歌单导入（LengxiQwQ/playlistout + MusicFree）
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/playlists", b.handleWebMusicPlaylists)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/playlists/import", b.handleWebMusicPlaylistImport)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/playlists/delete", b.handleWebMusicPlaylistDelete)
+
+	// NAS 边听边存本地曲库（javycoder/fnos_music_ext）
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/saved", b.handleWebMusicSavedList)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/saved/save", b.handleWebMusicSaveTrack)
+	mux.HandleFunc("/app/anibox/api/bridge/music-online/saved/delete", b.handleWebMusicDeleteSaved)
 }
 
 func (b *Bridge) handleWebMusicOnlineStatus(w http.ResponseWriter, r *http.Request) {
@@ -630,10 +898,29 @@ func (b *Bridge) handleWebMusicOnlineStatus(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	cfg := b.MusicOnlineConfigSnapshot()
+	nodePath, nodeVer := b.detectMusicNodeBinary()
+	plugins := b.ListMusicPlugins()
+	enabledPlugins := 0
+	for _, p := range plugins {
+		if p.Enabled {
+			enabledPlugins++
+		}
+	}
+	saved, savedBytes := b.ListSavedMusicTracks()
+	playlists := b.ListImportedPlaylists()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"config":   cfg,
-		"endpoint": "/api/v1/music-online",
+		"ok":                 true,
+		"config":             cfg,
+		"endpoint":           "/api/v1/music-online",
+		"nodeReady":          nodePath != "",
+		"nodeVersion":        nodeVer,
+		"pluginCount":        len(plugins),
+		"enabledPluginCount": enabledPlugins,
+		"neteaseAccount":     b.neteaseClient().CachedStatus(),
+		"playlistCount":      len(playlists),
+		"savedCount":         len(saved),
+		"savedBytes":         savedBytes,
+		"effectiveSaveDir":   b.effectiveMusicSaveDir(cfg),
 	})
 }
 
@@ -643,14 +930,15 @@ func (b *Bridge) handleWebMusicOnlineConfig(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var req MusicOnlineConfig
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad json")
 		return
 	}
 	saved := b.saveMusicOnlineConfig(req)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"config": saved,
+		"ok":               true,
+		"config":           saved,
+		"effectiveSaveDir": b.effectiveMusicSaveDir(saved),
 	})
 }
 
@@ -665,7 +953,7 @@ func (b *Bridge) handleWebMusicOnlineTest(w http.ResponseWriter, r *http.Request
 		q = "晴天"
 	}
 	start := time.Now()
-	tracks, err := b.musicOnlineSearchTracks(cfg, q, cfg.Source, 1, 5)
+	tracks, err := b.musicOnlineSearchTracks(cfg, q, cfg.Source, 1, 8)
 	ms := time.Since(start).Milliseconds()
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -686,7 +974,7 @@ func (b *Bridge) handleWebMusicOnlineTest(w http.ResponseWriter, r *http.Request
 func (b *Bridge) handleWebMusicOnlineSearch(w http.ResponseWriter, r *http.Request) {
 	cfg := b.MusicOnlineConfigSnapshot()
 	if !cfg.Enabled {
-		writeErr(w, http.StatusServiceUnavailable, "服务端在线音乐源未启用")
+		writeErr(w, http.StatusServiceUnavailable, "服务端音乐源引擎未启用")
 		return
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -701,6 +989,361 @@ func (b *Bridge) handleWebMusicOnlineSearch(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "list": list})
 }
 
+func (b *Bridge) handleWebMusicOnlineStream(w http.ResponseWriter, r *http.Request) {
+	cfg := b.MusicOnlineConfigSnapshot()
+	if !cfg.Enabled {
+		http.Error(w, "music engine disabled", http.StatusServiceUnavailable)
+		return
+	}
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	src := strings.TrimSpace(r.URL.Query().Get("source"))
+	br := strings.TrimSpace(r.URL.Query().Get("br"))
+	audioURL, _, err := b.musicOnlineResolveAudioURL(cfg, id, src, br)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	if cfg.SaveOnPlay {
+		b.triggerSaveOnPlayAsync(cfg, id, src, r.URL.Query().Get("title"), r.URL.Query().Get("artist"), r.URL.Query().Get("album"), r.URL.Query().Get("coverUrl"), br)
+	}
+	b.proxyRemoteMedia(w, r, audioURL)
+}
+
+func (b *Bridge) handleWebMusicOnlineDaily(w http.ResponseWriter, r *http.Request) {
+	tracks, err := b.neteaseClient().DailyRecommend(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"loggedIn": b.neteaseClient().CachedStatus().LoggedIn,
+		"list":     tracks,
+	})
+}
+
+func (b *Bridge) handleWebMusicPlugins(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"plugins": b.ListMusicPlugins(),
+		"presets": b.ListMusicPresets(),
+	})
+}
+
+func (b *Bridge) handleWebMusicPresets(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"presets": b.ListMusicPresets(),
+	})
+}
+
+func (b *Bridge) handleWebMusicImportPreset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PresetID string `json:"presetId"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	imported, err := b.ImportMusicPreset(r.Context(), req.PresetID)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"imported": imported,
+		"plugins":  b.ListMusicPlugins(),
+		"presets":  b.ListMusicPresets(),
+	})
+}
+
+func (b *Bridge) handleWebMusicImportURL(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		URL      string `json:"url"`
+		Protocol string `json:"protocol"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	imported, err := b.ImportMusicPluginFromURL(r.Context(), req.URL, "", req.Protocol)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"imported": imported,
+		"plugins":  b.ListMusicPlugins(),
+	})
+}
+
+func (b *Bridge) handleWebMusicImportScript(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Script   string `json:"script"`
+		Protocol string `json:"protocol"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, musicPluginMaxScriptBytes+4096)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	entry, err := b.ImportMusicPluginFromScript(r.Context(), req.Script, "", "", "", req.Protocol)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"plugin":  entry,
+		"plugins": b.ListMusicPlugins(),
+	})
+}
+
+func (b *Bridge) handleWebMusicTogglePlugin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		ID      string `json:"id"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	entry, err := b.ToggleMusicPlugin(req.ID, req.Enabled)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "plugin": entry})
+}
+
+func (b *Bridge) handleWebMusicUpdatePlugin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	entry, err := b.UpdateMusicPlugin(r.Context(), req.ID)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "plugin": entry, "plugins": b.ListMusicPlugins()})
+}
+
+func (b *Bridge) handleWebMusicTestPlugin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	ok, ms, errMsg := b.TestMusicPlugin(r.Context(), req.ID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      ok,
+		"latency": ms,
+		"error":   errMsg,
+		"plugins": b.ListMusicPlugins(),
+	})
+}
+
+func (b *Bridge) handleWebMusicDeletePlugin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	if err := b.DeleteMusicPlugin(req.ID); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "plugins": b.ListMusicPlugins(), "presets": b.ListMusicPresets()})
+}
+
+func (b *Bridge) handleWebNeteaseStatus(w http.ResponseWriter, r *http.Request) {
+	nc := b.neteaseClient()
+	acct := nc.CachedStatus()
+	if r.URL.Query().Get("refresh") == "1" && acct.LoggedIn {
+		if refreshed, err := nc.RefreshAccount(r.Context()); err == nil {
+			acct = refreshed
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "account": acct})
+}
+
+func (b *Bridge) handleWebNeteaseQRCreate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	sess, err := b.neteaseClient().BeginQRLogin(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key": sess.Key, "qrUrl": sess.QRURL})
+}
+
+func (b *Bridge) handleWebNeteaseQRCheck(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.URL.Query().Get("key"))
+	res, err := b.neteaseClient().CheckQRLogin(r.Context(), key)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"code":     res.Code,
+		"state":    res.State,
+		"message":  res.Message,
+		"loggedIn": res.LoggedIn,
+		"account":  res.Account,
+	})
+}
+
+func (b *Bridge) handleWebNeteaseLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	b.neteaseClient().Logout()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (b *Bridge) handleWebMusicPlaylists(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playlists": b.ListImportedPlaylists()})
+}
+
+func (b *Bridge) handleWebMusicPlaylistImport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Input    string `json:"input"`
+		Platform string `json:"platform"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	pl, err := b.ImportMusicPlaylist(r.Context(), req.Input, req.Platform)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"playlist":  pl,
+		"playlists": b.ListImportedPlaylists(),
+	})
+}
+
+func (b *Bridge) handleWebMusicPlaylistDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	_ = b.DeleteImportedPlaylist(req.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playlists": b.ListImportedPlaylists()})
+}
+
+func (b *Bridge) handleWebMusicSavedList(w http.ResponseWriter, r *http.Request) {
+	cfg := b.MusicOnlineConfigSnapshot()
+	list, totalBytes := b.ListSavedMusicTracks()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"saveDir":    b.effectiveMusicSaveDir(cfg),
+		"totalBytes": totalBytes,
+		"list":       list,
+	})
+}
+
+func (b *Bridge) handleWebMusicSaveTrack(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Track   MusicOnlineTrack `json:"track"`
+		Quality string           `json:"quality"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	cfg := b.MusicOnlineConfigSnapshot()
+	rec, err := b.SaveTrackToNASLibrary(r.Context(), cfg, req.Track, req.Quality)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	list, totalBytes := b.ListSavedMusicTracks()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"record":     rec,
+		"list":       list,
+		"totalBytes": totalBytes,
+	})
+}
+
+func (b *Bridge) handleWebMusicDeleteSaved(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Key string `json:"key"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	_ = b.DeleteSavedMusicTrack(req.Key)
+	list, totalBytes := b.ListSavedMusicTracks()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "list": list, "totalBytes": totalBytes})
+}
+
 // ───────────────────────── 对外跨端接口（/api/v1/music-online/*，ABK1_ 鉴权） ─────────────────────────
 
 func (b *Bridge) handleV1MusicOnline(w http.ResponseWriter, r *http.Request) {
@@ -713,16 +1356,26 @@ func (b *Bridge) handleV1MusicOnline(w http.ResponseWriter, r *http.Request) {
 
 	switch sub {
 	case "", "status":
+		plugins := b.ListMusicPlugins()
+		enabledCount := 0
+		for _, p := range plugins {
+			if p.Enabled {
+				enabledCount++
+			}
+		}
 		writeClientAPIJSON(w, map[string]any{
-			"enabled":  cfg.Enabled,
-			"provider": cfg.Provider,
-			"source":   cfg.Source,
-			"quality":  cfg.Quality,
-			"ready":    cfg.Enabled,
+			"enabled":        cfg.Enabled,
+			"provider":       cfg.Provider,
+			"source":         cfg.Source,
+			"quality":        cfg.Quality,
+			"ready":          cfg.Enabled,
+			"pluginCount":    enabledCount,
+			"neteaseLoggedIn": b.neteaseClient().CachedStatus().LoggedIn,
+			"saveOnPlay":     cfg.SaveOnPlay,
 		})
 	case "search":
 		if !cfg.Enabled {
-			writeClientAPIError(w, http.StatusServiceUnavailable, 5101, "NAS 服务端在线音乐源未启用")
+			writeClientAPIError(w, http.StatusServiceUnavailable, 5101, "NAS 服务端音乐源引擎未启用")
 			return
 		}
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -739,16 +1392,19 @@ func (b *Bridge) handleV1MusicOnline(w http.ResponseWriter, r *http.Request) {
 			"list":   list,
 			"total":  len(list),
 		})
-	case "hot":
+	case "hot", "daily":
 		if !cfg.Enabled {
-			writeClientAPIError(w, http.StatusServiceUnavailable, 5101, "NAS 服务端在线音乐源未启用")
+			writeClientAPIError(w, http.StatusServiceUnavailable, 5101, "NAS 服务端音乐源引擎未启用")
 			return
 		}
-		q := strings.TrimSpace(r.URL.Query().Get("q"))
-		if q == "" {
-			q = "热门华语"
+		list, err := b.neteaseClient().DailyRecommend(r.Context())
+		if err != nil || len(list) == 0 {
+			q := strings.TrimSpace(r.URL.Query().Get("q"))
+			if q == "" {
+				q = "热门华语"
+			}
+			list, err = b.musicOnlineSearchTracks(cfg, q, cfg.Source, 1, 20)
 		}
-		list, err := b.musicOnlineSearchTracks(cfg, q, cfg.Source, 1, 20)
 		if err != nil {
 			writeClientAPIError(w, http.StatusBadGateway, 5102, err.Error())
 			return
@@ -758,26 +1414,50 @@ func (b *Bridge) handleV1MusicOnline(w http.ResponseWriter, r *http.Request) {
 			"list":   list,
 			"total":  len(list),
 		})
+	case "playlists":
+		writeClientAPIJSON(w, map[string]any{
+			"list": b.ListImportedPlaylists(),
+		})
+	case "playlist-import":
+		if r.Method != http.MethodPost {
+			writeClientAPIError(w, http.StatusMethodNotAllowed, 4005, "仅支持 POST")
+			return
+		}
+		var req struct {
+			Input    string `json:"input"`
+			Platform string `json:"platform"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil {
+			writeClientAPIError(w, http.StatusBadRequest, 4000, "请求体格式错误")
+			return
+		}
+		pl, err := b.ImportMusicPlaylist(r.Context(), req.Input, req.Platform)
+		if err != nil {
+			writeClientAPIError(w, http.StatusBadGateway, 5105, err.Error())
+			return
+		}
+		writeClientAPIJSON(w, map[string]any{"playlist": pl})
 	case "url":
 		if !cfg.Enabled {
-			writeClientAPIError(w, http.StatusServiceUnavailable, 5101, "NAS 服务端在线音乐源未启用")
+			writeClientAPIError(w, http.StatusServiceUnavailable, 5101, "NAS 服务端音乐源引擎未启用")
 			return
 		}
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
 		src := strings.TrimSpace(r.URL.Query().Get("source"))
 		br := strings.TrimSpace(r.URL.Query().Get("br"))
-		audioURL, brVal, err := b.musicOnlineResolveAudioURL(cfg, id, src, br)
+		audioURL, qLabel, err := b.musicOnlineResolveAudioURL(cfg, id, src, br)
 		if err != nil {
 			writeClientAPIError(w, http.StatusBadGateway, 5103, err.Error())
 			return
 		}
 		writeClientAPIJSON(w, map[string]any{
-			"url": audioURL,
-			"br":  brVal,
+			"url":     audioURL,
+			"br":      qualityLabelToNumericBR(qLabel),
+			"quality": qLabel,
 		})
 	case "lyric":
 		if !cfg.Enabled {
-			writeClientAPIError(w, http.StatusServiceUnavailable, 5101, "NAS 服务端在线音乐源未启用")
+			writeClientAPIError(w, http.StatusServiceUnavailable, 5101, "NAS 服务端音乐源引擎未启用")
 			return
 		}
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
@@ -803,6 +1483,9 @@ func (b *Bridge) handleV1MusicOnline(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
+		}
+		if cfg.SaveOnPlay {
+			b.triggerSaveOnPlayAsync(cfg, id, src, r.URL.Query().Get("title"), r.URL.Query().Get("artist"), r.URL.Query().Get("album"), r.URL.Query().Get("coverUrl"), br)
 		}
 		b.proxyRemoteMedia(w, r, audioURL)
 	case "cover":

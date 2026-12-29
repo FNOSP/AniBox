@@ -115,3 +115,6 @@
 
 /* 全局渲染异常兜底页（AppErrorBoundary） */
 @import "./81-error-boundary.css";
+
+/* 桌面端 MPV 字幕调节与实时预览设置面板 */
+@import "./82-subtitle-settings.css";

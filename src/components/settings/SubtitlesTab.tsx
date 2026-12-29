@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AppSettings } from "../../types";
+import { SubtitleStyleSection } from "./SubtitleStyleSection";
 
 type SubSource = {
   kind: string;
@@ -67,6 +68,12 @@ export function SubtitlesTab({
 
   return (
     <div className="src-stack">
+      <SubtitleStyleSection />
+
+      <div className="sub-ctl-head">
+        <span className="set-sec sub-ctl-title">在线字幕源</span>
+      </div>
+
       <div className="set-group">
         {/* 迅雷 */}
         <div className="set-row">

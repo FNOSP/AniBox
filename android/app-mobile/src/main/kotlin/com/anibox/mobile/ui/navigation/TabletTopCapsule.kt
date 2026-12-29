@@ -58,12 +58,15 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.core.model.MusicTrack
 import com.anibox.mobile.device.AniBoxHaptics
 import com.anibox.mobile.device.AppContentMode
 import com.anibox.mobile.device.HapticEvent
+import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.ui.components.AniBoxAnimatedIcon
 import com.anibox.mobile.ui.components.IconMotionStyle
 import com.anibox.mobile.ui.components.MainTab
+import com.anibox.mobile.ui.music.components.MusicDiscProgressButton
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
 
@@ -96,6 +99,12 @@ fun TabletTopCapsule(
     onSelectTab: (MainTab) -> Unit,
     onToggleModePicker: (originInRoot: Offset) -> Unit = {},
     onToggleImmersive: (() -> Unit)? = null,
+    activeMusicTrack: MusicTrack? = null,
+    musicRepository: MusicRepository? = null,
+    musicIsPlaying: Boolean = false,
+    musicProgressFraction: Float = 0f,
+    musicAccentColor: Color = Color(0xFFF62C55),
+    onOpenMusicPlayer: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -335,6 +344,22 @@ fun TabletTopCapsule(
                     modifier = Modifier.size(19.dp),
                 )
             }
+        }
+
+        if (activeMusicTrack != null && musicRepository != null) {
+            MusicDiscProgressButton(
+                track = activeMusicTrack,
+                repository = musicRepository,
+                isPlaying = musicIsPlaying,
+                progressFraction = musicProgressFraction,
+                accentColor = musicAccentColor,
+                isDark = useDarkGlass,
+                size = 42.dp,
+                onClick = {
+                    AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
+                    onOpenMusicPlayer()
+                },
+            )
         }
     }
 }

@@ -68,6 +68,7 @@ import com.anibox.mobile.ui.iptv.IptvRepository
 import com.anibox.mobile.ui.library.LibraryScreen
 import com.anibox.mobile.ui.music.auth.FnMusicLoginDialog
 import com.anibox.mobile.ui.music.components.MusicAudioOutputSheet
+import com.anibox.mobile.ui.music.components.MusicCarFloatingMiniPlayer
 import com.anibox.mobile.ui.music.detail.CollectionKind
 import com.anibox.mobile.ui.music.detail.MusicDetailPage
 import com.anibox.mobile.ui.music.detail.NamidaMusicDetailScreen
@@ -555,6 +556,12 @@ fun AppShell(
                                     showProfileDrawer = !showProfileDrawer
                                 },
                                 onToggleImmersive = toggleImmersiveFullscreen,
+                                activeMusicTrack = musicState.currentTrack,
+                                musicRepository = musicRepository,
+                                musicIsPlaying = musicState.isPlaying,
+                                musicProgressFraction = musicProgressFraction,
+                                musicAccentColor = musicState.palette.vibrantColor,
+                                onOpenMusicPlayer = { showMusicFullPlayer = true },
                             )
                         }
 
@@ -850,8 +857,42 @@ fun AppShell(
                                 onSelectTab = selectOrRefreshTab,
                                 onToggleModePicker = toggleModePickerFrom,
                                 onToggleImmersive = toggleImmersiveFullscreen,
+                                activeMusicTrack = musicState.currentTrack,
+                                musicRepository = musicRepository,
+                                musicIsPlaying = musicState.isPlaying,
+                                musicProgressFraction = musicProgressFraction,
+                                musicAccentColor = musicState.palette.vibrantColor,
+                                onOpenMusicPlayer = { showMusicFullPlayer = true },
                                 modifier = Modifier.align(Alignment.TopCenter),
                             )
+                        }
+
+                        // 车机 / 横屏平板音乐模式右下角悬浮盲操播控胶囊（在无底部导航栏的大屏形态下随时切歌/暂停/展开双栏播放器）
+                        val activeTrackForCarMini = musicState.currentTrack
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = (useSideNavRail || useTabletTopCapsule) &&
+                                isMusicMode &&
+                                activeTrackForCarMini != null &&
+                                !showMusicFullPlayer &&
+                                !hideMainNav,
+                            enter = fadeIn(tween(220)) + slideInVertically(spring(dampingRatio = 0.85f, stiffness = 360f)) { it / 2 },
+                            exit = fadeOut(tween(170)) + slideOutVertically(tween(180)) { it / 2 },
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                        ) {
+                            if (activeTrackForCarMini != null) {
+                                MusicCarFloatingMiniPlayer(
+                                    track = activeTrackForCarMini,
+                                    repository = musicRepository,
+                                    isPlaying = musicState.isPlaying,
+                                    progressFraction = musicProgressFraction,
+                                    accentColor = musicState.palette.vibrantColor,
+                                    isDark = isDark,
+                                    onPrevious = { musicEngine.skipPrevious() },
+                                    onTogglePlayPause = { musicEngine.togglePlayPause() },
+                                    onNext = { musicEngine.skipNext() },
+                                    onExpand = { showMusicFullPlayer = true },
+                                )
+                            }
                         }
 
                         androidx.compose.animation.AnimatedVisibility(

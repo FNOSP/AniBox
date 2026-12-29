@@ -92,6 +92,7 @@ import com.anibox.mobile.ui.music.theme.NamidaDimens
 import com.anibox.mobile.ui.music.theme.NamidaLexendFont
 import com.anibox.mobile.ui.music.theme.yumaClickable
 import com.anibox.mobile.ui.profile.NasServiceStore
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.launch
 
 private data class NamidaMixGroup(
@@ -197,6 +198,15 @@ fun NamidaMusicHomeScreen(
         if (base.isNotEmpty()) base else snapshot.allTracksPreview.filter { it.hasResolvedTitle }
     }
 
+    val layout = LocalAniBoxLayout.current
+    val headerStartPad = if (layout.useNavigationRail) layout.horizontalPadding else 62.dp
+    val headerTopPad = if (layout.useTabletTopCapsule) 58.dp else 8.dp
+    val bottomContentPad = when {
+        !layout.useNavigationRail && !layout.useTabletTopCapsule -> 128.dp
+        playbackState.hasActiveTrack -> 96.dp
+        else -> 28.dp
+    }
+
     // 透明底，直接透出 AppShell 下的全站浅蓝色氛围玻璃背景 AtmosphereBackground
     Box(
         modifier = modifier
@@ -205,18 +215,18 @@ fun NamidaMusicHomeScreen(
     ) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(bottom = 128.dp),
+            contentPadding = PaddingValues(bottom = bottomContentPad),
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // 1. 顶栏：1:1 严格照抄小说「书城 / 书架」对齐规范（displayCutoutPadding + top=8dp + start=62dp + end=20dp + height=40dp + 22sp Bold）
+            // 1. 顶栏：竖屏与汉堡键 0px 对齐；车机/平板横屏自动避让左侧 SideNavRail 与顶部 TabletTopCapsule
             item(key = "namida_home_header") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .displayCutoutPadding()
-                        .padding(start = 62.dp, end = 20.dp, top = 8.dp, bottom = 6.dp),
+                        .padding(start = headerStartPad, end = layout.horizontalPadding, top = headerTopPad, bottom = 6.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

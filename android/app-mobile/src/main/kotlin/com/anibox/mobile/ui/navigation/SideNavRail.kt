@@ -67,12 +67,15 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.core.model.MusicTrack
 import com.anibox.mobile.device.AniBoxHaptics
 import com.anibox.mobile.device.AppContentMode
 import com.anibox.mobile.device.HapticEvent
+import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.ui.components.AniBoxAnimatedIcon
 import com.anibox.mobile.ui.components.IconMotionStyle
 import com.anibox.mobile.ui.components.MainTab
+import com.anibox.mobile.ui.music.components.MusicDiscProgressButton
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.glasmioPressScale
@@ -95,6 +98,12 @@ fun SideNavRail(
     onToggleModePicker: (originInRoot: Offset) -> Unit,
     onOpenProfileDrawer: () -> Unit,
     onToggleImmersive: () -> Unit,
+    activeMusicTrack: MusicTrack? = null,
+    musicRepository: MusicRepository? = null,
+    musicIsPlaying: Boolean = false,
+    musicProgressFraction: Float = 0f,
+    musicAccentColor: Color = Color(0xFFF62C55),
+    onOpenMusicPlayer: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -308,11 +317,27 @@ fun SideNavRail(
 
         Spacer(modifier = Modifier.height(if (ultraCompactHeight) 8.dp else 12.dp))
 
-        // 下方快捷区：打开「我的页面」抽屉 + 原生全屏沉浸一键开关
+        // 下方快捷区：活跃播放唱片进全屏播放器 + 打开「我的页面」抽屉 + 原生全屏沉浸一键开关
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (ultraCompactHeight) 8.dp else 10.dp),
         ) {
+            if (activeMusicTrack != null && musicRepository != null) {
+                MusicDiscProgressButton(
+                    track = activeMusicTrack,
+                    repository = musicRepository,
+                    isPlaying = musicIsPlaying,
+                    progressFraction = musicProgressFraction,
+                    accentColor = musicAccentColor,
+                    isDark = isDark,
+                    size = actionBtnSize,
+                    onClick = {
+                        AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
+                        onOpenMusicPlayer()
+                    },
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .size(actionBtnSize)

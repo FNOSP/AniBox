@@ -107,6 +107,7 @@ import com.anibox.mobile.ui.music.theme.NamidaDimens
 import com.anibox.mobile.ui.music.theme.NamidaLexendFont
 import com.anibox.mobile.ui.music.theme.yumaClickable
 import com.anibox.mobile.ui.profile.NasServiceStore
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -209,6 +210,28 @@ fun NamidaMusicLibraryScreen(
         (snapshot.allTracksPreview + snapshot.recentTracks).filter { it.hasResolvedTitle }.distinctBy { it.guid }
     }
 
+    val layout = LocalAniBoxLayout.current
+    val effWidthDp = (layout.widthDp - if (layout.useNavigationRail) 76 else 0).coerceAtLeast(320)
+    val albumCols = when {
+        effWidthDp >= 1060 -> 5
+        effWidthDp >= 820 -> 4
+        effWidthDp >= 580 -> 3
+        else -> 2
+    }
+    val artistCols = when {
+        effWidthDp >= 1060 -> 6
+        effWidthDp >= 820 -> 5
+        effWidthDp >= 580 -> 4
+        else -> 3
+    }
+    val headerStartPad = if (layout.useNavigationRail) layout.horizontalPadding else 62.dp
+    val headerTopPad = if (layout.useTabletTopCapsule) 58.dp else 8.dp
+    val bottomContentPad = when {
+        !layout.useNavigationRail && !layout.useTabletTopCapsule -> 128.dp
+        playbackState.hasActiveTrack -> 96.dp
+        else -> 28.dp
+    }
+
     // 透明底直接透出 AppShell 的浅蓝色氛围玻璃底，并把顶栏与分类标签固定在上方，主体区域使用方向感知 AnimatedContent 丝滑切页
     Box(
         modifier = modifier
@@ -220,7 +243,7 @@ fun NamidaMusicLibraryScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // 1. 顶部固定栏：1:1 严格照抄小说「书城 / 书架」对齐规范（displayCutoutPadding + start=62dp + end=20dp + top=8dp + height=40dp + 22sp Bold）
+            // 1. 顶部固定栏：竖屏与汉堡键对齐；横屏平板与车机自动避让左侧 SideNavRail 与顶部 TabletTopCapsule
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
@@ -229,7 +252,7 @@ fun NamidaMusicLibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .displayCutoutPadding()
-                        .padding(start = 62.dp, end = 20.dp, top = 8.dp),
+                        .padding(start = headerStartPad, end = layout.horizontalPadding, top = headerTopPad),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -347,7 +370,7 @@ fun NamidaMusicLibraryScreen(
             ) { searchingMode ->
                 if (searchingMode) {
                     LazyColumn(
-                        contentPadding = PaddingValues(bottom = 128.dp),
+                        contentPadding = PaddingValues(bottom = bottomContentPad),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
@@ -392,7 +415,7 @@ fun NamidaMusicLibraryScreen(
                     ) { tab ->
                         LazyColumn(
                             state = if (tab == NamidaLibraryTab.PLAYLISTS) libListState else rememberLazyListState(),
-                            contentPadding = PaddingValues(top = 4.dp, bottom = 128.dp),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = bottomContentPad),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
@@ -669,27 +692,51 @@ fun NamidaMusicLibraryScreen(
                                     }
 
                                     if (externalPlaylists.isNotEmpty()) {
-                                        items(externalPlaylists, key = { "nlib_pl_${it.guid}" }) { pl ->
-                                            NamidaPlaylistTileRow(
-                                                playlist = pl,
-                                                repository = repository,
-                                                colors = colors,
-                                                onClick = { onOpenPlaylist(pl) },
-                                            )
+                                        if (layout.isLandscapeWide) {
+                                            val plPairs = externalPlaylists.chunked(2)
+                                            items(plPairs, key = { pair -> "nlib_pl_pair_${pair.first().guid}" }) { pair ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 4.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    pair.forEach { pl ->
+                                                        Box(modifier = Modifier.weight(1f)) {
+                                                            NamidaPlaylistTileRow(
+                                                                playlist = pl,
+                                                                repository = repository,
+                                                                colors = colors,
+                                                                onClick = { onOpenPlaylist(pl) },
+                                                            )
+                                                        }
+                                                    }
+                                                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                                }
+                                            }
+                                        } else {
+                                            items(externalPlaylists, key = { "nlib_pl_${it.guid}" }) { pl ->
+                                                NamidaPlaylistTileRow(
+                                                    playlist = pl,
+                                                    repository = repository,
+                                                    colors = colors,
+                                                    onClick = { onOpenPlaylist(pl) },
+                                                )
+                                            }
                                         }
                                     }
                                 }
 
                                 NamidaLibraryTab.ALBUMS -> {
-                                    val albumPairs = snapshot.recentAlbums.chunked(2)
-                                    items(albumPairs, key = { pair -> "nlib_alb_${pair.first().guid}" }) { pair ->
+                                    val albumRows = snapshot.recentAlbums.chunked(albumCols)
+                                    items(albumRows, key = { row -> "nlib_alb_${albumCols}_${row.first().guid}" }) { row ->
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 12.dp),
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            pair.forEach { album ->
+                                            row.forEach { album ->
                                                 NamidaAlbumCard(
                                                     album = album,
                                                     repository = repository,
@@ -698,14 +745,14 @@ fun NamidaMusicLibraryScreen(
                                                     modifier = Modifier.weight(1f),
                                                 )
                                             }
-                                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                            repeat(albumCols - row.size) { Spacer(modifier = Modifier.weight(1f)) }
                                         }
                                     }
                                 }
 
                                 NamidaLibraryTab.ARTISTS -> {
-                                    val artistRows = snapshot.artists.chunked(3)
-                                    items(artistRows, key = { row -> "nlib_art_${row.first().guid}" }) { row ->
+                                    val artistRows = snapshot.artists.chunked(artistCols)
+                                    items(artistRows, key = { row -> "nlib_art_${artistCols}_${row.first().guid}" }) { row ->
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -744,7 +791,7 @@ fun NamidaMusicLibraryScreen(
                                                     )
                                                 }
                                             }
-                                            repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                                            repeat(artistCols - row.size) { Spacer(modifier = Modifier.weight(1f)) }
                                         }
                                     }
                                 }

@@ -78,6 +78,7 @@ import com.anibox.mobile.ui.music.theme.MusicUiPreferences
 import com.anibox.mobile.ui.music.theme.NamidaColorScheme
 import com.anibox.mobile.ui.music.theme.NamidaLexendFont
 import com.anibox.mobile.ui.music.theme.yumaClickable
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -161,25 +162,33 @@ fun FnMusicNativeHomeScreen(
 
     val isDark = colors.isDark
     val searchBtnBg = if (isDark) Color(0xFF2C2C30) else colors.cardElevated
+    val layout = LocalAniBoxLayout.current
+    val headerStartPad = if (layout.useNavigationRail) layout.horizontalPadding else 62.dp
+    val headerTopPad = if (layout.useTabletTopCapsule) 58.dp else 8.dp
+    val bottomContentPad = when {
+        !layout.useNavigationRail && !layout.useTabletTopCapsule -> 128.dp
+        playbackState.hasActiveTrack -> 96.dp
+        else -> 28.dp
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         FnHomeSoftGradientBackdrop(isDark = isDark)
 
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(bottom = 128.dp),
+            contentPadding = PaddingValues(bottom = bottomContentPad),
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // 1. 顶栏：与汉堡键 0px 对齐，标题「音乐」，右侧播放器风格切换 + 飞牛同款圆形玻璃搜索键
+            // 1. 顶栏：竖屏与汉堡键 0px 对齐；车机/平板横屏自动避让左侧 SideNavRail 与顶部 TabletTopCapsule
             item(key = "fn_home_header") {
                 val playerShortLabel = if (uiSettings.playerStyle == com.anibox.mobile.ui.music.theme.MusicPlayerStyle.NAMIDA) "Namida" else "Yuma"
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .displayCutoutPadding()
-                        .padding(start = 62.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+                        .padding(start = headerStartPad, end = layout.horizontalPadding, top = headerTopPad, bottom = 10.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

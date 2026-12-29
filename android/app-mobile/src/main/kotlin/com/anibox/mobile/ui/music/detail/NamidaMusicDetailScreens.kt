@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -74,6 +78,7 @@ import com.anibox.mobile.ui.music.player.namida.NamidaTrackActionDialog
 import com.anibox.mobile.ui.music.theme.NamidaColorScheme
 import com.anibox.mobile.ui.music.theme.NamidaLexendFont
 import com.anibox.mobile.ui.music.theme.yumaClickable
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.launch
 
 /**
@@ -222,10 +227,261 @@ fun NamidaMusicDetailScreen(
         }
     }
     val useCollage = page is MusicDetailPage.Playlist || page is MusicDetailPage.Collection
+    val layout = LocalAniBoxLayout.current
+    val bottomPad = when {
+        !layout.useNavigationRail && !layout.useTabletTopCapsule -> 128.dp
+        playbackState.hasActiveTrack -> 96.dp
+        else -> 28.dp
+    }
 
     AtmosphereBackground(modifier = modifier.fillMaxSize()) {
+        if (layout.isLandscapeWide) {
+            // 横屏平板 / 车机专属左右双栏音乐详情页（左：固定封面信息与 2×2 操作键；右：独立滚动专辑与曲目列表）
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(
+                        top = if (layout.useTabletTopCapsule) 54.dp else 8.dp,
+                        start = 16.dp,
+                        end = 16.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.36f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = bottomPad),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .yumaClickable(pressedScale = 0.90f, onClick = onBack)
+                                .clip(CircleShape)
+                                .background(colors.cardElevated)
+                                .border(0.8.dp, colors.glassBorder, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "返回",
+                                tint = colors.onSurface,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "${tracks.size} 首曲目",
+                            fontFamily = NamidaLexendFont,
+                            fontSize = 13.sp,
+                            color = colors.textMedium,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    val coverSide = if (layout.heightDp < 480) 136.dp else 176.dp
+                    Box(
+                        modifier = Modifier
+                            .size(coverSide)
+                            .shadow(10.dp, RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.2.dp, colors.glassBorder, RoundedCornerShape(16.dp)),
+                    ) {
+                        if (useCollage) {
+                            NamidaMultiArtworkGrid(
+                                repository = repository,
+                                coverIds = collageCovers,
+                                size = coverSide,
+                                colors = colors,
+                                cornerRadius = 16.dp,
+                            )
+                        } else {
+                            YumaCoverImage(
+                                repository = repository,
+                                coverIdOrUrl = coverId,
+                                sizePx = 540,
+                                shape = RoundedCornerShape(16.dp),
+                                accentFallback = colors.accent.copy(alpha = 0.4f),
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        text = title,
+                        fontFamily = NamidaLexendFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                        color = colors.textLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (subtitle.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = subtitle,
+                            fontFamily = NamidaLexendFont,
+                            fontSize = 13.sp,
+                            color = colors.textMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        NamidaSubpageActionPill(
+                            icon = Icons.Rounded.Shuffle,
+                            label = "随机",
+                            colors = colors,
+                            primary = true,
+                            onClick = {
+                                if (tracks.isNotEmpty()) {
+                                    engine.playQueue(tracks.shuffled(), 0, sourceTitle = title)
+                                    onExpandPlayer()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        NamidaSubpageActionPill(
+                            icon = Icons.Rounded.PlayArrow,
+                            label = "播放",
+                            colors = colors,
+                            onClick = {
+                                if (tracks.isNotEmpty()) {
+                                    engine.playQueue(tracks, 0, sourceTitle = title)
+                                    onExpandPlayer()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        NamidaSubpageActionPill(
+                            icon = Icons.Rounded.SkipNext,
+                            label = "下首",
+                            colors = colors,
+                            onClick = {
+                                tracks.firstOrNull()?.let {
+                                    engine.playNextInQueue(it)
+                                    AniBoxToast.show("已将首曲设为下一首播放")
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        NamidaSubpageActionPill(
+                            icon = Icons.Rounded.PlaylistAdd,
+                            label = "入队",
+                            colors = colors,
+                            onClick = {
+                                tracks.take(20).forEach { engine.playLastInQueue(it) }
+                                AniBoxToast.show("已追加至播放队尾")
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                LazyColumn(
+                    contentPadding = PaddingValues(top = 4.dp, bottom = bottomPad),
+                    modifier = Modifier
+                        .weight(0.64f)
+                        .fillMaxHeight(),
+                ) {
+                    if (loading) {
+                        item(key = "ndetail_land_loading") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = colors.primary, strokeWidth = 2.4.dp, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                    } else {
+                        if (artistAlbums.isNotEmpty()) {
+                            item(key = "ndetail_land_albums") {
+                                NamidaSectionHeader(
+                                    title = "专辑",
+                                    icon = Icons.Rounded.Album,
+                                    colors = colors,
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    items(artistAlbums, key = { "nd_lalb_${it.guid}" }) { alb ->
+                                        NamidaAlbumCard(
+                                            album = alb,
+                                            repository = repository,
+                                            colors = colors,
+                                            onClick = { onOpenAlbum(alb) },
+                                            modifier = Modifier.width(126.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                        }
+                        itemsIndexed(tracks, key = { idx, t -> "nd_ltr_${idx}_${t.guid}" }) { idx, track ->
+                            val isFav = track.isFavorite || localPlaylistsSnap.isFavorite(track.guid)
+                            NamidaTrackTile(
+                                track = track.copy(isFavorite = isFav),
+                                repository = repository,
+                                colors = colors,
+                                isActive = playbackState.currentTrack?.guid == track.guid,
+                                isPlaying = playbackState.isPlaying,
+                                trackNumber = if (page is MusicDetailPage.Album) idx + 1 else null,
+                                onToggleFavorite = {
+                                    scope.launch {
+                                        repository.toggleFavorite(track).onSuccess { fav ->
+                                            engine.updateTrackFavoriteLocally(track.guid, fav)
+                                            AniBoxToast.show(if (fav) "已加入「我喜欢的」" else "已从「我喜欢的」移除")
+                                        }
+                                    }
+                                },
+                                onSaveToNas = if (track.source == MusicTrackSource.ONLINE_SERVER) {
+                                    {
+                                        scope.launch {
+                                            AniBoxToast.show("正在转存至 NAS：${track.displayTitle}")
+                                            repository.saveOnlineTrackToNas(track).fold(
+                                                onSuccess = { saved -> AniBoxToast.show("已存至 NAS 曲库：$saved") },
+                                                onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
+                                            )
+                                        }
+                                    }
+                                } else null,
+                                onMoreClick = { menuTrack = track },
+                                onClick = {
+                                    engine.playQueue(tracks, idx, sourceTitle = title)
+                                    onExpandPlayer()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
         LazyColumn(
-            contentPadding = PaddingValues(bottom = 128.dp),
+            contentPadding = PaddingValues(bottom = bottomPad),
             modifier = Modifier.fillMaxSize(),
         ) {
             // 1. Namida SubpageInfoContainer Banner 顶部（对齐 collection_light_2.webp 中间图）
@@ -480,6 +736,7 @@ fun NamidaMusicDetailScreen(
                 }
             }
         }
+        }
 
         NamidaTrackActionDialog(
             track = menuTrack,
@@ -604,11 +861,20 @@ private fun NamidaMusicFolderScreen(
         loading = false
     }
 
+    val layout = LocalAniBoxLayout.current
+    val folderBottomPad = when {
+        !layout.useNavigationRail && !layout.useTabletTopCapsule -> 128.dp
+        playbackState.hasActiveTrack -> 96.dp
+        else -> 28.dp
+    }
+
     AtmosphereBackground(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .displayCutoutPadding()
+                .padding(top = if (layout.useTabletTopCapsule) 52.dp else 0.dp),
         ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -656,7 +922,7 @@ private fun NamidaMusicFolderScreen(
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 128.dp),
+                contentPadding = PaddingValues(bottom = folderBottomPad),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {

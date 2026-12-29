@@ -8,6 +8,7 @@ import {
   KeyRound as IcoNas,
   Layers as IcoEngine,
   MessageSquare as IcoDanmaku,
+  Music as IcoMusic,
   Palette as IcoPalette,
   PlayCircle as IcoPlay,
   Sparkles as IcoSmartSkip,
@@ -45,6 +46,9 @@ const DuanjuEngineSection = lazy(() =>
 const WebrsEngineSection = lazy(() =>
   import("../components/settings/webrsEngine/WebrsEngineSection").then((m) => ({ default: m.WebrsEngineSection })),
 );
+const MusicEngineSection = lazy(() =>
+  import("../components/settings/musicEngine/MusicEngineSection").then((m) => ({ default: m.MusicEngineSection })),
+);
 const AccountSourcesSection = lazy(() =>
   import("../components/settings/AccountSourcesSection").then((m) => ({ default: m.AccountSourcesSection })),
 );
@@ -63,7 +67,8 @@ export type SettingsTabKey =
   | "danmu-engine"
   | "iptv-engine"
   | "duanju-engine"
-  | "webrs-engine";
+  | "webrs-engine"
+  | "music-engine";
 
 type SettingsTabItem = {
   key: SettingsTabKey;
@@ -86,6 +91,7 @@ const NAS_TABS: SettingsTabItem[] = [
   { key: "iptv-engine", label: "直播源引擎", icon: IcoTv },
   { key: "duanju-engine", label: "短剧源引擎", icon: IcoDuanju },
   { key: "webrs-engine", label: "在线源引擎", icon: IcoWebrs },
+  { key: "music-engine", label: "音乐在线源", icon: IcoMusic },
 ];
 
 const TABS: SettingsTabItem[] = [...PRIMARY_TABS, ...NAS_TABS];
@@ -104,7 +110,8 @@ function isValidTab(v: unknown): v is SettingsTabKey {
     v === "danmu-engine" ||
     v === "iptv-engine" ||
     v === "duanju-engine" ||
-    v === "webrs-engine"
+    v === "webrs-engine" ||
+    v === "music-engine"
   );
 }
 
@@ -376,6 +383,9 @@ export function SettingsPage({
                   canEditSources={canEditSources}
                   refreshSeq={refreshSeq}
                 />
+              )}
+              {tab === "music-engine" && (
+                <MusicEngineSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
               )}
             </Suspense>
           </main>

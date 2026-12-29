@@ -212,11 +212,11 @@ fun NamidaFullPlayerSheet(
             },
         )
 
-        // 上滑播放队列层
+        // 上滑播放队列层（苹果风自然弹簧上滑）
         AnimatedVisibility(
             visible = activeOverlay == NamidaOverlaySheet.QUEUE,
-            enter = slideInVertically(tween(260)) { it } + fadeIn(tween(180)),
-            exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(160)),
+            enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) { it } + fadeIn(tween(200)),
+            exit = slideOutVertically(tween(210)) { it } + fadeOut(tween(170)),
         ) {
             NamidaPlayerQueueSheet(
                 state = state,
@@ -227,11 +227,11 @@ fun NamidaFullPlayerSheet(
             )
         }
 
-        // 完整 Sound Control 音效与 10 段均衡器页面
+        // 完整声音与 10 段均衡器页面（自然弹簧上滑）
         AnimatedVisibility(
             visible = activeOverlay == NamidaOverlaySheet.SOUND_CONTROL,
-            enter = slideInVertically(tween(260)) { it } + fadeIn(tween(180)),
-            exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(160)),
+            enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) { it } + fadeIn(tween(200)),
+            exit = slideOutVertically(tween(210)) { it } + fadeOut(tween(170)),
         ) {
             NamidaSoundControlSheet(
                 state = state,
@@ -241,11 +241,11 @@ fun NamidaFullPlayerSheet(
             )
         }
 
-        // 全屏沉浸歌词视图（含底部 Namida 波形与控制条）
+        // 全屏沉浸歌词视图（带轻柔缩放与淡入淡出）
         AnimatedVisibility(
             visible = activeOverlay == NamidaOverlaySheet.FULL_LYRICS,
-            enter = fadeIn(tween(220)),
-            exit = fadeOut(tween(180)),
+            enter = fadeIn(tween(240)) + slideInVertically(spring(dampingRatio = 0.88f, stiffness = 380f)) { it / 8 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(190)) { it / 10 },
         ) {
             NamidaFullScreenLyricsOverlay(
                 track = track,
@@ -259,46 +259,44 @@ fun NamidaFullPlayerSheet(
             )
         }
 
-        // 居中圆角歌曲操作卡（含切换外圈动效 / 一键切至 YumaPlayer / 存至 NAS / Play Next & Last）
-        if (activeOverlay == NamidaOverlaySheet.TRACK_MENU) {
-            NamidaTrackActionDialog(
-                track = track,
-                colors = colors,
-                repository = repository,
-                visualizerStyleLabel = uiSettings.namidaVisualizerStyle.label,
-                onCycleVisualizerStyle = {
-                    var nextLabel = ""
-                    MusicUiPreferences.update(context) {
-                        val next = it.namidaVisualizerStyle.next()
-                        nextLabel = next.label
-                        it.copy(namidaVisualizerStyle = next)
+        // 带弹簧缩放动画的居中圆角歌曲操作卡
+        NamidaTrackActionDialog(
+            track = if (activeOverlay == NamidaOverlaySheet.TRACK_MENU) track else null,
+            colors = colors,
+            repository = repository,
+            visualizerStyleLabel = uiSettings.namidaVisualizerStyle.label,
+            onCycleVisualizerStyle = {
+                var nextLabel = ""
+                MusicUiPreferences.update(context) {
+                    val next = it.namidaVisualizerStyle.next()
+                    nextLabel = next.label
+                    it.copy(namidaVisualizerStyle = next)
+                }
+                AniBoxToast.show("封面外圈动效：$nextLabel")
+            },
+            onDismiss = { activeOverlay = NamidaOverlaySheet.NONE },
+            onPlayNext = {
+                engine.playNextInQueue(track)
+                AniBoxToast.show("已设为下一首播放")
+            },
+            onPlayLast = {
+                engine.playLastInQueue(track)
+                AniBoxToast.show("已添加到队尾")
+            },
+            onOpenSoundControl = { activeOverlay = NamidaOverlaySheet.SOUND_CONTROL },
+            onSwitchPlayerStyle = onSwitchToYuma,
+            onSaveToNas = if (track.source == MusicTrackSource.ONLINE_SERVER) {
+                {
+                    scope.launch {
+                        AniBoxToast.show("正在转存至 NAS：${track.displayTitle}")
+                        repository.saveOnlineTrackToNas(track).fold(
+                            onSuccess = { saved -> AniBoxToast.show("已存至 NAS 曲库：$saved") },
+                            onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
+                        )
                     }
-                    AniBoxToast.show("封面外圈动效：$nextLabel")
-                },
-                onDismiss = { activeOverlay = NamidaOverlaySheet.NONE },
-                onPlayNext = {
-                    engine.playNextInQueue(track)
-                    AniBoxToast.show("已设为下一首播放")
-                },
-                onPlayLast = {
-                    engine.playLastInQueue(track)
-                    AniBoxToast.show("已添加到队尾")
-                },
-                onOpenSoundControl = { activeOverlay = NamidaOverlaySheet.SOUND_CONTROL },
-                onSwitchPlayerStyle = onSwitchToYuma,
-                onSaveToNas = if (track.source == MusicTrackSource.ONLINE_SERVER) {
-                    {
-                        scope.launch {
-                            AniBoxToast.show("正在转存至 NAS：${track.displayTitle}")
-                            repository.saveOnlineTrackToNas(track).fold(
-                                onSuccess = { saved -> AniBoxToast.show("已存至 NAS 曲库：$saved") },
-                                onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
-                            )
-                        }
-                    }
-                } else null,
-            )
-        }
+                }
+            } else null,
+        )
     }
 }
 
@@ -507,7 +505,11 @@ private fun NamidaPlayerMainContent(
                 }
                 YumaCoverImage(
                     repository = repository,
-                    coverIdOrUrl = track.coverId.ifBlank { track.coverUrl },
+                    coverIdOrUrl = if (track.source == MusicTrackSource.ONLINE_SERVER) {
+                        track.coverUrl.ifBlank { track.coverId }
+                    } else {
+                        track.coverId.ifBlank { track.coverUrl }
+                    },
                     sizePx = 900,
                     shape = coverShape,
                     accentFallback = colors.accent.copy(alpha = 0.4f),
@@ -671,10 +673,18 @@ private fun NamidaPlayerMainContent(
         ) {
             val audioBadgeText = remember(track) {
                 if (track.source == MusicTrackSource.ONLINE_SERVER) {
-                    "Audio  ${track.onlineSourcePlatform.uppercase().ifBlank { "ONLINE" }}"
+                    val plat = when (track.onlineSourcePlatform.trim().lowercase()) {
+                        "netease", "wy" -> "网易云"
+                        "tencent", "qq", "tx" -> "QQ音乐"
+                        "kugou", "kg" -> "酷狗"
+                        "kuwo", "kw" -> "酷我"
+                        "migu", "mg" -> "咪咕"
+                        else -> "在线"
+                    }
+                    "音频  $plat"
                 } else {
                     val spec = track.audioSpec.qualityBadge()
-                    if (spec.isNotBlank()) "Audio  $spec" else "Audio"
+                    if (spec.isNotBlank()) "音频  $spec" else "音频"
                 }
             }
             Box(
@@ -1186,7 +1196,11 @@ private fun NamidaFullScreenLyricsOverlay(
         // 1:1 复刻 _LyricsFullscreenArtwork（60dp 强模糊底图 + 双层柔光遮罩）
         YumaCoverImage(
             repository = repository,
-            coverIdOrUrl = track.coverId.ifBlank { track.coverUrl },
+            coverIdOrUrl = if (track.source == MusicTrackSource.ONLINE_SERVER) {
+                track.coverUrl.ifBlank { track.coverId }
+            } else {
+                track.coverId.ifBlank { track.coverUrl }
+            },
             sizePx = 320,
             shape = RoundedCornerShape(0.dp),
             accentFallback = colors.accent,

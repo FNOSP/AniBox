@@ -3,6 +3,7 @@ package com.anibox.mobile.ui.music.player.yuma
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -16,6 +17,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -206,7 +209,11 @@ fun YumaCompletePlayerSheet(
                 Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A0D))) {
                     YumaCoverImage(
                         repository = repository,
-                        coverIdOrUrl = track.coverId.ifBlank { track.coverUrl },
+                        coverIdOrUrl = if (track.source == MusicTrackSource.ONLINE_SERVER) {
+                            track.coverUrl.ifBlank { track.coverId }
+                        } else {
+                            track.coverId.ifBlank { track.coverUrl }
+                        },
                         sizePx = 220,
                         shape = RoundedCornerShape(0.dp),
                         accentFallback = darkMuted,
@@ -256,7 +263,17 @@ fun YumaCompletePlayerSheet(
 
         AnimatedContent(
             targetState = activePane,
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
+            transitionSpec = {
+                if (targetState != YumaPlayerPane.COVER && initialState == YumaPlayerPane.COVER) {
+                    (slideInVertically(spring(dampingRatio = 0.86f, stiffness = 380f)) { it / 5 } + fadeIn(tween(240))) togetherWith
+                        (fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)))
+                } else if (targetState == YumaPlayerPane.COVER) {
+                    (fadeIn(tween(230)) + scaleIn(initialScale = 0.96f, animationSpec = tween(230))) togetherWith
+                        (slideOutVertically(tween(200)) { it / 6 } + fadeOut(tween(180)))
+                } else {
+                    fadeIn(tween(220)) togetherWith fadeOut(tween(180))
+                }
+            },
             label = "yumaMainPaneSwitch",
         ) { pane ->
             when (pane) {
@@ -308,32 +325,29 @@ fun YumaCompletePlayerSheet(
             }
         }
 
-        // 完整 YumaPlayer 选项菜单（2×2 Mini-Bento + 二级视觉定制/定时/倍速/均衡/详情）
-        val menuScreen = optionsMenuScreen
-        if (menuScreen != null) {
-            YumaPlayerOptionsOverlay(
-                initialScreen = menuScreen,
-                track = track,
-                state = state,
-                uiSettings = uiSettings,
-                vibrant = vibrant,
-                darkMuted = darkMuted,
-                engine = engine,
-                onSaveOnlineTrack = if (track.source == MusicTrackSource.ONLINE_SERVER) {
-                    {
-                        scope.launch {
-                            AniBoxToast.show("正在转存至 NAS：${track.displayTitle}")
-                            repository.saveOnlineTrackToNas(track).fold(
-                                onSuccess = { saved -> AniBoxToast.show("已存至 NAS 曲库：$saved") },
-                                onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
-                            )
-                        }
+        // 完整 YumaPlayer 选项菜单（底部抽屉弹簧滑入/收起，暗幕平滑淡入淡出）
+        YumaPlayerOptionsOverlay(
+            initialScreen = optionsMenuScreen,
+            track = track,
+            state = state,
+            uiSettings = uiSettings,
+            vibrant = vibrant,
+            darkMuted = darkMuted,
+            engine = engine,
+            onSaveOnlineTrack = if (track.source == MusicTrackSource.ONLINE_SERVER) {
+                {
+                    scope.launch {
+                        AniBoxToast.show("正在转存至 NAS：${track.displayTitle}")
+                        repository.saveOnlineTrackToNas(track).fold(
+                            onSuccess = { saved -> AniBoxToast.show("已存至 NAS 曲库：$saved") },
+                            onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
+                        )
                     }
-                } else null,
-                onSwitchToNamida = onSwitchToNamida,
-                onDismiss = { optionsMenuScreen = null },
-            )
-        }
+                }
+            } else null,
+            onSwitchToNamida = onSwitchToNamida,
+            onDismiss = { optionsMenuScreen = null },
+        )
     }
 }
 
@@ -374,8 +388,12 @@ private fun YumaCoverStage(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Full-Bleed 沉浸式模式顶幅全屏封面（1:1 复刻 fullplayer2.png + PlayerImmersiveCoverCarousel.kt）
-        if (isImmersive) {
+        // Full-Bleed 沉浸式模式顶幅全屏封面（平滑淡入/缩放过渡）
+        AnimatedVisibility(
+            visible = isImmersive,
+            enter = fadeIn(tween(260)) + scaleIn(initialScale = 1.04f, animationSpec = tween(280)),
+            exit = fadeOut(tween(200)),
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -400,7 +418,11 @@ private fun YumaCoverStage(
             ) {
                 YumaCoverImage(
                     repository = repository,
-                    coverIdOrUrl = track.coverId.ifBlank { track.coverUrl },
+                    coverIdOrUrl = if (track.source == MusicTrackSource.ONLINE_SERVER) {
+                        track.coverUrl.ifBlank { track.coverId }
+                    } else {
+                        track.coverId.ifBlank { track.coverUrl }
+                    },
                     sizePx = 960,
                     shape = RoundedCornerShape(0.dp),
                     accentFallback = darkMuted,
@@ -463,7 +485,7 @@ private fun YumaCoverStage(
                             .padding(horizontal = 56.dp),
                     ) {
                         Text(
-                            text = "Now Playing",
+                            text = "正在播放",
                             fontFamily = YumaDotMatrixFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
@@ -621,11 +643,16 @@ private fun YumaCoverStage(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        // 1:1 复刻 PlayerCoverGlow.kt：封面正后方真实专辑图 + RenderEffect(32dp blur + 1.25x提亮) 绝不裁切 + 动态流光外圈
+                        // 1:1 复刻 PlayerCoverGlow.kt：封面正后方真实专辑图 + RenderEffect(32dp blur + 1.25x提亮) 绝不裁切
+                        val yumaCoverKey = if (track.source == MusicTrackSource.ONLINE_SERVER) {
+                            track.coverUrl.ifBlank { track.coverId }
+                        } else {
+                            track.coverId.ifBlank { track.coverUrl }
+                        }
                         if (uiSettings.yumaCoverGlow && glowAlpha > 0.01f) {
                             YumaCoverGlowBackdrop(
                                 repository = repository,
-                                coverIdOrUrl = track.coverId.ifBlank { track.coverUrl },
+                                coverIdOrUrl = yumaCoverKey,
                                 vibrant = vibrant,
                                 darkMuted = darkMuted,
                                 isPlaying = state.isPlaying,
@@ -648,7 +675,7 @@ private fun YumaCoverStage(
                         ) {
                             YumaCoverImage(
                                 repository = repository,
-                                coverIdOrUrl = track.coverId.ifBlank { track.coverUrl },
+                                coverIdOrUrl = yumaCoverKey,
                                 sizePx = 900,
                                 shape = coverShape,
                                 accentFallback = vibrant.copy(alpha = 0.35f),
@@ -817,7 +844,15 @@ private fun YumaCoverStage(
 
             val codecBadge = remember(track) {
                 if (track.source == MusicTrackSource.ONLINE_SERVER) {
-                    "ONLINE ${track.onlineSourcePlatform.uppercase().ifBlank { "WEB" }}"
+                    val plat = when (track.onlineSourcePlatform.trim().lowercase()) {
+                        "netease", "wy" -> "网易云"
+                        "tencent", "qq", "tx" -> "QQ音乐"
+                        "kugou", "kg" -> "酷狗"
+                        "kuwo", "kw" -> "酷我"
+                        "migu", "mg" -> "咪咕"
+                        else -> "在线"
+                    }
+                    "在线 $plat"
                 } else {
                     track.audioSpec.qualityBadge()
                 }
@@ -883,7 +918,7 @@ private fun YumaCoverStage(
                     contentAlignment = Alignment.Center,
                 ) {
                     AnimatedContent(
-                        targetState = if (isImmersive) "Full" else "Cover",
+                        targetState = if (isImmersive) "全幅" else "卡片",
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
                         label = "yumaModeChip",
                     ) { lbl ->

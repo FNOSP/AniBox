@@ -1,6 +1,13 @@
 package com.anibox.mobile.ui.music.player.namida
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -199,7 +207,11 @@ fun NamidaPlayerQueueSheet(
                     Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                         YumaCoverImage(
                             repository = repository,
-                            coverIdOrUrl = item.coverId.ifBlank { item.coverUrl },
+                            coverIdOrUrl = if (item.source == MusicTrackSource.ONLINE_SERVER) {
+                                item.coverUrl.ifBlank { item.coverId }
+                            } else {
+                                item.coverId.ifBlank { item.coverUrl }
+                            },
                             sizePx = 160,
                             shape = RoundedCornerShape(9.dp),
                             accentFallback = colors.accent.copy(alpha = 0.35f),
@@ -308,7 +320,7 @@ fun NamidaPlayerQueueSheet(
  */
 @Composable
 fun NamidaTrackActionDialog(
-    track: MusicTrack,
+    track: MusicTrack?,
     colors: NamidaColorScheme,
     repository: MusicRepository,
     onDismiss: () -> Unit,
@@ -324,226 +336,264 @@ fun NamidaTrackActionDialog(
 ) {
     val clipboard = LocalClipboardManager.current
     val dialogShape = RoundedCornerShape(NamidaDimens.DialogRadius)
+    // 缓存最后一次非空曲目，保证退出缩回动画期间内容不瞬间空白闪烁
+    var lastTrack by remember { mutableStateOf(track) }
+    if (track != null) lastTrack = track
+    val visible = track != null
+    val shown = lastTrack
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.48f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .padding(horizontal = 26.dp),
-        contentAlignment = Alignment.Center,
+    if (visible) {
+        BackHandler(onBack = onDismiss)
+    }
+
+    AnimatedVisibility(
+        visible = visible && shown != null,
+        enter = fadeIn(tween(200)),
+        exit = fadeOut(tween(170)),
     ) {
-        Column(
+        val activeTrack = shown ?: return@AnimatedVisibility
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(dialogShape)
-                .background(colors.dialogBackground, dialogShape)
-                .border(0.8.dp, colors.onSurface.copy(alpha = 0.10f), dialogShape)
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.46f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {},
-                ),
+                    onClick = onDismiss,
+                )
+                .padding(horizontal = 26.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            // 顶部歌曲卡片头
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-            ) {
-                YumaCoverImage(
-                    repository = repository,
-                    coverIdOrUrl = track.coverId.ifBlank { track.coverUrl },
-                    sizePx = 220,
-                    shape = RoundedCornerShape(10.dp),
-                    accentFallback = colors.accent.copy(alpha = 0.35f),
-                    modifier = Modifier.size(54.dp),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.displayTitle,
-                        fontFamily = NamidaLexendFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = colors.textLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    .animateEnterExit(
+                        enter = scaleIn(
+                            initialScale = 0.88f,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                        ) + fadeIn(tween(180)),
+                        exit = scaleOut(
+                            targetScale = 0.92f,
+                            animationSpec = tween(160),
+                        ) + fadeOut(tween(150)),
                     )
-                    if (track.displayArtist.isNotBlank()) {
+                    .fillMaxWidth()
+                    .clip(dialogShape)
+                    .background(colors.dialogBackground, dialogShape)
+                    .border(0.9.dp, colors.glassBorder, dialogShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+            ) {
+                // 顶部歌曲卡片头
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                ) {
+                    YumaCoverImage(
+                        repository = repository,
+                        coverIdOrUrl = if (activeTrack.source == MusicTrackSource.ONLINE_SERVER) {
+                            activeTrack.coverUrl.ifBlank { activeTrack.coverId }
+                        } else {
+                            activeTrack.coverId.ifBlank { activeTrack.coverUrl }
+                        },
+                        sizePx = 220,
+                        shape = RoundedCornerShape(10.dp),
+                        accentFallback = colors.accent.copy(alpha = 0.35f),
+                        modifier = Modifier.size(54.dp),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = track.displayArtist,
+                            text = activeTrack.displayTitle,
                             fontFamily = NamidaLexendFont,
-                            fontSize = 12.5.sp,
-                            color = colors.textMedium,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = colors.textLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (activeTrack.displayArtist.isNotBlank()) {
+                            Text(
+                                text = activeTrack.displayArtist,
+                                fontFamily = NamidaLexendFont,
+                                fontSize = 12.5.sp,
+                                color = colors.textMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (activeTrack.album.isNotBlank()) {
+                            Text(
+                                text = activeTrack.album,
+                                fontFamily = NamidaLexendFont,
+                                fontSize = 11.5.sp,
+                                color = colors.textSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    if (track.album.isNotBlank()) {
-                        Text(
-                            text = track.album,
-                            fontFamily = NamidaLexendFont,
-                            fontSize = 11.5.sp,
-                            color = colors.textSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                }
+
+                HorizontalDivider(color = colors.divider.copy(alpha = 0.35f), thickness = 0.6.dp)
+
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    if (onGoToAlbum != null && activeTrack.album.isNotBlank()) {
+                        NamidaDialogActionRow(
+                            icon = Icons.Rounded.Album,
+                            title = "前往专辑",
+                            subtitle = activeTrack.album,
+                            colors = colors,
+                            onClick = { onDismiss(); onGoToAlbum() },
                         )
                     }
+                    if (onGoToArtist != null && activeTrack.displayArtist.isNotBlank()) {
+                        NamidaDialogActionRow(
+                            icon = Icons.Rounded.Person,
+                            title = "前往歌手",
+                            subtitle = activeTrack.displayArtist,
+                            colors = colors,
+                            onClick = { onDismiss(); onGoToArtist() },
+                        )
+                    }
+                    if (onSaveToNas != null && activeTrack.source == MusicTrackSource.ONLINE_SERVER) {
+                        NamidaDialogActionRow(
+                            icon = Icons.Rounded.Download,
+                            title = "转存至 NAS 曲库",
+                            subtitle = "下载音频、封面与歌词到本地曲库",
+                            colors = colors,
+                            onClick = { onDismiss(); onSaveToNas() },
+                        )
+                    }
+                    if (onCycleVisualizerStyle != null && !visualizerStyleLabel.isNullOrBlank()) {
+                        NamidaDialogActionRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "封面外圈动效",
+                            subtitle = "当前：$visualizerStyleLabel（点按切换）",
+                            colors = colors,
+                            onClick = onCycleVisualizerStyle,
+                        )
+                    }
+                    if (onSwitchPlayerStyle != null) {
+                        NamidaDialogActionRow(
+                            icon = Icons.Rounded.SwapHoriz,
+                            title = "切换为 YumaPlayer 播放器",
+                            subtitle = "两套完整播放器随时一键切换",
+                            colors = colors,
+                            onClick = { onDismiss(); onSwitchPlayerStyle() },
+                        )
+                    }
+                    if (onOpenSoundControl != null) {
+                        NamidaDialogActionRow(
+                            icon = Icons.Rounded.GraphicEq,
+                            title = "声音与均衡器",
+                            subtitle = "倍速、音调、10 段均衡与睡眠定时",
+                            colors = colors,
+                            onClick = { onDismiss(); onOpenSoundControl() },
+                        )
+                    }
+                    val specInfo = if (activeTrack.source == MusicTrackSource.ONLINE_SERVER) {
+                        val plat = when (activeTrack.onlineSourcePlatform.trim().lowercase()) {
+                            "netease", "wy" -> "网易云"
+                            "tencent", "qq", "tx" -> "QQ音乐"
+                            "kugou", "kg" -> "酷狗"
+                            "kuwo", "kw" -> "酷我"
+                            "migu", "mg" -> "咪咕"
+                            else -> "在线"
+                        }
+                        "在线音乐源（$plat）"
+                    } else {
+                        activeTrack.audioSpec.qualityBadge().ifBlank { "飞牛本地音频流" }
+                    }
+                    NamidaDialogActionRow(
+                        icon = Icons.Rounded.Info,
+                        title = "音轨规格",
+                        subtitle = specInfo,
+                        colors = colors,
+                        onClick = {
+                            clipboard.setText(AnnotatedString("${activeTrack.displayTitle} - ${activeTrack.displayArtist} ($specInfo)"))
+                            AniBoxToast.show("已复制曲目与音轨信息")
+                            onDismiss()
+                        },
+                    )
                 }
-            }
 
-            HorizontalDivider(color = colors.divider.copy(alpha = 0.35f), thickness = 0.6.dp)
-
-            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                if (onGoToAlbum != null && track.album.isNotBlank()) {
-                    NamidaDialogActionRow(
-                        icon = Icons.Rounded.Album,
-                        title = "前往专辑",
-                        subtitle = track.album,
-                        colors = colors,
-                        onClick = { onDismiss(); onGoToAlbum() },
-                    )
-                }
-                if (onGoToArtist != null && track.displayArtist.isNotBlank()) {
-                    NamidaDialogActionRow(
-                        icon = Icons.Rounded.Person,
-                        title = "前往歌手",
-                        subtitle = track.displayArtist,
-                        colors = colors,
-                        onClick = { onDismiss(); onGoToArtist() },
-                    )
-                }
-                if (onSaveToNas != null && track.source == MusicTrackSource.ONLINE_SERVER) {
-                    NamidaDialogActionRow(
-                        icon = Icons.Rounded.Download,
-                        title = "转存至 NAS 曲库",
-                        subtitle = "下载音频、封面与歌词到本地曲库",
-                        colors = colors,
-                        onClick = { onDismiss(); onSaveToNas() },
-                    )
-                }
-                if (onCycleVisualizerStyle != null && !visualizerStyleLabel.isNullOrBlank()) {
-                    NamidaDialogActionRow(
-                        icon = Icons.Rounded.AutoAwesome,
-                        title = "封面外圈动效",
-                        subtitle = "当前：$visualizerStyleLabel（点按切换）",
-                        colors = colors,
-                        onClick = onCycleVisualizerStyle,
-                    )
-                }
-                if (onSwitchPlayerStyle != null) {
-                    NamidaDialogActionRow(
-                        icon = Icons.Rounded.SwapHoriz,
-                        title = "切换为 YumaPlayer 播放器",
-                        subtitle = "两套完整播放器随时一键切换",
-                        colors = colors,
-                        onClick = { onDismiss(); onSwitchPlayerStyle() },
-                    )
-                }
-                if (onOpenSoundControl != null) {
-                    NamidaDialogActionRow(
-                        icon = Icons.Rounded.GraphicEq,
-                        title = "声音与均衡器",
-                        subtitle = "倍速、音调、10 段 EQ 与睡眠定时",
-                        colors = colors,
-                        onClick = { onDismiss(); onOpenSoundControl() },
-                    )
-                }
-                val specInfo = if (track.source == MusicTrackSource.ONLINE_SERVER) {
-                    "在线音乐源 (${track.onlineSourcePlatform.uppercase().ifBlank { "WEB" }})"
-                } else {
-                    track.audioSpec.qualityBadge().ifBlank { "飞牛本地音频流" }
-                }
-                NamidaDialogActionRow(
-                    icon = Icons.Rounded.Info,
-                    title = "音轨规格",
-                    subtitle = specInfo,
-                    colors = colors,
-                    onClick = {
-                        clipboard.setText(AnnotatedString("${track.displayTitle} - ${track.displayArtist} ($specInfo)"))
-                        AniBoxToast.show("已复制曲目与音轨信息")
+                // 底部快捷圆图标栏
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    NamidaDialogMiniIcon(Icons.Rounded.ContentCopy, "复制", colors) {
+                        clipboard.setText(AnnotatedString("${activeTrack.displayTitle} - ${activeTrack.displayArtist}"))
+                        AniBoxToast.show("已复制歌曲名")
                         onDismiss()
-                    },
-                )
-            }
-
-            // 底部快捷圆图标栏（对齐 collection_light_3.webp 右下图标行）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                NamidaDialogMiniIcon(Icons.Rounded.ContentCopy, "复制", colors) {
-                    clipboard.setText(AnnotatedString("${track.displayTitle} - ${track.displayArtist}"))
-                    AniBoxToast.show("已复制歌曲名")
-                    onDismiss()
-                }
-                if (onOpenSoundControl != null) {
-                    NamidaDialogMiniIcon(Icons.Rounded.Bedtime, "定时", colors) {
-                        onDismiss()
-                        onOpenSoundControl()
+                    }
+                    if (onOpenSoundControl != null) {
+                        NamidaDialogMiniIcon(Icons.Rounded.Bedtime, "定时", colors) {
+                            onDismiss()
+                            onOpenSoundControl()
+                        }
+                    }
+                    if (onSwitchPlayerStyle != null) {
+                        NamidaDialogMiniIcon(Icons.Rounded.SwapHoriz, "换皮肤", colors) {
+                            onDismiss()
+                            onSwitchPlayerStyle()
+                        }
                     }
                 }
-                if (onSwitchPlayerStyle != null) {
-                    NamidaDialogMiniIcon(Icons.Rounded.SwapHoriz, "换皮肤", colors) {
-                        onDismiss()
-                        onSwitchPlayerStyle()
+
+                HorizontalDivider(color = colors.divider.copy(alpha = 0.35f), thickness = 0.6.dp)
+
+                // 底栏：下一首播放 | 队尾播放
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .clickable {
+                                onDismiss()
+                                onPlayNext()
+                            },
+                    ) {
+                        Icon(Icons.Rounded.SkipNext, null, tint = colors.iconTinted, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("下一首播放", fontFamily = NamidaLexendFont, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = colors.textLarge)
                     }
-                }
-            }
-
-            HorizontalDivider(color = colors.divider.copy(alpha = 0.35f), thickness = 0.6.dp)
-
-            // 标志性底栏：`下一首播放 | 队尾播放`（对齐 Play Next | Play Last）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .clickable {
-                            onDismiss()
-                            onPlayNext()
-                        },
-                ) {
-                    Icon(Icons.Rounded.SkipNext, null, tint = colors.iconTinted, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("下一首播放", fontFamily = NamidaLexendFont, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = colors.textLarge)
-                }
-                Box(
-                    modifier = Modifier
-                        .width(0.8.dp)
-                        .height(24.dp)
-                        .background(colors.divider.copy(alpha = 0.45f)),
-                )
-                Row(
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .clickable {
-                            onDismiss()
-                            onPlayLast()
-                        },
-                ) {
-                    Icon(Icons.Rounded.PlaylistPlay, null, tint = colors.iconTinted, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("队尾播放", fontFamily = NamidaLexendFont, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = colors.textLarge)
+                    Box(
+                        modifier = Modifier
+                            .width(0.8.dp)
+                            .height(24.dp)
+                            .background(colors.divider.copy(alpha = 0.45f)),
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .clickable {
+                                onDismiss()
+                                onPlayLast()
+                            },
+                    ) {
+                        Icon(Icons.Rounded.PlaylistPlay, null, tint = colors.iconTinted, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("队尾播放", fontFamily = NamidaLexendFont, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = colors.textLarge)
+                    }
                 }
             }
         }

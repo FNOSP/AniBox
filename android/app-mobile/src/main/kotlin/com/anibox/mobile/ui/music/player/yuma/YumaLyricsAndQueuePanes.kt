@@ -223,7 +223,11 @@ fun YumaFullLyricsPane(
                 Spacer(modifier = Modifier.width(8.dp))
                 YumaCoverImage(
                     repository = repository,
-                    coverIdOrUrl = track.coverId.ifBlank { track.coverUrl },
+                    coverIdOrUrl = if (track.source == com.anibox.core.model.MusicTrackSource.ONLINE_SERVER) {
+                        track.coverUrl.ifBlank { track.coverId }
+                    } else {
+                        track.coverId.ifBlank { track.coverUrl }
+                    },
                     sizePx = 180,
                     shape = CircleShape,
                     modifier = Modifier
@@ -766,7 +770,11 @@ fun YumaFullQueuePane(
         ) {
             YumaCoverImage(
                 repository = repository,
-                coverIdOrUrl = track.coverId.ifBlank { track.coverUrl },
+                coverIdOrUrl = if (track.source == com.anibox.core.model.MusicTrackSource.ONLINE_SERVER) {
+                    track.coverUrl.ifBlank { track.coverId }
+                } else {
+                    track.coverId.ifBlank { track.coverUrl }
+                },
                 sizePx = 720,
                 shape = RoundedCornerShape(0.dp),
                 accentFallback = darkMuted,
@@ -825,7 +833,7 @@ fun YumaFullQueuePane(
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
-                        text = "Now Playing",
+                        text = "正在播放",
                         fontFamily = YumaDotMatrixFont,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp,
@@ -1102,7 +1110,11 @@ private fun YumaQueueRowItem(
             Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 YumaCoverImage(
                     repository = repository,
-                    coverIdOrUrl = item.coverId.ifBlank { item.coverUrl },
+                    coverIdOrUrl = if (item.source == com.anibox.core.model.MusicTrackSource.ONLINE_SERVER) {
+                        item.coverUrl.ifBlank { item.coverId }
+                    } else {
+                        item.coverId.ifBlank { item.coverUrl }
+                    },
                     sizePx = 180,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxSize(),

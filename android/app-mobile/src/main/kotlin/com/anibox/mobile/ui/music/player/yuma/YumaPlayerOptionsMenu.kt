@@ -2,10 +2,15 @@ package com.anibox.mobile.ui.music.player.yuma
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -103,7 +108,7 @@ enum class YumaMenuScreen {
  */
 @Composable
 fun YumaPlayerOptionsOverlay(
-    initialScreen: YumaMenuScreen,
+    initialScreen: YumaMenuScreen?,
     track: MusicTrack,
     state: MusicPlaybackState,
     uiSettings: MusicPlayerUiSettings,
@@ -116,56 +121,82 @@ fun YumaPlayerOptionsOverlay(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var screen by remember(initialScreen) { mutableStateOf(initialScreen) }
-
-    BackHandler {
-        if (screen != YumaMenuScreen.SETTINGS) {
-            screen = YumaMenuScreen.SETTINGS
-        } else {
-            onDismiss()
+    var screen by remember { mutableStateOf(initialScreen ?: YumaMenuScreen.SETTINGS) }
+    val visible = initialScreen != null
+    if (initialScreen != null && screen != initialScreen && !visible) {
+        screen = initialScreen
+    }
+    androidx.compose.runtime.LaunchedEffect(initialScreen) {
+        if (initialScreen != null) {
+            screen = initialScreen
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            ),
-        contentAlignment = Alignment.BottomCenter,
+    if (visible) {
+        BackHandler {
+            if (screen != YumaMenuScreen.SETTINGS) {
+                screen = YumaMenuScreen.SETTINGS
+            } else {
+                onDismiss()
+            }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(200)),
+        exit = fadeOut(tween(180)),
     ) {
-        val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 580.dp)
-                .clip(sheetShape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xF5191820),
-                            Color(0xFA111116),
-                        ),
-                    ),
-                )
-                .border(
-                    width = 0.8.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(vibrant.copy(alpha = 0.32f), Color.White.copy(alpha = 0.06f)),
-                    ),
-                    shape = sheetShape,
-                )
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {},
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.BottomCenter,
         ) {
+            val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            Column(
+                modifier = Modifier
+                    .animateEnterExit(
+                        enter = slideInVertically(
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
+                            initialOffsetY = { it },
+                        ),
+                        exit = slideOutVertically(
+                            animationSpec = tween(200),
+                            targetOffsetY = { it },
+                        ),
+                    )
+                    .fillMaxWidth()
+                    .heightIn(max = 580.dp)
+                    .clip(sheetShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xF5191820),
+                                Color(0xFA111116),
+                            ),
+                        ),
+                    )
+                    .border(
+                        width = 0.8.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(vibrant.copy(alpha = 0.32f), Color.White.copy(alpha = 0.06f)),
+                        ),
+                        shape = sheetShape,
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
             // 顶部短指示条
             Box(
                 modifier = Modifier
@@ -261,6 +292,7 @@ fun YumaPlayerOptionsOverlay(
                 }
             }
         }
+    }
     }
 }
 

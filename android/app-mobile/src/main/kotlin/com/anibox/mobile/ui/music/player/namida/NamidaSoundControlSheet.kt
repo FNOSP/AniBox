@@ -154,15 +154,15 @@ fun NamidaSoundControlSheet(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. Speed / Pitch 滑块（1:1 对齐 collection_dark_1.webp 顶排）
+            // 1. 播放速度 / 音调调节滑块
             NamidaSoundSliderBlock(
                 icon = Icons.Rounded.Speed,
-                title = if (showPitchMode) "音调 Pitch" else "速度 Speed",
+                title = if (showPitchMode) "音调调节" else "播放速度",
                 valueLabel = String.format(Locale.US, "%.2fx", if (showPitchMode) state.playbackPitch else state.playbackSpeed),
                 value = if (showPitchMode) state.playbackPitch else state.playbackSpeed,
                 valueRange = 0.5f..2.0f,
                 colors = colors,
-                extraChip = if (showPitchMode) "切速度" else "Pitch",
+                extraChip = if (showPitchMode) "切速度" else "切音调",
                 onExtraChipClick = { showPitchMode = !showPitchMode },
                 onStepMinus = {
                     if (showPitchMode) engine.setPlaybackPitch(state.playbackPitch - 0.05f)
@@ -181,10 +181,10 @@ fun NamidaSoundControlSheet(
                 },
             )
 
-            // 2. Volume 滑块
+            // 2. 独立音量滑块
             NamidaSoundSliderBlock(
                 icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                title = "音量 Volume",
+                title = "独立音量",
                 valueLabel = "${(state.trackVolume * 100).toInt()}%",
                 value = state.trackVolume,
                 valueRange = 0f..1f,
@@ -208,7 +208,7 @@ fun NamidaSoundControlSheet(
                     Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Loudness Enhancer (PreAmp)",
+                            text = "响度增强（前级增益）",
                             fontFamily = NamidaLexendFont,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.5.sp,
@@ -258,7 +258,7 @@ fun NamidaSoundControlSheet(
                     Icon(Icons.Rounded.Tune, null, tint = colors.iconTinted, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Equalizer 均衡器",
+                        text = "10 段均衡器",
                         fontFamily = NamidaLexendFont,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,

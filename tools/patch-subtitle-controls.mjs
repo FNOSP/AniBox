@@ -715,32 +715,13 @@ _          script-message-to anibox_subtitle act reset_all                      
 ]) && ok;
 
 // ── 1b. modernz.lua：当 anibox_subtitle 已声明接管主/次字幕位置时，停止单方面抢写 sub-pos ──
-ok = patchFile("scripts/modernz.lua", "lc-3159-subpos-yield", [
+// 注意：mpv 中 user-data/* 节点用 mp.get_property() 返回 JSON 编码串（带双引号 "\"yes\""），
+// 必须使用 mp.get_property_native("user-data/anibox/sub-pos-managed") 才能拿到原生字符串 "yes"！
+ok = patchFile("scripts/modernz.lua", "lc-3161-subpos-yield-native", [
   {
-    name: "modernz update_margins/reset_margins 让出 sub-pos 给 anibox_subtitle 原子联动双语",
-    from: `local function reset_margins()
-    -- restore subtitle position if it was changed
-    if state.osc_adjusted_subpos ~= nil then
-        mp.set_property_number("sub-pos", state.user_subpos)
-        state.osc_adjusted_subpos = nil
-    end
-    set_margin_offset("osd-margin-y", 0)
-end
-
-local function update_margins()
-    local use_margins = get_hidetimeout() < 0 or user_opts.dynamic_margins
-    local top_vis = state.wc_visible
-    local bottom_vis = state.osc_visible
-    local margins = {
-        l = 0,
-        r = 0,
-        t = (use_margins and top_vis) and osc_param.video_margins.t or 0,
-        b = (use_margins and bottom_vis) and osc_param.video_margins.b or 0,
-    }
-
-    -- raise amount is based on OSC height
-    if user_opts.sub_margins and mp.get_property_native("sid") then`,
-    to: `-- [lc-3159-subpos-yield] 当 anibox_subtitle 接管主/次字幕协调定位时，modernz 只发布 user-data/osc/margins，
+    name: "modernz update_margins/reset_margins 使用 get_property_native 正确让出 sub-pos 给 anibox_subtitle",
+    from: [
+      `-- [lc-3159-subpos-yield] 当 anibox_subtitle 接管主/次字幕协调定位时，modernz 只发布 user-data/osc/margins，
 -- 不再单独抢写 sub-pos，彻底消除底栏显隐瞬间双脚本打架导致的字幕跳动与双语叠字
 local function reset_margins()
     -- restore subtitle position if it was changed
@@ -767,6 +748,56 @@ local function update_margins()
     -- raise amount is based on OSC height
     if user_opts.sub_margins and mp.get_property_native("sid")
         and mp.get_property("user-data/anibox/sub-pos-managed") ~= "yes" then`,
+      `local function reset_margins()
+    -- restore subtitle position if it was changed
+    if state.osc_adjusted_subpos ~= nil then
+        mp.set_property_number("sub-pos", state.user_subpos)
+        state.osc_adjusted_subpos = nil
+    end
+    set_margin_offset("osd-margin-y", 0)
+end
+
+local function update_margins()
+    local use_margins = get_hidetimeout() < 0 or user_opts.dynamic_margins
+    local top_vis = state.wc_visible
+    local bottom_vis = state.osc_visible
+    local margins = {
+        l = 0,
+        r = 0,
+        t = (use_margins and top_vis) and osc_param.video_margins.t or 0,
+        b = (use_margins and bottom_vis) and osc_param.video_margins.b or 0,
+    }
+
+    -- raise amount is based on OSC height
+    if user_opts.sub_margins and mp.get_property_native("sid") then`,
+    ],
+    to: `-- [lc-3161-subpos-yield-native] 当 anibox_subtitle 接管主/次字幕协调定位时，modernz 只发布 user-data/osc/margins，
+-- 不再单独抢写 sub-pos（必须用 get_property_native 读取 user-data 节点，get_property 会带 JSON 引号导致判定失效）
+local function reset_margins()
+    -- restore subtitle position if it was changed
+    if state.osc_adjusted_subpos ~= nil then
+        if mp.get_property_native("user-data/anibox/sub-pos-managed") ~= "yes" then
+            mp.set_property_number("sub-pos", state.user_subpos)
+        end
+        state.osc_adjusted_subpos = nil
+    end
+    set_margin_offset("osd-margin-y", 0)
+end
+
+local function update_margins()
+    local use_margins = get_hidetimeout() < 0 or user_opts.dynamic_margins
+    local top_vis = state.wc_visible
+    local bottom_vis = state.osc_visible
+    local margins = {
+        l = 0,
+        r = 0,
+        t = (use_margins and top_vis) and osc_param.video_margins.t or 0,
+        b = (use_margins and bottom_vis) and osc_param.video_margins.b or 0,
+    }
+
+    -- raise amount is based on OSC height
+    if user_opts.sub_margins and mp.get_property_native("sid")
+        and mp.get_property_native("user-data/anibox/sub-pos-managed") ~= "yes" then`,
   },
 ]) && ok;
 

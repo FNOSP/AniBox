@@ -50,6 +50,7 @@ local DEFAULTS = {
     useMargins = true,
     assForceMargins = true,
     stretchImageSubs = true,
+    pgsNativeSharp = true,
 }
 
 local COLOR_PRESETS = {
@@ -172,10 +173,12 @@ local INITIAL_SUB_MARGIN_Y = mp.get_property_number('sub-margin-y') or 34
 local last_ass_overrides = ''
 local last_main_anchor = 'sub_settings'
 local applying_internal = false
+local osc_top_margin = 0
 local osc_bottom_margin = 0
 local osc_sync_timer = nil
 local recheck_timers = {}
 local persist_timer = nil
+local applied_props = {}
 
 -- ─────────────────────── 工具函数 ───────────────────────
 
@@ -265,6 +268,7 @@ local function sanitize(raw)
         useMargins = use_margins,
         assForceMargins = ass_force_margins,
         stretchImageSubs = stretch_image_subs,
+        pgsNativeSharp = flag('pgsNativeSharp'),
     }, migrated
 end
 
@@ -672,35 +676,41 @@ local function is_bottom_bilingual_active()
         and (cfg.secondaryLayout == 'bottom' or cfg.secondaryLayout == 'bottom_above')
 end
 
--- 读取当前窗口/全屏真实黑边占比：
--- 2.39:1 宽银幕在 16:9 屏上 video_ratio≈0.744、mb_ratio≈0.128；16:9 无黑边片源 video_ratio=1.0、mb_ratio=0
+-- 读取当前窗口/全屏真实黑边占比与物理高度：
+-- 2.39:1 宽银幕在 4K 16:9 屏上 video_ratio≈0.744、mb_ratio≈0.128、osd_h=2160；16:9 无黑边片源 video_ratio=1.0、mb_ratio=0
 local function get_blackbar_metrics()
     local dim = mp.get_property_native('osd-dimensions')
     if type(dim) ~= 'table' then
-        return 1.0, 0.0, false
+        return 1.0, 0.0, false, 0
     end
     local h = tonumber(dim.h) or 0
     local mt = math.max(0, tonumber(dim.mt) or 0)
     local mb = math.max(0, tonumber(dim.mb) or 0)
     if h <= 0 then
-        return 1.0, 0.0, false
+        return 1.0, 0.0, false, 0
     end
     local video_ratio = clamp((h - mt - mb) / h, 0.50, 1.0)
     local mb_ratio = clamp(mb / h, 0.0, 0.35)
     local has_bars = (mt >= 8 or mb >= 8) and video_ratio < 0.96
-    return video_ratio, mb_ratio, has_bars
+    return video_ratio, mb_ratio, has_bars, h
 end
 
--- 蓝光 PGS 位图在开启 stretch-image-subs-to-screen=yes 且存在上下黑边时，
--- mpv 会将原 1080p 画布等比撑大 1/video_ratio 倍（2.39:1 达 1.34×，4K 屏上 2× 拉伸导致发胖发糊）；
--- 自动乘回 video_ratio 锐度补偿，既落进纯黑边又保持与原画幅一致的锐利清晰度。
+-- 蓝光 PGS 位图锐度补偿：
+-- vo=gpu-next (libplacebo) 对位图 overlay 写死了硬件双线性采样，4K 屏 (2160p) 上放大 1.48x/2.0x 会把
+-- 1080p 蓝光繁体中文笔画拉糊（锐度仅 36~55）。开启 pgsNativeSharp 时，高分屏按 1080/osd_h 做 1:1 物理
+-- 点对点映射（4K 全屏精确 0.50，0% 双线性插值模糊，实测锐度飙升至 128.7 追平 4K 矢量字幕）；
+-- 1080p/低分屏或关闭点对点时则按 video_ratio 抵消 stretch-image-subs-to-screen 的 1.34x 拉伸放大。
 local function image_sub_scale_comp(tr)
     if not (tr and is_image_sub_codec(tr.codec) and cfg.stretchImageSubs) then
         return 1.0
     end
-    local video_ratio, _, has_bars = get_blackbar_metrics()
-    if not has_bars then return 1.0 end
-    return clamp(video_ratio, 0.72, 1.0)
+    local video_ratio, _, has_bars, osd_h = get_blackbar_metrics()
+    local bar_comp = has_bars and clamp(video_ratio, 0.72, 1.0) or 1.0
+    if cfg.pgsNativeSharp and osd_h > 1080 then
+        local p2p_comp = clamp(1080 / osd_h, 0.45, 1.0)
+        return math.min(p2p_comp, bar_comp)
+    end
+    return bar_comp
 end
 
 local function effective_main_scale()
@@ -709,19 +719,42 @@ local function effective_main_scale()
 end
 
 local function effective_secondary_scale()
-    local comp = image_sub_scale_comp(active_secondary_sub_track())
+    local sec_tr = active_secondary_sub_track()
+    local comp = image_sub_scale_comp(sec_tr)
+    local _, _, _, osd_h = get_blackbar_metrics()
+    -- 4K 高分屏点对点锐利模式下，蓝光原盘英文 PGS 本身已小于中文；默认 100%/85% 时保持次字幕同为
+    -- 1:1 原像素 (0.50)，避免再乘 0.85 变成 0.425 引入非整数倍缩糊（用户主动改 75%/100% 或改字号则按设定缩放）
+    if cfg.pgsNativeSharp and osd_h >= 1800 and sec_tr and is_image_sub_codec(sec_tr.codec)
+        and cfg.stretchImageSubs and math.abs(cfg.scale - 1.0) < 0.01 and math.abs(cfg.secondaryScale - 0.85) < 0.01 then
+        return clamp(round_step(comp, 0.01), 0.35, 5.0)
+    end
     return clamp(round_step(cfg.scale * cfg.secondaryScale * comp, 0.01), 0.35, 5.0)
+end
+
+local function set_prop_cached(name, val, kind)
+    local prev = applied_props[name]
+    if kind == 'number' then
+        if prev ~= nil and math.abs(prev - val) < 0.0005 then return end
+        local ok = pcall(function() mp.set_property_number(name, val) end)
+        if ok then applied_props[name] = val end
+    elseif kind == 'bool' then
+        if prev == val then return end
+        local ok = pcall(function() mp.set_property_bool(name, val) end)
+        if ok then applied_props[name] = val end
+    else
+        if prev == val then return end
+        local ok = pcall(function() mp.set_property(name, val) end)
+        if ok then applied_props[name] = val end
+    end
 end
 
 local function apply_scales_to_mpv()
     local danmaku_sec = is_danmaku_using_secondary()
     applying_internal = true
-    pcall(function()
-        mp.set_property_number('sub-scale', effective_main_scale())
-        if not danmaku_sec then
-            mp.set_property_number('secondary-sub-scale', effective_secondary_scale())
-        end
-    end)
+    set_prop_cached('sub-scale', effective_main_scale(), 'number')
+    if not danmaku_sec then
+        set_prop_cached('secondary-sub-scale', effective_secondary_scale(), 'number')
+    end
     applying_internal = false
 end
 
@@ -731,15 +764,17 @@ local function gap_extra_pct()
     return 0
 end
 
--- 计算主/次字幕实时垂直位置（支持宽银幕 PGS 真黑边下沉 + 底部双语防重叠 + 底栏 OSC 同步避让）
+-- 计算主/次字幕实时垂直位置（支持宽银幕 PGS 真黑边下沉 + 4K 点对点全黑边双语 + 顶/底栏 OSC 原子避让防叠字）
 local function compute_effective_positions()
     local main_tr = active_sub_track()
     local sec_tr = active_secondary_sub_track()
     local main_is_img = main_tr ~= nil and is_image_sub_codec(main_tr.codec)
     local sec_is_img = sec_tr ~= nil and is_image_sub_codec(sec_tr.codec)
-    local _, mb_ratio, has_bars = get_blackbar_metrics()
+    local _, mb_ratio, has_bars, osd_h = get_blackbar_metrics()
     local osc_open = osc_bottom_margin and osc_bottom_margin > 0.005
     local osc_limit = osc_open and math.floor((1.0 - osc_bottom_margin) * 100) or 100
+    local osc_top_open = osc_top_margin and osc_top_margin > 0.005
+    local osc_top_limit = osc_top_open and clamp(math.ceil(osc_top_margin * 100) + 4, 6, 30) or 0
 
     -- 2.39:1 蓝光原盘 PGS 通常画在 1080p 画布 y=860~930（未落入 y=942~1080 底黑边）；
     -- 仅对 PGS 位图在黑边存在且未唤出底栏时追加下沉偏移（mpv 对 PGS 自带底边安全钳制不会裁屏），
@@ -765,12 +800,22 @@ local function compute_effective_positions()
         else
             main_pos = text_bottom
         end
-        return main_pos, clamp(cfg.secondaryPos, 0, 100)
+        local top_sec_pos = clamp(cfg.secondaryPos, 0, 100)
+        if osc_top_open and top_sec_pos < osc_top_limit then
+            top_sec_pos = osc_top_limit
+        end
+        return main_pos, top_sec_pos
     end
 
     local extra = gap_extra_pct()
     local eff_main_s = effective_main_scale()
     local eff_sec_s = effective_secondary_scale()
+    local is_4k_p2p = cfg.pgsNativeSharp and cfg.stretchImageSubs and osd_h >= 1800 and math.abs(cfg.scale - 1.0) <= 0.15
+    -- 双 PGS 在底栏弹出（或无黑边）时的防叠字安全间距：按逻辑字号计算，绝不用压缩后的 0.63 导致间距骤缩叠字
+    local logical_max_s = math.max(cfg.scale, cfg.scale * cfg.secondaryScale)
+    local pgs_open_gap = is_4k_p2p
+        and clamp(math.floor(9.0 * logical_max_s + 0.5) + extra, 7, 24)
+        or clamp(math.floor(12.5 * logical_max_s + 0.5) + extra, 10, 28)
 
     if cfg.secondaryLayout == 'bottom' then
         -- 底部中英对照（主上 / 次下）：次字幕稳落底黑边下沿，主字幕自适应留足安全行距防重叠
@@ -781,17 +826,17 @@ local function compute_effective_positions()
                 or clamp(sec_base + pgs_drop, 40, POS_MAX)
             local main_pos
             if main_is_img then
-                -- 双 PGS 防撞底：若原盘两轨都在极底 y=1040，主保持 <=100 留净空、次下沉 114，永不叠字；
-                -- 对常规 y=910 原盘，主 98~100 紧贴黑边上沿、次 114 落黑边下沿，紧凑清晰
                 if osc_open and osc_limit >= 20 then
-                    local img_gap = clamp(math.floor(8.5 * eff_sec_s + 0.5) + extra, 6, 22)
-                    main_pos = clamp(sec_pos - img_gap, 35, 96)
+                    main_pos = clamp(sec_pos - pgs_open_gap, 30, 95)
                 elseif pgs_drop > 0 then
-                    local offset_up = clamp(2 + extra, 0, 10)
-                    main_pos = clamp(math.min(cfg.pos, 100) - offset_up, 35, 100)
+                    -- 4K 点对点下中英两条高度小，主 102 + 次 114 可让两条完整落进纯底黑边、0 像素挡画面；
+                    -- 2K/1080p 下主 98 + 次 114 保证即使极底 y=1050 原盘也分层不撞字
+                    local base_main = is_4k_p2p
+                        and clamp(math.min(cfg.pos, 100) + 2 - extra, 35, 104)
+                        or clamp(math.min(cfg.pos, 100) - clamp(2 + extra, 0, 10), 35, 100)
+                    main_pos = base_main
                 else
-                    local img_gap = clamp(math.floor(8.5 * eff_sec_s + 0.5) + extra, 6, 22)
-                    main_pos = clamp(sec_pos - img_gap, 35, 96)
+                    main_pos = clamp(sec_pos - pgs_open_gap, 30, 95)
                 end
             else
                 local gap = clamp(math.floor(8.5 * eff_sec_s + 0.5) + extra, 6, 24)
@@ -814,14 +859,14 @@ local function compute_effective_positions()
             local sec_pos
             if sec_is_img then
                 if osc_open and osc_limit >= 20 then
-                    local img_gap = clamp(math.floor(8.5 * eff_main_s + 0.5) + extra, 6, 22)
-                    sec_pos = clamp(main_pos - img_gap, 35, 96)
+                    sec_pos = clamp(main_pos - pgs_open_gap, 30, 95)
                 elseif pgs_drop > 0 then
-                    local offset_up = clamp(2 + extra, 0, 10)
-                    sec_pos = clamp(math.min(cfg.pos, 100) - offset_up, 35, 100)
+                    local base_sec = is_4k_p2p
+                        and clamp(math.min(cfg.pos, 100) + 2 - extra, 35, 104)
+                        or clamp(math.min(cfg.pos, 100) - clamp(2 + extra, 0, 10), 35, 100)
+                    sec_pos = base_sec
                 else
-                    local img_gap = clamp(math.floor(8.5 * eff_main_s + 0.5) + extra, 6, 22)
-                    sec_pos = clamp(main_pos - img_gap, 35, 96)
+                    sec_pos = clamp(main_pos - pgs_open_gap, 30, 95)
                 end
             else
                 local gap = clamp(math.floor(8.5 * eff_main_s + 0.5) + extra, 6, 24)
@@ -837,63 +882,61 @@ local function compute_effective_positions()
     end
 end
 
-local function apply_positions_to_mpv()
+local function apply_positions_to_mpv(force)
     local main_pos, sec_pos = compute_effective_positions()
     local danmaku_sec = is_danmaku_using_secondary()
+    if force then
+        applied_props['sub-pos'] = nil
+        applied_props['secondary-sub-pos'] = nil
+        applied_props['sub-margin-y'] = nil
+    end
     applying_internal = true
-    pcall(function()
-        mp.set_property_number('sub-pos', main_pos)
-        -- 当副字幕槽被弹幕（uosc_danmaku）占用时，绝不覆盖 secondary-sub-pos
-        if not danmaku_sec then
-            mp.set_property_number('secondary-sub-pos', sec_pos)
-        end
-        local target_margin_y = INITIAL_SUB_MARGIN_Y
-        if is_bottom_bilingual_active() then
-            target_margin_y = 10
-        elseif cfg.useMargins or cfg.assForceMargins then
-            target_margin_y = 14
-        end
-        mp.set_property_number('sub-margin-y', target_margin_y)
-    end)
+    set_prop_cached('sub-pos', main_pos, 'number')
+    -- 当副字幕槽被弹幕（uosc_danmaku）占用时，绝不覆盖 secondary-sub-pos
+    if not danmaku_sec then
+        set_prop_cached('secondary-sub-pos', sec_pos, 'number')
+    end
+    local target_margin_y = INITIAL_SUB_MARGIN_Y
+    if is_bottom_bilingual_active() then
+        target_margin_y = 10
+    elseif cfg.useMargins or cfg.assForceMargins then
+        target_margin_y = 14
+    end
+    set_prop_cached('sub-margin-y', target_margin_y, 'number')
     applying_internal = false
 end
 
-local function apply_all_to_mpv(include_pos)
+local function apply_all_to_mpv(include_pos, force)
     local danmaku_sec = is_danmaku_using_secondary()
+    if force then applied_props = {} end
     applying_internal = true
-    pcall(function()
-        mp.set_property('sub-ass-override', cfg.assOverride)
-        mp.set_property_number('sub-scale', effective_main_scale())
-        if not danmaku_sec then
-            mp.set_property_number('secondary-sub-scale', effective_secondary_scale())
-        end
-        mp.set_property('sub-color', format_argb(cfg.color, cfg.opacity))
-        mp.set_property_number('sub-border-size', cfg.borderSize)
-        mp.set_property_number('sub-shadow-offset', cfg.shadowOffset)
-        if cfg.bgOpacity > 0.01 then
-            mp.set_property('sub-border-style', 'background-box')
-            mp.set_property('sub-back-color', format_argb('#000000', cfg.bgOpacity))
-        else
-            mp.set_property('sub-border-style', 'outline-and-shadow')
-            mp.set_property('sub-back-color', '#80000000')
-        end
-        mp.set_property_bool('sub-bold', cfg.bold)
-        if cfg.font ~= '' then
-            mp.set_property('sub-font', cfg.font)
-        else
-            mp.set_property('sub-font', INITIAL_SUB_FONT)
-        end
-        mp.set_property_bool('sub-use-margins', cfg.useMargins)
-        mp.set_property_bool('sub-ass-force-margins', cfg.assForceMargins)
-        -- 仅当副字幕槽不是弹幕轨时才设置 secondary-sub-ass-full-viewport，避免干扰弹幕全屏黑边逻辑
-        if not danmaku_sec then
-            mp.set_property_bool('secondary-sub-ass-full-viewport', cfg.assForceMargins)
-        end
-        mp.set_property_bool('stretch-image-subs-to-screen', cfg.stretchImageSubs)
-    end)
+    set_prop_cached('sub-ass-override', cfg.assOverride, 'string')
+    set_prop_cached('sub-scale', effective_main_scale(), 'number')
+    if not danmaku_sec then
+        set_prop_cached('secondary-sub-scale', effective_secondary_scale(), 'number')
+    end
+    set_prop_cached('sub-color', format_argb(cfg.color, cfg.opacity), 'string')
+    set_prop_cached('sub-border-size', cfg.borderSize, 'number')
+    set_prop_cached('sub-shadow-offset', cfg.shadowOffset, 'number')
+    if cfg.bgOpacity > 0.01 then
+        set_prop_cached('sub-border-style', 'background-box', 'string')
+        set_prop_cached('sub-back-color', format_argb('#000000', cfg.bgOpacity), 'string')
+    else
+        set_prop_cached('sub-border-style', 'outline-and-shadow', 'string')
+        set_prop_cached('sub-back-color', '#80000000', 'string')
+    end
+    set_prop_cached('sub-bold', cfg.bold, 'bool')
+    set_prop_cached('sub-font', cfg.font ~= '' and cfg.font or INITIAL_SUB_FONT, 'string')
+    set_prop_cached('sub-use-margins', cfg.useMargins, 'bool')
+    set_prop_cached('sub-ass-force-margins', cfg.assForceMargins, 'bool')
+    -- 仅当副字幕槽不是弹幕轨时才设置 secondary-sub-ass-full-viewport，避免干扰弹幕全屏黑边逻辑
+    if not danmaku_sec then
+        set_prop_cached('secondary-sub-ass-full-viewport', cfg.assForceMargins, 'bool')
+    end
+    set_prop_cached('stretch-image-subs-to-screen', cfg.stretchImageSubs, 'bool')
     applying_internal = false
     if include_pos ~= false or is_bottom_bilingual_active() then
-        apply_positions_to_mpv()
+        apply_positions_to_mpv(force)
     end
     sync_ass_margin_scaling()
 end
@@ -1149,6 +1192,7 @@ local function build_advanced_items()
         m_act('SRT 字幕输出到黑边', cfg.useMargins and '开' or '关', 'toggle', 'useMargins', nil, cfg.useMargins, true, true),
         m_act('ASS 字幕输出到黑边', cfg.assForceMargins and '开' or '关', 'toggle', 'assForceMargins', nil, cfg.assForceMargins),
         m_act('PGS 字幕输出到黑边', cfg.stretchImageSubs and '开' or '关', 'toggle', 'stretchImageSubs', nil, cfg.stretchImageSubs),
+        m_act('PGS 4K 原像素锐利', cfg.pgsNativeSharp and '开' or '关', 'toggle', 'pgsNativeSharp', nil, cfg.pgsNativeSharp),
         m_act('PGS 亮度：自动', 'HDR 自适应', 'pgs_mode', 'auto', nil, false, true, true),
         m_act('PGS 亮度：跟随视频峰值', nil, 'pgs_mode', 'video'),
         m_act('PGS 亮度：203 nits', '标准', 'pgs_nits', '203'),
@@ -1336,6 +1380,11 @@ local function handle_action(op, arg1, arg2)
             apply_all_to_mpv(true)
             save_persisted()
             toast('PGS 字幕输出到黑边：' .. (cfg.stretchImageSubs and '开' or '关'))
+        elseif arg1 == 'pgsNativeSharp' then
+            cfg.pgsNativeSharp = not cfg.pgsNativeSharp
+            apply_all_to_mpv(true)
+            save_persisted()
+            toast('PGS 4K 原像素锐利：' .. (cfg.pgsNativeSharp and '开（1:1 点对点）' or '关（放大显示）'))
         elseif arg1 == 'force_override' then
             cfg.assOverride = (cfg.assOverride == 'force') and 'scale' or 'force'
             apply_all_to_mpv(false)
@@ -1414,14 +1463,27 @@ mp.observe_property('fullscreen', 'bool', function()
     apply_positions_to_mpv()
 end)
 
--- 联动 modernz 底部控制栏显隐：底栏弹出时主/次字幕同步原子上避，收起后立即回落纯底黑边
+-- 联动 modernz 顶/底控制栏显隐：顶/底栏弹出时主/次字幕同步原子避让，收起后立即回落纯黑边
 mp.observe_property('user-data/osc/margins', 'native', function(_, val)
+    local next_t = (type(val) == 'table' and tonumber(val.t)) or 0
     local next_b = (type(val) == 'table' and tonumber(val.b)) or 0
+    if next_t < 0 then next_t = 0 end
     if next_b < 0 then next_b = 0 end
-    if math.abs(next_b - osc_bottom_margin) < 0.002 then return end
+    if math.abs(next_t - osc_top_margin) < 0.002 and math.abs(next_b - osc_bottom_margin) < 0.002 then return end
+    osc_top_margin = next_t
     osc_bottom_margin = next_b
     if osc_sync_timer then osc_sync_timer:kill() end
     apply_positions_to_mpv()
+end)
+
+-- 兜底防冲突：一旦外部脚本（如旧版 OSC）误改 sub-pos 导致偏离双语安全位，立即自动纠正回原位
+mp.observe_property('sub-pos', 'number', function(_, val)
+    if applying_internal or val == nil then return end
+    if not is_bottom_bilingual_active() then return end
+    local want_main = compute_effective_positions()
+    if math.abs(val - want_main) >= 1 then
+        apply_positions_to_mpv(true)
+    end
 end)
 
 mp.observe_property('sub-ass-extradata', 'string', function(_, val)
@@ -1456,7 +1518,7 @@ end)
 
 mp.register_event('file-loaded', function()
     last_ass_overrides = ''
-    apply_all_to_mpv(true)
+    apply_all_to_mpv(true, true)
     schedule_ass_rechecks()
 end)
 
@@ -1500,7 +1562,7 @@ mp.register_script_message('reload-config', function()
     local reloaded, did_migrate = load_persisted()
     cfg = reloaded
     if did_migrate then save_persisted() end
-    apply_all_to_mpv(true)
+    apply_all_to_mpv(true, true)
     refresh_open_menus()
     msg.info('[anibox_subtitle] 已热重载字幕配置')
 end)

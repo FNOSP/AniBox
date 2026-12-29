@@ -7,6 +7,8 @@ import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.OptIn
@@ -14,6 +16,7 @@ import androidx.media3.common.AudioAttributes as Media3AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -38,6 +41,23 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
+data class MusicEqPreset(
+    val name: String,
+    val bandsDb: List<Float>,
+)
+
+val DefaultMusicEqFrequencies = listOf("31Hz", "62Hz", "125Hz", "250Hz", "500Hz", "1kHz", "2kHz", "4kHz", "8kHz", "16kHz")
+
+val DefaultMusicEqPresets = listOf(
+    MusicEqPreset("Flat", listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)),
+    MusicEqPreset("Bass Boost", listOf(5.5f, 4.5f, 3.5f, 2f, 0.5f, 0f, 0f, 0.5f, 1f, 1.5f)),
+    MusicEqPreset("Treble Boost", listOf(0f, 0f, 0f, 0.5f, 1f, 2f, 3.5f, 4.5f, 5.5f, 6f)),
+    MusicEqPreset("Rock", listOf(4f, 3f, 1.5f, -1f, -1.5f, 0.5f, 2.5f, 3.5f, 4f, 4.5f)),
+    MusicEqPreset("Pop", listOf(-1f, 1.5f, 3.5f, 4f, 2.5f, 0f, -1f, 1f, 2.5f, 3f)),
+    MusicEqPreset("Vocal", listOf(-2f, -1.5f, 0f, 2f, 4f, 4.5f, 3.5f, 1.5f, 0f, -1f)),
+    MusicEqPreset("Jazz", listOf(3f, 2f, 1f, 2f, -1f, -1f, 0f, 1.5f, 2.5f, 3.5f)),
+)
+
 data class MusicPlaybackState(
     val currentTrack: MusicTrack? = null,
     val queue: List<MusicTrack> = emptyList(),
@@ -52,6 +72,16 @@ data class MusicPlaybackState(
     val lyricsLoading: Boolean = false,
     val palette: MusicCoverPalette = MusicCoverPalette(),
     val errorMessage: String? = null,
+    val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
+    val trackVolume: Float = 1.0f,
+    val loudnessEnabled: Boolean = false,
+    val loudnessGainDb: Float = 0f,
+    val eqEnabled: Boolean = false,
+    val eqPresetName: String = "Flat",
+    val eqBandsDb: List<Float> = List(10) { 0f },
+    val sleepTimerRemainingSeconds: Int? = null,
+    val sleepAfterCurrentTrack: Boolean = false,
 ) {
     val hasActiveTrack: Boolean
         get() = currentTrack != null
@@ -84,6 +114,10 @@ class MusicPlaybackEngine(
     private var tickerJob: Job? = null
     private var lyricJob: Job? = null
     private var paletteJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var audioEqualizer: Equalizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var noisyReceiverRegistered = false
     private var audioFocusRequest: AudioFocusRequest? = null
 
@@ -157,7 +191,59 @@ class MusicPlaybackEngine(
         })
         registerNoisyReceiver()
         player = created
+        val st = _state.value
+        created.playbackParameters = PlaybackParameters(st.playbackSpeed, st.playbackPitch)
+        created.volume = st.trackVolume
+        ensureAudioFxAttached(created)
         return created
+    }
+
+    private fun ensureAudioFxAttached(exo: ExoPlayer) {
+        val sid = exo.audioSessionId
+        if (sid == C.AUDIO_SESSION_ID_UNSET || sid <= 0) return
+        if (attachedAudioSessionId == sid && (audioEqualizer != null || loudnessEnhancer != null)) return
+        releaseAudioFx()
+        attachedAudioSessionId = sid
+        runCatching {
+            audioEqualizer = Equalizer(0, sid)
+        }
+        runCatching {
+            loudnessEnhancer = LoudnessEnhancer(sid)
+        }
+        applyAudioFxState()
+    }
+
+    private fun applyAudioFxState() {
+        val st = _state.value
+        runCatching {
+            audioEqualizer?.let { eq ->
+                eq.enabled = st.eqEnabled
+                val hwBands = eq.numberOfBands.toInt().coerceAtLeast(1)
+                val range = eq.bandLevelRange
+                val minMb = range[0].toInt()
+                val maxMb = range[1].toInt()
+                for (b in 0 until hwBands) {
+                    val mappedIdx = ((b.toFloat() / (hwBands - 1).coerceAtLeast(1)) * (st.eqBandsDb.size - 1)).toInt()
+                        .coerceIn(0, st.eqBandsDb.lastIndex)
+                    val mb = (st.eqBandsDb[mappedIdx] * 100f).toInt().coerceIn(minMb, maxMb)
+                    eq.setBandLevel(b.toShort(), mb.toShort())
+                }
+            }
+        }
+        runCatching {
+            loudnessEnhancer?.let { le ->
+                le.enabled = st.loudnessEnabled && st.loudnessGainDb > 0.05f
+                le.setTargetGain((st.loudnessGainDb * 100f).toInt().coerceIn(0, 1500))
+            }
+        }
+    }
+
+    private fun releaseAudioFx() {
+        runCatching { audioEqualizer?.release() }
+        runCatching { loudnessEnhancer?.release() }
+        audioEqualizer = null
+        loudnessEnhancer = null
+        attachedAudioSessionId = C.AUDIO_SESSION_ID_UNSET
     }
 
     fun playQueue(
@@ -202,6 +288,149 @@ class MusicPlaybackEngine(
         val insertAt = (cur.currentIndex + 1).coerceAtMost(mutable.size)
         mutable.add(insertAt, track)
         _state.update { it.copy(queue = mutable) }
+    }
+
+    fun playLastInQueue(track: MusicTrack) {
+        val cur = _state.value
+        if (cur.queue.isEmpty() || cur.currentIndex < 0) {
+            playSingle(track)
+            return
+        }
+        val mutable = cur.queue.toMutableList()
+        mutable.add(track)
+        _state.update { it.copy(queue = mutable) }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val cur = _state.value
+        if (fromIndex !in cur.queue.indices || toIndex !in cur.queue.indices || fromIndex == toIndex) return
+        val mutable = cur.queue.toMutableList()
+        val item = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, item)
+        val newCurIdx = when {
+            cur.currentIndex == fromIndex -> toIndex
+            fromIndex < cur.currentIndex && toIndex >= cur.currentIndex -> cur.currentIndex - 1
+            fromIndex > cur.currentIndex && toIndex <= cur.currentIndex -> cur.currentIndex + 1
+            else -> cur.currentIndex
+        }
+        _state.update { it.copy(queue = mutable, currentIndex = newCurIdx) }
+    }
+
+    fun clearUpNext() {
+        val cur = _state.value
+        val active = cur.currentTrack ?: return
+        _state.update { it.copy(queue = listOf(active), currentIndex = 0) }
+    }
+
+    fun shuffleRemainingQueue() {
+        val cur = _state.value
+        if (cur.queue.size <= 2 || cur.currentIndex !in cur.queue.indices) return
+        val active = cur.queue[cur.currentIndex]
+        val rest = cur.queue.filterIndexed { idx, _ -> idx != cur.currentIndex }.shuffled()
+        _state.update { it.copy(queue = listOf(active) + rest, currentIndex = 0) }
+    }
+
+    fun seekBy(deltaMs: Long) {
+        seekTo(_positionMs.value + deltaMs)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        _state.update { it.copy(playbackSpeed = clamped) }
+        player?.playbackParameters = PlaybackParameters(clamped, _state.value.playbackPitch)
+    }
+
+    fun setPlaybackPitch(pitch: Float) {
+        val clamped = pitch.coerceIn(0.5f, 2.0f)
+        _state.update { it.copy(playbackPitch = clamped) }
+        player?.playbackParameters = PlaybackParameters(_state.value.playbackSpeed, clamped)
+    }
+
+    fun resetSpeedAndPitch() {
+        _state.update { it.copy(playbackSpeed = 1.0f, playbackPitch = 1.0f) }
+        player?.playbackParameters = PlaybackParameters(1.0f, 1.0f)
+    }
+
+    fun setTrackVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        _state.update { it.copy(trackVolume = clamped) }
+        player?.volume = clamped
+    }
+
+    fun setLoudnessEnabled(enabled: Boolean) {
+        _state.update { it.copy(loudnessEnabled = enabled) }
+        player?.let { ensureAudioFxAttached(it) }
+        applyAudioFxState()
+    }
+
+    fun setLoudnessGainDb(db: Float) {
+        val clamped = db.coerceIn(0f, 12f)
+        _state.update { it.copy(loudnessGainDb = clamped, loudnessEnabled = if (clamped > 0.05f) true else it.loudnessEnabled) }
+        player?.let { ensureAudioFxAttached(it) }
+        applyAudioFxState()
+    }
+
+    fun setEqEnabled(enabled: Boolean) {
+        _state.update { it.copy(eqEnabled = enabled) }
+        player?.let { ensureAudioFxAttached(it) }
+        applyAudioFxState()
+    }
+
+    fun setEqBandDb(index: Int, db: Float) {
+        val clamped = db.coerceIn(-12f, 12f)
+        _state.update { st ->
+            if (index !in st.eqBandsDb.indices) st
+            else {
+                val updated = st.eqBandsDb.toMutableList()
+                updated[index] = clamped
+                st.copy(eqBandsDb = updated, eqPresetName = "Custom", eqEnabled = true)
+            }
+        }
+        player?.let { ensureAudioFxAttached(it) }
+        applyAudioFxState()
+    }
+
+    fun applyEqPreset(preset: MusicEqPreset) {
+        _state.update { it.copy(eqPresetName = preset.name, eqBandsDb = preset.bandsDb, eqEnabled = preset.name != "Flat" || it.eqEnabled) }
+        player?.let { ensureAudioFxAttached(it) }
+        applyAudioFxState()
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) {
+            _state.update { it.copy(sleepTimerRemainingSeconds = null, sleepAfterCurrentTrack = false) }
+            return
+        }
+        val totalSecs = minutes * 60
+        _state.update { it.copy(sleepTimerRemainingSeconds = totalSecs, sleepAfterCurrentTrack = false) }
+        sleepTimerJob = scope.launch {
+            var remaining = totalSecs
+            while (remaining > 0 && isActive) {
+                delay(1000L)
+                remaining--
+                _state.update { it.copy(sleepTimerRemainingSeconds = remaining) }
+            }
+            if (remaining <= 0) {
+                pause()
+                _state.update { it.copy(sleepTimerRemainingSeconds = null) }
+            }
+        }
+    }
+
+    fun setSleepAfterCurrentTrack(enabled: Boolean) {
+        sleepTimerJob?.cancel()
+        _state.update {
+            it.copy(
+                sleepAfterCurrentTrack = enabled,
+                sleepTimerRemainingSeconds = null,
+            )
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        _state.update { it.copy(sleepTimerRemainingSeconds = null, sleepAfterCurrentTrack = false) }
     }
 
     fun jumpToQueueIndex(index: Int) {
@@ -282,6 +511,9 @@ class MusicPlaybackEngine(
         exo.stop()
         exo.setMediaItem(itemBuilder.build())
         exo.prepare()
+        exo.playbackParameters = PlaybackParameters(_state.value.playbackSpeed, _state.value.playbackPitch)
+        exo.volume = _state.value.trackVolume
+        ensureAudioFxAttached(exo)
         exo.playWhenReady = true
         syncForegroundService(true)
 
@@ -426,6 +658,11 @@ class MusicPlaybackEngine(
 
     private fun onTrackCompleted() {
         val st = _state.value
+        if (st.sleepAfterCurrentTrack) {
+            _state.update { it.copy(sleepAfterCurrentTrack = false) }
+            pause()
+            return
+        }
         if (st.playMode == MusicPlayMode.SINGLE_LOOP && st.currentTrack != null) {
             seekTo(0L)
             player?.play()
@@ -534,8 +771,10 @@ class MusicPlaybackEngine(
 
     fun release() {
         stopProgressTicker()
+        sleepTimerJob?.cancel()
         lyricJob?.cancel()
         paletteJob?.cancel()
+        releaseAudioFx()
         abandonAudioFocus()
         if (noisyReceiverRegistered) {
             runCatching { appContext.unregisterReceiver(noisyReceiver) }

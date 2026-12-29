@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -82,9 +83,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -111,6 +115,7 @@ import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.music.playback.MusicPlaybackState
 import com.anibox.mobile.ui.components.AniBoxToast
+import com.anibox.mobile.ui.music.components.MusicAddToPlaylistSheet
 import com.anibox.mobile.ui.music.components.YumaCoverImage
 import com.anibox.mobile.ui.music.components.formatMusicDuration
 import com.anibox.mobile.ui.music.theme.MusicUiPreferences
@@ -123,7 +128,7 @@ import com.anibox.mobile.ui.music.theme.yumaClickable
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-private enum class NamidaOverlaySheet { NONE, QUEUE, SOUND_CONTROL, FULL_LYRICS, TRACK_MENU }
+private enum class NamidaOverlaySheet { NONE, QUEUE, SOUND_CONTROL, FULL_LYRICS, TRACK_MENU, ADD_TO_PLAYLIST }
 
 /**
  * 1:1 复刻 `namidaco/namida` 全屏音乐播放器（对齐 `collection_dark_1.webp` 中/右 + `collection_light_3.webp` 中/右 + `miniplayer_base.dart`）：
@@ -149,6 +154,7 @@ fun NamidaFullPlayerSheet(
     val state by engine.state.collectAsState()
     val positionMs by engine.positionMs.collectAsState()
     val uiSettings by MusicUiPreferences.settings.collectAsState()
+    val localPlaylistsSnap by repository.localPlaylists.state.collectAsState()
 
     var activeOverlay by remember { mutableStateOf(NamidaOverlaySheet.NONE) }
     val showInlineLyrics = uiSettings.namidaLyricsOverlayEnabled
@@ -190,6 +196,7 @@ fun NamidaFullPlayerSheet(
     ) {
         NamidaPlayerMainContent(
             track = track,
+            isFavorited = track.isFavorite || localPlaylistsSnap.isFavorite(track.guid),
             state = state,
             positionMs = positionMs,
             activeLyricIndex = activeLyricIndex,
@@ -207,6 +214,7 @@ fun NamidaFullPlayerSheet(
             onOpenQueue = { activeOverlay = NamidaOverlaySheet.QUEUE },
             onOpenSoundControl = { activeOverlay = NamidaOverlaySheet.SOUND_CONTROL },
             onOpenTrackMenu = { activeOverlay = NamidaOverlaySheet.TRACK_MENU },
+            onOpenAddToPlaylist = { activeOverlay = NamidaOverlaySheet.ADD_TO_PLAYLIST },
             onToggleRemainingTime = {
                 MusicUiPreferences.update(context) { it.copy(namidaDisplayRemainingTime = !it.namidaDisplayRemainingTime) }
             },
@@ -274,6 +282,7 @@ fun NamidaFullPlayerSheet(
                 }
                 AniBoxToast.show("封面外圈动效：$nextLabel")
             },
+            onAddToPlaylist = { activeOverlay = NamidaOverlaySheet.ADD_TO_PLAYLIST },
             onDismiss = { activeOverlay = NamidaOverlaySheet.NONE },
             onPlayNext = {
                 engine.playNextInQueue(track)
@@ -297,12 +306,22 @@ fun NamidaFullPlayerSheet(
                 }
             } else null,
         )
+
+        // 收藏到歌单（含快速新建歌单）底部玻璃抽屉
+        MusicAddToPlaylistSheet(
+            track = if (activeOverlay == NamidaOverlaySheet.ADD_TO_PLAYLIST) track else null,
+            repository = repository,
+            colors = colors,
+            onDismiss = { activeOverlay = NamidaOverlaySheet.NONE },
+            onFavoriteToggled = { fav -> engine.updateTrackFavoriteLocally(track.guid, fav) },
+        )
     }
 }
 
 @Composable
 private fun NamidaPlayerMainContent(
     track: MusicTrack,
+    isFavorited: Boolean,
     state: MusicPlaybackState,
     positionMs: Long,
     activeLyricIndex: Int,
@@ -318,6 +337,7 @@ private fun NamidaPlayerMainContent(
     onOpenQueue: () -> Unit,
     onOpenSoundControl: () -> Unit,
     onOpenTrackMenu: () -> Unit,
+    onOpenAddToPlaylist: () -> Unit,
     onToggleRemainingTime: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -441,8 +461,10 @@ private fun NamidaPlayerMainContent(
                 )
             }
 
-            // 2b. 居中封面卡（非歌词态清晰圆角阴影 + 轻微随节拍呼吸；歌词态原地强模糊并四周柔和羽化化作歌词彩雾底图！）
+            // 2b. 居中封面卡：用纯 drawBehind 软阴影替代 Modifier.shadow，杜绝非整数缩放 + RenderNode 隐式白底在封面四周渗出白边；
+            // 同时开启 bleedCropScale=1.035f 自动裁除老专辑封面自带的 1-3px 扫描白框
             val activeBreathScale = if (showInlineLyrics) 1.06f else if (state.isPlaying) thumbBreathScale else 1f
+            val softShadowTint = if (colors.isDark) Color.Black else colors.shadow
             Box(
                 modifier = Modifier
                     .size(coverSide)
@@ -454,12 +476,22 @@ private fun NamidaPlayerMainContent(
                     }
                     .then(
                         if (!showInlineLyrics) {
-                            Modifier.shadow(
-                                elevation = if (colors.isDark) 12.dp else 14.dp,
-                                shape = coverShape,
-                                ambientColor = colors.shadow.copy(alpha = 0.32f),
-                                spotColor = colors.accent.copy(alpha = 0.28f),
-                            )
+                            Modifier.drawBehind {
+                                val r = coverRadius.toPx()
+                                val layers = listOf(
+                                    Triple(14.dp.toPx(), 10.dp.toPx(), 0.08f),
+                                    Triple(8.dp.toPx(), 6.dp.toPx(), 0.11f),
+                                    Triple(3.dp.toPx(), 3.dp.toPx(), 0.12f),
+                                )
+                                for ((spread, dy, alpha) in layers) {
+                                    drawRoundRect(
+                                        color = softShadowTint.copy(alpha = alpha),
+                                        topLeft = Offset(-spread * 0.45f, dy - spread * 0.35f),
+                                        size = Size(size.width + spread * 0.9f, size.height + spread * 0.85f),
+                                        cornerRadius = CornerRadius(r + spread * 0.45f, r + spread * 0.45f),
+                                    )
+                                }
+                            }
                         } else {
                             Modifier
                         },
@@ -497,7 +529,7 @@ private fun NamidaPlayerMainContent(
                         )
                     },
             ) {
-                // 原地封面（歌词态 1:1 复刻 LyricsOverlayBackdrop：Unbounded 无界强模糊 + 边缘柔滑融进背景，彻底杜绝硬框！）
+                // 原地封面：单一 clip(coverShape) + bleedCropScale=1.035f 吃边，彻底消除四周白边；歌词态保持 Unbounded 无界柔模糊
                 val blurModifier = if (showInlineLyrics && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     Modifier.blur(30.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                 } else {
@@ -511,14 +543,15 @@ private fun NamidaPlayerMainContent(
                         track.coverId.ifBlank { track.coverUrl }
                     },
                     sizePx = 900,
-                    shape = coverShape,
+                    shape = if (showInlineLyrics) RoundedCornerShape(0.dp) else coverShape,
+                    bleedCropScale = if (showInlineLyrics) 1.0f else 1.035f,
                     accentFallback = colors.accent.copy(alpha = 0.4f),
                     modifier = Modifier
                         .fillMaxSize()
                         .then(blurModifier)
                         .graphicsLayer {
                             alpha = if (showInlineLyrics) (if (colors.isDark) 0.58f else 0.72f) else 1f
-                            clip = !showInlineLyrics
+                            clip = false
                         },
                 )
 
@@ -591,8 +624,23 @@ private fun NamidaPlayerMainContent(
                 )
             }
 
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .yumaClickable(pressedScale = 0.86f, onClick = onOpenAddToPlaylist)
+                    .clip(CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlaylistAdd,
+                    contentDescription = "收藏到歌单",
+                    tint = colors.onSecondaryContainer.copy(alpha = 0.82f),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+
             val heartColor by animateColorAsState(
-                targetValue = if (track.isFavorite) colors.primary else colors.secondary.copy(alpha = 0.72f),
+                targetValue = if (isFavorited) Color(0xFFE5486D) else colors.secondary.copy(alpha = 0.72f),
                 animationSpec = tween(260),
                 label = "namidaHeart",
             )
@@ -602,7 +650,7 @@ private fun NamidaPlayerMainContent(
                     .yumaClickable(pressedScale = 0.85f) {
                         engine.toggleFavoriteCurrent { res ->
                             res.onSuccess { fav ->
-                                AniBoxToast.show(if (fav) "已添加到我喜欢" else "已取消喜欢")
+                                AniBoxToast.show(if (fav) "已加入「我喜欢的」" else "已从「我喜欢的」移除")
                             }.onFailure { err ->
                                 AniBoxToast.show(err.message ?: "收藏操作失败")
                             }
@@ -612,10 +660,10 @@ private fun NamidaPlayerMainContent(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = "收藏",
                     tint = heartColor,
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(29.dp),
                 )
             }
         }

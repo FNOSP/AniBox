@@ -626,9 +626,12 @@ fun NamidaAlbumCard(
                 }
             }
         }
+        // 严格固定底部文字区高度（66dp），杜绝无歌手名时专辑卡片高度参差不齐
         Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .height(66.dp)
                 .padding(horizontal = 9.dp, vertical = 8.dp),
         ) {
             Text(
@@ -640,25 +643,21 @@ fun NamidaAlbumCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (album.artist.isNotBlank()) {
-                Text(
-                    text = album.artist,
-                    fontFamily = NamidaLexendFont,
-                    fontSize = 11.5.sp,
-                    color = colors.textSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (album.trackCount > 0) {
-                Text(
-                    text = "${album.trackCount} 首曲目",
-                    fontFamily = NamidaLexendFont,
-                    fontSize = 11.sp,
-                    color = colors.textSmall.copy(alpha = 0.82f),
-                    maxLines = 1,
-                )
-            }
+            Text(
+                text = album.artist.ifBlank { "未知艺术家" },
+                fontFamily = NamidaLexendFont,
+                fontSize = 11.5.sp,
+                color = colors.textSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (album.trackCount > 0) "${album.trackCount} 首曲目" else "",
+                fontFamily = NamidaLexendFont,
+                fontSize = 11.sp,
+                color = colors.textSmall.copy(alpha = 0.82f),
+                maxLines = 1,
+            )
         }
     }
 }

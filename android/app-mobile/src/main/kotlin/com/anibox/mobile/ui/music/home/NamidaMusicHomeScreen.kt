@@ -41,7 +41,6 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -74,10 +73,13 @@ import com.anibox.core.model.MusicTrackSource
 import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.ui.components.AniBoxToast
+import com.anibox.mobile.ui.music.components.MusicAddToPlaylistSheet
 import com.anibox.mobile.ui.music.components.NamidaAlbumCard
 import com.anibox.mobile.ui.music.components.NamidaBlurryBadge
 import com.anibox.mobile.ui.music.components.NamidaChip
 import com.anibox.mobile.ui.music.components.NamidaMultiArtworkGrid
+import com.anibox.mobile.ui.music.components.NamidaOnlineFeedSection
+import com.anibox.mobile.ui.music.components.NamidaRecommendedPlaylistsSection
 import com.anibox.mobile.ui.music.components.NamidaSectionHeader
 import com.anibox.mobile.ui.music.components.YumaCoverImage
 import com.anibox.mobile.ui.music.components.musicPlatformZhLabel
@@ -129,14 +131,16 @@ fun NamidaMusicHomeScreen(
     val listState = rememberLazyListState()
     val musicSession by repository.sessionStore.session.collectAsState()
     val playbackState by engine.state.collectAsState()
+    val localPlaylistsSnap by repository.localPlaylists.state.collectAsState()
     val uiSettings by MusicUiPreferences.settings.collectAsState()
     val nasRev by NasServiceStore.configRevision.collectAsState()
 
     var snapshot by remember { mutableStateOf(MusicHomeSnapshot()) }
+    var recommendedPlaylists by remember { mutableStateOf<List<MusicPlaylist>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var localRefresh by remember { mutableIntStateOf(0) }
-    var selectedTopDays by remember { mutableIntStateOf(3) }
     var menuTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var addToPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
 
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0) listState.animateScrollToItem(0)
@@ -146,6 +150,12 @@ fun NamidaMusicHomeScreen(
         loading = true
         snapshot = repository.loadHomeSnapshot()
         loading = false
+    }
+
+    LaunchedEffect(refreshSignal, localRefresh) {
+        repository.loadRecommendedPlaylists(limit = 18).onSuccess { list ->
+            if (list.isNotEmpty()) recommendedPlaylists = list
+        }
     }
 
     // 组合精选合集三层叠卡（浅蓝系和谐点缀色）
@@ -186,17 +196,6 @@ fun NamidaMusicHomeScreen(
         if (base.isNotEmpty()) base else snapshot.allTracksPreview.filter { it.hasResolvedTitle }
     }
 
-    val topRecentPool = remember(snapshot, selectedTopDays) {
-        val all = (snapshot.recentTracks + snapshot.allTracksPreview + snapshot.onlineHotTracks)
-            .filter { it.hasResolvedTitle }
-            .distinctBy { it.guid }
-        if (all.isEmpty()) emptyList()
-        else {
-            val offset = (selectedTopDays / 3) % all.size.coerceAtLeast(1)
-            (all.drop(offset) + all.take(offset)).take(16)
-        }
-    }
-
     // 透明底，直接透出 AppShell 下的全站浅蓝色氛围玻璃背景 AtmosphereBackground
     Box(
         modifier = modifier
@@ -210,16 +209,24 @@ fun NamidaMusicHomeScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // 1. 极简顶栏：左侧完全留空给全局透明悬浮汉堡按钮，右侧只保留播放器风格切换玻璃胶囊（与汉堡按钮 top=8dp、size=42dp 居中齐平）
+            // 1. 极简顶栏：左侧「音乐」标题严格与曲库/书城及全局汉堡按钮光学齐平（start=62dp, top=8dp, height=42dp, 22sp Bold），右侧播放器风格切换胶囊
             item(key = "namida_home_header") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp, start = 62.dp, end = 16.dp)
                         .height(42.dp),
                 ) {
+                    Text(
+                        text = "音乐",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textLarge,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
                     val chipShape = RoundedCornerShape(12.dp)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -252,7 +259,7 @@ fun NamidaMusicHomeScreen(
             }
 
             // 未登录且无内容时的极简玻璃引导卡
-            if (!loading && mixes.isEmpty() && recentTracks.isEmpty()) {
+            if (!loading && mixes.isEmpty() && recentTracks.isEmpty() && !snapshot.onlineSourceReady) {
                 item(key = "namida_empty_banner") {
                     val cardShape = RoundedCornerShape(18.dp)
                     Column(
@@ -334,15 +341,72 @@ fun NamidaMusicHomeScreen(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
             }
 
-            // 3. 最近常听横滑小方卡
+            // 3. 原封不动保留在首页的「每日推荐 / 多榜单」横滑大封面区，并支持切换网易云 / QQ音乐 / 酷狗 / 酷我 / 咪咕 / 全平台软件源
+            if (snapshot.onlineSourceReady || snapshot.onlineHotTracks.isNotEmpty()) {
+                item(key = "namida_home_online_feed") {
+                    NamidaOnlineFeedSection(
+                        snapshot = snapshot,
+                        activeTrackGuid = playbackState.currentTrack?.guid,
+                        repository = repository,
+                        colors = colors,
+                        onPlayQueue = { tracks, startIndex, sourceTitle ->
+                            engine.playQueue(tracks, startIndex, sourceTitle = sourceTitle)
+                            onExpandPlayer()
+                        },
+                        onSaveToNas = { track ->
+                            scope.launch {
+                                AniBoxToast.show("正在转存至 NAS：${track.displayTitle}")
+                                repository.saveOnlineTrackToNas(track).fold(
+                                    onSuccess = { saved -> AniBoxToast.show("已存至 NAS 曲库：$saved") },
+                                    onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
+                                )
+                            }
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
+
+            // 4. 类似网易云音乐的「歌单推荐」横滑大封面区（位于每日推荐模块正下方，支持换一批、点击进详情与一键快播）
+            if (recommendedPlaylists.isNotEmpty()) {
+                item(key = "namida_recommended_playlists") {
+                    NamidaRecommendedPlaylistsSection(
+                        playlists = recommendedPlaylists,
+                        repository = repository,
+                        colors = colors,
+                        onOpenPlaylist = onOpenPlaylist,
+                        onQuickPlayPlaylist = { pl ->
+                            scope.launch {
+                                AniBoxToast.show("正在加载歌单：${pl.name}")
+                                repository.loadPlaylistDetail(pl).fold(
+                                    onSuccess = { (resolved, tracks) ->
+                                        if (tracks.isNotEmpty()) {
+                                            engine.playQueue(tracks, 0, sourceTitle = resolved?.name ?: pl.name)
+                                            onExpandPlayer()
+                                        } else {
+                                            AniBoxToast.show("该歌单暂无可播曲目")
+                                        }
+                                    },
+                                    onFailure = { err ->
+                                        AniBoxToast.show("加载歌单失败：${err.message}")
+                                    },
+                                )
+                            }
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
+
+            // 5. 历史播放横滑小方卡（原「最近常听」，已移除「近期热播」模块）
             if (recentTracks.isNotEmpty()) {
                 item(key = "namida_recent_listens") {
                     NamidaSectionHeader(
-                        title = "最近常听",
+                        title = "历史播放",
                         icon = Icons.Rounded.History,
                         colors = colors,
                         onClick = onOpenHistory,
@@ -362,7 +426,7 @@ fun NamidaMusicHomeScreen(
                                 repository = repository,
                                 colors = colors,
                                 onClick = {
-                                    engine.playQueue(recentTracks, idx, sourceTitle = "最近常听")
+                                    engine.playQueue(recentTracks, idx, sourceTitle = "历史播放")
                                     onExpandPlayer()
                                 },
                             )
@@ -372,61 +436,10 @@ fun NamidaMusicHomeScreen(
                 }
             }
 
-            // 5. 近期热播（中文天数胶囊 + 平滑动画切换）
-            if (topRecentPool.isNotEmpty()) {
-                item(key = "namida_top_recents") {
-                    NamidaSectionHeader(
-                        title = "近期热播",
-                        icon = Icons.Rounded.TrendingUp,
-                        colors = colors,
-                        onClick = onOpenAllTracks,
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(listOf(1, 3, 6, 9, 12)) { days ->
-                            NamidaChip(
-                                text = "${days} 天",
-                                selected = selectedTopDays == days,
-                                colors = colors,
-                                onClick = { selectedTopDays = days },
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    AnimatedContent(
-                        targetState = selectedTopDays to topRecentPool,
-                        transitionSpec = {
-                            (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 12 }) togetherWith
-                                (fadeOut(tween(160)) + slideOutHorizontally(tween(160)) { -it / 12 })
-                        },
-                        label = "topRecentsSwitch",
-                    ) { (daysKey, pool) ->
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            itemsIndexed(pool, key = { idx, t -> "ntop_${daysKey}_${idx}_${t.guid}" }) { idx, track ->
-                                NamidaRecentTrackMiniCard(
-                                    track = track,
-                                    badgeText = "#${idx + 1}",
-                                    repository = repository,
-                                    colors = colors,
-                                    onClick = {
-                                        engine.playQueue(pool, idx, sourceTitle = "近期热播")
-                                        onExpandPlayer()
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-            }
-
-            // 6. 精选歌单（融合飞牛歌单 + Web 端导入歌单，带四宫格拼图封面）
-            val combinedPlaylists = snapshot.onlinePlaylists + snapshot.playlists
+            // 6. 精选歌单（融合软件内自建歌单 + Web 端导入歌单 + 飞牛歌单，带四宫格拼图封面）
+            val combinedPlaylists = localPlaylistsSnap.userPlaylists.map { it.toMusicPlaylist() } +
+                snapshot.onlinePlaylists +
+                snapshot.playlists
             if (combinedPlaylists.isNotEmpty()) {
                 item(key = "namida_playlists") {
                     NamidaSectionHeader(
@@ -604,6 +617,7 @@ fun NamidaMusicHomeScreen(
             colors = colors,
             repository = repository,
             onDismiss = { menuTrack = null },
+            onAddToPlaylist = menuTrack?.let { t -> { addToPlaylistTrack = t } },
             onPlayNext = {
                 menuTrack?.let {
                     engine.playNextInQueue(it)
@@ -626,6 +640,16 @@ fun NamidaMusicHomeScreen(
                         )
                     }
                 }
+            },
+        )
+
+        MusicAddToPlaylistSheet(
+            track = addToPlaylistTrack,
+            repository = repository,
+            colors = colors,
+            onDismiss = { addToPlaylistTrack = null },
+            onFavoriteToggled = { fav ->
+                addToPlaylistTrack?.let { engine.updateTrackFavoriteLocally(it.guid, fav) }
             },
         )
     }

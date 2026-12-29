@@ -33,11 +33,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -76,15 +80,21 @@ import com.anibox.core.model.MusicPlaylist
 import com.anibox.core.model.MusicSearchResult
 import com.anibox.core.model.MusicTrack
 import com.anibox.core.model.MusicTrackSource
+import com.anibox.mobile.music.data.LocalMusicPlaylistEntry
+import com.anibox.mobile.music.data.LocalMusicPlaylistStore
 import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.ui.components.AniBoxToast
+import com.anibox.mobile.ui.music.components.MusicAddToPlaylistSheet
+import com.anibox.mobile.ui.music.components.MusicCreatePlaylistDialog
+import com.anibox.mobile.ui.music.components.MusicImportPlaylistDialog
 import com.anibox.mobile.ui.music.components.NamidaAlbumCard
 import com.anibox.mobile.ui.music.components.NamidaChip
 import com.anibox.mobile.ui.music.components.NamidaMultiArtworkGrid
-import com.anibox.mobile.ui.music.components.NamidaOnlineShowcaseSection
+import com.anibox.mobile.ui.music.components.NamidaOnlineSourceBanner
 import com.anibox.mobile.ui.music.components.NamidaTrackTile
 import com.anibox.mobile.ui.music.components.YumaCoverImage
+import com.anibox.mobile.ui.music.components.resolveTrackCoverForUi
 import com.anibox.mobile.ui.music.player.namida.NamidaTrackActionDialog
 import com.anibox.mobile.ui.music.theme.NamidaColorScheme
 import com.anibox.mobile.ui.music.theme.NamidaDimens
@@ -96,7 +106,6 @@ import kotlinx.coroutines.launch
 
 private enum class NamidaLibraryTab(val label: String, val icon: ImageVector) {
     PLAYLISTS("歌单", Icons.Rounded.QueueMusic),
-    TRACKS("曲目", Icons.Rounded.MusicNote),
     ALBUMS("专辑", Icons.Rounded.Album),
     ARTISTS("歌手", Icons.Rounded.Person),
 }
@@ -130,6 +139,7 @@ fun NamidaMusicLibraryScreen(
     val scope = rememberCoroutineScope()
     val session by repository.sessionStore.session.collectAsState()
     val playbackState by engine.state.collectAsState()
+    val localPlaylistsSnap by repository.localPlaylists.state.collectAsState()
     val nasRev by NasServiceStore.configRevision.collectAsState()
 
     var snapshot by remember { mutableStateOf(MusicHomeSnapshot()) }
@@ -141,6 +151,10 @@ fun NamidaMusicLibraryScreen(
     var searching by remember { mutableStateOf(false) }
     var searchResult by remember { mutableStateOf(MusicSearchResult()) }
     var menuTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var addToPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var editingPlaylist by remember { mutableStateOf<LocalMusicPlaylistEntry?>(null) }
+    var showImportPlaylist by remember { mutableStateOf(false) }
 
     LaunchedEffect(session?.musicToken, session?.server, refreshSignal, nasRev) {
         snapshot = repository.loadHomeSnapshot()
@@ -160,7 +174,14 @@ fun NamidaMusicLibraryScreen(
     }
 
     val isSearching = searchQuery.trim().isNotEmpty()
-    val combinedPlaylists = remember(snapshot) { snapshot.onlinePlaylists + snapshot.playlists }
+    val mergedFavoriteTracks = remember(localPlaylistsSnap, snapshot.favoriteTracks) {
+        (localPlaylistsSnap.favorites.tracks + snapshot.favoriteTracks).distinctBy { it.guid }
+    }
+    val favTotalCount = remember(mergedFavoriteTracks, snapshot.totalFavorites) {
+        maxOf(mergedFavoriteTracks.size, snapshot.totalFavorites)
+    }
+    val userLocalPlaylists = localPlaylistsSnap.userPlaylists
+    val externalPlaylists = remember(snapshot) { snapshot.onlinePlaylists + snapshot.playlists }
     val allTracksPreview = remember(snapshot) {
         (snapshot.allTracksPreview + snapshot.recentTracks).filter { it.hasResolvedTitle }.distinctBy { it.guid }
     }
@@ -197,7 +218,13 @@ fun NamidaMusicLibraryScreen(
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
+                    // 右上角合并「在线音乐源 + 账号副标题 + 源设置入口」为一体的精致浅蓝玻璃胶囊
                     val statusShape = RoundedCornerShape(12.dp)
+                    val onlineSub = when {
+                        snapshot.onlineNeteaseNickname.isNotBlank() -> "网易云 ${snapshot.onlineNeteaseNickname}"
+                        snapshot.onlineSourceReady && snapshot.onlineSourceLabel.isNotBlank() -> snapshot.onlineSourceLabel
+                        else -> ""
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -206,21 +233,36 @@ fun NamidaMusicLibraryScreen(
                             .clip(statusShape)
                             .background(colors.cardElevated)
                             .border(0.8.dp, colors.glassBorder, statusShape)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 10.dp, vertical = if (onlineSub.isNotBlank()) 4.dp else 6.dp),
                     ) {
                         Icon(
                             imageVector = if (snapshot.onlineSourceReady) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
                             contentDescription = null,
                             tint = if (snapshot.onlineSourceReady) Color(0xFF2B9A66) else colors.icon,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(16.dp),
                         )
-                        Text(
-                            text = if (snapshot.onlineSourceReady) "音乐源已连" else "接入音乐源",
-                            fontFamily = NamidaLexendFont,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.5.sp,
-                            color = colors.textLarge,
-                        )
+                        Column {
+                            Text(
+                                text = if (snapshot.onlineSourceReady) "在线音乐源" else "接入音乐源",
+                                fontFamily = NamidaLexendFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.5.sp,
+                                lineHeight = 13.5.sp,
+                                color = colors.textLarge,
+                                maxLines = 1,
+                            )
+                            if (onlineSub.isNotBlank()) {
+                                Text(
+                                    text = onlineSub,
+                                    fontFamily = NamidaLexendFont,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 11.5.sp,
+                                    color = colors.textSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -236,36 +278,27 @@ fun NamidaMusicLibraryScreen(
                     enter = fadeIn(tween(200)),
                     exit = fadeOut(tween(140)),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NamidaHotKeywordsRow(
-                            colors = colors,
-                            onSelectKeyword = { kw ->
-                                searchQuery = kw
-                                submittedNonce++
-                            },
-                        )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            items(NamidaLibraryTab.entries) { tab ->
-                                NamidaChip(
-                                    text = tab.label,
-                                    leadingIcon = tab.icon,
-                                    selected = activeTab == tab,
-                                    colors = colors,
-                                    onClick = { activeTab = tab },
-                                )
-                            }
-                            item {
-                                NamidaChip(
-                                    text = "文件夹",
-                                    leadingIcon = Icons.Rounded.Folder,
-                                    selected = false,
-                                    colors = colors,
-                                    onClick = onOpenFolders,
-                                )
-                            }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(NamidaLibraryTab.entries) { tab ->
+                            NamidaChip(
+                                text = tab.label,
+                                leadingIcon = tab.icon,
+                                selected = activeTab == tab,
+                                colors = colors,
+                                onClick = { activeTab = tab },
+                            )
+                        }
+                        item {
+                            NamidaChip(
+                                text = "文件夹",
+                                leadingIcon = Icons.Rounded.Folder,
+                                selected = false,
+                                colors = colors,
+                                onClick = onOpenFolders,
+                            )
                         }
                     }
                 }
@@ -336,92 +369,138 @@ fun NamidaMusicLibraryScreen(
                         ) {
                             when (tab) {
                                 NamidaLibraryTab.PLAYLISTS -> {
+                                    // 仅保留「最近播放 | 全部曲目」两格轻盈玻璃快捷卡（已去掉冗余的「我喜欢」与「文件夹」两格，且在线音乐源已合并至右上角）
                                     item(key = "nlib_default_cards") {
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 14.dp, vertical = 2.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            ) {
-                                                NamidaDefaultPlaylistCard(
-                                                    icon = Icons.Rounded.History,
-                                                    title = "最近播放",
-                                                    countText = snapshot.recentTracks.size.toString(),
-                                                    tint = Color(0xFF5C7CFA),
-                                                    colors = colors,
-                                                    onClick = onOpenHistory,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                                NamidaDefaultPlaylistCard(
-                                                    icon = Icons.Rounded.EmojiEvents,
-                                                    title = "全部曲目",
-                                                    countText = snapshot.totalTracks.takeIf { it > 0 }?.toString()
-                                                        ?: allTracksPreview.size.toString(),
-                                                    tint = Color(0xFF2B9A66),
-                                                    colors = colors,
-                                                    onClick = onOpenAllTracks,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                            }
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            ) {
-                                                NamidaDefaultPlaylistCard(
-                                                    icon = Icons.Rounded.Favorite,
-                                                    title = "我喜欢",
-                                                    countText = "",
-                                                    tint = Color(0xFFE5486D),
-                                                    colors = colors,
-                                                    onClick = onOpenFavorites,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                                NamidaDefaultPlaylistCard(
-                                                    icon = Icons.Rounded.Folder,
-                                                    title = "文件夹",
-                                                    countText = "",
-                                                    tint = Color(0xFF3E63DD),
-                                                    colors = colors,
-                                                    onClick = onOpenFolders,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    // 在线音乐源聚合榜单展示区块（由首页迁入媒体库统一收口）
-                                    if (snapshot.onlineSourceReady || snapshot.onlineHotTracks.isNotEmpty()) {
-                                        item(key = "nlib_online_showcase") {
-                                            NamidaOnlineShowcaseSection(
-                                                snapshot = snapshot,
-                                                activeTrackGuid = playbackState.currentTrack?.guid,
-                                                repository = repository,
+                                            NamidaDefaultPlaylistCard(
+                                                icon = Icons.Rounded.History,
+                                                title = "最近播放",
+                                                countText = snapshot.recentTracks.size.toString(),
+                                                tint = Color(0xFF5C7CFA),
                                                 colors = colors,
-                                                onPlayQueue = { tracks, startIndex, sourceTitle ->
-                                                    engine.playQueue(tracks, startIndex, sourceTitle = sourceTitle)
-                                                    onExpandPlayer()
-                                                },
-                                                onSaveToNas = { track ->
-                                                    scope.launch {
-                                                        AniBoxToast.show("正在转存至 NAS：${track.displayTitle}")
-                                                        repository.saveOnlineTrackToNas(track).fold(
-                                                            onSuccess = { saved -> AniBoxToast.show("已存至 NAS 曲库：$saved") },
-                                                            onFailure = { err -> AniBoxToast.show("转存失败：${err.message}") },
-                                                        )
-                                                    }
-                                                },
-                                                onOpenSourceSettings = onOpenMusicOnlineSettings,
+                                                onClick = onOpenHistory,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            NamidaDefaultPlaylistCard(
+                                                icon = Icons.Rounded.EmojiEvents,
+                                                title = "全部曲目",
+                                                countText = snapshot.totalTracks.takeIf { it > 0 }?.toString()
+                                                    ?: allTracksPreview.size.toString(),
+                                                tint = Color(0xFF2B9A66),
+                                                colors = colors,
+                                                onClick = onOpenAllTracks,
+                                                modifier = Modifier.weight(1f),
                                             )
                                         }
                                     }
 
+                                    // 默认置顶「我喜欢的」歌单大卡片（参照网易云音乐「我喜欢的音乐」，无需登录即可用并融合飞牛红心）
+                                    item(key = "nlib_default_favorites_pl") {
+                                        val favCovers = remember(mergedFavoriteTracks) {
+                                            mergedFavoriteTracks.mapNotNull { resolveTrackCoverForUi(it) }.take(4)
+                                        }
+                                        val cardShape = RoundedCornerShape(14.dp)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp)
+                                                .yumaClickable(pressedScale = 0.985f, onClick = onOpenFavorites)
+                                                .clip(cardShape)
+                                                .background(colors.cardElevated)
+                                                .border(0.9.dp, colors.glassBorder, cardShape)
+                                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(NamidaDimens.PlaylistThumbSize)
+                                                    .clip(RoundedCornerShape(12.dp)),
+                                            ) {
+                                                if (favCovers.isNotEmpty()) {
+                                                    NamidaMultiArtworkGrid(
+                                                        repository = repository,
+                                                        coverIds = favCovers,
+                                                        size = NamidaDimens.PlaylistThumbSize,
+                                                        colors = colors,
+                                                        cornerRadius = 12.dp,
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .background(Color(0x55E5486D)),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Favorite,
+                                                            contentDescription = null,
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(26.dp),
+                                                        )
+                                                    }
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .background(
+                                                                Brush.linearGradient(
+                                                                    listOf(Color(0xFFFF6B8B), Color(0xFFE5486D)),
+                                                                ),
+                                                            ),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Favorite,
+                                                            contentDescription = null,
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(26.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "我喜欢的",
+                                                    fontFamily = NamidaLexendFont,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 15.sp,
+                                                    color = colors.textLarge,
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = if (favTotalCount > 0) "$favTotalCount 首曲目" else "点亮任意歌曲红心即自动收入",
+                                                    fontFamily = NamidaLexendFont,
+                                                    fontSize = 12.sp,
+                                                    color = colors.textSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            if (mergedFavoriteTracks.isNotEmpty()) {
+                                                NamidaChip(
+                                                    text = "播放",
+                                                    selected = true,
+                                                    leadingIcon = Icons.Rounded.PlayArrow,
+                                                    colors = colors,
+                                                    onClick = {
+                                                        engine.playQueue(mergedFavoriteTracks, 0, sourceTitle = "我喜欢的")
+                                                        onExpandPlayer()
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // 自建歌单管理头（统计 + 新建 + 导入）
                                     item(key = "nlib_pl_count") {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 14.dp, vertical = 2.dp),
@@ -437,7 +516,7 @@ fun NamidaMusicLibraryScreen(
                                             ) {
                                                 Icon(Icons.Rounded.LibraryMusic, null, tint = colors.iconTinted, modifier = Modifier.size(15.dp))
                                                 Text(
-                                                    text = "${combinedPlaylists.size} 个歌单",
+                                                    text = "歌单（${userLocalPlaylists.size + externalPlaylists.size}）",
                                                     fontFamily = NamidaLexendFont,
                                                     fontWeight = FontWeight.SemiBold,
                                                     fontSize = 12.sp,
@@ -445,19 +524,41 @@ fun NamidaMusicLibraryScreen(
                                                 )
                                             }
                                             Spacer(modifier = Modifier.weight(1f))
-                                            if (session?.isValid != true) {
-                                                NamidaChip(
-                                                    text = "登录飞牛",
-                                                    selected = true,
-                                                    colors = colors,
-                                                    onClick = onOpenLogin,
-                                                )
-                                            }
+                                            NamidaChip(
+                                                text = "新建",
+                                                leadingIcon = Icons.Rounded.Add,
+                                                selected = true,
+                                                colors = colors,
+                                                onClick = { showCreatePlaylist = true },
+                                            )
+                                            NamidaChip(
+                                                text = "导入",
+                                                leadingIcon = Icons.Rounded.FileDownload,
+                                                selected = false,
+                                                colors = colors,
+                                                onClick = { showImportPlaylist = true },
+                                            )
                                         }
                                     }
 
-                                    if (combinedPlaylists.isNotEmpty()) {
-                                        items(combinedPlaylists, key = { "nlib_pl_${it.guid}" }) { pl ->
+                                    if (userLocalPlaylists.isNotEmpty()) {
+                                        items(userLocalPlaylists, key = { "nlib_local_${it.guid}" }) { entry ->
+                                            NamidaLocalPlaylistRow(
+                                                entry = entry,
+                                                repository = repository,
+                                                colors = colors,
+                                                onClick = { onOpenPlaylist(entry.toMusicPlaylist()) },
+                                                onRename = { editingPlaylist = entry },
+                                                onDelete = {
+                                                    repository.localPlaylists.deletePlaylist(entry.guid)
+                                                    AniBoxToast.show("已删除歌单「${entry.name}」")
+                                                },
+                                            )
+                                        }
+                                    }
+
+                                    if (externalPlaylists.isNotEmpty()) {
+                                        items(externalPlaylists, key = { "nlib_pl_${it.guid}" }) { pl ->
                                             NamidaPlaylistTileRow(
                                                 playlist = pl,
                                                 repository = repository,
@@ -465,111 +566,24 @@ fun NamidaMusicLibraryScreen(
                                                 onClick = { onOpenPlaylist(pl) },
                                             )
                                         }
-                                    } else {
+                                    }
+
+                                    if (userLocalPlaylists.isEmpty() && externalPlaylists.isEmpty()) {
                                         item(key = "nlib_pl_empty") {
                                             Box(
-                                                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Text(
-                                                    text = "暂无歌单，可在飞牛音乐创建或通过 Web 端导入网易云/QQ歌单",
+                                                    text = "点击上方「新建」创建个人歌单，或「导入」网易云 / QQ / 文本歌单",
                                                     fontFamily = NamidaLexendFont,
-                                                    fontSize = 12.5.sp,
+                                                    fontSize = 12.sp,
                                                     color = colors.textSmall,
                                                     textAlign = TextAlign.Center,
                                                     modifier = Modifier.padding(horizontal = 24.dp),
                                                 )
                                             }
                                         }
-                                    }
-                                }
-
-                                NamidaLibraryTab.TRACKS -> {
-                                    item(key = "nlib_tracks_bar") {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 2.dp),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(36.dp)
-                                                    .yumaClickable(pressedScale = 0.90f) {
-                                                        if (allTracksPreview.isNotEmpty()) {
-                                                            engine.playQueue(allTracksPreview.shuffled(), 0, sourceTitle = "全部曲目")
-                                                            onExpandPlayer()
-                                                        }
-                                                    }
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(colors.card)
-                                                    .border(0.8.dp, colors.glassBorder, RoundedCornerShape(10.dp)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(Icons.Rounded.Shuffle, "随机播放", tint = colors.iconTinted, modifier = Modifier.size(18.dp))
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(36.dp)
-                                                    .yumaClickable(pressedScale = 0.90f) {
-                                                        if (allTracksPreview.isNotEmpty()) {
-                                                            engine.playQueue(allTracksPreview, 0, sourceTitle = "全部曲目")
-                                                            onExpandPlayer()
-                                                        }
-                                                    }
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(colors.card)
-                                                    .border(0.8.dp, colors.glassBorder, RoundedCornerShape(10.dp)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(Icons.Rounded.PlayArrow, "顺序播放", tint = colors.iconTinted, modifier = Modifier.size(20.dp))
-                                            }
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                                modifier = Modifier
-                                                    .yumaClickable(onClick = onOpenAllTracks)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(colors.card)
-                                                    .border(0.8.dp, colors.glassBorder, RoundedCornerShape(10.dp))
-                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                            ) {
-                                                Icon(Icons.Rounded.MusicNote, null, tint = colors.primary, modifier = Modifier.size(15.dp))
-                                                Text(
-                                                    text = "${snapshot.totalTracks.takeIf { it > 0 } ?: allTracksPreview.size} 首曲目",
-                                                    fontFamily = NamidaLexendFont,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 12.sp,
-                                                    color = colors.textLarge,
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    itemsIndexed(allTracksPreview, key = { idx, t -> "nlib_tr_${idx}_${t.guid}" }) { idx, track ->
-                                        NamidaTrackTile(
-                                            track = track,
-                                            repository = repository,
-                                            colors = colors,
-                                            isActive = playbackState.currentTrack?.guid == track.guid,
-                                            isPlaying = playbackState.isPlaying,
-                                            onToggleFavorite = if (track.source == MusicTrackSource.FN_NAS) {
-                                                {
-                                                    scope.launch {
-                                                        repository.toggleFavorite(track).onSuccess { fav ->
-                                                            engine.updateTrackFavoriteLocally(track.guid, fav)
-                                                            AniBoxToast.show(if (fav) "已添加到我喜欢" else "已取消喜欢")
-                                                        }
-                                                    }
-                                                }
-                                            } else null,
-                                            onMoreClick = { menuTrack = track },
-                                            onClick = {
-                                                engine.playQueue(allTracksPreview, idx, sourceTitle = "全部曲目")
-                                                onExpandPlayer()
-                                            },
-                                        )
                                     }
                                 }
 
@@ -653,6 +667,7 @@ fun NamidaMusicLibraryScreen(
             colors = colors,
             repository = repository,
             onDismiss = { menuTrack = null },
+            onAddToPlaylist = menuTrack?.let { t -> { addToPlaylistTrack = t } },
             onPlayNext = {
                 menuTrack?.let {
                     engine.playNextInQueue(it)
@@ -677,6 +692,131 @@ fun NamidaMusicLibraryScreen(
                 }
             },
         )
+
+        MusicAddToPlaylistSheet(
+            track = addToPlaylistTrack,
+            repository = repository,
+            colors = colors,
+            onDismiss = { addToPlaylistTrack = null },
+            onFavoriteToggled = { fav ->
+                addToPlaylistTrack?.let { engine.updateTrackFavoriteLocally(it.guid, fav) }
+            },
+        )
+
+        MusicCreatePlaylistDialog(
+            visible = showCreatePlaylist,
+            colors = colors,
+            onDismiss = { showCreatePlaylist = false },
+            onConfirm = { name, desc ->
+                val created = repository.localPlaylists.createPlaylist(name = name, description = desc)
+                showCreatePlaylist = false
+                AniBoxToast.show("已创建歌单「${created.name}」")
+            },
+        )
+
+        MusicCreatePlaylistDialog(
+            visible = editingPlaylist != null,
+            colors = colors,
+            initialTitle = editingPlaylist?.name.orEmpty(),
+            initialDescription = editingPlaylist?.description.orEmpty(),
+            dialogTitle = "编辑歌单",
+            confirmLabel = "保存",
+            onDismiss = { editingPlaylist = null },
+            onConfirm = { name, desc ->
+                editingPlaylist?.let { target ->
+                    repository.localPlaylists.renamePlaylist(target.guid, name, desc)
+                    AniBoxToast.show("已更新歌单「$name」")
+                }
+                editingPlaylist = null
+            },
+        )
+
+        MusicImportPlaylistDialog(
+            visible = showImportPlaylist,
+            repository = repository,
+            colors = colors,
+            onDismiss = { showImportPlaylist = false },
+            onImported = { created ->
+                onOpenPlaylist(created.toMusicPlaylist())
+            },
+        )
+    }
+}
+
+@Composable
+private fun NamidaLocalPlaylistRow(
+    entry: LocalMusicPlaylistEntry,
+    repository: MusicRepository,
+    colors: NamidaColorScheme,
+    onClick: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val covers = remember(entry) {
+        buildList {
+            if (entry.coverUrl.isNotBlank()) add(entry.coverUrl)
+            entry.tracks.forEach { t -> resolveTrackCoverForUi(t)?.let { add(it) } }
+        }.take(4)
+    }
+    val rowShape = RoundedCornerShape(12.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .yumaClickable(pressedScale = 0.985f, onClick = onClick)
+            .clip(rowShape)
+            .background(colors.card)
+            .border(0.8.dp, colors.glassBorder, rowShape)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        NamidaMultiArtworkGrid(
+            repository = repository,
+            coverIds = covers,
+            size = NamidaDimens.PlaylistThumbSize,
+            colors = colors,
+            cornerRadius = 10.dp,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.name,
+                fontFamily = NamidaLexendFont,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.5.sp,
+                color = colors.textLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            val tag = if (entry.isCustomImported) "导入歌单" else "自建歌单"
+            Text(
+                text = "${entry.tracks.size} 首曲目  $tag",
+                fontFamily = NamidaLexendFont,
+                fontSize = 12.sp,
+                color = colors.textSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .yumaClickable(pressedScale = 0.88f, onClick = onRename)
+                .clip(CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Edit, "编辑歌单", tint = colors.icon.copy(alpha = 0.72f), modifier = Modifier.size(17.dp))
+        }
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .yumaClickable(pressedScale = 0.88f, onClick = onDelete)
+                .clip(CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.DeleteOutline, "删除歌单", tint = Color(0xFFE5484D).copy(alpha = 0.78f), modifier = Modifier.size(18.dp))
+        }
     }
 }
 

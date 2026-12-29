@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
@@ -115,6 +116,7 @@ fun YumaPlayerOptionsOverlay(
     vibrant: Color,
     darkMuted: Color,
     engine: MusicPlaybackEngine,
+    onAddToPlaylist: () -> Unit,
     onSaveOnlineTrack: (() -> Unit)?,
     onSwitchToNamida: () -> Unit,
     onDismiss: () -> Unit,
@@ -229,6 +231,10 @@ fun YumaPlayerOptionsOverlay(
                         onOpenSpeed = { screen = YumaMenuScreen.SPEED_PITCH },
                         onOpenCustomization = { screen = YumaMenuScreen.CUSTOMIZATION },
                         onOpenDetails = { screen = YumaMenuScreen.DETAILS },
+                        onAddToPlaylist = {
+                            onDismiss()
+                            onAddToPlaylist()
+                        },
                         onSaveToNas = {
                             onDismiss()
                             onSaveOnlineTrack?.invoke()
@@ -306,6 +312,7 @@ private fun YumaMainOptionsContent(
     onOpenSpeed: () -> Unit,
     onOpenCustomization: () -> Unit,
     onOpenDetails: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     onSaveToNas: () -> Unit,
     onCopyInfo: () -> Unit,
     onSwitchToNamida: () -> Unit,
@@ -372,16 +379,23 @@ private fun YumaMainOptionsContent(
             )
         }
 
-        // 4 格快捷按钮行（1:1 对齐 MenuQuickActionButton 行）
+        // 快捷按钮行（收藏到歌单 / 切 Namida / 存至 NAS / 音轨详情）
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             YumaQuickActionButton(
+                icon = Icons.Rounded.PlaylistAdd,
+                label = "加歌单",
+                accent = vibrant,
+                highlighted = true,
+                onClick = onAddToPlaylist,
+                modifier = Modifier.weight(1f),
+            )
+            YumaQuickActionButton(
                 icon = Icons.Rounded.SwapHoriz,
                 label = "切 Namida",
                 accent = vibrant,
-                highlighted = true,
                 onClick = onSwitchToNamida,
                 modifier = Modifier.weight(1f),
             )
@@ -393,14 +407,15 @@ private fun YumaMainOptionsContent(
                     onClick = onSaveToNas,
                     modifier = Modifier.weight(1f),
                 )
+            } else {
+                YumaQuickActionButton(
+                    icon = Icons.Rounded.Share,
+                    label = "复制信息",
+                    accent = vibrant,
+                    onClick = onCopyInfo,
+                    modifier = Modifier.weight(1f),
+                )
             }
-            YumaQuickActionButton(
-                icon = Icons.Rounded.Share,
-                label = "复制信息",
-                accent = vibrant,
-                onClick = onCopyInfo,
-                modifier = Modifier.weight(1f),
-            )
             YumaQuickActionButton(
                 icon = Icons.Rounded.Info,
                 label = "音轨详情",

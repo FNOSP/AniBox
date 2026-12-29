@@ -59,10 +59,12 @@ import com.anibox.core.model.MusicAlbum
 import com.anibox.core.model.MusicFolderEntry
 import com.anibox.core.model.MusicTrack
 import com.anibox.core.model.MusicTrackSource
+import com.anibox.mobile.music.data.LocalMusicPlaylistStore
 import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.components.AtmosphereBackground
+import com.anibox.mobile.ui.music.components.MusicAddToPlaylistSheet
 import com.anibox.mobile.ui.music.components.NamidaAlbumCard
 import com.anibox.mobile.ui.music.components.NamidaMultiArtworkGrid
 import com.anibox.mobile.ui.music.components.NamidaSectionHeader
@@ -108,6 +110,7 @@ fun NamidaMusicDetailScreen(
 
     val scope = rememberCoroutineScope()
     val playbackState by engine.state.collectAsState()
+    val localPlaylistsSnap by repository.localPlaylists.state.collectAsState()
 
     var title by remember(page) {
         mutableStateOf(
@@ -145,8 +148,19 @@ fun NamidaMusicDetailScreen(
     var artistAlbums by remember(page) { mutableStateOf<List<MusicAlbum>>(emptyList()) }
     var loading by remember(page) { mutableStateOf(true) }
     var menuTrack by remember { mutableStateOf<MusicTrack?>(null) }
+    var addToPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
 
-    LaunchedEffect(page) {
+    val activeLocalPlaylistGuid = remember(page) {
+        when {
+            page is MusicDetailPage.Playlist && LocalMusicPlaylistStore.isLocalPlaylistGuid(page.playlist.guid) ->
+                page.playlist.guid
+            page is MusicDetailPage.Collection && page.kind == CollectionKind.FAVORITES ->
+                LocalMusicPlaylistStore.FAVORITES_GUID
+            else -> null
+        }
+    }
+
+    LaunchedEffect(page, localPlaylistsSnap) {
         loading = true
         when (page) {
             is MusicDetailPage.Album -> {
@@ -430,23 +444,22 @@ fun NamidaMusicDetailScreen(
                 }
 
                 itemsIndexed(tracks, key = { idx, t -> "nd_tr_${idx}_${t.guid}" }) { idx, track ->
+                    val isFav = track.isFavorite || localPlaylistsSnap.isFavorite(track.guid)
                     NamidaTrackTile(
-                        track = track,
+                        track = track.copy(isFavorite = isFav),
                         repository = repository,
                         colors = colors,
                         isActive = playbackState.currentTrack?.guid == track.guid,
                         isPlaying = playbackState.isPlaying,
                         trackNumber = if (page is MusicDetailPage.Album) idx + 1 else null,
-                        onToggleFavorite = if (track.source == MusicTrackSource.FN_NAS) {
-                            {
-                                scope.launch {
-                                    repository.toggleFavorite(track).onSuccess { fav ->
-                                        engine.updateTrackFavoriteLocally(track.guid, fav)
-                                        AniBoxToast.show(if (fav) "已添加到我喜欢" else "已取消喜欢")
-                                    }
+                        onToggleFavorite = {
+                            scope.launch {
+                                repository.toggleFavorite(track).onSuccess { fav ->
+                                    engine.updateTrackFavoriteLocally(track.guid, fav)
+                                    AniBoxToast.show(if (fav) "已加入「我喜欢的」" else "已从「我喜欢的」移除")
                                 }
                             }
-                        } else null,
+                        },
                         onSaveToNas = if (track.source == MusicTrackSource.ONLINE_SERVER) {
                             {
                                 scope.launch {
@@ -473,6 +486,24 @@ fun NamidaMusicDetailScreen(
             colors = colors,
             repository = repository,
             onDismiss = { menuTrack = null },
+            onAddToPlaylist = menuTrack?.let { t -> { addToPlaylistTrack = t } },
+            onRemoveFromPlaylist = if (activeLocalPlaylistGuid != null && menuTrack != null) {
+                {
+                    val target = menuTrack
+                    if (target != null) {
+                        if (activeLocalPlaylistGuid == LocalMusicPlaylistStore.FAVORITES_GUID) {
+                            scope.launch {
+                                repository.toggleFavorite(target)
+                                engine.updateTrackFavoriteLocally(target.guid, false)
+                                AniBoxToast.show("已从「我喜欢的」移出")
+                            }
+                        } else {
+                            repository.localPlaylists.removeTrackFromPlaylist(activeLocalPlaylistGuid, target.guid)
+                            AniBoxToast.show("已从「$title」移出")
+                        }
+                    }
+                }
+            } else null,
             onPlayNext = {
                 menuTrack?.let {
                     engine.playNextInQueue(it)
@@ -495,6 +526,16 @@ fun NamidaMusicDetailScreen(
                         )
                     }
                 }
+            },
+        )
+
+        MusicAddToPlaylistSheet(
+            track = addToPlaylistTrack,
+            repository = repository,
+            colors = colors,
+            onDismiss = { addToPlaylistTrack = null },
+            onFavoriteToggled = { fav ->
+                addToPlaylistTrack?.let { engine.updateTrackFavoriteLocally(it.guid, fav) }
             },
         )
     }

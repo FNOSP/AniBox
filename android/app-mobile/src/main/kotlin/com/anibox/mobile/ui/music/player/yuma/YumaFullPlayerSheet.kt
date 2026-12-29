@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -111,7 +112,9 @@ import com.anibox.mobile.music.data.MusicRepository
 import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.music.playback.MusicPlaybackState
 import com.anibox.mobile.ui.components.AniBoxToast
+import com.anibox.mobile.ui.music.components.MusicAddToPlaylistSheet
 import com.anibox.mobile.ui.music.components.YumaCoverImage
+import com.anibox.mobile.ui.music.theme.rememberAniBoxMusicGlassColors
 import com.anibox.mobile.ui.music.theme.MusicPlayerStyle
 import com.anibox.mobile.ui.music.theme.MusicPlayerUiSettings
 import com.anibox.mobile.ui.music.theme.MusicUiPreferences
@@ -149,9 +152,11 @@ fun YumaCompletePlayerSheet(
     val state by engine.state.collectAsState()
     val positionMs by engine.positionMs.collectAsState()
     val uiSettings by MusicUiPreferences.settings.collectAsState()
+    val localPlaylistsSnap by repository.localPlaylists.state.collectAsState()
 
     var activePane by remember { mutableStateOf(YumaPlayerPane.COVER) }
     var optionsMenuScreen by remember { mutableStateOf<YumaMenuScreen?>(null) }
+    var showAddToPlaylist by remember { mutableStateOf(false) }
 
     BackHandler {
         when {
@@ -279,6 +284,7 @@ fun YumaCompletePlayerSheet(
             when (pane) {
                 YumaPlayerPane.COVER -> YumaCoverStage(
                     track = track,
+                    isFavorited = track.isFavorite || localPlaylistsSnap.isFavorite(track.guid),
                     state = state,
                     positionMs = positionMs,
                     adjustedPosMs = adjustedPosMs,
@@ -292,6 +298,7 @@ fun YumaCompletePlayerSheet(
                     onOpenLyrics = { activePane = YumaPlayerPane.LYRICS },
                     onOpenQueue = { activePane = YumaPlayerPane.QUEUE },
                     onOpenOptions = { optionsMenuScreen = it },
+                    onOpenAddToPlaylist = { showAddToPlaylist = true },
                     onToggleImmersive = {
                         MusicUiPreferences.update(context) { it.copy(yumaImmersiveMode = !it.yumaImmersiveMode) }
                     },
@@ -334,6 +341,7 @@ fun YumaCompletePlayerSheet(
             vibrant = vibrant,
             darkMuted = darkMuted,
             engine = engine,
+            onAddToPlaylist = { showAddToPlaylist = true },
             onSaveOnlineTrack = if (track.source == MusicTrackSource.ONLINE_SERVER) {
                 {
                     scope.launch {
@@ -348,12 +356,22 @@ fun YumaCompletePlayerSheet(
             onSwitchToNamida = onSwitchToNamida,
             onDismiss = { optionsMenuScreen = null },
         )
+
+        // 深海蓝玻璃「收藏到歌单 / 新建歌单」底部抽屉
+        MusicAddToPlaylistSheet(
+            track = if (showAddToPlaylist) track else null,
+            repository = repository,
+            colors = rememberAniBoxMusicGlassColors(isDark = true),
+            onDismiss = { showAddToPlaylist = false },
+            onFavoriteToggled = { fav -> engine.updateTrackFavoriteLocally(track.guid, fav) },
+        )
     }
 }
 
 @Composable
 private fun YumaCoverStage(
     track: MusicTrack,
+    isFavorited: Boolean,
     state: MusicPlaybackState,
     positionMs: Long,
     adjustedPosMs: Long,
@@ -367,6 +385,7 @@ private fun YumaCoverStage(
     onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenOptions: (YumaMenuScreen) -> Unit,
+    onOpenAddToPlaylist: () -> Unit,
     onToggleImmersive: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -796,16 +815,30 @@ private fun YumaCoverStage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(42.dp)
+                            .yumaClickable(pressedScale = 0.86f, onClick = onOpenAddToPlaylist)
+                            .clip(CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlaylistAdd,
+                            contentDescription = "收藏到歌单",
+                            tint = Color.White.copy(alpha = 0.76f),
+                            modifier = Modifier.size(25.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
                             .yumaClickable(pressedScale = 0.85f, onClick = triggerFavorite)
                             .clip(CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "收藏",
-                            tint = if (track.isFavorite) vibrant else Color.White.copy(alpha = 0.62f),
-                            modifier = Modifier.size(30.dp),
+                            tint = if (isFavorited) Color(0xFFFF5C8A) else Color.White.copy(alpha = 0.62f),
+                            modifier = Modifier.size(29.dp),
                         )
                     }
                     if (isImmersive) {

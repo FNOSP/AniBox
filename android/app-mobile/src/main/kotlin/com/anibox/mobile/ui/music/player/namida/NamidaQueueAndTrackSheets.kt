@@ -46,7 +46,9 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.PlaylistRemove
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
@@ -328,6 +330,8 @@ fun NamidaTrackActionDialog(
     onPlayLast: () -> Unit,
     visualizerStyleLabel: String? = null,
     onCycleVisualizerStyle: (() -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
     onOpenSoundControl: (() -> Unit)? = null,
     onSwitchPlayerStyle: (() -> Unit)? = null,
     onSaveToNas: (() -> Unit)? = null,
@@ -442,6 +446,24 @@ fun NamidaTrackActionDialog(
                 HorizontalDivider(color = colors.divider.copy(alpha = 0.35f), thickness = 0.6.dp)
 
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    if (onAddToPlaylist != null) {
+                        NamidaDialogActionRow(
+                            icon = Icons.Rounded.PlaylistAdd,
+                            title = "收藏到歌单",
+                            subtitle = "添加到我喜欢的或自建歌单",
+                            colors = colors,
+                            onClick = { onDismiss(); onAddToPlaylist() },
+                        )
+                    }
+                    if (onRemoveFromPlaylist != null) {
+                        NamidaDialogActionRow(
+                            icon = Icons.Rounded.PlaylistRemove,
+                            title = "从当前歌单移出",
+                            subtitle = "仅从本歌单移除，不删除曲库文件",
+                            colors = colors,
+                            onClick = { onDismiss(); onRemoveFromPlaylist() },
+                        )
+                    }
                     if (onGoToAlbum != null && activeTrack.album.isNotBlank()) {
                         NamidaDialogActionRow(
                             icon = Icons.Rounded.Album,

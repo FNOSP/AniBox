@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -149,6 +150,7 @@ fun YumaCoverImage(
     sizePx: Int = 500,
     shape: Shape = RoundedCornerShape(YumaDimens.RadiusM),
     contentScale: ContentScale = ContentScale.Crop,
+    bleedCropScale: Float = 1.0f,
     accentFallback: Color = Color(0xFF24242C),
     onPaletteExtracted: ((MusicCoverPalette) -> Unit)? = null,
 ) {
@@ -169,16 +171,23 @@ fun YumaCoverImage(
         if (bmp != null) onPaletteExtracted?.invoke(pal)
     }
 
+    // 图片加载成功后绝不在底图画亮色背景，避免 Skia 圆角抗锯齿渗出四周白边
     Box(
         modifier = modifier
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        accentFallback.copy(alpha = 0.85f),
-                        lerp(accentFallback, Color.Black, 0.45f),
-                    ),
-                ),
+            .then(
+                if (bitmap == null) {
+                    Modifier.background(
+                        Brush.linearGradient(
+                            listOf(
+                                accentFallback.copy(alpha = 0.85f),
+                                lerp(accentFallback, Color.Black, 0.45f),
+                            ),
+                        ),
+                    )
+                } else {
+                    Modifier
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -188,7 +197,18 @@ fun YumaCoverImage(
                     bitmap = bmp.asImageBitmap(),
                     contentDescription = null,
                     contentScale = contentScale,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (bleedCropScale > 1.001f) {
+                                Modifier.graphicsLayer {
+                                    scaleX = bleedCropScale
+                                    scaleY = bleedCropScale
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
             } else {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -83,7 +83,6 @@ import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.music.playback.MusicPlaybackState
 import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.music.components.formatMusicDuration
-import com.anibox.mobile.ui.music.theme.MusicNotificationStyle
 import com.anibox.mobile.ui.music.theme.MusicPlayerStyle
 import com.anibox.mobile.ui.music.theme.MusicPlayerUiSettings
 import com.anibox.mobile.ui.music.theme.MusicUiPreferences
@@ -258,11 +257,6 @@ fun YumaPlayerOptionsOverlay(
                         vibrant = vibrant,
                         onBack = { screen = YumaMenuScreen.SETTINGS },
                         onUpdate = { transform -> MusicUiPreferences.update(context, transform) },
-                        onNotificationStyleChanged = { style ->
-                            MusicUiPreferences.setNotificationStyle(context, style)
-                            engine.refreshMediaNotification(force = true)
-                            AniBoxToast.show("通知栏已切换为「${style.label}」")
-                        },
                         onOpenAudioOutput = {
                             onDismiss()
                             onOpenAudioOutput()
@@ -445,7 +439,6 @@ private fun YumaCustomizationContent(
     vibrant: Color,
     onBack: () -> Unit,
     onUpdate: ((MusicPlayerUiSettings) -> MusicPlayerUiSettings) -> Unit,
-    onNotificationStyleChanged: (MusicNotificationStyle) -> Unit,
     onOpenAudioOutput: () -> Unit,
     onSwitchToNamida: () -> Unit,
 ) {
@@ -571,70 +564,28 @@ private fun YumaCustomizationContent(
         Spacer(modifier = Modifier.height(6.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        ) {
-            Text(
-                text = "通知栏控件样式",
-                fontFamily = YumaDotMatrixFont,
-                fontSize = 12.sp,
-                color = Color.White.copy(alpha = 0.65f),
-                modifier = Modifier.weight(1f),
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .yumaClickable(pressedScale = 0.94f, onClick = onOpenAudioOutput)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Headphones,
-                    contentDescription = "播放设备",
-                    tint = vibrant,
-                    modifier = Modifier.size(13.dp),
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "播放设备",
-                    fontFamily = YumaPoppinsFont,
-                    fontSize = 11.5.sp,
-                    color = Color.White.copy(alpha = 0.90f),
-                )
-            }
-        }
-
-        Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .yumaClickable(pressedScale = 0.96f, onClick = onOpenAudioOutput)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.White.copy(alpha = 0.08f))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
         ) {
-            MusicNotificationStyle.entries.forEach { nStyle ->
-                val selected = uiSettings.notificationStyle == nStyle
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(36.dp)
-                        .yumaClickable(pressedScale = 0.96f) {
-                            onNotificationStyleChanged(nStyle)
-                        }
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) vibrant else Color.Transparent),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = nStyle.label,
-                        fontFamily = YumaPoppinsFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        color = if (selected) Color(0xFF141416) else Color.White.copy(alpha = 0.80f),
-                    )
-                }
-            }
+            Icon(
+                imageVector = Icons.Rounded.Headphones,
+                contentDescription = "播放设备",
+                tint = vibrant,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "切换播放设备",
+                fontFamily = YumaPoppinsFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.5.sp,
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }

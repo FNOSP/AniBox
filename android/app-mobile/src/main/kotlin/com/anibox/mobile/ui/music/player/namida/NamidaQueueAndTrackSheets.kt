@@ -334,7 +334,6 @@ fun NamidaTrackActionDialog(
     onAddToPlaylist: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
     onOpenSoundControl: (() -> Unit)? = null,
-    notificationStyleLabel: String? = null,
     onOpenAudioOutput: (() -> Unit)? = null,
     onSwitchPlayerStyle: (() -> Unit)? = null,
     onSaveToNas: (() -> Unit)? = null,
@@ -524,9 +523,8 @@ fun NamidaTrackActionDialog(
                     if (onOpenAudioOutput != null) {
                         NamidaDialogActionRow(
                             icon = Icons.Rounded.Headphones,
-                            title = "播放设备与通知栏样式",
-                            subtitle = notificationStyleLabel?.let { "当前通知栏：$it（切换设备与皮肤）" }
-                                ?: "切换扬声器、蓝牙耳机与通知栏样式",
+                            title = "播放设备",
+                            subtitle = "切换扬声器、蓝牙与有线耳机",
                             colors = colors,
                             onClick = { onDismiss(); onOpenAudioOutput() },
                         )

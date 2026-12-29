@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="music_notif_text_primary">#FFF3F6FC</color>
+    <color name="music_notif_text_secondary">#B8E2E8F7</color>
+    <color name="music_notif_text_time">#99D4DCF0</color>
+    <color name="music_notif_icon_primary">#FFF3F6FC</color>
+    <color name="music_notif_icon_muted">#C8D8E2F5</color>
+    <color name="music_notif_icon_close">#99E2E8F7</color>
+    <color name="music_notif_pill_bg">#24FFFFFF</color>
+    <color name="music_notif_pill_stroke">#30FFFFFF</color>
+    <color name="music_notif_pill_text">#FFE6EEFF</color>
+    <color name="music_notif_progress_track">#30FFFFFF</color>
+    <color name="music_notif_accent">#FF6E91FF</color>
+</resources>

@@ -3,10 +3,10 @@
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="99dp" />
-            <solid android:color="#1A3E63DD" />
+            <solid android:color="@color/music_notif_pill_bg" />
             <stroke
                 android:width="0.7dp"
-                android:color="#2E3E63DD" />
+                android:color="@color/music_notif_pill_stroke" />
         </shape>
     </item>
 </ripple>

@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Usb
@@ -43,7 +42,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -64,15 +61,12 @@ import com.anibox.mobile.music.playback.MusicAudioOutputDevice
 import com.anibox.mobile.music.playback.MusicAudioOutputManager
 import com.anibox.mobile.music.playback.MusicPlaybackEngine
 import com.anibox.mobile.ui.components.AniBoxToast
-import com.anibox.mobile.ui.music.theme.MusicNotificationStyle
-import com.anibox.mobile.ui.music.theme.MusicUiPreferences
 import com.anibox.mobile.ui.theme.glasmioPressScale
 
 /**
- * Apple 液态玻璃零卡顿「播放输出设备与通知栏样式」切换面板：
- * - 点击通知栏卡片右上角设备胶囊或播放器内入口瞬间弹出，彻底替代模拟器卡死 4 秒的系统 MediaOutputDialog；
- * - 实时列出本机扬声器 / 蓝牙 / 有线耳机 / USB 音频设备，支持一键切换与媒体音量直调；
- * - 内置三套通知栏皮肤即时热切换（流光沉浸卡 / 冰川浅蓝卡 / 系统原生），切换后通知栏立刻刷新。
+ * Apple 液态玻璃零卡顿「播放设备」切换面板：
+ * - 点击通知栏设备胶囊或播放器内入口瞬间弹出，彻底替代模拟器卡死 4 秒的系统 MediaOutputDialog；
+ * - 专注音频输出路由（本机扬声器 / 蓝牙 / 有线耳机 / USB 音频）、媒体音量直调与系统蓝牙配对入口。
  */
 @Composable
 fun MusicAudioOutputSheet(
@@ -82,7 +76,6 @@ fun MusicAudioOutputSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val uiSettings by MusicUiPreferences.settings.collectAsState()
     var devices by remember { mutableStateOf<List<MusicAudioOutputDevice>>(emptyList()) }
     var volumeFraction by remember { mutableFloatStateOf(0.7f) }
 
@@ -160,7 +153,7 @@ fun MusicAudioOutputSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "播放设备与通知栏",
+                        text = "播放设备",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = primaryText,
@@ -186,7 +179,6 @@ fun MusicAudioOutputSheet(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // 1. 音频输出设备列表（零卡顿原生直读）
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     devices.forEach { dev ->
                         val active = dev.isActive
@@ -252,7 +244,6 @@ fun MusicAudioOutputSheet(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // 2. 媒体音量直调 + 蓝牙配对入口
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -308,93 +299,6 @@ fun MusicAudioOutputSheet(
                             fontWeight = FontWeight.Medium,
                             color = accentBlue,
                         )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 3. 通知栏控件皮肤三套即时热切换
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.NotificationsActive,
-                        contentDescription = null,
-                        tint = accentBlue,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "通知栏控件样式",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = primaryText,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    MusicNotificationStyle.entries.forEach { style ->
-                        val selected = uiSettings.notificationStyle == style
-                        val previewBrush = when (style) {
-                            MusicNotificationStyle.GLASS_AURORA -> Brush.linearGradient(
-                                listOf(Color(0xFF1D2844), Color(0xFF0E1320)),
-                            )
-                            MusicNotificationStyle.FROSTED_LIGHT -> Brush.linearGradient(
-                                listOf(Color(0xFFF6F9FF), Color(0xFFE3ECFE)),
-                            )
-                            MusicNotificationStyle.SYSTEM_NATIVE -> Brush.linearGradient(
-                                listOf(Color(0xFF394152), Color(0xFF252A36)),
-                            )
-                        }
-                        val labelColor = when {
-                            selected -> accentBlue
-                            else -> primaryText
-                        }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .weight(1f)
-                                .glasmioPressScale(0.95f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (selected) accentBlue.copy(alpha = if (isDark) 0.22f else 0.12f) else cardBg,
-                                )
-                                .border(
-                                    width = if (selected) 1.4.dp else 1.dp,
-                                    color = if (selected) accentBlue else borderCol,
-                                    shape = RoundedCornerShape(14.dp),
-                                )
-                                .clickable {
-                                    MusicUiPreferences.setNotificationStyle(context, style)
-                                    engine.refreshMediaNotification(force = true)
-                                    AniBoxToast.show("通知栏已切换为「${style.label}」")
-                                }
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(22.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(previewBrush)
-                                    .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(8.dp)),
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = style.label,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = labelColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
                 }
             }

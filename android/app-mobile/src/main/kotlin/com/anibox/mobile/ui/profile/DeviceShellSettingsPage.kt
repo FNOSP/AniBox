@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.ScreenLockRotation
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.mobile.R
+import com.anibox.mobile.app.LocalAppContainer
 import com.anibox.mobile.device.AniBoxHaptics
 import com.anibox.mobile.device.AppIconManager
 import com.anibox.mobile.device.AppIconVariant
@@ -75,6 +77,8 @@ import com.anibox.mobile.device.NavBarPlacement
 import com.anibox.mobile.device.PlayerSeekBarStyle
 import com.anibox.mobile.device.StatusBarTone
 import com.anibox.mobile.ui.home.styles.HomeStyle
+import com.anibox.mobile.ui.music.theme.MusicNotificationStyle
+import com.anibox.mobile.ui.music.theme.MusicUiPreferences
 import com.anibox.mobile.ui.player.StyledSeekBarCanvas
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
@@ -93,6 +97,7 @@ fun DeviceShellSettingsPage(
     val view = LocalView.current
     val palette = AniBoxColors.palette
     DeviceShellPrefStore.ensureLoaded(context)
+    MusicUiPreferences.ensureLoaded(context)
     val config by DeviceShellPrefStore.state.collectAsState()
     var activeIcon by remember { mutableStateOf(AppIconManager.currentVariant(context)) }
     var iconStatusHint by remember { mutableStateOf<String?>(null) }
@@ -475,8 +480,22 @@ fun DeviceShellSettingsPage(
         }
 
         Column {
+            val appContainer = LocalAppContainer.current
+            val musicUiSettings by MusicUiPreferences.settings.collectAsState()
             SettingsSectionTitle("系统通知")
             SettingsGroupCard {
+                SettingsGroupSegmentedRow(
+                    icon = Icons.Rounded.MusicNote,
+                    iconBgColor = Color(0xFF3E63DD),
+                    title = "音乐通知栏样式",
+                    options = MusicNotificationStyle.entries.map { it to it.label },
+                    selected = musicUiSettings.notificationStyle,
+                    onSelect = { style ->
+                        MusicUiPreferences.setNotificationStyle(context, style)
+                        appContainer?.musicPlaybackEngine?.refreshMediaNotification(force = true)
+                    },
+                )
+                SettingsCardDivider()
                 SettingsGroupSwitchRow(
                     icon = Icons.Rounded.NotificationsActive,
                     iconBgColor = Color(0xFFF5B724),

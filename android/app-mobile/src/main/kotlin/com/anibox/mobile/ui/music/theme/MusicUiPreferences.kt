@@ -112,20 +112,24 @@ enum class MusicHomeMode(val id: String, val label: String) {
 }
 
 /**
- * 音乐通知栏控件 UI 皮肤样式：
- * - [GLASS_AURORA]：沉浸流光封面玻璃卡片（封面实时柔光模糊底图 + 16dp 大圆角封面 + 极细圆角进度条 + 纯白圆形居中主控 5 键 + 零卡顿设备切换胶囊，默认）；
- * - [FROSTED_LIGHT]：冰川浅蓝磨砂玻璃卡片（与 AniBox 主界面同系浅蓝雾面 + 靛蓝居中主控 5 键）；
- * - [SYSTEM_NATIVE]：Android 系统原生 MediaStyle 媒体卡片。
+ * 音乐通知栏控件 UI 皮肤样式（全部单层原生融合，零套娃外框，统一在「设置 → 设备与交互 → 系统通知」中切换）：
+ * - [CLEAN_ADAPTIVE]：清透融合（默认），透明无框直接融入系统外层卡片，日夜双色自动适配，歌名满宽不截断；
+ * - [COLORIZED_ALBUM]：专辑染色，播放时整张外层通知卡片跟随专辑封面深邃取色无缝一体着色；
+ * - [SYSTEM_NATIVE]：系统原生 MediaStyle 媒体卡片。
  */
-enum class MusicNotificationStyle(val id: String, val label: String, val subtitle: String) {
-    GLASS_AURORA("glass_aurora", "流光沉浸卡", "封面氛围柔光玻璃 + 纯白主控圆球"),
-    FROSTED_LIGHT("frosted_light", "冰川浅蓝卡", "清透浅蓝磨砂 + 靛蓝主控圆球"),
-    SYSTEM_NATIVE("system_native", "系统原生", "使用系统默认 MediaStyle 媒体卡片"),
+enum class MusicNotificationStyle(val id: String, val label: String) {
+    CLEAN_ADAPTIVE("clean_adaptive", "清透融合"),
+    COLORIZED_ALBUM("colorized_album", "专辑染色"),
+    SYSTEM_NATIVE("system_native", "系统原生"),
     ;
 
     companion object {
-        fun fromId(raw: String?): MusicNotificationStyle =
-            entries.firstOrNull { it.id == raw?.trim()?.lowercase() } ?: GLASS_AURORA
+        fun fromId(raw: String?): MusicNotificationStyle = when (raw?.trim()?.lowercase()) {
+            "clean_adaptive", "frosted_light" -> CLEAN_ADAPTIVE
+            "colorized_album", "glass_aurora" -> COLORIZED_ALBUM
+            "system_native" -> SYSTEM_NATIVE
+            else -> CLEAN_ADAPTIVE
+        }
     }
 }
 
@@ -153,8 +157,8 @@ data class MusicPlayerUiSettings(
     val onlineFeedSource: MusicOnlineFeedSource = MusicOnlineFeedSource.NETEASE,
     // 音乐主页界面模式（自动 / 原版飞牛界面 / 在线源界面）
     val homeMode: MusicHomeMode = MusicHomeMode.AUTO,
-    // 音乐通知栏控件皮肤样式（流光沉浸卡 / 冰川浅蓝卡 / 系统原生）
-    val notificationStyle: MusicNotificationStyle = MusicNotificationStyle.GLASS_AURORA,
+    // 音乐通知栏控件皮肤样式（清透融合 / 专辑染色 / 系统原生）
+    val notificationStyle: MusicNotificationStyle = MusicNotificationStyle.CLEAN_ADAPTIVE,
 )
 
 /**
@@ -221,7 +225,7 @@ object MusicUiPreferences {
                     sp.getString(KEY_HOME_MODE, MusicHomeMode.AUTO.id),
                 ),
                 notificationStyle = MusicNotificationStyle.fromId(
-                    sp.getString(KEY_NOTIFICATION_STYLE, MusicNotificationStyle.GLASS_AURORA.id),
+                    sp.getString(KEY_NOTIFICATION_STYLE, MusicNotificationStyle.CLEAN_ADAPTIVE.id),
                 ),
             )
             initialized = true

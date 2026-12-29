@@ -22,11 +22,12 @@ import com.anibox.mobile.R
 import com.anibox.mobile.ui.music.theme.MusicNotificationStyle
 
 /**
- * 独立音乐前台通知栏控制服务（支持三套精制皮肤自由热切换，与视频后台音频彻底解耦）：
- * - [MusicNotificationStyle.GLASS_AURORA]（默认）：全自绘流光封面玻璃卡片（弥散柔光氛围底卡 + 16dp 圆角封面 +
- *   极细流光进度条 + 纯白圆形居中主控 5 键 + 右上角零卡顿音频设备胶囊），彻底告别原生 AOSP 丑卡片与 4 秒卡死弹窗；
- * - [MusicNotificationStyle.FROSTED_LIGHT]：AniBox 同系冰川浅蓝磨砂玻璃卡片 + 靛蓝圆球主控 5 键；
- * - [MusicNotificationStyle.SYSTEM_NATIVE]：保留系统原生 MediaStyle 媒体卡片供真机按需选用。
+ * 独立音乐前台通知栏控制服务（全部单层零套娃设计，样式统一在「设置 → 设备与交互 → 系统通知」中切换）：
+ * - [MusicNotificationStyle.CLEAN_ADAPTIVE]（默认）：透明无框直接融入系统外层圆角大卡，日夜模式自动适配高对比配色，
+ *   彻底杜绝两层套娃卡片，歌名满宽展示不截断，内置零卡顿设备切换胶囊；
+ * - [MusicNotificationStyle.COLORIZED_ALBUM]：通过 `DecoratedCustomViewStyle` + `setColorized(true)` 染整张系统外层卡片，
+ *   纯白前景直接融于一体；暂停退出前台时自动回落为日夜自适应前景，杜绝白字白底；
+ * - [MusicNotificationStyle.SYSTEM_NATIVE]：保留系统原生 `Notification.MediaStyle` 单层全幅封面卡片。
  */
 class MusicPlaybackNotificationService : Service() {
 
@@ -195,19 +196,16 @@ class MusicPlaybackNotificationService : Service() {
     private fun buildNotification(snap: RenderSnapshot): Notification {
         return when (snap.style) {
             MusicNotificationStyle.SYSTEM_NATIVE -> buildSystemNativeMediaNotification(snap)
-            MusicNotificationStyle.GLASS_AURORA,
-            MusicNotificationStyle.FROSTED_LIGHT,
-            -> buildCustomGlassNotification(snap)
+            MusicNotificationStyle.CLEAN_ADAPTIVE,
+            MusicNotificationStyle.COLORIZED_ALBUM,
+            -> buildSingleLayerCustomNotification(snap)
         }
     }
 
-    private fun buildCustomGlassNotification(snap: RenderSnapshot): Notification {
-        val isLight = snap.style == MusicNotificationStyle.FROSTED_LIGHT
-        val visuals = MusicNotificationArtwork.getOrRenderCardVisuals(
-            artwork = snap.artwork,
-            accentColor = snap.accentColorArgb,
-            style = snap.style,
-        )
+    private fun buildSingleLayerCustomNotification(snap: RenderSnapshot): Notification {
+        // Android 规定 setColorized 仅在前台服务态（播放中）生效；暂停解除前台后自动回落日夜自适应布局，杜绝白字白底
+        val useColorizedOuterCard = snap.style == MusicNotificationStyle.COLORIZED_ALBUM && snap.isPlaying
+        val roundedCover = MusicNotificationArtwork.getOrRenderRoundedCover(snap.artwork)
 
         val openPlayerPi = activityPendingIntent(EXTRA_OPEN_MUSIC_PLAYER, 5101)
         val openOutputPi = activityPendingIntent(EXTRA_OPEN_MUSIC_AUDIO_OUTPUT, 5108)
@@ -218,28 +216,28 @@ class MusicPlaybackNotificationService : Service() {
         val favPi = servicePendingIntent(ACTION_FAVORITE, 5106)
         val modePi = servicePendingIntent(ACTION_PLAY_MODE, 5102)
 
-        val playPauseIconRes = if (isLight) {
-            if (snap.isPlaying) R.drawable.ic_music_notif_pause else R.drawable.ic_music_notif_play
-        } else {
+        val playPauseIconRes = if (useColorizedOuterCard) {
             if (snap.isPlaying) R.drawable.ic_music_notif_pause_dark else R.drawable.ic_music_notif_play_dark
-        }
-        val modeIconRes = if (isLight) {
-            when (snap.playMode) {
-                MusicPlayMode.LIST_LOOP -> R.drawable.ic_music_notif_repeat_all_dark
-                MusicPlayMode.SHUFFLE -> R.drawable.ic_music_notif_shuffle_dark
-                MusicPlayMode.SINGLE_LOOP -> R.drawable.ic_music_notif_repeat_one_dark
-            }
         } else {
+            if (snap.isPlaying) R.drawable.ic_music_notif_pause else R.drawable.ic_music_notif_play
+        }
+        val modeIconRes = if (useColorizedOuterCard) {
             when (snap.playMode) {
                 MusicPlayMode.LIST_LOOP -> R.drawable.ic_music_notif_repeat_all
                 MusicPlayMode.SHUFFLE -> R.drawable.ic_music_notif_shuffle
                 MusicPlayMode.SINGLE_LOOP -> R.drawable.ic_music_notif_repeat_one
             }
+        } else {
+            when (snap.playMode) {
+                MusicPlayMode.LIST_LOOP -> R.drawable.ic_music_notif_repeat_all_dark
+                MusicPlayMode.SHUFFLE -> R.drawable.ic_music_notif_shuffle_dark
+                MusicPlayMode.SINGLE_LOOP -> R.drawable.ic_music_notif_repeat_one_dark
+            }
         }
         val favIconRes = when {
             snap.isFavorite -> R.drawable.ic_music_notif_heart_red
-            isLight -> R.drawable.ic_music_notif_heart_outline_dark
-            else -> R.drawable.ic_music_notif_heart_outline
+            useColorizedOuterCard -> R.drawable.ic_music_notif_heart_outline
+            else -> R.drawable.ic_music_notif_heart_outline_dark
         }
 
         val title = snap.title.ifBlank { "正在播放" }
@@ -252,20 +250,19 @@ class MusicPlaybackNotificationService : Service() {
             }
         }
 
-        val collapsedLayoutRes = if (isLight) {
-            R.layout.layout_music_notif_collapsed_light
-        } else {
+        val collapsedLayoutRes = if (useColorizedOuterCard) {
             R.layout.layout_music_notif_collapsed_aurora
-        }
-        val expandedLayoutRes = if (isLight) {
-            R.layout.layout_music_notif_expanded_light
         } else {
+            R.layout.layout_music_notif_collapsed_light
+        }
+        val expandedLayoutRes = if (useColorizedOuterCard) {
             R.layout.layout_music_notif_expanded_aurora
+        } else {
+            R.layout.layout_music_notif_expanded_light
         }
 
         val collapsedView = RemoteViews(packageName, collapsedLayoutRes).apply {
-            setImageViewBitmap(R.id.iv_card_bg, visuals.collapsedBg)
-            setImageViewBitmap(R.id.iv_cover, visuals.roundedCover)
+            setImageViewBitmap(R.id.iv_cover, roundedCover)
             setTextViewText(R.id.tv_title, title)
             setTextViewText(R.id.tv_artist, snap.artist.ifBlank { "AniBox 音乐" })
             setImageViewResource(R.id.btn_play_pause, playPauseIconRes)
@@ -279,8 +276,7 @@ class MusicPlaybackNotificationService : Service() {
         val progress = if (safeDur > 0L) ((safePos * 1000L) / safeDur).toInt().coerceIn(0, 1000) else 0
 
         val expandedView = RemoteViews(packageName, expandedLayoutRes).apply {
-            setImageViewBitmap(R.id.iv_card_bg, visuals.expandedBg)
-            setImageViewBitmap(R.id.iv_cover, visuals.roundedCover)
+            setImageViewBitmap(R.id.iv_cover, roundedCover)
             setTextViewText(R.id.tv_title, title)
             setTextViewText(R.id.tv_artist, subtitle)
             if (snap.badge.isNotBlank()) {
@@ -328,9 +324,18 @@ class MusicPlaybackNotificationService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setOngoing(snap.isPlaying)
+            .setStyle(Notification.DecoratedCustomViewStyle())
             .setCustomContentView(collapsedView)
             .setCustomBigContentView(expandedView)
             .setCustomHeadsUpContentView(collapsedView)
+
+        if (useColorizedOuterCard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder
+                .setColor(MusicNotificationArtwork.resolveDeepCardTintColor(snap.accentColorArgb))
+                .setColorized(true)
+        } else {
+            builder.setColor(0xFF3E63DD.toInt())
+        }
 
         return builder.build()
     }
@@ -470,7 +475,6 @@ class MusicPlaybackNotificationService : Service() {
             currentSnapshot = snapshot
 
             if (styleChanged) {
-                // 切换皮肤（尤其在系统原生 MediaStyle 与自定义卡片之间切换）时先清旧卡片，避免 SystemUI 残留旧模板
                 runCatching {
                     context.applicationContext
                         .getSystemService(NotificationManager::class.java)

@@ -157,7 +157,7 @@ internal fun DiscoverCollapsibleHeader(
     ) {
         val availWidth = maxWidth
         val titleFontSize = (22f + (18.5f - 22f) * p).sp
-        val hamburgerAvoidPad = 46.dp
+        val hamburgerAvoidPad = 40.dp
         val titleSlotWidth = 42.dp + hamburgerAvoidPad
         val refreshBtnSize = lerp(36.dp, 32.dp, p)
         val searchBtnSize = 36.dp

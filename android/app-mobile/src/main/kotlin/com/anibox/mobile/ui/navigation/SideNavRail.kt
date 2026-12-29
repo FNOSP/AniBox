@@ -44,7 +44,8 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Text
@@ -88,9 +89,11 @@ fun SideNavRail(
     activeTab: MainTab,
     isDark: Boolean,
     contentMode: AppContentMode,
+    modePickerOpen: Boolean = false,
     immersiveEnabled: Boolean,
     onSelectTab: (MainTab) -> Unit,
-    onOpenModeMenu: (originInRoot: Offset) -> Unit,
+    onToggleModePicker: (originInRoot: Offset) -> Unit,
+    onOpenProfileDrawer: () -> Unit,
     onToggleImmersive: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -122,8 +125,13 @@ fun SideNavRail(
         label = "sideNavInactiveFg",
     )
 
-    val tabs = MainTab.entries
-    val selectedIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
+    val tabs = remember(contentMode) {
+        when (contentMode) {
+            AppContentMode.MUSIC -> listOf(MainTab.HOME, MainTab.DISCOVER, MainTab.PROFILE)
+            AppContentMode.VIDEO, AppContentMode.NOVEL -> listOf(MainTab.HOME, MainTab.DISCOVER)
+        }
+    }
+    val selectedIndex = if (modePickerOpen) tabs.size else tabs.indexOf(activeTab).coerceAtLeast(0)
     val itemHeight = if (ultraCompactHeight) 46.dp else 54.dp
     val indicatorOffsetY by animateDpAsState(
         targetValue = itemHeight * selectedIndex,
@@ -168,7 +176,7 @@ fun SideNavRail(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(itemHeight * tabs.size),
+                    .height(itemHeight * (tabs.size + 1)),
             ) {
                 Box(
                     modifier = Modifier
@@ -181,7 +189,7 @@ fun SideNavRail(
 
                 Column(modifier = Modifier.fillMaxWidth()) {
                     tabs.forEach { tab ->
-                        val selected = tab == activeTab
+                        val selected = !modePickerOpen && tab == activeTab
                         val tint by animateColorAsState(
                             targetValue = if (selected) activeFg else inactiveFg,
                             animationSpec = tween(160),
@@ -246,13 +254,64 @@ fun SideNavRail(
                             )
                         }
                     }
+
+                    // 最底部一格：模式切换按钮（影视 / 音乐 / 小说）
+                    val modeTint by animateColorAsState(
+                        targetValue = if (modePickerOpen) activeFg else inactiveFg,
+                        animationSpec = tween(160),
+                        label = "sideNavModeTint",
+                    )
+                    val modeIcon = when (contentMode) {
+                        AppContentMode.VIDEO -> Icons.Rounded.Movie
+                        AppContentMode.MUSIC -> Icons.Rounded.MusicNote
+                        AppContentMode.NOVEL -> Icons.Rounded.AutoStories
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(itemHeight)
+                            .onGloballyPositioned { coords ->
+                                val pos = coords.positionInRoot()
+                                modeBtnCenterInRoot = Offset(
+                                    x = pos.x + coords.size.width / 2f,
+                                    y = pos.y + coords.size.height / 2f,
+                                )
+                            }
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
+                                    onToggleModePicker(modeBtnCenterInRoot)
+                                },
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    ) {
+                        AniBoxAnimatedIcon(
+                            imageVector = modeIcon,
+                            contentDescription = "切换影视、音乐、小说",
+                            tint = modeTint,
+                            triggerKey = "${contentMode.name}_$modePickerOpen",
+                            style = IconMotionStyle.BOUNCE,
+                            modifier = Modifier.size(if (ultraCompactHeight) 19.dp else 21.dp),
+                        )
+                        Text(
+                            text = contentMode.displayName,
+                            fontSize = 12.sp,
+                            fontWeight = if (modePickerOpen) FontWeight.SemiBold else FontWeight.Medium,
+                            color = modeTint,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
 
         Spacer(modifier = Modifier.height(if (ultraCompactHeight) 8.dp else 12.dp))
 
-        // 下方快捷切换区：影视/轻小说切换 + 原生全屏沉浸一键开关
+        // 下方快捷区：打开「我的页面」抽屉 + 原生全屏沉浸一键开关
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (ultraCompactHeight) 8.dp else 10.dp),
@@ -261,13 +320,6 @@ fun SideNavRail(
                 modifier = Modifier
                     .size(actionBtnSize)
                     .glasmioPressScale(pressedScale = 0.92f)
-                    .onGloballyPositioned { coords ->
-                        val pos = coords.positionInRoot()
-                        modeBtnCenterInRoot = Offset(
-                            x = pos.x + coords.size.width / 2f,
-                            y = pos.y + coords.size.height / 2f,
-                        )
-                    }
                     .shadow(
                         elevation = if (isDark) 8.dp else 5.dp,
                         shape = CircleShape,
@@ -282,16 +334,16 @@ fun SideNavRail(
                         indication = null,
                         onClick = {
                             AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
-                            onOpenModeMenu(modeBtnCenterInRoot)
+                            onOpenProfileDrawer()
                         },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
                 AniBoxAnimatedIcon(
-                    imageVector = Icons.Rounded.Menu,
-                    contentDescription = "切换影视、音乐、小说",
+                    imageVector = Icons.Rounded.Person,
+                    contentDescription = "打开我的页面",
                     tint = activeFg,
-                    triggerKey = contentMode,
+                    triggerKey = false,
                     style = IconMotionStyle.BOUNCE,
                     modifier = Modifier.size(20.dp),
                 )

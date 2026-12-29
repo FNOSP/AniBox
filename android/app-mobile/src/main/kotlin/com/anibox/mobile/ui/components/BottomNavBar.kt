@@ -41,6 +41,8 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
@@ -97,10 +99,11 @@ enum class MainTab(
 
 /**
  * 悬浮液态玻璃底部导航栏：
- * - 移除原有的右下角模式切换圆点（模式切换已移至左上角汉堡栏）；
- * - 音乐模式下三格 Tab 自动切换为 YumaPlayer 对应的「首页 / 搜索 / 曲库」；
+ * - 影视/小说模式为 3 格胶囊：前 2 格为页面 Tab，第 3 格（原「我的」按钮位）为「影视 / 音乐 / 小说」模式切换按钮；
+ * - 音乐模式为 4 格胶囊：首页 / 搜索 / 曲库 + 最右侧模式切换按钮；
+ * - 「我的页面」已迁移至左上角透明悬浮汉堡按钮对应的缩放抽屉；
  * - 播放音乐时，右侧无缝显现与飞牛音乐一致的「圆形封面 + 外圈实时播放进度弧」控制球，
- *   点击该圆圈即展开 YumaPlayer 全屏音乐播放详情页。
+ *   点击该圆圈即展开 YumaPlayer 全屏音乐播放详情页；未播音乐时自动隐藏。
  */
 @Composable
 fun BottomNavBar(
@@ -108,6 +111,8 @@ fun BottomNavBar(
     onSelect: (MainTab) -> Unit,
     collapsed: Boolean = false,
     contentMode: AppContentMode = AppContentMode.VIDEO,
+    modePickerOpen: Boolean = false,
+    onToggleModePicker: (originInRoot: Offset) -> Unit = {},
     activeMusicTrack: MusicTrack? = null,
     musicRepository: MusicRepository? = null,
     musicIsPlaying: Boolean = false,
@@ -125,12 +130,23 @@ fun BottomNavBar(
     val isDark = palette.isDark
     val hasRealtimeBlur = backdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-    val slotWidth = 66.dp
+    val visibleTabs = remember(contentMode) {
+        when (contentMode) {
+            AppContentMode.MUSIC -> listOf(MainTab.HOME, MainTab.DISCOVER, MainTab.PROFILE)
+            AppContentMode.VIDEO, AppContentMode.NOVEL -> listOf(MainTab.HOME, MainTab.DISCOVER)
+        }
+    }
+    val totalSlots = visibleTabs.size + 1
+    val targetSlotWidth = if (totalSlots >= 4) 58.dp else 66.dp
+    val slotWidth by animateDpAsState(
+        targetValue = targetSlotWidth,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+        label = "coolapk_slot_width",
+    )
     val innerPadding = 5.dp
     val barHeight = 54.dp
     val collapsedSize = 46.dp
-    val tabCount = MainTab.entries.size
-    val expandedWidth = slotWidth * tabCount + innerPadding * 2
+    val expandedWidth = targetSlotWidth * totalSlots + innerPadding * 2
 
     val containerWidth by animateDpAsState(
         targetValue = if (collapsed) collapsedSize else expandedWidth,
@@ -160,9 +176,10 @@ fun BottomNavBar(
         label = "coolapk_tab_collapsed_alpha",
     )
 
-    val selectedIndex = MainTab.entries.indexOf(currentTab).coerceAtLeast(0)
+    val activeTabIndex = visibleTabs.indexOf(currentTab).coerceAtLeast(0)
+    val indicatorIndex = if (modePickerOpen) visibleTabs.size else activeTabIndex
     val indicatorOffsetX by animateDpAsState(
-        targetValue = slotWidth * selectedIndex,
+        targetValue = targetSlotWidth * indicatorIndex,
         animationSpec = spring(
             dampingRatio = 0.78f,
             stiffness = 420f,
@@ -194,6 +211,7 @@ fun BottomNavBar(
     val activeIconTint = if (isDark) Color(0xFFB5BFCF) else Color(0xFF9EA5B2)
     var barOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var orbOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var modeSwitchCenterInRoot by remember { mutableStateOf(Offset.Zero) }
 
     // 仅在播放音乐（有活跃曲目）时显现飞牛音乐同款圆形音乐进度球；未播音乐时彻底隐藏（无右下角圆点）
     val showMusicOrb = activeMusicTrack != null && musicRepository != null && onOpenMusicPlayer != null
@@ -328,8 +346,8 @@ fun BottomNavBar(
                         )
 
                         Row(modifier = Modifier.fillMaxSize()) {
-                            MainTab.entries.forEach { tab ->
-                                val selected = tab == currentTab
+                            visibleTabs.forEach { tab ->
+                                val selected = !modePickerOpen && tab == currentTab
                                 val targetTint = if (isDark) {
                                     if (selected) Color.White else Color.White.copy(alpha = 0.82f)
                                 } else {
@@ -408,6 +426,72 @@ fun BottomNavBar(
                                                 },
                                         )
                                     }
+                                }
+                            }
+
+                            // 最右侧切换按钮（原「我的」按钮位置）：点击在正上方弹出液态玻璃「影视 / 音乐 / 小说」三态切换器
+                            val switchTargetTint = if (isDark) {
+                                if (modePickerOpen) Color.White else Color.White.copy(alpha = 0.82f)
+                            } else {
+                                if (modePickerOpen) Color.Black else Color.Black.copy(alpha = 0.68f)
+                            }
+                            val switchTint by animateColorAsState(switchTargetTint, tween(160), label = "mode_switch_tint")
+                            val switchScale by animateFloatAsState(
+                                targetValue = if (modePickerOpen) 1.04f else 0.94f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                                label = "mode_switch_pop",
+                            )
+                            val modeIcon = when (contentMode) {
+                                AppContentMode.VIDEO -> Icons.Rounded.Movie
+                                AppContentMode.MUSIC -> Icons.Rounded.MusicNote
+                                AppContentMode.NOVEL -> Icons.Rounded.AutoStories
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(slotWidth)
+                                    .fillMaxHeight()
+                                    .onGloballyPositioned { coords ->
+                                        val pos = coords.positionInRoot()
+                                        modeSwitchCenterInRoot = Offset(
+                                            x = pos.x + coords.size.width / 2f,
+                                            y = pos.y + coords.size.height / 2f,
+                                        )
+                                    }
+                                    .clickable(
+                                        enabled = !collapsed,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {
+                                            AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
+                                            onToggleModePicker(modeSwitchCenterInRoot)
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AnimatedContent(
+                                    targetState = modeIcon,
+                                    transitionSpec = {
+                                        (fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
+                                            (fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 3 })
+                                    },
+                                    label = "bottom_mode_switch_icon",
+                                ) { iconVec ->
+                                    AniBoxAnimatedIcon(
+                                        imageVector = iconVec,
+                                        contentDescription = "切换影视、音乐、小说",
+                                        tint = switchTint,
+                                        triggerKey = "${contentMode.name}_$modePickerOpen",
+                                        style = IconMotionStyle.BOUNCE,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .graphicsLayer {
+                                                scaleX = switchScale
+                                                scaleY = switchScale
+                                            },
+                                    )
                                 }
                             }
                         }

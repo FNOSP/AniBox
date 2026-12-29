@@ -37,6 +37,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
@@ -73,10 +74,11 @@ import com.anibox.mobile.ui.music.library.YumaMusicLibraryScreen
 import com.anibox.mobile.ui.music.player.YumaFullPlayerSheet
 import com.anibox.mobile.ui.music.search.YumaMusicSearchScreen
 import com.anibox.mobile.ui.music.theme.rememberYumaMusicColors
+import com.anibox.mobile.ui.navigation.AnimatedHamburgerButton
 import com.anibox.mobile.ui.navigation.AppOverlayHost
 import com.anibox.mobile.ui.navigation.AppRoute
-import com.anibox.mobile.ui.navigation.GlobalHamburgerButton
-import com.anibox.mobile.ui.navigation.GlobalModeDrawerOverlay
+import com.anibox.mobile.ui.navigation.ModeSwitcherPopover
+import com.anibox.mobile.ui.navigation.ProfileScaleDrawerHost
 import com.anibox.mobile.ui.navigation.SideNavRail
 import com.anibox.mobile.ui.navigation.TabletTopCapsule
 import com.anibox.mobile.ui.navigation.buildDuanjuPlayerRoute
@@ -123,14 +125,16 @@ fun AppShell(
         appContainer?.musicPlaybackEngine ?: MusicPlaybackEngine(context.applicationContext, musicRepository)
     }
     val musicState by musicEngine.state.collectAsState()
+    val musicSession by musicRepository.sessionStore.session.collectAsState()
     val musicPositionMs by musicEngine.positionMs.collectAsState()
     val musicProgressFraction = remember(musicPositionMs, musicState.durationMs, musicState.currentTrack) {
         val dur = musicState.durationMs.takeIf { it > 0L } ?: musicState.currentTrack?.durationMs ?: 0L
         if (dur > 0L) (musicPositionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
     }
 
-    var showModeDrawer by remember { mutableStateOf(false) }
-    var drawerAnchorOrigin by remember { mutableStateOf(Offset.Zero) }
+    var showProfileDrawer by remember { mutableStateOf(false) }
+    var showModePicker by remember { mutableStateOf(false) }
+    var modePickerAnchor by remember { mutableStateOf(Offset.Zero) }
     var showMusicFullPlayer by remember { mutableStateOf(false) }
     var showMusicLoginDialog by remember { mutableStateOf(false) }
     var musicDetailStack by remember { mutableStateOf<List<MusicDetailPage>>(emptyList()) }
@@ -228,7 +232,8 @@ fun AppShell(
     BackHandler(
         enabled = r is AppRoute.Main &&
             !profileSubPageOpen &&
-            !showModeDrawer &&
+            !showProfileDrawer &&
+            !showModePicker &&
             !showMusicFullPlayer &&
             musicDetailStack.isEmpty() &&
             pendingUpdatePrompt == null &&
@@ -261,12 +266,17 @@ fun AppShell(
         isDark = isDark,
         accent = musicState.palette.vibrantColor,
     )
+    val homeHasDarkHero = currentTab == MainTab.HOME && (
+        (contentMode == AppContentMode.VIDEO && session != null) ||
+            (isMusicMode && (isDark || musicSession?.isValid == true))
+        )
     val useDarkStatusBarIcons = when {
         r is AppRoute.Player || showMusicFullPlayer -> false
+        showProfileDrawer -> !isDark
         deviceShellConfig.statusBarTone == StatusBarTone.DARK -> true
         deviceShellConfig.statusBarTone == StatusBarTone.LIGHT -> false
         r is AppRoute.Detail || r is AppRoute.Person -> false
-        r is AppRoute.Main && currentTab == MainTab.HOME && (contentMode == AppContentMode.VIDEO || isMusicMode) -> false
+        r is AppRoute.Main && homeHasDarkHero -> false
         else -> !isDark
     }
     val useDarkNavBarIcons = when {
@@ -321,18 +331,16 @@ fun AppShell(
         label = "mainParallax",
     )
 
-    val hideMainNav = (session == null && currentTab == MainTab.HOME && contentMode == AppContentMode.VIDEO) ||
-        (!useTabletTopCapsule && !useSideNavRail && currentTab == MainTab.PROFILE && profileSubPageOpen && !isMusicMode)
+    val hideMainNav = session == null && currentTab == MainTab.HOME && contentMode == AppContentMode.VIDEO
     val showTopLeftHamburger = r is AppRoute.Main &&
         !showMusicFullPlayer &&
         musicDetailStack.isEmpty() &&
-        !useSideNavRail &&
-        !(currentTab == MainTab.PROFILE && profileSubPageOpen && !isMusicMode)
+        !useSideNavRail
     val allowBackdropBlur = when (uiPerfConfig.mode) {
         UiPerformanceMode.SMOOTH -> false
         UiPerformanceMode.QUALITY, UiPerformanceMode.AUTO -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     }
-    val shouldRecordBackdrop = allowBackdropBlur && (
+    val shouldRecordBackdrop = allowBackdropBlur && !showProfileDrawer && (
         (!isCoveredBySubRoute && r !is AppRoute.Player && !hideMainNav && !useTabletTopCapsule && !useSideNavRail) ||
             (pendingUpdatePrompt != null && r !is AppRoute.Player) ||
             ((showExitAppConfirm || confirmDialogHost.activeRequest != null || showConnectionDialog) && r !is AppRoute.Player)
@@ -358,8 +366,14 @@ fun AppShell(
             },
         ) {
             val modeTransitionController = LocalModeTransitionController.current
+            val openProfileNasSettings: () -> Unit = {
+                showModePicker = false
+                showProfileDrawer = true
+                openNasSettingsSignal++
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 val selectOrRefreshTab: (MainTab) -> Unit = { clicked ->
+                    showModePicker = false
                     if (clicked == currentTab) {
                         when (clicked) {
                             MainTab.HOME -> {
@@ -381,6 +395,10 @@ fun AppShell(
                     }
                     tabCollapsed = false
                 }
+                val toggleModePickerFrom: (Offset) -> Unit = { origin ->
+                    modePickerAnchor = origin
+                    showModePicker = !showModePicker
+                }
                 val toggleImmersiveFullscreen: () -> Unit = {
                     val next = !deviceShellConfig.immersiveFullscreen
                     DeviceShellPrefStore.update(context) { it.copy(immersiveFullscreen = next) }
@@ -389,6 +407,93 @@ fun AppShell(
                     )
                 }
 
+                ProfileScaleDrawerHost(
+                    isOpen = showProfileDrawer,
+                    drawerCoversFullScreen = profileSubPageOpen,
+                    gesturesEnabled = r is AppRoute.Main && !showMusicFullPlayer && musicDetailStack.isEmpty(),
+                    onOpenChange = { open ->
+                        showProfileDrawer = open
+                        if (open) showModePicker = false
+                    },
+                    drawerContent = { drawerWidth, _ ->
+                        ProfileScreen(
+                            session = session,
+                            repository = mediaRepository,
+                            isDark = isDark,
+                            themeMode = themeMode,
+                            playerPrefs = playerPrefs,
+                            defaultShader = playerPrefs.defaultShader,
+                            autoAnimeShaderEnabled = playerPrefs.autoAnimeShaderEnabled,
+                            hwdecEnabled = playerPrefs.hwdecEnabled,
+                            onToggleTheme = onToggleTheme,
+                            onSelectThemeMode = onSelectThemeMode,
+                            onUpdatePlayerPrefs = { next -> applyPlayerPrefs(next) },
+                            onSelectShader = { preset ->
+                                applyPlayerPrefs(playerPrefs.copy(defaultShader = preset))
+                            },
+                            onToggleAutoAnimeShader = { enabled ->
+                                applyPlayerPrefs(playerPrefs.copy(autoAnimeShaderEnabled = enabled))
+                            },
+                            onToggleHwdec = { enabled ->
+                                val nextMode = if (enabled) {
+                                    if (playerPrefs.hwdecMode == HwdecMode.SOFTWARE) {
+                                        HwdecMode.MEDIACODEC_COPY
+                                    } else {
+                                        playerPrefs.hwdecMode
+                                    }
+                                } else {
+                                    HwdecMode.SOFTWARE
+                                }
+                                applyPlayerPrefs(playerPrefs.copy(hwdecEnabled = enabled, hwdecMode = nextMode))
+                            },
+                            onStartHomePerfSample = {
+                                showProfileDrawer = false
+                                currentTab = MainTab.HOME
+                            },
+                            onOpenLogin = {
+                                showProfileDrawer = false
+                                route = AppRoute.Login
+                            },
+                            onLogout = {
+                                onClearSession()
+                                showProfileDrawer = false
+                                currentTab = MainTab.HOME
+                            },
+                            onOpenPlayer = {
+                                showProfileDrawer = false
+                                route = AppRoute.Player(
+                                    targetGuid = null,
+                                    returnToDiagnosticsLab = true,
+                                    backTo = AppRoute.Main,
+                                )
+                            },
+                            onOpenDirectPlayer = { req ->
+                                showProfileDrawer = false
+                                route = AppRoute.Player(
+                                    targetGuid = null,
+                                    directRequest = req,
+                                    returnToDiagnosticsLab = true,
+                                    backTo = AppRoute.Main,
+                                )
+                            },
+                            reopenDiagnosticsLab = reopenDiagnosticsLab,
+                            onConsumeReopenDiagnosticsLab = { reopenDiagnosticsLab = false },
+                            openNasSettingsSignal = openNasSettingsSignal,
+                            onOpenDetail = { itemGuid ->
+                                showProfileDrawer = false
+                                route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
+                            },
+                            onPlayDuanju = { djSess ->
+                                showProfileDrawer = false
+                                launchDuanjuPlay(djSess)
+                            },
+                            onSubPageOpenChange = { profileSubPageOpen = it },
+                            drawerMode = true,
+                            drawerContentWidth = drawerWidth,
+                            onCloseDrawer = { showProfileDrawer = false },
+                        )
+                    },
+                    mainContent = { drawerProgress ->
                 AtmosphereBackground(
                     modifier = Modifier.graphicsLayer {
                         translationX = size.width * mainParallaxFraction
@@ -400,11 +505,13 @@ fun AppShell(
                                 activeTab = currentTab,
                                 isDark = isDark,
                                 contentMode = contentMode,
+                                modePickerOpen = showModePicker,
                                 immersiveEnabled = deviceShellConfig.immersiveFullscreen,
                                 onSelectTab = selectOrRefreshTab,
-                                onOpenModeMenu = { origin ->
-                                    drawerAnchorOrigin = origin
-                                    showModeDrawer = true
+                                onToggleModePicker = toggleModePickerFrom,
+                                onOpenProfileDrawer = {
+                                    showModePicker = false
+                                    showProfileDrawer = !showProfileDrawer
                                 },
                                 onToggleImmersive = toggleImmersiveFullscreen,
                             )
@@ -456,11 +563,7 @@ fun AppShell(
                                                     "全部歌曲",
                                                 )
                                             },
-                                            onOpenNasSettings = {
-                                                DeviceShellPrefStore.update(context) { it.copy(contentMode = AppContentMode.VIDEO) }
-                                                currentTab = MainTab.PROFILE
-                                                openNasSettingsSignal++
-                                            },
+                                            onOpenNasSettings = openProfileNasSettings,
                                             onExpandPlayer = { showMusicFullPlayer = true },
                                         )
 
@@ -471,11 +574,7 @@ fun AppShell(
                                             onOpenAlbum = { musicDetailStack = musicDetailStack + MusicDetailPage.Album(it) },
                                             onOpenArtist = { musicDetailStack = musicDetailStack + MusicDetailPage.Artist(it) },
                                             onOpenPlaylist = { musicDetailStack = musicDetailStack + MusicDetailPage.Playlist(it) },
-                                            onOpenNasSettings = {
-                                                DeviceShellPrefStore.update(context) { it.copy(contentMode = AppContentMode.VIDEO) }
-                                                currentTab = MainTab.PROFILE
-                                                openNasSettingsSignal++
-                                            },
+                                            onOpenNasSettings = openProfileNasSettings,
                                             onExpandPlayer = { showMusicFullPlayer = true },
                                         )
 
@@ -592,73 +691,48 @@ fun AppShell(
                                                 }
                                             },
                                             onPlayDuanju = launchDuanjuPlay,
-                                            onOpenNasSettings = {
-                                                currentTab = MainTab.PROFILE
-                                                openNasSettingsSignal++
-                                            },
+                                            onOpenNasSettings = openProfileNasSettings,
                                         )
                                     }
 
-                                    else -> ProfileScreen(
-                                        session = session,
-                                        repository = mediaRepository,
-                                        isDark = isDark,
-                                        themeMode = themeMode,
-                                        playerPrefs = playerPrefs,
-                                        defaultShader = playerPrefs.defaultShader,
-                                        autoAnimeShaderEnabled = playerPrefs.autoAnimeShaderEnabled,
-                                        hwdecEnabled = playerPrefs.hwdecEnabled,
-                                        onToggleTheme = onToggleTheme,
-                                        onSelectThemeMode = onSelectThemeMode,
-                                        onUpdatePlayerPrefs = { next -> applyPlayerPrefs(next) },
-                                        onSelectShader = { preset ->
-                                            applyPlayerPrefs(playerPrefs.copy(defaultShader = preset))
-                                        },
-                                        onToggleAutoAnimeShader = { enabled ->
-                                            applyPlayerPrefs(playerPrefs.copy(autoAnimeShaderEnabled = enabled))
-                                        },
-                                        onToggleHwdec = { enabled ->
-                                            val nextMode = if (enabled) {
-                                                if (playerPrefs.hwdecMode == HwdecMode.SOFTWARE) {
-                                                    HwdecMode.MEDIACODEC_COPY
-                                                } else {
-                                                    playerPrefs.hwdecMode
-                                                }
-                                            } else {
-                                                HwdecMode.SOFTWARE
-                                            }
-                                            applyPlayerPrefs(playerPrefs.copy(hwdecEnabled = enabled, hwdecMode = nextMode))
-                                        },
-                                        onStartHomePerfSample = { currentTab = MainTab.HOME },
-                                        onOpenLogin = { route = AppRoute.Login },
-                                        onLogout = {
-                                            onClearSession()
-                                            currentTab = MainTab.HOME
-                                        },
-                                        onOpenPlayer = {
-                                            route = AppRoute.Player(
-                                                targetGuid = null,
-                                                returnToDiagnosticsLab = true,
-                                                backTo = AppRoute.Main,
-                                            )
-                                        },
-                                        onOpenDirectPlayer = { req ->
-                                            route = AppRoute.Player(
-                                                targetGuid = null,
-                                                directRequest = req,
-                                                returnToDiagnosticsLab = true,
-                                                backTo = AppRoute.Main,
-                                            )
-                                        },
-                                        reopenDiagnosticsLab = reopenDiagnosticsLab,
-                                        onConsumeReopenDiagnosticsLab = { reopenDiagnosticsLab = false },
-                                        openNasSettingsSignal = openNasSettingsSignal,
-                                        onOpenDetail = { itemGuid ->
-                                            route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
-                                        },
-                                        onPlayDuanju = launchDuanjuPlay,
-                                        onSubPageOpenChange = { profileSubPageOpen = it },
-                                    )
+                                    else -> if (activeMode == AppContentMode.NOVEL) {
+                                        NovelDiscoverScreen(
+                                            onOpenBook = { book ->
+                                                route = AppRoute.NovelDetail(book = book, backTo = AppRoute.Main)
+                                            },
+                                        )
+                                    } else {
+                                        HomeScreen(
+                                            session = session,
+                                            repository = mediaRepository,
+                                            isDark = isDark,
+                                            scrollToTopSignal = scrollToTopSignal,
+                                            refreshSignal = homeRefreshSignal,
+                                            isActive = r is AppRoute.Main && currentTab == MainTab.HOME,
+                                            onToggleTheme = onToggleTheme,
+                                            onOpenPlayer = { guid ->
+                                                route = AppRoute.Player(targetGuid = guid, backTo = AppRoute.Main)
+                                            },
+                                            onRestartPlayer = { guid ->
+                                                route = AppRoute.Player(targetGuid = guid, fromStart = true, backTo = AppRoute.Main)
+                                            },
+                                            onOpenDetail = { itemGuid ->
+                                                route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
+                                            },
+                                            onOpenLibrary = { libGuid, libName ->
+                                                route = AppRoute.Library(guid = libGuid, name = libName)
+                                            },
+                                            onOpenLibraryFolder = { libGuid, libName, folder ->
+                                                route = AppRoute.Library(
+                                                    guid = libGuid,
+                                                    name = libName,
+                                                    initialFolder = folder,
+                                                )
+                                            },
+                                            onOpenLogin = { route = AppRoute.Login },
+                                            onJumpToDiscover = { currentTab = MainTab.DISCOVER },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -689,19 +763,21 @@ fun AppShell(
                             }
                         }
 
-                        // 软件左上角统一汉堡栏切换按钮（影视 / 音乐 / 小说）
+                        // 软件左上角纯透明悬浮动效汉堡按钮（打开/收起「我的页面」缩放侧边抽屉）
                         androidx.compose.animation.AnimatedVisibility(
                             visible = showTopLeftHamburger,
                             enter = fadeIn(tween(180)),
                             exit = fadeOut(tween(140)),
                             modifier = Modifier.align(Alignment.TopStart),
                         ) {
-                            GlobalHamburgerButton(
+                            AnimatedHamburgerButton(
+                                drawerProgress = drawerProgress,
                                 isDark = isDark,
-                                onDarkBackdrop = currentTab == MainTab.HOME && (contentMode == AppContentMode.VIDEO || isMusicMode),
-                                onClick = { origin ->
-                                    drawerAnchorOrigin = origin
-                                    showModeDrawer = true
+                                onDarkBackdrop = homeHasDarkHero,
+                                pulseKey = contentMode,
+                                onClick = {
+                                    showModePicker = false
+                                    showProfileDrawer = !showProfileDrawer
                                 },
                             )
                         }
@@ -712,8 +788,10 @@ fun AppShell(
                                 isDark = isDark,
                                 onHeroBackdrop = currentTab == MainTab.HOME,
                                 contentMode = contentMode,
+                                modePickerOpen = showModePicker,
                                 immersiveEnabled = deviceShellConfig.immersiveFullscreen,
                                 onSelectTab = selectOrRefreshTab,
+                                onToggleModePicker = toggleModePickerFrom,
                                 onToggleImmersive = toggleImmersiveFullscreen,
                                 modifier = Modifier.align(Alignment.TopCenter),
                             )
@@ -729,6 +807,8 @@ fun AppShell(
                                 currentTab = currentTab,
                                 collapsed = tabCollapsed,
                                 contentMode = contentMode,
+                                modePickerOpen = showModePicker,
+                                onToggleModePicker = toggleModePickerFrom,
                                 activeMusicTrack = musicState.currentTrack,
                                 musicRepository = musicRepository,
                                 musicIsPlaying = musicState.isPlaying,
@@ -747,26 +827,22 @@ fun AppShell(
                         }
                     }
                 }
+                    },
+                )
 
-                // 全局左上角汉堡栏抽屉（影视 / 音乐 / 小说一键切换）
-                GlobalModeDrawerOverlay(
-                    visible = showModeDrawer,
+                // 底部/顶栏切换按钮触发的液态玻璃三态模式选择器（影视 | 音乐 | 小说）
+                ModeSwitcherPopover(
+                    visible = showModePicker,
                     currentMode = contentMode,
                     isDark = isDark,
-                    activeMusicTrack = musicState.currentTrack,
-                    musicRepository = musicRepository,
-                    anchorOrigin = drawerAnchorOrigin,
+                    anchorOrigin = modePickerAnchor,
+                    alignment = if (useTabletTopCapsule) Alignment.TopCenter else Alignment.BottomCenter,
+                    bottomPadding = if (useTabletTopCapsule) 0.dp else 80.dp,
+                    topPadding = if (useTabletTopCapsule) 62.dp else 0.dp,
                     onSelectMode = { target, origin ->
                         modeTransitionController?.switchToMode(target, origin)
                     },
-                    onOpenSettings = {
-                        if (isMusicMode) {
-                            DeviceShellPrefStore.update(context) { it.copy(contentMode = AppContentMode.VIDEO) }
-                        }
-                        currentTab = MainTab.PROFILE
-                    },
-                    onOpenMusicPlayer = { showMusicFullPlayer = true },
-                    onDismiss = { showModeDrawer = false },
+                    onDismiss = { showModePicker = false },
                 )
 
                 // YumaPlayer 全屏音乐播放详情页（点击底部圆形进度球即可随时展开）
@@ -836,7 +912,7 @@ fun AppShell(
                     onDismissCrashRecovery = { openDiag ->
                         crashRecoveryAlert = null
                         if (openDiag) {
-                            currentTab = MainTab.PROFILE
+                            showProfileDrawer = true
                             reopenDiagnosticsLab = true
                         }
                     },

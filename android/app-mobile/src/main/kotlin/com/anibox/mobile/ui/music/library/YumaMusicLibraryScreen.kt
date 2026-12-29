@@ -110,13 +110,13 @@ fun YumaMusicLibraryScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // 顶栏（左侧 66dp 避让左上角汉堡栏按钮）
+            // 顶栏（左侧 56dp 避让左上角透明悬浮汉堡按钮）
             item(key = "lib_header") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 12.dp, start = 66.dp, end = 16.dp, bottom = 4.dp),
+                        .padding(top = 12.dp, start = 56.dp, end = 16.dp, bottom = 4.dp),
                 ) {
                     Text(
                         text = "Library",

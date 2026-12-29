@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -81,6 +82,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -158,6 +160,9 @@ fun ProfileScreen(
     onOpenDetail: (String) -> Unit = {},
     onPlayDuanju: (com.anibox.mobile.ui.duanju.DuanjuPlaySession) -> Unit = {},
     onSubPageOpenChange: (Boolean) -> Unit = {},
+    drawerMode: Boolean = false,
+    drawerContentWidth: Dp? = null,
+    onCloseDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -614,7 +619,7 @@ fun ProfileScreen(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (layoutForInset.isTablet) {
+        if (layoutForInset.isTablet && !drawerMode) {
             TabletProfileSplitScreen(
                 session = session,
                 isDark = isDark,
@@ -773,16 +778,26 @@ fun ProfileScreen(
         ) {
             ProfileLiquidBackdrop()
             val layout = LocalAniBoxLayout.current
-            val sidePad = layout.centeredHorizontalPadding(820)
+            val startPad = if (drawerMode) 14.dp else layout.centeredHorizontalPadding(820)
+            val endPad = if (drawerMode) 12.dp else layout.centeredHorizontalPadding(820)
+            val contentWidthMod = if (drawerMode && drawerContentWidth != null) {
+                Modifier.width(drawerContentWidth)
+            } else {
+                Modifier.fillMaxWidth()
+            }
+            Box(
+                modifier = contentWidthMod
+                    .fillMaxSize(),
+            ) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(
-                    start = sidePad,
-                    end = sidePad,
+                    start = startPad,
+                    end = endPad,
                     top = headerTopInset,
-                    bottom = 104.dp,
+                    bottom = if (drawerMode) 28.dp else 104.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -831,6 +846,7 @@ fun ProfileScreen(
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OFFICIAL_SITE_URL)))
                         }
                     },
+                    compact = drawerMode,
                 )
             }
 
@@ -1009,8 +1025,11 @@ fun ProfileScreen(
                 onQueryChange = { searchQuery = it },
                 collapsed = headerCollapsed && !isSearching,
                 pageBg = headerFogBg,
+                drawerMode = drawerMode,
+                onCloseDrawer = onCloseDrawer,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
+            }
         }
         }
 

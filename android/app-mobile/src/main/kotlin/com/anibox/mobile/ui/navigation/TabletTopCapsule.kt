@@ -34,6 +34,8 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Text
@@ -89,8 +91,10 @@ fun TabletTopCapsule(
     isDark: Boolean,
     onHeroBackdrop: Boolean,
     contentMode: AppContentMode = AppContentMode.VIDEO,
+    modePickerOpen: Boolean = false,
     immersiveEnabled: Boolean = false,
     onSelectTab: (MainTab) -> Unit,
+    onToggleModePicker: (originInRoot: Offset) -> Unit = {},
     onToggleImmersive: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -127,7 +131,24 @@ fun TabletTopCapsule(
         label = "tabletCapsuleInactiveFg",
     )
 
-    val activeIndex = TABLET_CAPSULE_ITEMS.indexOfFirst { it.tab == activeTab }.coerceAtLeast(0)
+    val visibleItems = remember(contentMode) {
+        when (contentMode) {
+            AppContentMode.MUSIC -> TABLET_CAPSULE_ITEMS
+            AppContentMode.VIDEO, AppContentMode.NOVEL -> TABLET_CAPSULE_ITEMS.take(2)
+        }
+    }
+    val totalSlots = visibleItems.size + 1
+    val activeIndex = if (modePickerOpen) {
+        visibleItems.size
+    } else {
+        visibleItems.indexOfFirst { it.tab == activeTab }.coerceAtLeast(0)
+    }
+    var modeBtnCenterInRoot by remember { mutableStateOf(Offset.Zero) }
+    val capsuleWidth by animateDpAsState(
+        targetValue = if (totalSlots >= 4) 336.dp else 268.dp,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+        label = "tabletCapsuleWidth",
+    )
 
     Row(
         modifier = modifier
@@ -139,7 +160,7 @@ fun TabletTopCapsule(
     ) {
         BoxWithConstraints(
             modifier = Modifier
-                .width(268.dp)
+                .width(capsuleWidth)
                 .height(42.dp)
                 .shadow(
                     elevation = if (useDarkGlass) 12.dp else 8.dp,
@@ -151,7 +172,7 @@ fun TabletTopCapsule(
                 .background(shellBg)
                 .padding(3.dp),
         ) {
-            val segWidth = maxWidth / TABLET_CAPSULE_ITEMS.size
+            val segWidth = maxWidth / totalSlots
             val indicatorOffset by animateDpAsState(
                 targetValue = segWidth * activeIndex,
                 animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
@@ -168,8 +189,8 @@ fun TabletTopCapsule(
             )
 
             Row(modifier = Modifier.fillMaxSize()) {
-                TABLET_CAPSULE_ITEMS.forEach { item ->
-                    val selected = item.tab == activeTab
+                visibleItems.forEach { item ->
+                    val selected = !modePickerOpen && item.tab == activeTab
                     val tint by animateColorAsState(
                         targetValue = if (selected) activeFg else inactiveFg,
                         animationSpec = tween(160),
@@ -230,6 +251,57 @@ fun TabletTopCapsule(
                             maxLines = 1,
                         )
                     }
+                }
+
+                // 最右侧一格（原「我的」位置）：模式切换按钮
+                val modeTint by animateColorAsState(
+                    targetValue = if (modePickerOpen) activeFg else inactiveFg,
+                    animationSpec = tween(160),
+                    label = "tabletCapsuleModeTint",
+                )
+                val modeIcon = when (contentMode) {
+                    AppContentMode.VIDEO -> Icons.Rounded.Movie
+                    AppContentMode.MUSIC -> Icons.Rounded.MusicNote
+                    AppContentMode.NOVEL -> Icons.Rounded.AutoStories
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .onGloballyPositioned { coords ->
+                            val pos = coords.positionInRoot()
+                            modeBtnCenterInRoot = Offset(
+                                x = pos.x + coords.size.width / 2f,
+                                y = pos.y + coords.size.height / 2f,
+                            )
+                        }
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
+                                onToggleModePicker(modeBtnCenterInRoot)
+                            },
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AniBoxAnimatedIcon(
+                        imageVector = modeIcon,
+                        contentDescription = "切换影视、音乐、小说",
+                        tint = modeTint,
+                        triggerKey = "${contentMode.name}_$modePickerOpen",
+                        style = IconMotionStyle.BOUNCE,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = contentMode.displayName,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (modePickerOpen) FontWeight.SemiBold else FontWeight.Medium,
+                        color = modeTint,
+                        maxLines = 1,
+                    )
                 }
             }
         }

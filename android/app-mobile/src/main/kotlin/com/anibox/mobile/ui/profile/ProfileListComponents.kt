@@ -243,6 +243,7 @@ fun SettingsGroupCard(
 fun ProjectOfficialLinkCard(
     onOpenGithub: () -> Unit,
     onOpenOfficialSite: () -> Unit,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
@@ -274,16 +275,18 @@ fun ProjectOfficialLinkCard(
         DualLinkCell(
             icon = androidx.compose.material.icons.Icons.Rounded.Star,
             iconBgColor = Color(0xFFE59400),
-            title = "GitHub 开源",
-            subtitle = "FNOSP/AniBox",
+            title = if (compact) "GitHub" else "GitHub 开源",
+            subtitle = if (compact) "开源仓库" else "FNOSP/AniBox",
+            compact = compact,
             onClick = onOpenGithub,
             modifier = Modifier.weight(1f),
         )
         DualLinkCell(
             icon = androidx.compose.material.icons.Icons.Rounded.Language,
             iconBgColor = Color(0xFF3E63DD),
-            title = "AniBox 官网",
+            title = if (compact) "AniBox" else "AniBox 官网",
             subtitle = "690075.xyz",
+            compact = compact,
             onClick = onOpenOfficialSite,
             modifier = Modifier.weight(1f),
         )
@@ -296,6 +299,7 @@ private fun DualLinkCell(
     iconBgColor: Color,
     title: String,
     subtitle: String,
+    compact: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -305,18 +309,22 @@ private fun DualLinkCell(
             .clip(RoundedCornerShape(18.dp))
             .glasmioPressScale(pressedScale = 0.97f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 9.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SettingsSolidIconBadge(icon = icon, containerColor = iconBgColor)
-        Spacer(modifier = Modifier.width(10.dp))
+        SettingsSolidIconBadge(
+            icon = icon,
+            containerColor = iconBgColor,
+            modifier = if (compact) Modifier.size(28.dp) else Modifier,
+        )
+        Spacer(modifier = Modifier.width(if (compact) 8.dp else 10.dp))
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
                 text = title,
-                fontSize = 14.sp,
+                fontSize = if (compact) 13.sp else 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.text0,
                 maxLines = 1,
@@ -324,7 +332,7 @@ private fun DualLinkCell(
             )
             Text(
                 text = subtitle,
-                fontSize = 12.sp,
+                fontSize = if (compact) 11.sp else 12.sp,
                 color = palette.text2,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

@@ -128,13 +128,13 @@ fun YumaMusicSearchScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // 顶栏（左侧 66dp 避让左上角全局汉堡按钮，44dp 最小高度保证与下方搜索栏留足呼吸间距）
+            // 顶栏（左侧 56dp 避让左上角透明悬浮汉堡按钮，40dp 高度保证与下方搜索栏留足呼吸间距）
             item(key = "search_header") {
                 Box(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp, start = 66.dp, end = 16.dp, bottom = 14.dp)
+                        .padding(top = 10.dp, start = 56.dp, end = 16.dp, bottom = 14.dp)
                         .height(40.dp),
                 ) {
                     Text(

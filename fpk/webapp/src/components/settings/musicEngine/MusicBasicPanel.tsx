@@ -16,6 +16,7 @@ import {
 import type { ClientAuthSnapshot } from "../../../lib/nasServicesApi";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup, SettingsSwitch } from "../SettingsControls";
+import { useSourceEnableConfirm } from "../SourceDisclaimerModal";
 
 const SOURCE_OPTIONS = [
   { value: "all", label: "全平台并发聚合（推荐）" },
@@ -67,6 +68,7 @@ export function MusicBasicPanel({
   const [testOk, setTestOk] = useState<boolean | null>(null);
   const [testMsg, setTestMsg] = useState("");
   const [showAuth, setShowAuth] = useState(false);
+  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
 
   useEffect(() => {
     setCustomDraft(cfg.customApi);
@@ -122,9 +124,17 @@ export function MusicBasicPanel({
               checked={cfg.enabled}
               ariaLabel="启用音乐源引擎"
               disabled={!canEditSources || busy}
-              onChange={(next) =>
-                void onSave({ ...cfg, enabled: next }, next ? "已启用音乐源引擎" : "已停用音乐源引擎")
-              }
+              onChange={(next) => {
+                if (next && !cfg.enabled) {
+                  askConfirmEnable(
+                    "音乐源引擎（在线音乐聚合）",
+                    () => onSave({ ...cfg, enabled: true }, "已启用音乐源引擎"),
+                    "开启后将允许本机并发检索与解析第三方在线音乐接口与社区脚本。",
+                  );
+                  return;
+                }
+                void onSave({ ...cfg, enabled: next }, next ? "已启用音乐源引擎" : "已停用音乐源引擎");
+              }}
             />
           </div>
         </div>
@@ -394,6 +404,7 @@ export function MusicBasicPanel({
           </div>
         </div>
       </SettingsGroup>
+      {confirmModal}
     </>
   );
 }

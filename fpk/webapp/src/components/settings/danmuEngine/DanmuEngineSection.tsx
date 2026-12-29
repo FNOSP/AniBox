@@ -29,6 +29,7 @@ import type {
 } from "../../../lib/builtinDanmu/types";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup, SettingsRow, SettingsSwitch } from "../SettingsControls";
+import { useSourceEnableConfirm } from "../SourceDisclaimerModal";
 import { EngineConfigTab } from "./EngineConfigTab";
 import { EngineLocalDanmuTab } from "./EngineLocalDanmuTab";
 import { EngineLogsTab } from "./EngineLogsTab";
@@ -62,6 +63,7 @@ export function DanmuEngineSection({
   const [envFileValues, setEnvFileValues] = useState<Record<string, string>>({});
   const [proxyCfg, setProxyCfg] = useState<EngineProxyConfig | null>(null);
   const [busy, setBusy] = useState(false);
+  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
 
   const reloadAll = useCallback(async () => {
     try {
@@ -92,7 +94,7 @@ export function DanmuEngineSection({
     void reloadAll();
   }, [reloadAll, refreshSeq]);
 
-  const handleToggle = async (next: boolean) => {
+  const doToggle = async (next: boolean) => {
     if (!canEditSources || busy) return;
     setBusy(true);
     try {
@@ -110,6 +112,19 @@ export function DanmuEngineSection({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleToggle = (next: boolean) => {
+    if (!canEditSources || busy) return;
+    if (next) {
+      askConfirmEnable(
+        "内置多平台弹幕源引擎",
+        () => doToggle(true),
+        "开启后将由本机启动第三方弹幕聚合服务并联网检索各平台弹幕。",
+      );
+      return;
+    }
+    void doToggle(false);
   };
 
   const handleRestart = async () => {
@@ -346,6 +361,7 @@ export function DanmuEngineSection({
           />
         )}
       </div>
+      {confirmModal}
     </div>
   );
 }

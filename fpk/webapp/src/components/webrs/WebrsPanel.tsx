@@ -10,6 +10,7 @@ import {
 } from "../../lib/webrsStream";
 import { PlayGlyph } from "../common/PlayGlyph";
 import { SoraniAuthModal } from "./SoraniAuthModal";
+import { useSourceEnableConfirm } from "../settings/SourceDisclaimerModal";
 import {
   WEBRS_ENABLED_KEY,
   WEBRS_MACCMS_KEY,
@@ -66,8 +67,8 @@ export function WebrsPanel({
 }) {
   const [kw, setKw] = useState(title);
   const [srcs, setSrcs] = useState<WebrsRuleInfo[]>([]);
-  const [enKaz, setEnKaz] = useState<string[] | null>(() => readEnabledKey(WEBRS_ENABLED_KEY));
-  const [enMac, setEnMac] = useState<string[] | null>(() => readEnabledKey(WEBRS_MACCMS_KEY));
+  const [enKaz, setEnKaz] = useState<string[]>(() => readEnabledKey(WEBRS_ENABLED_KEY));
+  const [enMac, setEnMac] = useState<string[]>(() => readEnabledKey(WEBRS_MACCMS_KEY));
   const [groups, setGroups] = useState<WebrsGroup[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -78,6 +79,7 @@ export function WebrsPanel({
   const [resolving, setResolving] = useState(false);
   const [mgrOpen, setMgrOpen] = useState(false);
   const [soraniAuthOpen, setSoraniAuthOpen] = useState(false);
+  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
   const [recent, setRecent] = useState<
     { title: string; episode: string; sourceName: string; playedAt?: number }[]
   >([]);
@@ -100,7 +102,7 @@ export function WebrsPanel({
   const isEnabled = useCallback(
     (name: string) => {
       const list = kindOf(name) === "maccms" ? enMac : enKaz;
-      return list == null || list.includes(name);
+      return list.includes(name);
     },
     [kindOf, enKaz, enMac],
   );
@@ -257,17 +259,36 @@ export function WebrsPanel({
 
   const toggleSource = (r: WebrsRuleInfo) => {
     const isMac = (r.kind ?? "kazumi") === "maccms";
-    const pool = viewSrcs.filter((x) => ((x.kind ?? "kazumi") === "maccms") === isMac);
-    const cur = (isMac ? enMac : enKaz) ?? pool.map((x) => x.name);
-    const next = cur.includes(r.name) ? cur.filter((x) => x !== r.name) : [...cur, r.name];
-    if (isMac) setEnMac(next);
-    else setEnKaz(next);
-    try {
-      localStorage.setItem(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY, JSON.stringify(next));
-    } catch {
-      /* ignore */
+    const cur = isMac ? enMac : enKaz;
+    if (cur.includes(r.name)) {
+      const next = cur.filter((x) => x !== r.name);
+      if (isMac) setEnMac(next);
+      else setEnKaz(next);
+      try {
+        localStorage.setItem(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      window.dispatchEvent(new Event("anibox:webrs-changed"));
+      return;
     }
-    window.dispatchEvent(new Event("anibox:webrs-changed"));
+    const label = r.name.toLowerCase() === "sorani" ? "青空 (sorani)" : r.name;
+    askConfirmEnable(
+      `${isMac ? "影视采集源" : "番剧规则源"}「${label}」`,
+      () => {
+        const latest = readEnabledKey(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY);
+        const next = latest.includes(r.name) ? latest : [...latest, r.name];
+        if (isMac) setEnMac(next);
+        else setEnKaz(next);
+        try {
+          localStorage.setItem(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY, JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+        window.dispatchEvent(new Event("anibox:webrs-changed"));
+      },
+      "启用后详情页在线搜索将向该第三方源发起检索与解析请求。",
+    );
   };
 
   const okGroups = (groups ?? []).filter((g) => g.status === "ok" && g.items.length > 0);
@@ -474,6 +495,7 @@ export function WebrsPanel({
           onClose={() => setSoraniAuthOpen(false)}
         />
       )}
+      {confirmModal}
     </div>
   );
 }

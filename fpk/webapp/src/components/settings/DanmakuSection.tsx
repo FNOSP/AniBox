@@ -41,6 +41,7 @@ import {
   SettingsSlider,
   SettingsSwitch,
 } from "./SettingsControls";
+import { useSourceEnableConfirm } from "./SourceDisclaimerModal";
 
 const SPEED_OPTIONS = [
   { value: "11", label: "慢" },
@@ -100,8 +101,9 @@ export function DanmakuSection({
   const [danmuMsg, setDanmuMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [diagReport, setDiagReport] = useState<DanmuDiagReport | null>(null);
 
-  // ── 4. 弹弹play ──
-  const [ddpOn, setDdpOn] = useState(true);
+  // ── 4. 弹弹play（默认关闭，需用户手动确认后开启） ──
+  const [ddpOn, setDdpOn] = useState(false);
+  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
   const [ddpStatus, setDdpStatus] = useState<DandanplayStatusInfo | null>(null);
   const [ddpCredOpen, setDdpCredOpen] = useState(false);
   const [ddpAppId, setDdpAppId] = useState("");
@@ -199,7 +201,7 @@ export function DanmakuSection({
   };
 
   // ── 自建弹幕源操作 ──
-  const onSaveDanmuApi = async (nextEnabled = danmuOn) => {
+  const doSaveDanmuApi = async (nextEnabled = danmuOn) => {
     if (!canEditSources) return;
     setDanmuBusy(true);
     setDanmuMsg(null);
@@ -214,6 +216,19 @@ export function DanmakuSection({
     } finally {
       setDanmuBusy(false);
     }
+  };
+
+  const onSaveDanmuApi = (nextEnabled = danmuOn, fromSwitch = false) => {
+    if (!canEditSources) return;
+    if (fromSwitch && nextEnabled && !danmuOn) {
+      askConfirmEnable(
+        "自建 / 外部 danmu_api 弹幕源",
+        () => doSaveDanmuApi(true),
+        "开启后将连接您填写的第三方弹幕接口拉取外部弹幕数据。",
+      );
+      return;
+    }
+    void doSaveDanmuApi(nextEnabled);
   };
 
   const onTestDanmuApi = async () => {
@@ -245,7 +260,7 @@ export function DanmakuSection({
   };
 
   // ── 弹弹play 操作 ──
-  const onToggleDdp = async (next: boolean) => {
+  const doToggleDdp = async (next: boolean) => {
     if (!canEditSources) return;
     setDdpOn(next);
     try {
@@ -255,6 +270,19 @@ export function DanmakuSection({
       setDdpOn(!next);
       showAppToast(`切换失败：${e instanceof Error ? e.message : String(e)}`);
     }
+  };
+
+  const onToggleDdp = (next: boolean) => {
+    if (!canEditSources) return;
+    if (next && !ddpOn) {
+      askConfirmEnable(
+        "弹弹play 外部弹幕源",
+        () => doToggleDdp(true),
+        "开启后将向第三方弹弹play 开放接口查询并加载在线弹幕。",
+      );
+      return;
+    }
+    void doToggleDdp(next);
   };
 
   const onTestDdp = async () => {
@@ -564,7 +592,7 @@ export function DanmakuSection({
                 ariaLabel="启用自建弹幕源"
                 checked={danmuOn}
                 disabled={danmuBusy}
-                onChange={(v) => void onSaveDanmuApi(v)}
+                onChange={(v) => onSaveDanmuApi(v, true)}
               />
             ) : (
               <span className="spg-status-pill">
@@ -823,6 +851,7 @@ export function DanmakuSection({
           </div>
         )}
       </SettingsGroup>
+      {confirmModal}
     </div>
   );
 }

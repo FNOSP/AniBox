@@ -23,6 +23,7 @@ import type {
 } from "../../../lib/builtinIptv/types";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup, SettingsSwitch } from "../SettingsControls";
+import { useSourceEnableConfirm } from "../SourceDisclaimerModal";
 
 const PRESET_CAT: Record<string, string> = {
   china: "国内精选",
@@ -53,6 +54,7 @@ export function IptvCustomSourcesTab({
   const [newGroup, setNewGroup] = useState("");
   const [newUa, setNewUa] = useState("");
   const [newUseProxy, setNewUseProxy] = useState(false);
+  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
 
   const load = useCallback(async () => {
     if (!running) return;
@@ -86,7 +88,7 @@ export function IptvCustomSourcesTab({
     return () => window.clearInterval(id);
   }, [probe?.running]);
 
-  const handleToggle = async (idx: number, enabled: boolean) => {
+  const doToggle = async (idx: number, enabled: boolean) => {
     if (!canEdit || busy) return;
     setBusy(true);
     try {
@@ -103,6 +105,21 @@ export function IptvCustomSourcesTab({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleToggle = (idx: number, enabled: boolean) => {
+    if (!canEdit || busy) return;
+    if (enabled) {
+      const target = sources[idx];
+      const name = target?.name?.trim() || "自定义外部直播源";
+      askConfirmEnable(
+        `外部直播源「${name}」`,
+        () => doToggle(idx, true),
+        "开启后将从该第三方外部地址拉取并解析直播频道。",
+      );
+      return;
+    }
+    void doToggle(idx, false);
   };
 
   const handleUpdateOne = async (idx: number) => {
@@ -160,7 +177,7 @@ export function IptvCustomSourcesTab({
     }
   };
 
-  const handleAddCustom = async () => {
+  const doAddCustom = async () => {
     if (!canEdit || busy) return;
     const url = newUrl.trim();
     if (!url) {
@@ -213,10 +230,25 @@ export function IptvCustomSourcesTab({
     }
   };
 
+  const handleAddCustom = () => {
+    if (!canEdit || busy) return;
+    const url = newUrl.trim();
+    if (!url) {
+      showAppToast("请填写订阅或直链地址");
+      return;
+    }
+    const label = newName.trim() || (newMode === "subscription" ? "自定义订阅源" : "自定义直播频道");
+    askConfirmEnable(
+      `自定义直播源「${label}」`,
+      () => doAddCustom(),
+      `将接入外部地址：${url}`,
+    );
+  };
+
   const hasPreset = (p: IptvCommunityPreset) =>
     sources.some((s) => (s.subscriptionUrl || s.m3u8Url || "").trim() === p.url);
 
-  const handleImportPreset = async (preset: IptvCommunityPreset) => {
+  const doImportPreset = async (preset: IptvCommunityPreset) => {
     if (!canEdit || busy) return;
     if (hasPreset(preset)) {
       showAppToast("该推荐源已在外部源列表中");
@@ -247,6 +279,19 @@ export function IptvCustomSourcesTab({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleImportPreset = (preset: IptvCommunityPreset) => {
+    if (!canEdit || busy) return;
+    if (hasPreset(preset)) {
+      showAppToast("该推荐源已在外部源列表中");
+      return;
+    }
+    askConfirmEnable(
+      `社区直播订阅「${preset.name}」`,
+      () => doImportPreset(preset),
+      preset.description,
+    );
   };
 
   if (!running) {
@@ -509,6 +554,7 @@ export function IptvCustomSourcesTab({
           </div>
         </SettingsGroup>
       )}
+      {confirmModal}
     </div>
   );
 }

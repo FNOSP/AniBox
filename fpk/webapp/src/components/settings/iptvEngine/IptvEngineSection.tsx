@@ -23,6 +23,7 @@ import {
 import type { BuiltinIptvStatusInfo } from "../../../lib/builtinIptv/types";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup, SettingsRow, SettingsSwitch } from "../SettingsControls";
+import { useSourceEnableConfirm } from "../SourceDisclaimerModal";
 import { IptvChannelsTab } from "./IptvChannelsTab";
 import { IptvCustomSourcesTab } from "./IptvCustomSourcesTab";
 import { IptvLogsTab } from "./IptvLogsTab";
@@ -58,6 +59,7 @@ export function IptvEngineSection({
   });
   const [busy, setBusy] = useState(false);
   const [innerTick, setInnerTick] = useState(0);
+  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
 
   const reloadAll = useCallback(async () => {
     try {
@@ -83,7 +85,7 @@ export function IptvEngineSection({
     void reloadAll();
   }, [reloadAll, refreshSeq]);
 
-  const handleToggle = async (next: boolean) => {
+  const doToggle = async (next: boolean) => {
     if (!canEditSources || busy) return;
     setBusy(true);
     try {
@@ -103,6 +105,19 @@ export function IptvEngineSection({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleToggle = (next: boolean) => {
+    if (!canEditSources || busy) return;
+    if (next) {
+      askConfirmEnable(
+        "内置直播源引擎（IPTV）",
+        () => doToggle(true),
+        "开启后将启动第三方直播源聚合引擎；启动后仍需在「源管理 / 自定义与多源」中逐项手动确认开启所需直播源。",
+      );
+      return;
+    }
+    void doToggle(false);
   };
 
   const handleRestart = async () => {
@@ -386,6 +401,7 @@ export function IptvEngineSection({
           />
         )}
       </div>
+      {confirmModal}
     </div>
   );
 }

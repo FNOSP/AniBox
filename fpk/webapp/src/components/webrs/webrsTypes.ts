@@ -45,19 +45,19 @@ export type MaccmsCatItem = {
 export const WEBRS_ENABLED_KEY = "anibox.webrs.enabledSources";
 export const WEBRS_MACCMS_KEY = "anibox.webrs.maccmsEnabled";
 
-/** 读取指定 localStorage 勾选名单（null = 从未改过 → 视为全启用）。 */
-export function readEnabledKey(key: string): string[] | null {
+/** 读取指定 localStorage 勾选名单（未手动配置过一律返回空数组，确保所有第三方在线源默认关闭）。 */
+export function readEnabledKey(key: string): string[] {
   try {
     const raw = localStorage.getItem(key);
-    if (raw == null) return null;
+    if (raw == null) return [];
     const v = JSON.parse(raw);
     return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
   } catch {
-    return null;
+    return [];
   }
 }
 
-export function loadEnabled(): string[] | null {
+export function loadEnabled(): string[] {
   return readEnabledKey(WEBRS_ENABLED_KEY);
 }
 

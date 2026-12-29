@@ -22,6 +22,7 @@ import {
 } from "../../../lib/musicOnlineApi";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup, SettingsSwitch } from "../SettingsControls";
+import { useSourceEnableConfirm } from "../SourceDisclaimerModal";
 
 export function MusicPluginsPanel({
   plugins,
@@ -41,10 +42,11 @@ export function MusicPluginsPanel({
   const [scriptInput, setScriptInput] = useState("");
   const [busyMap, setBusyMap] = useState<Record<string, boolean>>({});
   const [importing, setImporting] = useState(false);
+  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
 
   const setKeyBusy = (k: string, v: boolean) => setBusyMap((prev) => ({ ...prev, [k]: v }));
 
-  const handleInstallPreset = async (preset: MusicCommunityPresetInfo) => {
+  const doInstallPreset = async (preset: MusicCommunityPresetInfo) => {
     if (!canEditSources || preset.kind === "builtin" || busyMap[preset.id]) return;
     setKeyBusy(preset.id, true);
     try {
@@ -58,7 +60,16 @@ export function MusicPluginsPanel({
     }
   };
 
-  const handleImportUrl = async () => {
+  const handleInstallPreset = (preset: MusicCommunityPresetInfo) => {
+    if (!canEditSources || preset.kind === "builtin" || busyMap[preset.id]) return;
+    askConfirmEnable(
+      `社区音乐源预设「${preset.name}」`,
+      () => doInstallPreset(preset),
+      preset.description,
+    );
+  };
+
+  const doImportUrl = async () => {
     const u = urlInput.trim();
     if (!u || importing || !canEditSources) return;
     setImporting(true);
@@ -74,7 +85,17 @@ export function MusicPluginsPanel({
     }
   };
 
-  const handleImportScript = async () => {
+  const handleImportUrl = () => {
+    const u = urlInput.trim();
+    if (!u || importing || !canEditSources) return;
+    askConfirmEnable(
+      "自定义网络音乐源脚本 / 订阅",
+      () => doImportUrl(),
+      `将拉取并运行第三方地址：${u}`,
+    );
+  };
+
+  const doImportScript = async () => {
     const code = scriptInput.trim();
     if (!code || importing || !canEditSources) return;
     setImporting(true);
@@ -91,7 +112,17 @@ export function MusicPluginsPanel({
     }
   };
 
-  const handleToggle = async (p: MusicPluginInfo, next: boolean) => {
+  const handleImportScript = () => {
+    const code = scriptInput.trim();
+    if (!code || importing || !canEditSources) return;
+    askConfirmEnable(
+      "自定义 JS 音乐源脚本",
+      () => doImportScript(),
+      "将导入并在沙箱内执行您粘贴的第三方音乐源脚本。",
+    );
+  };
+
+  const doToggle = async (p: MusicPluginInfo, next: boolean) => {
     if (!canEditSources) return;
     setKeyBusy(p.id, true);
     try {
@@ -102,6 +133,21 @@ export function MusicPluginsPanel({
     } finally {
       setKeyBusy(p.id, false);
     }
+  };
+
+  const handleToggle = (p: MusicPluginInfo, next: boolean) => {
+    if (!canEditSources) return;
+    if (next && !p.enabled) {
+      askConfirmEnable(
+        `音乐源插件「${p.name}」`,
+        () => doToggle(p, true),
+        p.platforms && p.platforms.length > 0
+          ? `涉及平台：${p.platforms.join(" / ")}，开启后将通过该第三方插件解析在线音频。`
+          : "开启后将通过该第三方插件解析在线音频。",
+      );
+      return;
+    }
+    void doToggle(p, next);
   };
 
   const handleTest = async (p: MusicPluginInfo) => {
@@ -346,6 +392,7 @@ export function MusicPluginsPanel({
           })
         )}
       </SettingsGroup>
+      {confirmModal}
     </>
   );
 }

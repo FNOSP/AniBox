@@ -121,7 +121,7 @@ export interface MusicOnlineTestResult {
 }
 
 export const DEFAULT_MUSIC_CONFIG: MusicOnlineConfigInfo = {
-  enabled: true,
+  enabled: false,
   provider: "auto",
   source: "all",
   customApi: "",

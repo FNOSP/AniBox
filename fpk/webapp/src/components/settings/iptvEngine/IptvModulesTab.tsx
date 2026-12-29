@@ -18,6 +18,7 @@ import type {
 } from "../../../lib/builtinIptv/types";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup, SettingsRow, SettingsSwitch } from "../SettingsControls";
+import { useSourceEnableConfirm } from "../SourceDisclaimerModal";
 
 export function IptvModulesTab({
   canEdit,
@@ -35,6 +36,7 @@ export function IptvModulesTab({
   const [onlyEnabled, setOnlyEnabled] = useState(false);
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState("");
+  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
 
   const load = useCallback(async () => {
     if (!running) return;
@@ -95,7 +97,7 @@ export function IptvModulesTab({
     [state],
   );
 
-  const handleToggleModule = async (mod: ExtractorModuleItem, next: boolean) => {
+  const doToggleModule = async (mod: ExtractorModuleItem, next: boolean) => {
     if (!canEdit || busyId) return;
     setBusyId(mod.id);
     try {
@@ -112,6 +114,19 @@ export function IptvModulesTab({
     } finally {
       setBusyId("");
     }
+  };
+
+  const handleToggleModule = (mod: ExtractorModuleItem, next: boolean) => {
+    if (!canEdit || busyId) return;
+    if (next) {
+      askConfirmEnable(
+        `直播抓取模块「${mod.name}」`,
+        () => doToggleModule(mod, true),
+        mod.description || "启用后将由本机抓取该第三方平台公开直播频道流。",
+      );
+      return;
+    }
+    void doToggleModule(mod, false);
   };
 
   const handleRefreshModule = async (mod: ExtractorModuleItem) => {
@@ -131,7 +146,7 @@ export function IptvModulesTab({
     }
   };
 
-  const handleToggleContentFlag = async (
+  const doToggleContentFlag = async (
     key: "enableBuiltInSources" | "enableBuiltInSubscriptions",
     next: boolean,
   ) => {
@@ -151,6 +166,26 @@ export function IptvModulesTab({
     } finally {
       setBusyId("");
     }
+  };
+
+  const handleToggleContentFlag = (
+    key: "enableBuiltInSources" | "enableBuiltInSubscriptions",
+    next: boolean,
+  ) => {
+    if (!canEdit || busyId) return;
+    if (next) {
+      const label =
+        key === "enableBuiltInSources"
+          ? "内置直播单频道源"
+          : "内置直播订阅源";
+      askConfirmEnable(
+        label,
+        () => doToggleContentFlag(key, true),
+        "开启后将加载第三方直播频道地址并纳入播放列表。",
+      );
+      return;
+    }
+    void doToggleContentFlag(key, false);
   };
 
   if (!running) {
@@ -337,6 +372,7 @@ export function IptvModulesTab({
           )}
         </div>
       </SettingsGroup>
+      {confirmModal}
     </div>
   );
 }

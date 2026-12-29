@@ -22,6 +22,7 @@ import {
 } from "../../../lib/builtinDuanjuApi";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup, SettingsRow, SettingsSwitch } from "../SettingsControls";
+import { useSourceEnableConfirm } from "../SourceDisclaimerModal";
 
 export function DuanjuEngineSection({
   canEditSources,
@@ -32,6 +33,7 @@ export function DuanjuEngineSection({
 }) {
   const [status, setStatus] = useState<BuiltinDuanjuStatusInfo | null>(null);
   const [busy, setBusy] = useState(false);
+  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
 
   const reloadStatus = useCallback(async () => {
     try {
@@ -65,7 +67,7 @@ export function DuanjuEngineSection({
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const duanjuPublicUrl = `${origin}/api/v1/duanju`;
 
-  const handleToggle = async (next: boolean) => {
+  const doToggle = async (next: boolean) => {
     if (!canEditSources || busy) return;
     setBusy(true);
     try {
@@ -79,6 +81,19 @@ export function DuanjuEngineSection({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleToggle = (next: boolean) => {
+    if (!canEditSources || busy) return;
+    if (next) {
+      askConfirmEnable(
+        "内置红果短剧引擎",
+        () => doToggle(true),
+        "开启后将启动第三方短剧检索与解析引擎，所有剧集内容均来自外部站点。",
+      );
+      return;
+    }
+    void doToggle(false);
   };
 
   const handleRestart = async () => {
@@ -377,6 +392,7 @@ export function DuanjuEngineSection({
           </div>
         </SettingsGroup>
       )}
+      {confirmModal}
     </div>
   );
 }

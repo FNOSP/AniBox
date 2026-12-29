@@ -18,6 +18,7 @@ import { invoke } from "../../../platform";
 import type { AppSettings } from "../../../types";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup, SettingsRow, SettingsSwitch } from "../SettingsControls";
+import { useSourceEnableConfirm } from "../SourceDisclaimerModal";
 import { TvboxImport } from "../../webrs/TvboxImport";
 import { SoraniAuthModal, notifySoraniAuthChanged } from "../../webrs/SoraniAuthModal";
 import {
@@ -64,9 +65,10 @@ export function WebrsEngineSection({
   const [group, setGroup] = useState<SubGroup>("maccms");
   const [srcs, setSrcs] = useState<WebrsRuleInfo[]>([]);
   const [loading, setLoading] = useState(true);
-  const [enMac, setEnMac] = useState<string[] | null>(() => readEnabledKey(WEBRS_MACCMS_KEY));
-  const [enKaz, setEnKaz] = useState<string[] | null>(() => readEnabledKey(WEBRS_ENABLED_KEY));
+  const [enMac, setEnMac] = useState<string[]>(() => readEnabledKey(WEBRS_MACCMS_KEY));
+  const [enKaz, setEnKaz] = useState<string[]>(() => readEnabledKey(WEBRS_ENABLED_KEY));
   const [tests, setTests] = useState<Record<string, TestStatus>>({});
+  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
   const [testing, setTesting] = useState(false);
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
@@ -140,7 +142,7 @@ export function WebrsEngineSection({
     (r: WebrsRuleInfo) => {
       const isMac = (r.kind ?? "kazumi") === "maccms";
       const list = isMac ? enMac : enKaz;
-      return list == null || list.includes(r.name);
+      return list.includes(r.name);
     },
     [enMac, enKaz],
   );
@@ -158,20 +160,32 @@ export function WebrsEngineSection({
 
   const toggleSource = (r: WebrsRuleInfo) => {
     const isMac = (r.kind ?? "kazumi") === "maccms";
-    const pool = isMac ? macSrcs : kazSrcs;
-    const cur = (isMac ? enMac : enKaz) ?? pool.map((x) => x.name);
-    const next = cur.includes(r.name) ? cur.filter((x) => x !== r.name) : [...cur, r.name];
-    writeEnabled(isMac, next);
+    const cur = isMac ? enMac : enKaz;
+    if (cur.includes(r.name)) {
+      writeEnabled(isMac, cur.filter((x) => x !== r.name));
+      return;
+    }
+    const label = r.name.toLowerCase() === "sorani" ? "青空 (sorani)" : r.name;
+    askConfirmEnable(
+      `${isMac ? "影视采集源" : "番剧规则源"}「${label}」`,
+      () => {
+        const latest = readEnabledKey(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY);
+        if (!latest.includes(r.name)) {
+          writeEnabled(isMac, [...latest, r.name]);
+        }
+      },
+      "启用后详情页在线搜索将向该第三方源发起检索与解析请求。",
+    );
   };
 
-  const setAll = (on: boolean) => {
+  const disableAllCurrentGroup = () => {
     const isMac = group === "maccms";
-    writeEnabled(isMac, on ? viewSrcs.map((x) => x.name) : []);
+    writeEnabled(isMac, []);
   };
 
   const enabledCount = useMemo(() => viewSrcs.filter(isEnabled).length, [viewSrcs, isEnabled]);
 
-  const handleTogglePanel = async (next: boolean) => {
+  const doTogglePanel = async (next: boolean) => {
     if (toggleBusy) return;
     setToggleBusy(true);
     try {
@@ -180,6 +194,19 @@ export function WebrsEngineSection({
     } finally {
       setToggleBusy(false);
     }
+  };
+
+  const handleTogglePanel = (next: boolean) => {
+    if (toggleBusy) return;
+    if (next) {
+      askConfirmEnable(
+        "在线源引擎（详情页在线资源搜索）",
+        () => doTogglePanel(true),
+        "开启后可在详情页使用您下方逐条手动确认启用的第三方采集源与番剧规则源。",
+      );
+      return;
+    }
+    void doTogglePanel(false);
   };
 
   const logoutSorani = async () => {
@@ -763,11 +790,8 @@ export function WebrsEngineSection({
         title={`${group === "maccms" ? "影视采集源列表" : "番剧规则源列表"}（已启用 ${enabledCount} / ${viewSrcs.length}）`}
         action={
           <div className="wbe-bulk">
-            <button type="button" className="wbe-link-btn" onClick={() => setAll(true)}>
-              全选
-            </button>
-            <button type="button" className="wbe-link-btn" onClick={() => setAll(false)}>
-              全不选
+            <button type="button" className="wbe-link-btn" onClick={disableAllCurrentGroup}>
+              全部停用
             </button>
           </div>
         }
@@ -889,6 +913,7 @@ export function WebrsEngineSection({
           onClose={() => setSoraniAuthOpen(false)}
         />
       )}
+      {confirmModal}
     </div>
   );
 }

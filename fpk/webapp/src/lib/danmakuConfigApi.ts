@@ -162,7 +162,7 @@ export async function fetchDanmakuServerSnapshot(): Promise<DanmakuServerSnapsho
   return {
     danmuApiEnabled: !!settings?.danmuApiEnabled,
     danmuApiBase: typeof settings?.danmuApiBase === "string" ? settings.danmuApiBase : "",
-    dandanplayEnabled: settings?.dandanplayEnabled !== false && (ddp ? ddp.enabled : true),
+    dandanplayEnabled: settings?.dandanplayEnabled === true || settings?.dandanplayEnabled === "1" || settings?.dandanplayEnabled === "true" || !!ddp?.enabled,
     dandanplayAppId: typeof settings?.dandanplayAppId === "string" ? settings.dandanplayAppId : "",
     dandanplayAppSecretSet: !!settings?.dandanplayAppSecretSet || ddp?.credential === "custom",
     dandanplayStatus: ddp,

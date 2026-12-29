@@ -448,6 +448,9 @@ func (b *Bridge) ExternalAPIHandler() http.Handler {
 	// 内置红果短剧引擎跨端接口（由 duanju_builtin.go 实现）
 	mux.HandleFunc("/api/v1/duanju/", b.handleV1DuanjuProxy)
 	mux.HandleFunc("/api/v1/duanju", b.handleV1DuanjuProxy)
+	// 在线音乐源跨端接口（由 music_online.go 实现）
+	mux.HandleFunc("/api/v1/music-online/", b.handleV1MusicOnline)
+	mux.HandleFunc("/api/v1/music-online", b.handleV1MusicOnline)
 	return mux
 }
 
@@ -462,22 +465,27 @@ func (b *Bridge) handleV1ServerVersion(w http.ResponseWriter, r *http.Request) {
 	danmuSt := b.BuiltinDanmuStatus()
 	iptvSt := b.BuiltinIptvStatusSnapshot()
 	duanjuSt := b.BuiltinDuanjuStatusSnapshot()
+	musicCfg := b.MusicOnlineConfigSnapshot()
 	writeClientAPIJSON(w, map[string]any{
-		"server":          "AniBox-NAS",
-		"version":         b.version,
-		"protocol":        "ABK1",
-		"ffmpeg":          findFfmpegBinary() != "",
-		"smartSkip":       true,
-		"danmuApi":        danmuSt.Running,
-		"iptv":            iptvSt.Running,
-		"iptvVersion":     iptvSt.Version,
-		"iptvEndpoint":    "/iptv/interface.m3u",
-		"iptvEpgEndpoint": "/iptv/playback.xml",
-		"duanju":          duanjuSt.Running,
-		"duanjuEnabled":   duanjuSt.Enabled,
-		"duanjuVersion":   duanjuSt.Version,
-		"duanjuEndpoint":  "/api/v1/duanju",
-		"serverTime":      time.Now().UnixMilli(),
+		"server":              "AniBox-NAS",
+		"version":             b.version,
+		"protocol":            "ABK1",
+		"ffmpeg":              findFfmpegBinary() != "",
+		"smartSkip":           true,
+		"danmuApi":            danmuSt.Running,
+		"iptv":                iptvSt.Running,
+		"iptvVersion":         iptvSt.Version,
+		"iptvEndpoint":        "/iptv/interface.m3u",
+		"iptvEpgEndpoint":     "/iptv/playback.xml",
+		"duanju":              duanjuSt.Running,
+		"duanjuEnabled":       duanjuSt.Enabled,
+		"duanjuVersion":       duanjuSt.Version,
+		"duanjuEndpoint":      "/api/v1/duanju",
+		"musicOnline":         musicCfg.Enabled,
+		"musicOnlineProvider": musicCfg.Provider,
+		"musicOnlineSource":   musicCfg.Source,
+		"musicOnlineEndpoint": "/api/v1/music-online",
+		"serverTime":          time.Now().UnixMilli(),
 	})
 }
 

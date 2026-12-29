@@ -232,6 +232,8 @@ func (b *Bridge) Mount(mux *http.ServeMux) {
 	// [fpk-webapp] 自建 SPA 的媒体库命令族 + 播放会话层（见 webapp_invoke.go / webapp_stream.go）
 	b.MountWebapp(mux)
 	b.MountWebappStream(mux)
+	// 在线音乐源服务（Web 端配置管理与测试，见 music_online.go）
+	b.MountMusicOnline(mux)
 }
 
 // muxHandler 返回内部路由表（挂好全部 bridge 子路由的 http.Handler），

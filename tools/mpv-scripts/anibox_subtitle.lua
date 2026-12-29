@@ -24,13 +24,19 @@ local MENU_TYPE = 'anibox-subtitle-controls'
 local SECONDARY_MENU_TYPE = 'anibox-subtitle-secondary'
 local APP_ID = 'com.anibox.app'
 local PERSIST_NAME = 'anibox-subtitle.json'
+local SCHEMA_VERSION = 2
 local SCALE_MIN = 0.50
 local SCALE_MAX = 5.00
+local SEC_SCALE_MIN = 0.50
+local SEC_SCALE_MAX = 1.25
 
 local DEFAULTS = {
+    schemaVersion = SCHEMA_VERSION,
     scale = 1.0,
     pos = 100,
     secondaryPos = 0,
+    secondaryLayout = 'top',
+    secondaryScale = 0.85,
     color = '#FFFFFF',
     opacity = 1.0,
     borderSize = 2.6,
@@ -40,8 +46,8 @@ local DEFAULTS = {
     font = '',
     assOverride = 'scale',
     useMargins = true,
-    assForceMargins = false,
-    stretchImageSubs = false,
+    assForceMargins = true,
+    stretchImageSubs = true,
 }
 
 local COLOR_PRESETS = {
@@ -117,8 +123,20 @@ local POS_PRESETS = {
     { val = 10, label = '10（顶部）' },
 }
 
+local SECONDARY_LAYOUT_PRESETS = {
+    { val = 'top', label = '上下分置（顶/底黑边）', short = '顶/底黑边', hint = '经典' },
+    { val = 'bottom', label = '底部对照（主上 / 次下）', short = '底部对照', hint = '中英推荐' },
+    { val = 'bottom_above', label = '底部对照（次上 / 主下）', short = '底部反序', hint = '副语在上' },
+}
+
+local SECONDARY_SCALE_PRESETS = {
+    { val = 0.75, label = '75%（精致小字）' },
+    { val = 0.85, label = '85%（主次分明）' },
+    { val = 1.00, label = '100%（与主字幕等大）' },
+}
+
 local SECONDARY_POS_PRESETS = {
-    { val = 0, label = '0（顶部默认）' },
+    { val = 0, label = '0（最顶黑边）' },
     { val = 8, label = '8（偏上）' },
     { val = 15, label = '15（中上）' },
     { val = 25, label = '25（靠中）' },
@@ -141,9 +159,12 @@ local NON_ASS_CODECS = {
 
 local cfg = {}
 local INITIAL_SUB_FONT = mp.get_property('sub-font') or 'sans-serif'
+local INITIAL_SUB_MARGIN_Y = mp.get_property_number('sub-margin-y') or 34
 local last_ass_overrides = ''
 local last_main_anchor = 'sub_settings'
 local applying_internal = false
+local osc_bottom_margin = 0
+local osc_sync_timer = nil
 local recheck_timers = {}
 local persist_timer = nil
 
@@ -176,8 +197,18 @@ local function norm_ass_mode(m)
     return DEFAULTS.assOverride
 end
 
+local function norm_secondary_layout(v)
+    if v == 'top' or v == 'bottom' or v == 'bottom_above' then
+        return v
+    end
+    return DEFAULTS.secondaryLayout
+end
+
 local function sanitize(raw)
-    raw = type(raw) == 'table' and raw or {}
+    local has_raw = type(raw) == 'table'
+    raw = has_raw and raw or {}
+    local raw_ver = tonumber(raw.schemaVersion) or 0
+    local migrated = has_raw and raw_ver < SCHEMA_VERSION
     local function num(k, lo, hi, step)
         local n = tonumber(raw[k])
         if not n or n ~= n then n = DEFAULTS[k] end
@@ -189,10 +220,23 @@ local function sanitize(raw)
         if raw[k] == nil then return DEFAULTS[k] end
         return raw[k] == true or raw[k] == 'yes' or raw[k] == 1
     end
+    local use_margins = flag('useMargins')
+    local ass_force_margins = flag('assForceMargins')
+    local stretch_image_subs = flag('stretchImageSubs')
+    -- v1 -> v2 平滑迁移：旧版默认关闭 ASS/PGS 黑边导致 2.39:1 宽银幕原盘字幕压在画面上；
+    -- 仅对尚未升至 v2 的旧配置一次性打开全格式黑边默认，升至 v2 后完全尊重用户手动关闭。
+    if migrated then
+        use_margins = true
+        ass_force_margins = true
+        stretch_image_subs = true
+    end
     return {
+        schemaVersion = SCHEMA_VERSION,
         scale = num('scale', SCALE_MIN, SCALE_MAX, 0.05),
         pos = math.floor(num('pos', 0, 100, 1) + 0.5),
         secondaryPos = math.floor(num('secondaryPos', 0, 100, 1) + 0.5),
+        secondaryLayout = norm_secondary_layout(raw.secondaryLayout),
+        secondaryScale = num('secondaryScale', SEC_SCALE_MIN, SEC_SCALE_MAX, 0.05),
         color = norm_hex(raw.color),
         opacity = num('opacity', 0.4, 1.0, 0.05),
         borderSize = num('borderSize', 0.0, 6.0, 0.1),
@@ -201,10 +245,10 @@ local function sanitize(raw)
         bold = flag('bold'),
         font = trim(raw.font or ''):gsub('[\r\n]', ''),
         assOverride = norm_ass_mode(raw.assOverride),
-        useMargins = flag('useMargins'),
-        assForceMargins = flag('assForceMargins'),
-        stretchImageSubs = flag('stretchImageSubs'),
-    }
+        useMargins = use_margins,
+        assForceMargins = ass_force_margins,
+        stretchImageSubs = stretch_image_subs,
+    }, migrated
 end
 
 local function expand_path(p)
@@ -557,15 +601,100 @@ local function format_argb(rgb_hex, opacity)
     return string.format('#%02X%s', a, rgb)
 end
 
+local function is_image_sub_codec(codec)
+    local c = trim(codec):lower()
+    if c == '' then return false end
+    return c:find('pgs', 1, true) ~= nil
+        or c:find('vobsub', 1, true) ~= nil
+        or c:find('dvd_sub', 1, true) ~= nil
+        or c:find('dvb_sub', 1, true) ~= nil
+        or c == 'dvdsub' or c == 'pgssub' or c == 'xsub'
+end
+
+local function find_sub_track_by_id(id_num)
+    if not id_num then return nil end
+    for _, t in ipairs(mp.get_property_native('track-list') or {}) do
+        if t.type == 'sub' and t.id == id_num then
+            return t
+        end
+    end
+    return nil
+end
+
+local function has_active_secondary_sub()
+    local ssid = mp.get_property('secondary-sid')
+    return ssid ~= nil and ssid ~= '' and ssid ~= 'no' and ssid ~= 'auto'
+end
+
+local function is_bottom_bilingual_active()
+    return has_active_secondary_sub()
+        and (cfg.secondaryLayout == 'bottom' or cfg.secondaryLayout == 'bottom_above')
+end
+
+local function effective_secondary_scale()
+    return clamp(round_step(cfg.scale * cfg.secondaryScale, 0.01), 0.35, 5.0)
+end
+
+-- 计算主/次字幕实时垂直位置（支持底部双语对照防重叠 + 底部控制栏 OSC 自动协同避让）
+local function compute_effective_positions()
+    local base_pos = clamp(cfg.pos, 0, 100)
+    local effective_bottom = base_pos
+    if osc_bottom_margin and osc_bottom_margin > 0.005 then
+        local osc_limit = math.floor((1.0 - osc_bottom_margin) * 100)
+        if osc_limit >= 20 and effective_bottom > osc_limit then
+            effective_bottom = osc_limit
+        end
+    end
+
+    if not is_bottom_bilingual_active() then
+        return effective_bottom, clamp(cfg.secondaryPos, 0, 100)
+    end
+
+    local main_tr = active_sub_track()
+    local sec_tr = find_sub_track_by_id(tonumber(mp.get_property('secondary-sid')))
+    local image_pair = (main_tr and is_image_sub_codec(main_tr.codec))
+        or (sec_tr and is_image_sub_codec(sec_tr.codec))
+
+    if cfg.secondaryLayout == 'bottom' then
+        -- 底部中英对照（主上 / 次下）：次字幕紧贴底黑边，主字幕按次字幕实际字号自适应上移一行不重叠
+        local eff_sec = effective_secondary_scale()
+        local factor = image_pair and 7.6 or 6.6
+        local gap = math.floor(clamp(math.floor(factor * eff_sec + 0.5), image_pair and 6 or 5, 22))
+        local main_pos = clamp(effective_bottom - gap, 35, 96)
+        return main_pos, effective_bottom
+    else
+        -- 底部双语对照（次上 / 主下）：主字幕紧贴底黑边，次字幕按主字幕字号稳居其正上方
+        local factor = image_pair and 7.6 or 6.6
+        local gap = math.floor(clamp(math.floor(factor * cfg.scale + 0.5), image_pair and 6 or 5, 22))
+        local sec_pos = clamp(effective_bottom - gap, 35, 96)
+        return effective_bottom, sec_pos
+    end
+end
+
+local function apply_positions_to_mpv()
+    local main_pos, sec_pos = compute_effective_positions()
+    applying_internal = true
+    pcall(function()
+        mp.set_property_number('sub-pos', main_pos)
+        mp.set_property_number('secondary-sub-pos', sec_pos)
+        -- 底部双语对照与黑边模式下使用更紧凑的纵向安全边距，让 2.39:1 宽银幕字幕端正落入上下黑边内部
+        local target_margin_y = INITIAL_SUB_MARGIN_Y
+        if is_bottom_bilingual_active() then
+            target_margin_y = 10
+        elseif cfg.useMargins or cfg.assForceMargins then
+            target_margin_y = 16
+        end
+        mp.set_property_number('sub-margin-y', target_margin_y)
+    end)
+    applying_internal = false
+end
+
 local function apply_all_to_mpv(include_pos)
     applying_internal = true
     pcall(function()
         mp.set_property('sub-ass-override', cfg.assOverride)
         mp.set_property_number('sub-scale', cfg.scale)
-        if include_pos ~= false then
-            mp.set_property_number('sub-pos', cfg.pos)
-            mp.set_property_number('secondary-sub-pos', cfg.secondaryPos)
-        end
+        mp.set_property_number('secondary-sub-scale', effective_secondary_scale())
         mp.set_property('sub-color', format_argb(cfg.color, cfg.opacity))
         mp.set_property_number('sub-border-size', cfg.borderSize)
         mp.set_property_number('sub-shadow-offset', cfg.shadowOffset)
@@ -584,9 +713,13 @@ local function apply_all_to_mpv(include_pos)
         end
         mp.set_property_bool('sub-use-margins', cfg.useMargins)
         mp.set_property_bool('sub-ass-force-margins', cfg.assForceMargins)
+        mp.set_property_bool('secondary-sub-ass-full-viewport', cfg.assForceMargins)
         mp.set_property_bool('stretch-image-subs-to-screen', cfg.stretchImageSubs)
     end)
     applying_internal = false
+    if include_pos ~= false or is_bottom_bilingual_active() then
+        apply_positions_to_mpv()
+    end
     sync_ass_margin_scaling()
 end
 
@@ -629,16 +762,25 @@ local function sub_track_label(t)
     return table.concat(parts, ' ')
 end
 
+local function secondary_layout_short(layout)
+    for _, item in ipairs(SECONDARY_LAYOUT_PRESETS) do
+        if item.val == layout then return item.short end
+    end
+    return '顶/底黑边'
+end
+
 local function secondary_summary()
     local ssid = mp.get_property('secondary-sid')
     if not ssid or ssid == 'no' or ssid == '' then return '关' end
     local id = tonumber(ssid)
+    local name = '轨 ' .. tostring(ssid)
     for _, t in ipairs(mp.get_property_native('track-list') or {}) do
         if t.type == 'sub' and t.id == id then
-            return sub_track_label(t)
+            name = sub_track_label(t)
+            break
         end
     end
-    return '轨 ' .. tostring(ssid)
+    return name .. ' ' .. secondary_layout_short(cfg.secondaryLayout)
 end
 
 local function ass_style_notice(base_msg)
@@ -771,8 +913,43 @@ local function build_secondary_items()
             )
         end
     end
-    for _, p in ipairs(SECONDARY_POS_PRESETS) do
-        items[#items + 1] = m_act('次字幕位置：' .. p.label, nil, 'set_secondary_pos', tostring(p.val), nil, cfg.secondaryPos == p.val)
+    for i, l in ipairs(SECONDARY_LAYOUT_PRESETS) do
+        items[#items + 1] = m_act(
+            '双语布局：' .. l.label,
+            l.hint,
+            'set_secondary_layout',
+            l.val,
+            nil,
+            cfg.secondaryLayout == l.val,
+            true,
+            i == 1
+        )
+    end
+    for i, s in ipairs(SECONDARY_SCALE_PRESETS) do
+        items[#items + 1] = m_act(
+            '次字幕比例：' .. s.label,
+            nil,
+            'set_secondary_scale',
+            string.format('%.2f', s.val),
+            nil,
+            math.abs(cfg.secondaryScale - s.val) < 0.03,
+            true,
+            i == 1
+        )
+    end
+    if cfg.secondaryLayout == 'top' then
+        for i, p in ipairs(SECONDARY_POS_PRESETS) do
+            items[#items + 1] = m_act(
+                '顶部位置：' .. p.label,
+                nil,
+                'set_secondary_pos',
+                tostring(p.val),
+                nil,
+                cfg.secondaryPos == p.val,
+                true,
+                i == 1
+            )
+        end
     end
     return items
 end
@@ -865,16 +1042,12 @@ local function handle_action(op, arg1, arg2)
     elseif op == 'step_pos' then
         local d = tonumber(arg1) or 0
         cfg.pos = math.floor(clamp(cfg.pos + d, 0, 100) + 0.5)
-        applying_internal = true
-        pcall(function() mp.set_property_number('sub-pos', cfg.pos) end)
-        applying_internal = false
+        apply_positions_to_mpv()
         save_persisted()
         toast(string.format('字幕位置：%d', cfg.pos))
     elseif op == 'set_pos' then
         cfg.pos = math.floor(clamp(tonumber(arg1) or 100, 0, 100) + 0.5)
-        applying_internal = true
-        pcall(function() mp.set_property_number('sub-pos', cfg.pos) end)
-        applying_internal = false
+        apply_positions_to_mpv()
         save_persisted()
         toast(string.format('字幕位置：%d', cfg.pos))
     elseif op == 'step_delay' then
@@ -928,14 +1101,23 @@ local function handle_action(op, arg1, arg2)
     elseif op == 'set_secondary_sid' then
         local v = tostring(arg1 or 'no')
         pcall(function() mp.set_property('secondary-sid', v) end)
+        apply_positions_to_mpv()
         toast(v == 'no' and '已关闭次字幕' or ('次字幕已切换：' .. secondary_summary()))
+    elseif op == 'set_secondary_layout' then
+        cfg.secondaryLayout = norm_secondary_layout(arg1)
+        apply_all_to_mpv(true)
+        save_persisted()
+        toast('双语布局：' .. secondary_layout_short(cfg.secondaryLayout))
+    elseif op == 'set_secondary_scale' then
+        cfg.secondaryScale = clamp(round_step(tonumber(arg1) or 0.85, 0.05), SEC_SCALE_MIN, SEC_SCALE_MAX)
+        apply_all_to_mpv(true)
+        save_persisted()
+        toast(string.format('次字幕比例：%d%%', math.floor(cfg.secondaryScale * 100 + 0.5)))
     elseif op == 'set_secondary_pos' then
         cfg.secondaryPos = math.floor(clamp(tonumber(arg1) or 0, 0, 100) + 0.5)
-        applying_internal = true
-        pcall(function() mp.set_property_number('secondary-sub-pos', cfg.secondaryPos) end)
-        applying_internal = false
+        apply_positions_to_mpv()
         save_persisted()
-        toast(string.format('次字幕位置：%d', cfg.secondaryPos))
+        toast(string.format('次字幕顶部位置：%d', cfg.secondaryPos))
     elseif op == 'toggle' then
         if arg1 == 'bold' then
             cfg.bold = not cfg.bold
@@ -948,17 +1130,17 @@ local function handle_action(op, arg1, arg2)
             toast(next_v and '字幕已显示' or '字幕已隐藏')
         elseif arg1 == 'useMargins' then
             cfg.useMargins = not cfg.useMargins
-            apply_all_to_mpv(false)
+            apply_all_to_mpv(true)
             save_persisted()
             toast('SRT 字幕输出到黑边：' .. (cfg.useMargins and '开' or '关'))
         elseif arg1 == 'assForceMargins' then
             cfg.assForceMargins = not cfg.assForceMargins
-            apply_all_to_mpv(false)
+            apply_all_to_mpv(true)
             save_persisted()
             toast('ASS 字幕输出到黑边：' .. (cfg.assForceMargins and '开' or '关'))
         elseif arg1 == 'stretchImageSubs' then
             cfg.stretchImageSubs = not cfg.stretchImageSubs
-            apply_all_to_mpv(false)
+            apply_all_to_mpv(true)
             save_persisted()
             toast('PGS 字幕输出到黑边：' .. (cfg.stretchImageSubs and '开' or '关'))
         elseif arg1 == 'force_override' then
@@ -1006,12 +1188,35 @@ end
 
 -- ─────────────────────── 属性同步与生命周期 ───────────────────────
 
-cfg = load_persisted()
+local migrated_on_load = false
+cfg, migrated_on_load = load_persisted()
+if migrated_on_load then
+    save_persisted()
+end
 apply_all_to_mpv(true)
 
 mp.observe_property('sid', 'string', function()
+    apply_positions_to_mpv()
     sync_ass_margin_scaling()
     schedule_ass_rechecks()
+end)
+
+mp.observe_property('secondary-sid', 'string', function()
+    apply_positions_to_mpv()
+    refresh_open_menus()
+end)
+
+-- 联动 modernz 底部控制栏显隐：底栏弹出时双语块一起上避，收起后完整归位回底部黑边
+mp.observe_property('user-data/osc/margins', 'native', function(_, val)
+    local next_b = (type(val) == 'table' and tonumber(val.b)) or 0
+    if next_b < 0 then next_b = 0 end
+    if math.abs(next_b - osc_bottom_margin) < 0.002 then return end
+    osc_bottom_margin = next_b
+    if osc_sync_timer then osc_sync_timer:kill() end
+    osc_sync_timer = mp.add_timeout(0.02, function()
+        osc_sync_timer = nil
+        apply_positions_to_mpv()
+    end)
 end)
 
 mp.observe_property('sub-ass-extradata', 'string', function(_, val)
@@ -1023,6 +1228,12 @@ mp.observe_property('sub-scale', 'number', function(_, val)
     local snapped = clamp(round_step(val, 0.05), SCALE_MIN, SCALE_MAX)
     if math.abs(snapped - cfg.scale) >= 0.005 then
         cfg.scale = snapped
+        applying_internal = true
+        pcall(function() mp.set_property_number('secondary-sub-scale', effective_secondary_scale()) end)
+        applying_internal = false
+        if is_bottom_bilingual_active() then
+            apply_positions_to_mpv()
+        end
         schedule_save()
     end
     sync_ass_margin_scaling()
@@ -1081,11 +1292,14 @@ end)
 
 -- 供桌面端主应用「设置 > 字幕」保存后经 IPC 实时热重载
 mp.register_script_message('reload-config', function()
-    cfg = load_persisted()
+    local reloaded, did_migrate = load_persisted()
+    cfg = reloaded
+    if did_migrate then save_persisted() end
     apply_all_to_mpv(true)
     refresh_open_menus()
     msg.info('[anibox_subtitle] 已热重载字幕配置')
 end)
 
-msg.info(string.format('[anibox_subtitle] 已加载 (scale=%.2f, pos=%d, assOverride=%s, color=%s)',
-    cfg.scale, cfg.pos, cfg.assOverride, cfg.color))
+msg.info(string.format('[anibox_subtitle] 已加载 (v%d, scale=%.2f, pos=%d, layout=%s, secScale=%.2f, margins=%s/%s/%s)',
+    cfg.schemaVersion, cfg.scale, cfg.pos, cfg.secondaryLayout, cfg.secondaryScale,
+    tostring(cfg.useMargins), tostring(cfg.assForceMargins), tostring(cfg.stretchImageSubs)))

@@ -229,6 +229,8 @@ function collect() {
     'patch-danmaku-smooth.mjs',
     // [lc-3151] 桌面端 MPV 全功能字幕调节入口、ASS 智能缩放默认值与三皮肤接线
     'patch-subtitle-controls.mjs',
+    // [lc-3163] 网络流防抢流（thumbz 禁预热/悬停防抖/缓冲熔断、电影免 16MB hash 拉流、防锯齿缓冲）
+    'patch-network-smooth.mjs',
   ];
   if (IS_WIN) patchTools.push('patch-mpv-icon.mjs');
   for (const tool of patchTools) {

@@ -21,7 +21,7 @@ import {
   type NeteaseAccountInfo,
 } from "../../../lib/musicOnlineApi";
 import { showAppToast } from "../../../lib/metaApply";
-import { SettingsGroup, SettingsRow } from "../SettingsControls";
+import { SettingsGroup } from "../SettingsControls";
 
 export function MusicAccountsPanel({
   account,
@@ -112,7 +112,7 @@ export function MusicAccountsPanel({
     setDailyLoading(true);
     try {
       const res = await fetchMusicDailyTracks();
-      setDailyTracks(res.list.slice(0, 12));
+      setDailyTracks(res.list.slice(0, 15));
     } catch (e) {
       showAppToast(`获取失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -146,107 +146,92 @@ export function MusicAccountsPanel({
 
   return (
     <>
-      <SettingsGroup title="网易云音乐账号（扫码登录 / 每日推荐）">
-        <SettingsRow
-          label={account.loggedIn ? `已登录：${account.nickname || `UID ${account.uid}`}` : "未登录网易云账号"}
-          value={
-            account.loggedIn
-              ? "扫码凭据以 0600 加密存放于 NAS 本地，可用于每日推荐与账号高品直链"
-              : "登录后解锁网易云个性化每日推荐与个人权益音质"
-          }
-          control={
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              {account.loggedIn ? (
-                <button
-                  type="button"
-                  className="spg-btn"
-                  disabled={!canEditSources}
-                  onClick={() => void handleLogout()}
-                >
-                  <span>退出登录</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="spg-btn"
-                  disabled={!canEditSources || qrBusy}
-                  onClick={() => void handleStartQr()}
-                >
-                  <IcoQr size={14} />
-                  <span>{qrKey ? "刷新二维码" : "扫码登录"}</span>
-                </button>
-              )}
+      <SettingsGroup title="网易云音乐账号与每日推荐">
+        <div className="mse-row">
+          <div className="mse-row-info">
+            <div className="mse-row-title">
+              {account.loggedIn ? `已登录：${account.nickname || `UID ${account.uid}`}` : "未登录网易云账号"}
+            </div>
+            <div className="mse-row-desc">
+              {account.loggedIn
+                ? "扫码凭据以 0600 权限保存于 NAS 本地，手机端同步共享个性化每日推荐与账号权益音质"
+                : "登录后解锁个性化每日推荐与个人权益高品音质，未登录时默认提供热歌榜"}
+            </div>
+          </div>
+          <div className="mse-row-ctl">
+            {account.loggedIn ? (
               <button
                 type="button"
                 className="spg-btn"
-                disabled={dailyLoading}
-                onClick={() => void handleLoadDaily()}
+                disabled={!canEditSources}
+                onClick={() => void handleLogout()}
               >
-                <IcoRefresh size={14} />
-                <span>{dailyLoading ? "拉取中…" : account.loggedIn ? "预览日推" : "预览热榜"}</span>
+                <span>退出登录</span>
               </button>
-            </div>
-          }
-        />
+            ) : (
+              <button
+                type="button"
+                className="spg-btn is-primary"
+                disabled={!canEditSources || qrBusy}
+                onClick={() => void handleStartQr()}
+              >
+                <IcoQr size={14} />
+                <span>{qrKey ? "刷新二维码" : "扫码登录"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="spg-btn"
+              disabled={dailyLoading}
+              onClick={() => void handleLoadDaily()}
+            >
+              <IcoRefresh size={14} />
+              <span>{dailyLoading ? "拉取中…" : account.loggedIn ? "预览日推" : "预览热榜"}</span>
+            </button>
+          </div>
+        </div>
 
         {qrImg && (
-          <div style={{ padding: "8px 16px 14px", display: "flex", alignItems: "center", gap: 16 }}>
-            <img
-              src={qrImg}
-              alt="网易云登录二维码"
-              style={{ width: 136, height: 136, borderRadius: 10, background: "#fff", padding: 6 }}
-            />
-            <div style={{ fontSize: 13, color: "var(--tx2)", lineHeight: 1.6 }}>
-              <div>{qrMsg}</div>
-              <button
-                type="button"
-                className="spg-btn"
-                style={{ marginTop: 8 }}
-                onClick={() => {
-                  stopPoll();
-                  setQrKey("");
-                  setQrImg("");
-                }}
-              >
-                取消扫码
-              </button>
+          <div className="mse-block">
+            <div className="spg-qr-box">
+              <img src={qrImg} alt="网易云登录二维码" className="spg-qr-img" />
+              <div className="spg-qr-side">
+                <div className="mse-row-desc">{qrMsg}</div>
+                <button
+                  type="button"
+                  className="spg-btn"
+                  onClick={() => {
+                    stopPoll();
+                    setQrKey("");
+                    setQrImg("");
+                  }}
+                >
+                  取消扫码
+                </button>
+              </div>
             </div>
           </div>
         )}
 
         {dailyTracks.length > 0 && (
-          <div style={{ padding: "6px 16px 14px" }}>
+          <div className="mse-block">
             {previewUrl && (
-              <div style={{ marginBottom: 10, display: "flex", alignItems: "center", gap: 10 }}>
-                <span style={{ fontSize: 12, color: "var(--tx2)", maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  试听：{previewTitle}
-                </span>
-                <audio controls autoPlay src={previewUrl} style={{ height: 32, flex: 1 }} />
+              <div className="mse-audio-bar">
+                <span className="mse-audio-label">试听：{previewTitle}</span>
+                <audio controls autoPlay src={previewUrl} className="mse-audio-el" />
               </div>
             )}
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div className="mse-track-list">
               {dailyTracks.map((tr) => (
-                <div
-                  key={`${tr.source}:${tr.id}`}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 10,
-                    padding: "6px 10px",
-                    borderRadius: 8,
-                    background: "var(--bg2)",
-                  }}
-                >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 13, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {tr.title}
-                    </div>
-                    <div style={{ fontSize: 12, color: "var(--tx2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {tr.artist} {tr.album ? `— ${tr.album}` : ""}
+                <div key={`${tr.source}:${tr.id}`} className="mse-track-item">
+                  <div className="mse-track-main">
+                    <div className="mse-track-title">{tr.title}</div>
+                    <div className="mse-track-sub">
+                      {tr.artist}
+                      {tr.album ? ` / ${tr.album}` : ""}
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 6 }}>
+                  <div className="mse-track-acts">
                     <button
                       type="button"
                       className="spg-btn"
@@ -254,8 +239,10 @@ export function MusicAccountsPanel({
                         setPreviewTitle(`${tr.title} - ${tr.artist}`);
                         setPreviewUrl(buildMusicWebStreamUrl(tr));
                       }}
+                      title="试听"
                     >
                       <IcoPlay size={13} />
+                      <span>试听</span>
                     </button>
                     <button
                       type="button"
@@ -265,6 +252,7 @@ export function MusicAccountsPanel({
                       title="转存到 NAS 本地曲库"
                     >
                       <IcoDownload size={13} />
+                      <span>存盘</span>
                     </button>
                   </div>
                 </div>
@@ -275,104 +263,119 @@ export function MusicAccountsPanel({
       </SettingsGroup>
 
       <SettingsGroup title={`多平台歌单解析导入（${playlists.length}）`}>
-        <SettingsRow
-          label="导入外部歌单"
-          value="参考 PlaylistOut，粘贴网易云 / QQ / 汽水抖音 / 酷狗 / 酷我分享文案或链接即可导入"
-          stack
-          control={
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <select
-                className="spg-select"
-                value={plPlatform}
-                onChange={(e) => setPlPlatform(e.target.value)}
-              >
-                <option value="auto">自动识别平台</option>
-                <option value="netease">网易云音乐</option>
-                <option value="tencent">QQ 音乐</option>
-                <option value="qishui">汽水 / 抖音音乐</option>
-                <option value="kugou">酷狗音乐</option>
-                <option value="kuwo">酷我音乐</option>
-              </select>
-              <input
-                type="text"
-                className="spg-input"
-                style={{ width: 260 }}
-                placeholder="粘贴歌单链接、短链或歌单 ID…"
-                value={plInput}
-                disabled={!canEditSources || plBusy}
-                onChange={(e) => setPlInput(e.target.value)}
-              />
-              <button
-                type="button"
-                className="spg-btn"
-                disabled={!canEditSources || plBusy || !plInput.trim()}
-                onClick={() => void handleImportPlaylist()}
-              >
-                <IcoDownload size={14} />
-                <span>{plBusy ? "解析中…" : "解析导入"}</span>
-              </button>
+        <div className="mse-block">
+          <div className="mse-row-info">
+            <div className="mse-row-title">导入外部歌单</div>
+            <div className="mse-row-desc">
+              支持网易云、QQ 音乐、汽水抖音、酷狗与酷我歌单分享文案、短链或歌单 ID，导入后手机端自动同步显示
             </div>
-          }
-        />
+          </div>
+          <div className="mse-form-row">
+            <select
+              className="spg-select"
+              value={plPlatform}
+              onChange={(e) => setPlPlatform(e.target.value)}
+            >
+              <option value="auto">自动识别平台</option>
+              <option value="netease">网易云音乐</option>
+              <option value="tencent">QQ 音乐</option>
+              <option value="qishui">汽水 / 抖音音乐</option>
+              <option value="kugou">酷狗音乐</option>
+              <option value="kuwo">酷我音乐</option>
+            </select>
+            <input
+              type="text"
+              className="spg-input"
+              placeholder="粘贴歌单链接、短链或歌单 ID…"
+              value={plInput}
+              disabled={!canEditSources || plBusy}
+              onChange={(e) => setPlInput(e.target.value)}
+            />
+            <button
+              type="button"
+              className="spg-btn is-primary"
+              disabled={!canEditSources || plBusy || !plInput.trim()}
+              onClick={() => void handleImportPlaylist()}
+            >
+              <IcoDownload size={14} />
+              <span>{plBusy ? "解析中…" : "解析导入"}</span>
+            </button>
+          </div>
+        </div>
 
         {playlists.map((pl) => {
           const open = expandedPl === pl.id;
           return (
-            <div key={pl.id}>
-              <SettingsRow
-                label={pl.title}
-                value={`${pl.platform.toUpperCase()}  ${pl.trackCount} 首${pl.creator ? `  创建者 ${pl.creator}` : ""}`}
-                control={
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <button
-                      type="button"
-                      className="spg-btn"
-                      onClick={() => setExpandedPl(open ? "" : pl.id)}
-                    >
-                      <span>{open ? "收起" : "查看曲目"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="spg-btn"
-                      disabled={!canEditSources}
-                      onClick={() => void handleDeletePlaylist(pl.id)}
-                    >
-                      <IcoTrash size={13} />
-                    </button>
+            <div key={pl.id} className="mse-repo-item">
+              <div className="mse-repo-top">
+                <div className="mse-repo-head">
+                  <div className="mse-repo-title-line">
+                    <span className="mse-repo-name">{pl.title}</span>
+                    <div className="mse-badges">
+                      <span className="mse-badge is-accent">{pl.platform.toUpperCase()}</span>
+                      <span className="mse-badge">{pl.trackCount} 首</span>
+                      {pl.creator && <span className="mse-badge">创建者 {pl.creator}</span>}
+                    </div>
                   </div>
-                }
-              />
+                </div>
+                <div className="mse-repo-acts">
+                  <button
+                    type="button"
+                    className="spg-btn"
+                    onClick={() => setExpandedPl(open ? "" : pl.id)}
+                  >
+                    <span>{open ? "收起曲目" : "查看曲目"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="spg-btn is-danger"
+                    disabled={!canEditSources}
+                    onClick={() => void handleDeletePlaylist(pl.id)}
+                    title="移除歌单"
+                  >
+                    <IcoTrash size={13} />
+                  </button>
+                </div>
+              </div>
+
               {open && (
-                <div style={{ padding: "4px 16px 12px", display: "flex", flexDirection: "column", gap: 4 }}>
-                  {pl.tracks.slice(0, 20).map((t, idx) => (
-                    <div
-                      key={`${pl.id}_${t.id}_${idx}`}
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        fontSize: 12,
-                        padding: "5px 10px",
-                        borderRadius: 6,
-                        background: "var(--bg2)",
-                      }}
-                    >
-                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
-                        {idx + 1}. {t.title} — {t.artist}
-                      </span>
-                      <button
-                        type="button"
-                        className="spg-btn"
-                        disabled={!canEditSources}
-                        onClick={() => void onSaveTrack(t)}
-                      >
-                        <IcoDownload size={12} />
-                      </button>
+                <div className="mse-track-list">
+                  {pl.tracks.slice(0, 30).map((t, idx) => (
+                    <div key={`${pl.id}_${t.id}_${idx}`} className="mse-track-item">
+                      <div className="mse-track-main">
+                        <div className="mse-track-title">
+                          {idx + 1}. {t.title}
+                        </div>
+                        <div className="mse-track-sub">
+                          {t.artist}
+                          {t.album ? ` / ${t.album}` : ""}
+                        </div>
+                      </div>
+                      <div className="mse-track-acts">
+                        <button
+                          type="button"
+                          className="spg-btn"
+                          onClick={() => {
+                            setPreviewTitle(`${t.title} - ${t.artist}`);
+                            setPreviewUrl(buildMusicWebStreamUrl(t));
+                          }}
+                        >
+                          <IcoPlay size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="spg-btn"
+                          disabled={!canEditSources}
+                          onClick={() => void onSaveTrack(t)}
+                        >
+                          <IcoDownload size={12} />
+                        </button>
+                      </div>
                     </div>
                   ))}
-                  {pl.tracks.length > 20 && (
-                    <div style={{ fontSize: 12, color: "var(--tx2)", paddingTop: 4 }}>
-                      仅展示前 20 首，共 {pl.tracks.length} 首已同步供客户端使用
+                  {pl.tracks.length > 30 && (
+                    <div className="mse-row-desc">
+                      当前预览前 30 首，全部 {pl.tracks.length} 首已同步至客户端
                     </div>
                   )}
                 </div>

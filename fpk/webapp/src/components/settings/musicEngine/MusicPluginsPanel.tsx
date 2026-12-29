@@ -21,7 +21,7 @@ import {
   type MusicPluginInfo,
 } from "../../../lib/musicOnlineApi";
 import { showAppToast } from "../../../lib/metaApply";
-import { SettingsGroup, SettingsRow, SettingsSwitch } from "../SettingsControls";
+import { SettingsGroup, SettingsSwitch } from "../SettingsControls";
 
 export function MusicPluginsPanel({
   plugins,
@@ -42,8 +42,7 @@ export function MusicPluginsPanel({
   const [busyMap, setBusyMap] = useState<Record<string, boolean>>({});
   const [importing, setImporting] = useState(false);
 
-  const setKeyBusy = (k: string, v: boolean) =>
-    setBusyMap((prev) => ({ ...prev, [k]: v }));
+  const setKeyBusy = (k: string, v: boolean) => setBusyMap((prev) => ({ ...prev, [k]: v }));
 
   const handleInstallPreset = async (preset: MusicCommunityPresetInfo) => {
     if (!canEditSources || preset.kind === "builtin" || busyMap[preset.id]) return;
@@ -153,17 +152,8 @@ export function MusicPluginsPanel({
   return (
     <>
       {!nodeReady && (
-        <div
-          style={{
-            padding: "10px 14px",
-            borderRadius: 10,
-            background: "rgba(239,68,68,0.12)",
-            color: "var(--tx1)",
-            fontSize: 13,
-            marginBottom: 12,
-          }}
-        >
-          未检测到 Node.js 22 运行时，LX / MusicFree 插件沙箱暂不可用；请在飞牛应用中心安装 nodejs_v22。
+        <div className="mse-alert is-err">
+          未检测到 Node.js 22 运行时，LX 与 MusicFree 插件沙箱暂不可用，请在飞牛应用中心安装 nodejs_v22。
         </div>
       )}
 
@@ -171,126 +161,147 @@ export function MusicPluginsPanel({
         {presets.map((preset) => {
           const isBusy = !!busyMap[preset.id];
           return (
-            <SettingsRow
-              key={preset.id}
-              label={`${preset.name}（${preset.repo}）`}
-              value={preset.description}
-              control={
-                preset.kind === "builtin" ? (
-                  <span
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 4,
-                      fontSize: 12,
-                      color: "var(--accent)",
-                      fontWeight: 600,
-                    }}
-                  >
-                    <IcoCheck size={14} />
-                    <span>已内置</span>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="spg-btn"
-                    disabled={!canEditSources || !nodeReady || isBusy}
-                    onClick={() => void handleInstallPreset(preset)}
-                  >
-                    <IcoDownload size={14} />
-                    <span>{isBusy ? "拉取中…" : preset.installed ? "重新拉取" : "一键导入"}</span>
-                  </button>
-                )
-              }
-            />
+            <div key={preset.id} className="mse-repo-item">
+              <div className="mse-repo-top">
+                <div className="mse-repo-head">
+                  <div className="mse-repo-title-line">
+                    <span className="mse-repo-name">{preset.name}</span>
+                    <div className="mse-badges">
+                      {preset.tags?.map((tg) => (
+                        <span
+                          key={tg}
+                          className={`mse-badge${tg === "已内置" ? " is-ok" : " is-accent"}`}
+                        >
+                          {tg}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mse-repo-slug">{preset.repo}</div>
+                </div>
+
+                <div className="mse-repo-acts">
+                  {preset.kind === "builtin" ? (
+                    <span className="mse-badge is-ok">
+                      <IcoCheck size={12} />
+                      <span>已内置</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`spg-btn${preset.installed ? "" : " is-primary"}`}
+                      disabled={!canEditSources || !nodeReady || isBusy}
+                      onClick={() => void handleInstallPreset(preset)}
+                    >
+                      <IcoDownload size={13} />
+                      <span>{isBusy ? "拉取中…" : preset.installed ? "重新拉取" : "一键导入"}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="mse-repo-desc">{preset.description}</div>
+            </div>
           );
         })}
       </SettingsGroup>
 
-      <SettingsGroup title="自定义导入 LX 脚本 / MusicFree 订阅">
-        <SettingsRow
-          label="从链接导入"
-          value="支持洛雪 .js 音源脚本链接或 MusicFree plugins.json 订阅地址（GitHub 链接自动多镜像回退）"
-          stack
-          control={
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <input
-                type="text"
-                className="spg-input"
-                style={{ width: 320 }}
-                placeholder="https://raw.githubusercontent.com/.../plugins.json 或 .js"
-                value={urlInput}
-                disabled={!canEditSources || !nodeReady || importing}
-                onChange={(e) => setUrlInput(e.target.value)}
-              />
-              <button
-                type="button"
-                className="spg-btn"
-                disabled={!canEditSources || !nodeReady || importing || !urlInput.trim()}
-                onClick={() => void handleImportUrl()}
-              >
-                <IcoPlus size={14} />
-                <span>{importing ? "导入中…" : "导入链接"}</span>
-              </button>
-              <button
-                type="button"
-                className="spg-btn"
-                disabled={!canEditSources || !nodeReady}
-                onClick={() => setScriptOpen((v) => !v)}
-              >
-                <span>{scriptOpen ? "收起源码框" : "粘贴 JS 脚本"}</span>
-              </button>
-            </div>
-          }
-        />
-
-        {scriptOpen && (
-          <div style={{ padding: "8px 16px 14px" }}>
-            <textarea
-              className="spg-input"
-              style={{ width: "100%", minHeight: 120, height: "auto", fontFamily: "monospace", fontSize: 12 }}
-              placeholder="粘贴完整的 LX 自定义音源脚本或 MusicFree 插件 JS 源码…"
-              value={scriptInput}
-              onChange={(e) => setScriptInput(e.target.value)}
-            />
-            <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end" }}>
-              <button
-                type="button"
-                className="spg-btn"
-                disabled={importing || !scriptInput.trim()}
-                onClick={() => void handleImportScript()}
-              >
-                <span>{importing ? "解析中…" : "解析并导入"}</span>
-              </button>
+      <SettingsGroup title="自定义导入 LX 脚本与 MusicFree 订阅">
+        <div className="mse-block">
+          <div className="mse-row-info">
+            <div className="mse-row-title">从网络链接导入</div>
+            <div className="mse-row-desc">
+              支持洛雪 .js 自定义音源脚本或 MusicFree plugins.json 订阅地址，GitHub 链接自动走多镜像回退
             </div>
           </div>
-        )}
+          <div className="mse-form-row">
+            <input
+              type="text"
+              className="spg-input"
+              placeholder="https://raw.githubusercontent.com/.../plugins.json 或 .js"
+              value={urlInput}
+              disabled={!canEditSources || !nodeReady || importing}
+              onChange={(e) => setUrlInput(e.target.value)}
+            />
+            <button
+              type="button"
+              className="spg-btn is-primary"
+              disabled={!canEditSources || !nodeReady || importing || !urlInput.trim()}
+              onClick={() => void handleImportUrl()}
+            >
+              <IcoPlus size={14} />
+              <span>{importing ? "导入中…" : "导入链接"}</span>
+            </button>
+            <button
+              type="button"
+              className="spg-btn"
+              disabled={!canEditSources || !nodeReady}
+              onClick={() => setScriptOpen((v) => !v)}
+            >
+              <span>{scriptOpen ? "收起源码框" : "粘贴 JS 脚本"}</span>
+            </button>
+          </div>
+
+          {scriptOpen && (
+            <div className="spg-subpanel">
+              <textarea
+                className="spg-textarea"
+                style={{ minHeight: 132, fontFamily: "ui-monospace, Consolas, monospace" }}
+                placeholder="粘贴完整的 LX 自定义音源脚本或 MusicFree 插件 JS 源码…"
+                value={scriptInput}
+                onChange={(e) => setScriptInput(e.target.value)}
+              />
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  className="spg-btn is-primary"
+                  disabled={importing || !scriptInput.trim()}
+                  onClick={() => void handleImportScript()}
+                >
+                  <span>{importing ? "解析中…" : "解析并导入"}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </SettingsGroup>
 
       <SettingsGroup title={`已安装音源插件（${plugins.length}）`}>
         {plugins.length === 0 ? (
-          <SettingsRow
-            label="尚未安装外部插件"
-            value="可点击上方拾光 / pdone / Huibq 社区预设一键导入，未安装时仍可使用内置原生源与聚合接口"
-          />
+          <div className="mse-empty">
+            尚未安装外部插件。可点击上方拾光、pdone 或 Huibq 社区预设一键导入；未安装时仍可使用内置原生网易云、QQ 源与聚合兜底接口。
+          </div>
         ) : (
           plugins.map((p) => {
             const protoTag = p.protocol === "lx" ? "LX 洛雪" : "MusicFree";
-            const pfText = p.platforms?.length ? `平台: ${p.platforms.join("/")}` : "";
-            const testText =
-              p.lastTestOk === true
-                ? `可用 (${p.lastTestMs ?? 0}ms)`
-                : p.lastTestOk === false
-                  ? `异常: ${p.lastTestErr || "失败"}`
-                  : "";
-            const metaParts = [protoTag, p.version ? `v${p.version}` : "", pfText, testText].filter(Boolean);
             return (
-              <SettingsRow
-                key={p.id}
-                label={p.name}
-                value={metaParts.join("  ")}
-                control={
-                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <div key={p.id} className="mse-repo-item">
+                <div className="mse-repo-top">
+                  <div className="mse-repo-head">
+                    <div className="mse-repo-title-line">
+                      <span className="mse-repo-name">{p.name}</span>
+                      <div className="mse-badges">
+                        <span className="mse-badge is-accent">{protoTag}</span>
+                        {p.version && <span className="mse-badge">v{p.version}</span>}
+                        {p.lastTestOk === true && (
+                          <span className="mse-badge is-ok">可用 {p.lastTestMs ?? 0}ms</span>
+                        )}
+                        {p.lastTestOk === false && (
+                          <span className="mse-badge is-err">异常</span>
+                        )}
+                      </div>
+                    </div>
+                    {p.platforms && p.platforms.length > 0 && (
+                      <div className="mse-repo-desc">支持平台：{p.platforms.join(" / ")}</div>
+                    )}
+                    {p.lastTestOk === false && p.lastTestErr && (
+                      <div className="mse-repo-desc" style={{ color: "var(--danger)" }}>
+                        上次测活错误：{p.lastTestErr}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mse-repo-acts">
                     <button
                       type="button"
                       className="spg-btn"
@@ -310,11 +321,12 @@ export function MusicPluginsPanel({
                         title="更新脚本"
                       >
                         <IcoRefresh size={13} />
+                        <span>更新</span>
                       </button>
                     )}
                     <button
                       type="button"
-                      className="spg-btn"
+                      className="spg-btn is-danger"
                       disabled={!canEditSources || !!busyMap[`del:${p.id}`]}
                       onClick={() => void handleDelete(p)}
                       title="移除"
@@ -328,8 +340,8 @@ export function MusicPluginsPanel({
                       onChange={(next) => void handleToggle(p, next)}
                     />
                   </div>
-                }
-              />
+                </div>
+              </div>
             );
           })
         )}

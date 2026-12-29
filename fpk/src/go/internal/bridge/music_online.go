@@ -571,11 +571,161 @@ func (b *Bridge) fallbackNeteaseSearchWithContext(ctx context.Context, q string,
 	return out, nil
 }
 
-// musicOnlineResolveAudioURL 多级音频直链解析（无损优先 + 失效自动降级）：
-//  1. 已启用 LX 洛雪自定义音源 & MusicFree 插件；
-//  2. 已扫码登录的原生网易云 EAPI（netease 曲目）；
-//  3. GDStudio / 自定义接口兜底（开启 LosslessFallback 时自动从 999 -> 740 -> 320 -> 128 降级）。
+// musicOnlineResolveAudioURL 多级音频直链解析（兼容旧调用方，转发至带解灰元信息的完整解析）。
 func (b *Bridge) musicOnlineResolveAudioURL(cfg MusicOnlineConfig, id, source, quality string) (string, string, error) {
+	return b.musicOnlineResolveAudioURLWithMeta(cfg, id, source, quality, "", "")
+}
+
+// probeAudioStreamBytes 发送轻量 Range: bytes=0-0 探测上游音频总字节数（用于识别 30s/45s 试听残片）。
+func (b *Bridge) probeAudioStreamBytes(ctx context.Context, rawURL string) int64 {
+	if !strings.HasPrefix(rawURL, "http") {
+		return -1
+	}
+	pCtx, cancel := context.WithTimeout(ctx, 2200*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return -1
+	}
+	req.Header.Set("Range", "bytes=0-0")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return -1
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 256))
+	if cr := resp.Header.Get("Content-Range"); cr != "" {
+		if idx := strings.LastIndex(cr, "/"); idx >= 0 {
+			if n, err := strconv.ParseInt(strings.TrimSpace(cr[idx+1:]), 10, 64); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	if resp.ContentLength > 1024 {
+		return resp.ContentLength
+	}
+	return -1
+}
+
+// isLikelyTrialAudioBytes 判定总字节数是否符合网易云/QQ 30~45 秒 128k 试听片段特征（约 450KB~880KB）。
+func isLikelyTrialAudioBytes(totalBytes int64) bool {
+	return totalBytes > 120_000 && totalBytes < 960_000
+}
+
+// resolveAudioViaCrossPlatformUnblock 当原平台（如非 VIP 网易云账号）仅返回 30 秒试听或无版权时，
+// 按歌名与歌手在酷我 / QQ / 酷狗 / 咪咕自动匹配完整版音源并验证非试听流。
+func (b *Bridge) resolveAudioViaCrossPlatformUnblock(ctx context.Context, cfg MusicOnlineConfig, origSource, title, artist, br string) (string, string, bool) {
+	cleanTitle := strings.TrimSpace(title)
+	if cleanTitle == "" {
+		return "", "", false
+	}
+	q := cleanTitle
+	cleanArtist := strings.TrimSpace(artist)
+	if cleanArtist != "" {
+		firstArtist := strings.TrimSpace(strings.Split(cleanArtist, "/")[0])
+		if firstArtist != "" {
+			q = cleanTitle + " " + firstArtist
+		}
+	}
+	candidates := []string{"kuwo", "tencent", "kugou", "migu"}
+	normOrig := strings.ToLower(strings.TrimSpace(origSource))
+	for _, altSrc := range candidates {
+		if altSrc == normOrig || (normOrig == "wy" && altSrc == "netease") {
+			continue
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		tracks, err := b.musicOnlineSearchTracks(cfg, q, altSrc, 1, 5)
+		if err != nil || len(tracks) == 0 {
+			continue
+		}
+		for _, cand := range tracks {
+			cSrc := strings.ToLower(strings.TrimSpace(cand.Source))
+			if cSrc == normOrig || (normOrig == "wy" && cSrc == "netease") || cand.ID == "" {
+				continue
+			}
+			// 优先通过插件或 GDStudio 解析替代源直链
+			u, qLbl, _, ok := b.resolveAudioURLViaPlugins(ctx, cand.ID, cSrc, br)
+			if !ok || !strings.HasPrefix(u, "http") {
+				u, qLbl = b.resolveAudioURLViaGDStudio(cfg, cand.ID, cSrc, br)
+			}
+			if !strings.HasPrefix(u, "http") {
+				continue
+			}
+			sz := b.probeAudioStreamBytes(ctx, u)
+			if sz >= 1_100_000 || sz < 0 {
+				if qLbl == "" {
+					qLbl = br
+				}
+				return u, qLbl, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func (b *Bridge) resolveAudioURLViaGDStudio(cfg MusicOnlineConfig, id, src, br string) (string, string) {
+	brOrder := []string{br}
+	if cfg.LosslessFallback {
+		for _, candidate := range []string{"999", "740", "320", "192", "128"} {
+			if candidate == br {
+				continue
+			}
+			curN, _ := strconv.Atoi(br)
+			candN, _ := strconv.Atoi(candidate)
+			if curN == 0 || candN < curN {
+				brOrder = append(brOrder, candidate)
+			}
+		}
+	}
+	base := b.musicOnlineUpstreamBase(cfg)
+	for _, tryBR := range brOrder {
+		u, err := url.Parse(base)
+		if err != nil {
+			return "", ""
+		}
+		qs := u.Query()
+		qs.Set("types", "url")
+		qs.Set("source", src)
+		qs.Set("id", id)
+		qs.Set("br", tryBR)
+		u.RawQuery = qs.Encode()
+		body, st, err := b.fetchUpstreamJSON(u.String())
+		if err != nil || st >= 400 {
+			continue
+		}
+		var res struct {
+			URL string `json:"url"`
+			BR  any    `json:"br"`
+		}
+		if err := json.Unmarshal(body, &res); err != nil {
+			continue
+		}
+		audioURL := strings.TrimSpace(res.URL)
+		if !strings.HasPrefix(audioURL, "http") {
+			continue
+		}
+		if strings.HasPrefix(audioURL, "http://") && strings.Contains(audioURL, "music.126.net") {
+			audioURL = "https://" + strings.TrimPrefix(audioURL, "http://")
+		}
+		brLabel := anyToString(res.BR)
+		if brLabel == "" {
+			brLabel = tryBR
+		}
+		return audioURL, brLabel
+	}
+	return "", ""
+}
+
+// musicOnlineResolveAudioURLWithMeta 多级音频直链解析（无损优先 + 拦截 30s 试听 + 跨平台解灰完整版）：
+//  1. 已扫码登录网易云且为网易云曲目时，优先尝试官方 EAPI 完整权益直链（自动逐级降码率，严拒 freeTrialInfo）；
+//  2. 已启用 LX 洛雪自定义音源 & MusicFree 插件（体积探测拦截 30s 试听残片）；
+//  3. GDStudio / 自定义接口同源兜底（同样拦截 30s 试听残片）；
+//  4. 若前三级仅拿到 30s 试听或失败，且提供歌名/歌手，自动跨平台（酷我/QQ/酷狗/咪咕）解灰匹配完整版；
+//  5. 全网均无完整版时才降级返回此前暂存的试听流。
+func (b *Bridge) musicOnlineResolveAudioURLWithMeta(cfg MusicOnlineConfig, id, source, quality, title, artist string) (string, string, error) {
 	if strings.HasPrefix(id, "http://") || strings.HasPrefix(id, "https://") {
 		return id, "320", nil
 	}
@@ -587,97 +737,71 @@ func (b *Bridge) musicOnlineResolveAudioURL(cfg MusicOnlineConfig, id, source, q
 	if br == "" {
 		br = cfg.Quality
 	}
-	cacheKey := fmt.Sprintf("url:v2:%s:%s:%s:%s", cfg.Provider, src, id, br)
+	cacheKey := fmt.Sprintf("url:v3:%s:%s:%s:%s", cfg.Provider, src, id, br)
 	if cached, ok := musicCacheGet(cacheKey); ok {
 		if pair, ok2 := cached.([2]string); ok2 {
 			return pair[0], pair[1], nil
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// 1. 优先尝试已启用的 LX 洛雪自定义源 & MusicFree 社区插件
+	var trialFallbackURL, trialFallbackQ string
+
+	// 1. 已扫码登录网易云时优先走官方 EAPI 完整权益直链（确保黑胶 VIP 权益不被普通插件试听流截胡）
+	if (src == "netease" || src == "wy") && b.neteaseClient().CachedStatus().LoggedIn {
+		if u, qLabel, err := b.neteaseClient().ResolvePlayURL(ctx, id, br); err == nil && strings.HasPrefix(u, "http") {
+			sz := b.probeAudioStreamBytes(ctx, u)
+			if !isLikelyTrialAudioBytes(sz) {
+				musicCacheSet(cacheKey, [2]string{u, qLabel}, 10*time.Minute)
+				return u, qLabel, nil
+			}
+			trialFallbackURL, trialFallbackQ = u, qLabel
+		}
+	}
+
+	// 2. 尝试已启用的 LX 洛雪自定义源 & MusicFree 社区插件，并校验非 30s 试听残片
 	if u, qLabel, _, ok := b.resolveAudioURLViaPlugins(ctx, id, src, br); ok && strings.HasPrefix(u, "http") {
 		if qLabel == "" {
 			qLabel = br
 		}
-		musicCacheSet(cacheKey, [2]string{u, qLabel}, 10*time.Minute)
-		return u, qLabel, nil
+		sz := b.probeAudioStreamBytes(ctx, u)
+		if !isLikelyTrialAudioBytes(sz) {
+			musicCacheSet(cacheKey, [2]string{u, qLabel}, 10*time.Minute)
+			return u, qLabel, nil
+		}
+		if trialFallbackURL == "" {
+			trialFallbackURL, trialFallbackQ = u, qLabel
+		}
 	}
 
-	// 2. 若已扫码登录网易云且曲目为网易云源，尝试官方 EAPI 权益直链
-	if (src == "netease" || src == "wy") && b.neteaseClient().CachedStatus().LoggedIn {
-		if u, qLabel, err := b.neteaseClient().ResolvePlayURL(ctx, id, br); err == nil && strings.HasPrefix(u, "http") {
+	// 3. GDStudio / 自定义 API 同源尝试（同样拦截 30s 试听残片）
+	if u, qLabel := b.resolveAudioURLViaGDStudio(cfg, id, src, br); strings.HasPrefix(u, "http") {
+		sz := b.probeAudioStreamBytes(ctx, u)
+		if !isLikelyTrialAudioBytes(sz) {
+			musicCacheSet(cacheKey, [2]string{u, qLabel}, 10*time.Minute)
+			return u, qLabel, nil
+		}
+		if trialFallbackURL == "" {
+			trialFallbackURL, trialFallbackQ = u, qLabel
+		}
+	}
+
+	// 4. 自动跨平台解灰换源（酷我 / QQ / 酷狗 / 咪咕匹配完整版）
+	if strings.TrimSpace(title) != "" {
+		if u, qLabel, ok := b.resolveAudioViaCrossPlatformUnblock(ctx, cfg, src, title, artist, br); ok {
 			musicCacheSet(cacheKey, [2]string{u, qLabel}, 10*time.Minute)
 			return u, qLabel, nil
 		}
 	}
 
-	// 3. GDStudio / 自定义 API 兜底（按需无损降级）
-	brOrder := []string{br}
-	if cfg.LosslessFallback {
-		for _, candidate := range []string{"999", "740", "320", "192", "128"} {
-			if candidate == br {
-				continue
-			}
-			// 仅向更低或同级降级
-			curN, _ := strconv.Atoi(br)
-			candN, _ := strconv.Atoi(candidate)
-			if curN == 0 || candN < curN {
-				brOrder = append(brOrder, candidate)
-			}
-		}
+	// 5. 若全网确实无完整版，再回落已获取的试听地址（短缓存 2 分钟）
+	if trialFallbackURL != "" {
+		musicCacheSet(cacheKey, [2]string{trialFallbackURL, trialFallbackQ}, 2*time.Minute)
+		return trialFallbackURL, trialFallbackQ, nil
 	}
-	base := b.musicOnlineUpstreamBase(cfg)
-	var lastErr error
-	for _, tryBR := range brOrder {
-		u, err := url.Parse(base)
-		if err != nil {
-			return "", "", err
-		}
-		qs := u.Query()
-		qs.Set("types", "url")
-		qs.Set("source", src)
-		qs.Set("id", id)
-		qs.Set("br", tryBR)
-		u.RawQuery = qs.Encode()
-		body, st, err := b.fetchUpstreamJSON(u.String())
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if st >= 400 {
-			lastErr = fmt.Errorf("上游取流返回 HTTP %d", st)
-			continue
-		}
-		var res struct {
-			URL string `json:"url"`
-			BR  any    `json:"br"`
-		}
-		if err := json.Unmarshal(body, &res); err != nil {
-			lastErr = err
-			continue
-		}
-		audioURL := strings.TrimSpace(res.URL)
-		if audioURL == "" {
-			lastErr = fmt.Errorf("未获取到可用播放地址")
-			continue
-		}
-		if strings.HasPrefix(audioURL, "http://") && strings.Contains(audioURL, "music.126.net") {
-			audioURL = "https://" + strings.TrimPrefix(audioURL, "http://")
-		}
-		brLabel := anyToString(res.BR)
-		if brLabel == "" {
-			brLabel = tryBR
-		}
-		musicCacheSet(cacheKey, [2]string{audioURL, brLabel}, 10*time.Minute)
-		return audioURL, brLabel, nil
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("未获取到可用播放地址")
-	}
-	return "", "", lastErr
+	return "", "", fmt.Errorf("未获取到可用播放地址")
 }
 
 func (b *Bridge) musicOnlineResolveCoverURL(cfg MusicOnlineConfig, picID, source string, size int) (string, error) {
@@ -1025,7 +1149,9 @@ func (b *Bridge) handleWebMusicOnlineStream(w http.ResponseWriter, r *http.Reque
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	src := strings.TrimSpace(r.URL.Query().Get("source"))
 	br := strings.TrimSpace(r.URL.Query().Get("br"))
-	audioURL, _, err := b.musicOnlineResolveAudioURL(cfg, id, src, br)
+	title := strings.TrimSpace(r.URL.Query().Get("title"))
+	artist := strings.TrimSpace(r.URL.Query().Get("artist"))
+	audioURL, _, err := b.musicOnlineResolveAudioURLWithMeta(cfg, id, src, br, title, artist)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -1545,7 +1671,9 @@ func (b *Bridge) handleV1MusicOnline(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
 		src := strings.TrimSpace(r.URL.Query().Get("source"))
 		br := strings.TrimSpace(r.URL.Query().Get("br"))
-		audioURL, qLabel, err := b.musicOnlineResolveAudioURL(cfg, id, src, br)
+		title := strings.TrimSpace(r.URL.Query().Get("title"))
+		artist := strings.TrimSpace(r.URL.Query().Get("artist"))
+		audioURL, qLabel, err := b.musicOnlineResolveAudioURLWithMeta(cfg, id, src, br, title, artist)
 		if err != nil {
 			writeClientAPIError(w, http.StatusBadGateway, 5103, err.Error())
 			return
@@ -1579,7 +1707,9 @@ func (b *Bridge) handleV1MusicOnline(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
 		src := strings.TrimSpace(r.URL.Query().Get("source"))
 		br := strings.TrimSpace(r.URL.Query().Get("br"))
-		audioURL, _, err := b.musicOnlineResolveAudioURL(cfg, id, src, br)
+		title := strings.TrimSpace(r.URL.Query().Get("title"))
+		artist := strings.TrimSpace(r.URL.Query().Get("artist"))
+		audioURL, _, err := b.musicOnlineResolveAudioURLWithMeta(cfg, id, src, br, title, artist)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return

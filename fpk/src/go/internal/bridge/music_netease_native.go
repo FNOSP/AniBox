@@ -390,11 +390,12 @@ func (n *neteaseNativeClient) eapiPost(ctx context.Context, apiPath string, para
 			}
 		}
 	}
+	headerJSON, _ := json.Marshal(header)
 	payload := make(map[string]any, len(params)+2)
 	for k, v := range params {
 		payload[k] = v
 	}
-	payload["header"] = header
+	payload["header"] = string(headerJSON)
 	payload["e_r"] = true
 	form, err := neteaseEapiForm(apiPath, payload)
 	if err != nil {
@@ -710,36 +711,64 @@ func (n *neteaseNativeClient) ResolvePlayURL(ctx context.Context, trackID, br st
 	if !n.CachedStatus().LoggedIn {
 		return "", "", errors.New("网易云未登录")
 	}
-	level := "exhigh"
-	encType := "mp3"
+	type levelSpec struct {
+		level   string
+		encType string
+	}
+	allLevels := []levelSpec{
+		{level: "jymaster", encType: "flac"},
+		{level: "lossless", encType: "flac"},
+		{level: "exhigh", encType: "mp3"},
+		{level: "higher", encType: "mp3"},
+		{level: "standard", encType: "mp3"},
+	}
+	startIdx := 2
 	switch strings.TrimSpace(br) {
-	case "999":
-		level, encType = "jymaster", "flac"
-	case "740":
-		level, encType = "lossless", "flac"
-	case "320":
-		level, encType = "exhigh", "mp3"
-	case "192", "128":
-		level, encType = "standard", "mp3"
+	case "999", "jymaster", "hires", "flac24bit":
+		startIdx = 0
+	case "740", "lossless", "flac":
+		startIdx = 1
+	case "320", "exhigh", "320k":
+		startIdx = 2
+	case "192", "higher":
+		startIdx = 3
+	case "128", "standard", "128k":
+		startIdx = 4
 	}
-	obj, err := n.eapiPost(ctx, "/api/song/enhance/player/url/v1", map[string]any{
-		"ids":        "[" + trackID + "]",
-		"level":      level,
-		"encodeType": encType,
-	})
-	if err != nil {
-		return "", "", err
+	var lastErr error
+	for _, spec := range allLevels[startIdx:] {
+		obj, err := n.eapiPost(ctx, "/api/song/enhance/player/url/v1", map[string]any{
+			"ids":        "[" + trackID + "]",
+			"level":      spec.level,
+			"encodeType": spec.encType,
+		})
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		rows, _ := obj["data"].([]any)
+		if len(rows) == 0 {
+			lastErr = errors.New("网易云未返回直链")
+			continue
+		}
+		first, _ := rows[0].(map[string]any)
+		u := anyToString(first["url"])
+		durMs := anyToInt64(first["time"])
+		sizeBytes := anyToInt64(first["size"])
+		// 严格识别 30 秒 / 45 秒 VIP 试听残片：含 freeTrialInfo 或时长 <= 48s 且体积 < 950KB 一律拒绝
+		if !strings.HasPrefix(u, "http") || first["freeTrialInfo"] != nil || (durMs > 0 && durMs <= 48_000 && sizeBytes > 0 && sizeBytes < 950_000) {
+			lastErr = errors.New("网易云该曲目仅返回试听片段")
+			continue
+		}
+		if strings.HasPrefix(u, "http://") && strings.Contains(u, "music.126.net") {
+			u = "https://" + strings.TrimPrefix(u, "http://")
+		}
+		return u, spec.level, nil
 	}
-	rows, _ := obj["data"].([]any)
-	if len(rows) == 0 {
-		return "", "", errors.New("网易云未返回直链")
+	if lastErr == nil {
+		lastErr = errors.New("网易云曲目无完整直链权益")
 	}
-	first, _ := rows[0].(map[string]any)
-	u := anyToString(first["url"])
-	if !strings.HasPrefix(u, "http") || first["freeTrialInfo"] != nil {
-		return "", "", errors.New("网易云曲目无完整直链权益")
-	}
-	return u, level, nil
+	return "", "", lastErr
 }
 
 func (n *neteaseNativeClient) GetLyrics(ctx context.Context, trackID string) (string, string, error) {

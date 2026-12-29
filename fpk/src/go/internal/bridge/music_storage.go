@@ -195,7 +195,7 @@ func (b *Bridge) SaveTrackToNASLibrary(ctx context.Context, cfg MusicOnlineConfi
 	dlCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 
-	audioURL, actualQ, err := b.musicOnlineResolveAudioURL(cfg, track.ID, src, br)
+	audioURL, actualQ, err := b.musicOnlineResolveAudioURLWithMeta(cfg, track.ID, src, br, track.Title, track.Artist)
 	if err != nil {
 		return SavedMusicRecord{}, err
 	}

@@ -19,7 +19,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -199,9 +199,12 @@ class ExoPlayerEngine(
 
         override fun onPlayerError(error: PlaybackException) {
             if (!active) return
-            val reason = error.localizedMessage?.takeIf { it.isNotBlank() }
-                ?: error.errorCodeName
-            MobilePlayTracer.log("EXO-E", "onPlayerError code=${error.errorCodeName} msg=$reason")
+            val formatted = ExoErrorFormatter.format(error)
+            val reason = formatted.userMessage
+            MobilePlayTracer.log(
+                "EXO-E",
+                "onPlayerError code=${error.errorCodeName} msg=$reason detail=${formatted.technicalDetail}",
+            )
             val req = currentRequest
             val resumeSec = if (req?.isLive == true) {
                 0.0
@@ -212,13 +215,17 @@ class ExoPlayerEngine(
                 AppErrorReporter.report(
                     category = "ExoPlayer",
                     summary = "直通内核不支持，已回退 libmpv：$reason",
-                    detail = "Code: ${error.errorCodeName}\nURL: ${MobilePlayTracer.briefUrl(req.url)}",
+                    detail = "Code: ${error.errorCodeName}\nDetail: ${formatted.technicalDetail}\nURL: ${MobilePlayTracer.briefUrl(req.url)}",
                 )
                 stop()
                 onFallbackToMpv(req, resumeSec, reason)
                 return
             }
-            AppErrorReporter.reportThrowable("ExoPlayer", "播放失败：$reason", error)
+            AppErrorReporter.report(
+                category = "ExoPlayer",
+                summary = "播放失败：$reason",
+                detail = "Code: ${error.errorCodeName}\nDetail: ${formatted.technicalDetail}\nURL: ${MobilePlayTracer.briefUrl(req?.url.orEmpty())}",
+            )
             emitSnapshot(
                 currentSnapshot.copy(
                     isLoading = false,
@@ -321,15 +328,15 @@ class ExoPlayerEngine(
                 put("Referer", request.referer!!)
             }
         }
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(ua)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
-            .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(httpProps)
+        val httpFactory = RedirectSafeOkHttpDataSourceFactory(
+            userAgent = ua,
+            defaultHeaders = httpProps,
+        )
+        // 用 DefaultDataSource.Factory 包装，确保 http/https 走安全重定向 OkHttp，file/content 离线视频与本地字幕走原生数据源
+        val dataSourceFactory = DefaultDataSource.Factory(appContext, httpFactory)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
-            .setDataSourceFactory(httpFactory)
+            .setDataSourceFactory(dataSourceFactory)
 
         val existing = player
         if (existing != null) {

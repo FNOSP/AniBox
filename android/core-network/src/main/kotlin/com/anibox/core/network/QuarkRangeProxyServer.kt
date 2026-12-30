@@ -66,7 +66,9 @@ internal object QuarkRangeProxyServer {
     )
 
     private data class ProxySession(
-        val targetUrl: String,
+        @Volatile
+        var targetUrl: String,
+        val refreshUrl: String? = null,
         val headers: Map<String, String>,
         val totalSize: Long,
         val contentType: String,
@@ -107,7 +109,7 @@ internal object QuarkRangeProxyServer {
     private val clientPool: ExecutorService = Executors.newCachedThreadPool()
     private val chunkPool: ExecutorService = Executors.newCachedThreadPool()
 
-    private val httpClient: OkHttpClient = SharedHttpClient.newBuilder()
+    private val httpClient: OkHttpClient = SharedHttpClient.newInsecureBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -119,6 +121,7 @@ internal object QuarkRangeProxyServer {
         headers: Map<String, String>,
         totalSize: Long,
         contentType: String,
+        refreshUrl: String? = null,
     ): String? {
         if (targetUrl.isBlank() || totalSize <= 0L) return null
         ensureStarted()
@@ -129,7 +132,8 @@ internal object QuarkRangeProxyServer {
         val id = UUID.randomUUID().toString().replace("-", "").take(16)
         val cleanHeaders = normalizeCdnHeaders(headers)
         sessions[id] = ProxySession(
-            targetUrl = targetUrl,
+            targetUrl = StrmUrlSanitizer.sanitizeUrl(targetUrl),
+            refreshUrl = refreshUrl?.takeIf { it.isNotBlank() && it != targetUrl }?.let(StrmUrlSanitizer::sanitizeUrl),
             headers = cleanHeaders,
             totalSize = totalSize,
             contentType = contentType.ifBlank { "application/octet-stream" },
@@ -380,7 +384,11 @@ internal object QuarkRangeProxyServer {
             }
             val reqStart = chunk.range.start + resumeOffset
             val reqEnd = chunk.range.end
-            var curUrl = session.targetUrl
+            var curUrl = if (attempt > 0 && !session.refreshUrl.isNullOrBlank() && lastErr in setOf("http-401", "http-403", "http-410", "http-412")) {
+                session.refreshUrl
+            } else {
+                session.targetUrl
+            }
 
             for (hop in 0 until 6) {
                 if (cancelled.get()) return
@@ -389,7 +397,14 @@ internal object QuarkRangeProxyServer {
                     .get()
                     .header("Range", "bytes=$reqStart-$reqEnd")
                     .header("Accept-Encoding", "identity")
-                session.headers.forEach { (k, v) -> rb.header(k, v) }
+                var hasReferer = false
+                session.headers.forEach { (k, v) ->
+                    if (k.equals("Referer", ignoreCase = true)) hasReferer = true
+                    rb.header(k, v)
+                }
+                if (!hasReferer && StrmUrlSanitizer.looksLikeQuarkUrl(curUrl)) {
+                    rb.header("Referer", "https://pan.quark.cn/")
+                }
                 val call = httpClient.newCall(rb.build())
                 activeCalls.add(call)
                 val step = try {
@@ -402,11 +417,15 @@ internal object QuarkRangeProxyServer {
                             if (code in setOf(301, 302, 303, 307, 308)) {
                                 val loc = resp.header("Location")?.trim().orEmpty()
                                 if (loc.isEmpty()) return@use "empty-location"
-                                curUrl = URI(curUrl).resolve(loc).toString()
+                                curUrl = StrmUrlSanitizer.resolveRedirectUrl(curUrl, loc)
+                                    ?: return@use "bad-location"
                                 return@use "REDIRECT"
                             }
                             if (code != 206 && code != 200) {
                                 return@use "http-$code"
+                            }
+                            if (curUrl != session.targetUrl && StrmUrlSanitizer.looksLikeQuarkUrl(curUrl)) {
+                                session.targetUrl = curUrl
                             }
                             onFirstHeaders()
                             val body = resp.body?.byteStream() ?: return@use "empty-body"

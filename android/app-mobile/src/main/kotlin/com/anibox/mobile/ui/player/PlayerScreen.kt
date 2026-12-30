@@ -286,6 +286,8 @@ fun FullPlayerScreen(
     var preferredVersionHint by remember { mutableStateOf<PreferredVersionHint?>(null) }
     var autoAdvancedForGuid by remember { mutableStateOf<String?>(null) }
     var loadedMediaKey by remember { mutableStateOf<String?>(null) }
+    var runtimeFallbackTriedKey by remember { mutableStateOf<String?>(null) }
+    var runtimeFallbackInProgress by remember { mutableStateOf(false) }
     var manualShaderTouched by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
     // null = 跟随「播放时自动横屏」设置与视频宽高比自动匹配，true = 手动竖屏，false = 手动横屏
@@ -614,6 +616,8 @@ fun FullPlayerScreen(
         loadErrorText = null
         autoAdvancedForGuid = null
         loadedMediaKey = null
+        runtimeFallbackTriedKey = null
+        runtimeFallbackInProgress = false
         nasSubtitlesLoadedForKey = null
         audioRestoredForKey = null
         subtitleAppliedForKey = null
@@ -748,6 +752,12 @@ fun FullPlayerScreen(
         playResult
             .onSuccess { info ->
                 activePlayInfo = info
+                if (info.transcodePlayLink.isNotBlank()) {
+                    activeTranscodePlayLink = info.transcodePlayLink
+                }
+                if (info.fallbackNotice.isNotBlank()) {
+                    skipToast = info.fallbackNotice
+                }
                 if (seriesTitle.isBlank() && info.title.isNotBlank()) {
                     seriesTitle = cleanSeriesQuery(info.title)
                 }
@@ -1499,11 +1509,64 @@ fun FullPlayerScreen(
             )
         }
 
+        // 外部 STRM / 网盘直链运行时兜底：若前置探活通过或跳过、但双内核实际开播仍失败，自动尝试一次飞牛 NAS 中转或服务端转码
+        LaunchedEffect(state.error, activePlayInfo?.itemGuid, activePlayInfo?.streamUrl, loadedMediaKey) {
+            val err = state.error ?: return@LaunchedEffect
+            if (loadErrorText != null || activeDirectRequest != null || isExiting) return@LaunchedEffect
+            val activeSession = session ?: return@LaunchedEffect
+            val activeRepo = repository ?: return@LaunchedEffect
+            val info = activePlayInfo ?: return@LaunchedEffect
+            if (!info.isDirectExternal || info.isLive) return@LaunchedEffect
+            val attemptKey = "${loadedMediaKey.orEmpty()}|${info.mediaGuid}|${info.streamUrl}"
+            if (runtimeFallbackTriedKey == attemptKey) return@LaunchedEffect
+            runtimeFallbackTriedKey = attemptKey
+            runtimeFallbackInProgress = true
+            statusText = "直链播放异常，正在自动切换飞牛中转..."
+            val resumeSec = controller.currentPositionSec.takeIf { it > 0.5 } ?: info.resumeSec
+            Log.w("AniBoxPlay", "External direct playback failed ($err), trying NAS/transcode runtime fallback @${resumeSec}s")
+            val fallbackInfo = runCatching {
+                activeRepo.resolveRuntimeFallbackPlayInfo(activeSession, info, resumeSec)
+            }.getOrNull()
+            runtimeFallbackInProgress = false
+            if (fallbackInfo != null && fallbackInfo.streamUrl.isNotBlank() && !isExiting) {
+                activePlayInfo = fallbackInfo
+                if (fallbackInfo.transcodePlayLink.isNotBlank()) {
+                    activeTranscodePlayLink = fallbackInfo.transcodePlayLink
+                }
+                statusText = null
+                skipToast = fallbackInfo.fallbackNotice.ifBlank { "已自动切换飞牛中转播放" }
+                val customUa = fallbackInfo.headers.entries
+                    .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                    ?.value
+                val customReferer = fallbackInfo.headers.entries
+                    .firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                    ?.value
+                val filteredHeaders = fallbackInfo.headers.filterKeys {
+                    !it.equals("User-Agent", ignoreCase = true) && !it.equals("Referer", ignoreCase = true)
+                }
+                controller.prepareForSwitch()
+                controller.load(
+                    PlaybackRequest(
+                        url = fallbackInfo.streamUrl,
+                        title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
+                        startPositionSec = resumeSec,
+                        headers = filteredHeaders,
+                        userAgent = customUa,
+                        referer = customReferer,
+                        initialShader = state.shaderPreset,
+                    ),
+                    deferStartSeek = true,
+                )
+            } else {
+                statusText = null
+            }
+        }
+
         // 4. 加载/缓冲/错误居中悬浮面板
         PlayerCenterStatusOverlay(
             isInPipMode = isInPipMode,
-            activeError = loadErrorText ?: state.error,
-            isLoading = state.isLoading,
+            activeError = if (runtimeFallbackInProgress) null else (loadErrorText ?: state.error),
+            isLoading = state.isLoading || runtimeFallbackInProgress,
             isBuffering = state.isBuffering,
             statusText = statusText,
             showSwitchRoute = loadErrorIsNetwork && session != null,
@@ -1954,6 +2017,10 @@ fun FullPlayerScreen(
                                 repository.fetchPlayInfo(session, guid, preferredMediaGuid = ver.mediaGuid)
                                     .onSuccess { info ->
                                         activePlayInfo = info
+                                        runtimeFallbackTriedKey = null
+                                        if (info.transcodePlayLink.isNotBlank()) {
+                                            activeTranscodePlayLink = info.transcodePlayLink
+                                        }
                                         statusText = null
                                         val customUa = info.headers.entries
                                             .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }

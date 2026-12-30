@@ -120,6 +120,15 @@ data class FnPlayInfo(
     val resumeSec: Double = 0.0,
     val durationSec: Double = 0.0,
     val isLive: Boolean = false,
+    val isDirectExternal: Boolean = false,
+    val fallbackStreamUrl: String = "",
+    val fallbackHeaders: Map<String, String> = emptyMap(),
+    val transcodePlayLink: String = "",
+    val fileGuid: String = "",
+    val fallbackTranscodeResolution: String = "",
+    val fallbackTranscodeBitrateBps: Long = 0L,
+    val videoCodec: String = "",
+    val fallbackNotice: String = "",
 )
 
 @Serializable

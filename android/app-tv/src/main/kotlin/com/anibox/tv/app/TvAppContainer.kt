@@ -11,6 +11,8 @@ import com.anibox.core.network.FnAuthxCredentials
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.network.MdblistRatingsClient
 import com.anibox.core.network.TmdbLogoClient
+import com.anibox.core.network.UsageStatsClient
+import com.anibox.core.network.UsageStatsReporter
 import com.anibox.core.player.MpvPlayerController
 import com.anibox.core.tvbox.TvboxRuntimeEngine
 import com.anibox.tv.BuildConfig
@@ -98,7 +100,15 @@ class TvAppContainer(context: Context) {
     val duanjuRepository by lazy { TvDuanjuRepository(appContext, nasServiceClient) }
     val lanPushServer by lazy { TvLanPushServer() }
 
+    val usageStatsReporter: UsageStatsReporter = UsageStatsReporter(
+        store = TvUsageStatsStore(appContext),
+        client = UsageStatsClient(bgmSecret = BuildConfig.FNTV_BGM_SECRET),
+        appVersion = BuildConfig.VERSION_NAME,
+        osLabel = "Android TV",
+    )
+
     fun release() {
+        usageStatsReporter.stop()
         lanPushServer.stop()
         playerController.destroy()
     }

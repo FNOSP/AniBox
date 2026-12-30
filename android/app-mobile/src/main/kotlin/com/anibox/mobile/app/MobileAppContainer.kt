@@ -14,6 +14,8 @@ import com.anibox.core.network.MdblistRatingsClient
 import com.anibox.core.network.TmdbLogoClient
 import com.anibox.core.network.TraktClient
 import com.anibox.core.network.TraktCommentsClient
+import com.anibox.core.network.UsageStatsClient
+import com.anibox.core.network.UsageStatsReporter
 import com.anibox.core.player.MpvPlayerController
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.auth.FnConnectionManager
@@ -138,7 +140,15 @@ class MobileAppContainer(
         )
     }
 
+    val usageStatsReporter: UsageStatsReporter = UsageStatsReporter(
+        store = AndroidUsageStatsStore(appContext),
+        client = UsageStatsClient(bgmSecret = BuildConfig.FNTV_BGM_SECRET),
+        appVersion = BuildConfig.VERSION_NAME,
+        osLabel = "Android",
+    )
+
     fun release() {
+        usageStatsReporter.stop()
         connectionManager.release()
         playerController.destroy()
         musicPlaybackEngine.release()

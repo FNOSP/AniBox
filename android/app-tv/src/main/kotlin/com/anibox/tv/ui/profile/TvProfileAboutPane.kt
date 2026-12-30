@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.tv.BuildConfig
+import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.app.TvImageCache
 import com.anibox.tv.data.TvReleaseInfo
 import com.anibox.tv.data.TvUpdateChecker
@@ -41,6 +44,8 @@ fun TvProfileAboutPane() {
     val context = LocalContext.current
     val palette = TvThemeTokens.palette
     val scope = rememberCoroutineScope()
+    val statsReporter = LocalTvContainer.current.usageStatsReporter
+    val statsSnap by statsReporter.snapshot.collectAsState()
 
     var checking by remember { mutableStateOf(false) }
     var releaseInfo by remember { mutableStateOf<TvReleaseInfo?>(null) }
@@ -58,7 +63,7 @@ fun TvProfileAboutPane() {
     val focusChain = rememberTvVerticalFocusChain(
         listOf(
             "update_ops" to if (downloadable != null) 2 else 1,
-            "clear_cache" to 1,
+            "clear_cache" to 2,
         ),
     )
 
@@ -143,18 +148,47 @@ fun TvProfileAboutPane() {
             InfoLine("系统版本", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             InfoLine("运行内存", ramText)
             InfoLine("CPU 架构", Build.SUPPORTED_ABIS.firstOrNull().orEmpty())
+            val statsStatusText = when {
+                !statsSnap.configured -> "非官方构建未启用"
+                !statsSnap.enabled -> "已关闭"
+                statsSnap.lastPingOk && statsSnap.lastPingDay.isNotBlank() -> "已开启（最近 ${statsSnap.lastPingDay}）"
+                else -> "已开启"
+            }
+            InfoLine("匿名使用统计", statsStatusText)
 
-            TvActionPill(
-                onClick = {
-                    TvImageCache.clearAll()
-                    TvToastBus.show("已清理海报内存缓存")
-                },
-                horizontalPadding = 20.dp,
-                verticalPadding = 11.dp,
-                modifier = focusChain.itemModifier("clear_cache", 0),
-            ) { _, fg ->
-                TvAnimatedIcon(Icons.Rounded.CleaningServices, null, tint = fg, modifier = Modifier.size(19.dp))
-                Text("清理海报内存缓存", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                TvActionPill(
+                    onClick = {
+                        TvImageCache.clearAll()
+                        TvToastBus.show("已清理海报内存缓存")
+                    },
+                    horizontalPadding = 20.dp,
+                    verticalPadding = 11.dp,
+                    modifier = focusChain.itemModifier("clear_cache", 0),
+                ) { _, fg ->
+                    TvAnimatedIcon(Icons.Rounded.CleaningServices, null, tint = fg, modifier = Modifier.size(19.dp))
+                    Text("清理海报内存缓存", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+
+                TvActionPill(
+                    onClick = {
+                        val next = !statsSnap.enabled
+                        statsReporter.setEnabled(next)
+                        TvToastBus.show(if (next) "已开启匿名使用统计" else "已关闭匿名使用统计")
+                    },
+                    enabled = statsSnap.configured,
+                    horizontalPadding = 20.dp,
+                    verticalPadding = 11.dp,
+                    modifier = focusChain.itemModifier("clear_cache", 1),
+                ) { _, fg ->
+                    TvAnimatedIcon(Icons.Rounded.BarChart, null, tint = fg, modifier = Modifier.size(19.dp))
+                    Text(
+                        if (statsSnap.enabled) "关闭匿名统计" else "开启匿名统计",
+                        color = fg,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
         }
     }

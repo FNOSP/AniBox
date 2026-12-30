@@ -303,6 +303,9 @@ fun DiagnosticsLabDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    // 0. 匿名使用统计开关（与桌面端/Web 端诊断页口径一致）
+                    UsageStatsCard(onStatusMessage = { actionHint = it })
+
                     // 1. 设备与环境（整卡点击复制）
                     SettingsGroupCard(
                         modifier = Modifier.clickable {

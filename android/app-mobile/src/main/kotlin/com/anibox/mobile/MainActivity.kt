@@ -159,6 +159,7 @@ class MainActivity : ComponentActivity() {
                 onSessionChangedFromManager?.invoke(updated)
             },
         )
+        appContainer.usageStatsReporter.start()
         // PiP RemoteAction 由 SystemUI 跨进程触发，必须使用 RECEIVER_EXPORTED（内部通过随机 nonce 校验来源）
         ContextCompat.registerReceiver(
             this,
@@ -428,6 +429,7 @@ class MainActivity : ComponentActivity() {
         )
         if (::appContainer.isInitialized) {
             appContainer.connectionManager.checkNow(force = false)
+            appContainer.usageStatsReporter.checkOnForeground()
         }
     }
 

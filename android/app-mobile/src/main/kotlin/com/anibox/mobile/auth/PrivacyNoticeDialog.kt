@@ -63,19 +63,23 @@ private val PRIVACY_DATA_ITEMS = listOf(
         title = "5. 应用更新检查",
         body = "检测新版仅拉取公开版本清单（腾讯 CNB、官网 690075.xyz 或 GitHub Releases 兜底），不上传个人使用数据。",
     ),
+    PrivacyItem(
+        title = "6. 匿名使用统计（可选）",
+        body = "启用时每日最多上报一次不可逆匿名设备标识、应用版本号、系统类型、CPU 架构与日期，用于统计装机量与版本分布；不含账号、IP、媒体库或观看内容，可在「我的 → 问题诊断」中随时关闭。",
+    ),
 )
 
 private val PRIVACY_CONTROL_ITEMS = listOf(
     PrivacyItem(
-        title = "6. 权限使用说明",
+        title = "7. 权限使用说明",
         body = "应用仅按功能需要声明网络访问、后台播放与下载前台服务、通知（Android 13 及以上播放与下载提醒）、应用内安装更新包及触觉振动权限；不申请通讯录、定位、相机、麦克风或相册权限。",
     ),
     PrivacyItem(
-        title = "7. 第三方扩展与内容边界",
+        title = "8. 第三方扩展与内容边界",
         body = "TVBox 插件、在线规则源与小说书源均由用户自行接入与管理；AniBox 不内置、不存储、不分发任何影视或图书内容，第三方站点行为遵循其自身隐私政策。",
     ),
     PrivacyItem(
-        title = "8. 退出、清理与联系",
+        title = "9. 退出、清理与联系",
         body = "您可以随时在「我的」中退出飞牛或第三方同步账号、清理离线缓存、海报与临时字幕缓存，或卸载应用彻底移除全部本机数据。如需反馈隐私与数据问题，请通过应用内反馈或 GitHub Issues（FNOSP/AniBox）联系。",
     ),
 )

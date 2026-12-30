@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
         applyCinemaFullscreen()
 
         container = TvAppContainer(this)
+        container.usageStatsReporter.start()
         val initialSession = container.sessionStore.load()
 
         setContent {
@@ -112,6 +113,13 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             applyCinemaFullscreen()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::container.isInitialized) {
+            container.usageStatsReporter.checkOnForeground()
         }
     }
 

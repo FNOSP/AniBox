@@ -308,15 +308,22 @@ pub(super) async fn resolve_asset(host: &str, version: &str) -> Result<Asset, St
     // worker 的 os 参数只接受 win|mac|linux|fnos，arch 接受 x64|arm64（含别名）
     let os = target_os_slug();
     let arch = target_arch_slug();
-    let url = format!(
-        "{host}/app/resolve?os={}&arch={}&tag={}",
+    let path_with_query = format!(
+        "/app/resolve?os={}&arch={}&tag={}",
         urlencoding::encode(os),
         urlencoding::encode(arch),
         urlencoding::encode(&tag)
     );
-    let resp = client()
+    let url = format!("{host}{path_with_query}");
+    let mut rb = client()
         .get(&url)
-        .timeout(std::time::Duration::from_secs(12))
+        .timeout(std::time::Duration::from_secs(12));
+    if crate::mirror_sign::is_own_service_url(&url) {
+        if let Some(secret) = gh_secret() {
+            rb = crate::mirror_sign::apply_auth(rb, &secret, "GET", &path_with_query, "");
+        }
+    }
+    let resp = rb
         .send()
         .await
         .map_err(|e| format!("{host} 解析失败: {e}"))?;

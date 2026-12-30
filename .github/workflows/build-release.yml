@@ -229,7 +229,27 @@ jobs:
           fi
           ls -lh third_party/proxy/proxy
 
+      - name: 校验自建镜像准入密钥状态（值来自 GitHub Secrets，绝不打印）
+        env:
+          TMDB_SEC: ${{ secrets.FNTV_TMDB_SECRET }}
+          BGM_SEC: ${{ secrets.FNTV_BGM_SECRET }}
+          GH_SEC: ${{ secrets.FNTV_GH_SECRET }}
+        run: |
+          for pair in "FNTV_TMDB_SECRET:${TMDB_SEC:-}" "FNTV_BGM_SECRET:${BGM_SEC:-}" "FNTV_GH_SECRET:${GH_SEC:-}"; do
+            name="${pair%%:*}"
+            val="${pair#*:}"
+            if [ -n "$val" ]; then
+              echo "✅ ${name} 已注入（长度=${#val}）"
+            else
+              echo "::warning::${name} 未配置或为空，本次构建对应自建镜像将自动回退直连官方源（第三方 fork 预期行为）"
+            fi
+          done
+
       - name: 构建 Tauri bundle
+        env:
+          FNTV_TMDB_SECRET: ${{ secrets.FNTV_TMDB_SECRET }}
+          FNTV_BGM_SECRET: ${{ secrets.FNTV_BGM_SECRET }}
+          FNTV_GH_SECRET: ${{ secrets.FNTV_GH_SECRET }}
         run: npx tauri build --bundles ${{ matrix.bundles }}
 
       # [GH#7][lc-2427] 无正式 Developer ID 凭据时，兜底校验 .dmg 内的 .app 是否已完成完整 ad-hoc 签名：

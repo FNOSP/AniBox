@@ -118,8 +118,11 @@ export function normalizePosterUrl(raw?: string | null): { primary: string; fall
   const s = String(raw ?? "").trim();
   if (!s) return { primary: "" };
 
-  if (s.startsWith("/app/anibox/img") || s.startsWith("https://tmdb.690075.xyz/")) {
+  if (s.startsWith("/app/anibox/img")) {
     return { primary: s };
+  }
+  if (s.startsWith("https://tmdb.690075.xyz/img/")) {
+    return { primary: imgUrl(s) };
   }
 
   // 兼容桌面自定义协议格式（转回 FPK 网页端代理轨，避免浏览器裂图）

@@ -50,6 +50,33 @@ read_secret() { # $1=环境变量名 $2=文件路径 $3=文件内键名
 
 TMDB_SECRET="$(read_secret FNTV_TMDB_SECRET "$REPO_ROOT/secrets/tmdb-mirror/.secret.local" FNTV_TMDB_SECRET)"
 BGM_SECRET="$(read_secret FNTV_BGM_SECRET "$REPO_ROOT/secrets/bgm-mirror/.secret.local" FNTV_BGM_SECRET)"
+OPENSUB_KEY="$(read_secret ANIBOX_OPENSUB_KEY "$REPO_ROOT/secrets/opensubtitles.local" ANIBOX_OPENSUB_KEY)"
+read_kv_secret() { # $1=环境变量名 $2=文件路径 $3=键名列表(空格分隔)
+  local env_name="$1" file="$2" keys="$3" val="" line k v key
+  if [ -n "${!env_name:-}" ]; then
+    val="${!env_name}"
+  elif [ -f "$file" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%$'\r'}"
+      case "$line" in ''|'#'*) continue ;; esac
+      k="${line%%=*}"; v="${line#*=}"
+      [ "$k" = "$line" ] && continue
+      k="${k#"${k%%[![:space:]]*}"}"; k="${k%"${k##*[![:space:]]}"}"
+      for key in $keys; do
+        if [ "$k" = "$key" ]; then
+          v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+          v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+          val="$v"
+          break 2
+        fi
+      done
+    done < "$file"
+  fi
+  case "$val" in *[[:space:]]*) val="" ;; esac
+  printf '%s' "$val"
+}
+AUTHX_KEY="$(read_kv_secret FNTV_AUTHX_KEY "$REPO_ROOT/secrets/fn-authx.local" "ANIBOX_FN_AUTHX_KEY KEY")"
+AUTHX_SECRET="$(read_kv_secret FNTV_AUTHX_SECRET "$REPO_ROOT/secrets/fn-authx.local" "ANIBOX_FN_AUTHX_SECRET SECRET")"
 MANIFEST_VER="$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*//p' "$ROOT/manifest" | head -n 1 | tr -d '\r\n ')"
 BUILD_TIME="$(date +"%Y-%m-%dT%H:%M:%S%z" 2>/dev/null || true)"
 LDFLAGS=""
@@ -57,6 +84,9 @@ LDFLAGS=""
 [ -n "$BUILD_TIME" ] && LDFLAGS="$LDFLAGS -X main.buildTime=$BUILD_TIME"
 [ -n "$TMDB_SECRET" ] && LDFLAGS="$LDFLAGS -X fntvplus/internal/mirror.TMDBSecret=$TMDB_SECRET"
 [ -n "$BGM_SECRET" ] && LDFLAGS="$LDFLAGS -X fntvplus/internal/mirror.BGMSecret=$BGM_SECRET"
+[ -n "$OPENSUB_KEY" ] && LDFLAGS="$LDFLAGS -X fntvplus/internal/bridge.OpenSubBuiltinKey=$OPENSUB_KEY"
+[ -n "$AUTHX_KEY" ] && LDFLAGS="$LDFLAGS -X fntvplus/internal/bridge.authxKey=$AUTHX_KEY"
+[ -n "$AUTHX_SECRET" ] && LDFLAGS="$LDFLAGS -X fntvplus/internal/bridge.authxSecret=$AUTHX_SECRET"
 LDFLAGS="${LDFLAGS# }"
 LD_ARGS=()
 [ -n "$LDFLAGS" ] && LD_ARGS=(-ldflags "$LDFLAGS")

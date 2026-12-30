@@ -23,8 +23,13 @@ export function imgUrl(p?: string | null): string {
   if (raw.startsWith("/app/anibox/img") || raw.startsWith("/v/api/v1/sys/img")) {
     return syncTmdbBackdropQuality(raw);
   }
-  // [lc-2532] 外网镜像绝对 URL 直通（tmdbImg 直连形态再进 imgUrl 不重包）
-  if (raw.startsWith("https://tmdb.690075.xyz/") || raw.startsWith("https://img.690075.xyz/")) return raw;
+  // 旧缓存若遗留自建镜像绝对 URL，一律收口至同源 Go imgproxy，由后端统一校验密钥与签名
+  if (raw.startsWith("https://tmdb.690075.xyz/img/")) {
+    return `/app/anibox/img/__tmdb/${raw.slice("https://tmdb.690075.xyz/img/".length)}`;
+  }
+  if (raw.startsWith("https://img.690075.xyz/")) {
+    return `/app/anibox/img/__cm/${raw.slice("https://img.690075.xyz/".length)}`;
+  }
   // 其它绝对 URL（http/https）直通：AniList 封面/横图（s4.anilist.co 等）不在代理轨里，
   //   包一层只会变成 `.../https://...` 的 404 路径。
   //   与 CastTab 的 `avatar.startsWith("http") ? avatar : imgUrl(avatar)` 是同一语义。

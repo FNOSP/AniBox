@@ -41,8 +41,9 @@ var (
 
 // 默认端点（顺序即回退顺序）。
 const (
-	DefaultTMDBEndpoints = "https://tmdb.690075.xyz,https://fntv-tmdb-mirror.122983191.workers.dev"
-	DefaultBGMEndpoints  = "https://bgm.690075.xyz,https://fntv-bgm-mirror.122983191.workers.dev"
+	DefaultTMDBEndpoints  = "https://tmdb.690075.xyz,https://fntv-tmdb-mirror.122983191.workers.dev"
+	DefaultBGMEndpoints   = "https://bgm.690075.xyz,https://fntv-bgm-mirror.122983191.workers.dev"
+	DefaultTraktEndpoints = "https://trakt.690075.xyz,https://anibox-trakt-mirror.122983191.workers.dev"
 
 	// TMDB 图片镜像（签名轨，反代 image.tmdb.org）；对应路径 /img/<rest>。
 	TMDBImageBase = "https://tmdb.690075.xyz"

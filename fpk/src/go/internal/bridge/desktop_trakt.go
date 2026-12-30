@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -42,17 +41,8 @@ func (b *Bridge) traktRefreshTokenFor(r *http.Request) bool {
 	if sec := b.traktSecret(); sec != "" {
 		payload["client_secret"] = sec
 	}
-	req, err := http.NewRequest(http.MethodPost, traktAuth+"/oauth/token", strings.NewReader(mustJSONCommunity(payload)))
-	if err != nil {
-		return false
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := b.client.Do(req)
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	st, raw, err := b.traktDoRaw(true, http.MethodPost, "/oauth/token", "", "", mustJSONCommunity(payload))
+	if err != nil || st != http.StatusOK {
 		return false
 	}
 	var tok struct {
@@ -60,7 +50,7 @@ func (b *Bridge) traktRefreshTokenFor(r *http.Request) bool {
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int64  `json:"expires_in"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tok) != nil || tok.AccessToken == "" {
+	if json.Unmarshal(raw, &tok) != nil || tok.AccessToken == "" {
 		return false
 	}
 	_ = b.setUserSetting(r, "trakt_access_token", tok.AccessToken)
@@ -73,26 +63,10 @@ func (b *Bridge) traktRefreshTokenFor(r *http.Request) bool {
 	return true
 }
 
-// traktReqRawFor 直连 Trakt API（按请求用户作用域取 token，401 自动刷新一次重试）。
+// traktReqRawFor 走 Trakt 自建镜像优先（有 FNTV_BGM_SECRET 时签三件套），无密钥或镜像不可用降级官方直连（401 自动刷新一次重试）。
 func (b *Bridge) traktReqRawFor(r *http.Request, method, path, body string) (int, []byte, error) {
 	call := func() (int, []byte, error) {
-		req, err := http.NewRequest(method, traktAPI+path, strings.NewReader(body))
-		if err != nil {
-			return 0, nil, err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("trakt-api-version", "2")
-		req.Header.Set("trakt-api-key", b.traktClientID())
-		if tk := b.traktTokenFor(r); tk != "" {
-			req.Header.Set("Authorization", "Bearer "+tk)
-		}
-		resp, err := b.client.Do(req)
-		if err != nil {
-			return 0, nil, err
-		}
-		defer resp.Body.Close()
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
-		return resp.StatusCode, data, nil
+		return b.traktDoRaw(false, method, path, b.traktClientID(), b.traktTokenFor(r), body)
 	}
 	st, data, err := call()
 	if err != nil {
@@ -171,19 +145,12 @@ func (b *Bridge) traktCmdClearCredentials(r *http.Request) (any, error) {
 
 func (b *Bridge) traktCmdDeviceStart() (any, error) {
 	body := mustJSONCommunity(map[string]any{"client_id": b.traktClientID()})
-	req, err := http.NewRequest(http.MethodPost, traktAuth+"/oauth/device/code", strings.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := b.client.Do(req)
+	st, raw, err := b.traktDoRaw(true, http.MethodPost, "/oauth/device/code", "", "", body)
 	if err != nil {
 		return nil, fmt.Errorf("Trakt 设备码请求失败: %w", err)
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("Trakt 设备码请求失败（HTTP %d）", resp.StatusCode)
+	if st >= 400 {
+		return nil, fmt.Errorf("Trakt 设备码请求失败（HTTP %d）", st)
 	}
 	var out map[string]any
 	if json.Unmarshal(raw, &out) != nil {
@@ -198,16 +165,9 @@ func (b *Bridge) traktCmdDevicePoll(r *http.Request, a map[string]any) (any, err
 	if sec := b.traktSecret(); sec != "" {
 		payload["client_secret"] = sec
 	}
-	req, err := http.NewRequest(http.MethodPost, traktAuth+"/oauth/device/token", strings.NewReader(mustJSONCommunity(payload)))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, herr := b.client.Do(req)
+	st, raw, herr := b.traktDoRaw(true, http.MethodPost, "/oauth/device/token", "", "", mustJSONCommunity(payload))
 	if herr == nil {
-		defer resp.Body.Close()
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		if resp.StatusCode == 200 {
+		if st == 200 {
 			var tok struct {
 				AccessToken  string `json:"access_token"`
 				RefreshToken string `json:"refresh_token"`
@@ -241,7 +201,7 @@ func (b *Bridge) traktCmdDevicePoll(r *http.Request, a map[string]any) (any, err
 				return map[string]any{"status": "ok", "session": b.traktPublicStatusV2For(r)}, nil
 			}
 		}
-		switch resp.StatusCode {
+		switch st {
 		case 400:
 			return map[string]any{"status": "pending"}, nil
 		case 429:
@@ -251,7 +211,7 @@ func (b *Bridge) traktCmdDevicePoll(r *http.Request, a map[string]any) (any, err
 		case 418:
 			return map[string]any{"status": "denied"}, nil
 		}
-		return nil, fmt.Errorf("授权轮询异常（HTTP %d）", resp.StatusCode)
+		return nil, fmt.Errorf("授权轮询异常（HTTP %d）", st)
 	}
 	return nil, herr
 }
@@ -262,11 +222,7 @@ func (b *Bridge) traktCmdDisconnect(r *http.Request) (any, error) {
 		if sec := b.traktSecret(); sec != "" {
 			payload["client_secret"] = sec
 		}
-		req, _ := http.NewRequest(http.MethodPost, traktAuth+"/oauth/revoke", strings.NewReader(mustJSONCommunity(payload)))
-		req.Header.Set("Content-Type", "application/json")
-		if resp, err := b.client.Do(req); err == nil {
-			_ = resp.Body.Close()
-		}
+		_, _, _ = b.traktDoRaw(true, http.MethodPost, "/oauth/revoke", "", "", mustJSONCommunity(payload))
 	}
 	for _, k := range []string{"trakt_access_token", "trakt_refresh_token", "trakt_expires_at", "trakt_username", "trakt_user_slug"} {
 		_ = b.setUserSetting(r, k, "")

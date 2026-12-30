@@ -625,9 +625,9 @@ func (b *Bridge) handleTMDBImage(w http.ResponseWriter, r *http.Request) {
 
 /* ========== Trakt ========== */
 
-const traktAPI = "https://api.trakt.tv"
+var traktAPI = "https://api.trakt.tv"
 const apiBaseTMDB = "https://api.themoviedb.org/3"
-const traktAuth = "https://auth.trakt.tv"
+var traktAuth = "https://auth.trakt.tv"
 
 // traktBuiltinClientID AniBox 官方应用（Trakt 开发者后台 Production App ID 279547，
 // 2026-11-28 审核即批；沙盒 Development App 279494 不用于发布）。
@@ -649,24 +649,12 @@ func (b *Bridge) traktExpiresAt() string { return getSetting(b.cfg, "trakt_expir
 // traktReq 带凭证调用 trakt API；401 时尝试刷新一次。
 func (b *Bridge) traktReq(method, path string, body any) (int, map[string]any, error) {
 	call := func() (int, []byte, error) {
-		bd, _ := json.Marshal(body)
-		req, err := http.NewRequest(method, traktAPI+path, strings.NewReader(string(bd)))
-		if err != nil {
-			return 0, nil, err
+		bodyStr := ""
+		if body != nil {
+			bd, _ := json.Marshal(body)
+			bodyStr = string(bd)
 		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("trakt-api-version", "2")
-		req.Header.Set("trakt-api-key", b.traktClientID())
-		if tk := b.traktToken(); tk != "" {
-			req.Header.Set("Authorization", "Bearer "+tk)
-		}
-		resp, err := b.client.Do(req)
-		if err != nil {
-			return 0, nil, err
-		}
-		defer resp.Body.Close()
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
-		return resp.StatusCode, data, nil
+		return b.traktDoRaw(false, method, path, b.traktClientID(), b.traktToken(), bodyStr)
 	}
 	st, data, err := call()
 	if err != nil {
@@ -709,14 +697,13 @@ func (b *Bridge) traktRefreshToken() bool {
 		payload["client_secret"] = sec
 	}
 	body, _ := json.Marshal(payload)
-	resp, err := b.client.Post(traktAuth+"/oauth/token", "application/json", strings.NewReader(string(body)))
-	if err != nil {
+	st, raw, err := b.traktDoRaw(true, http.MethodPost, "/oauth/token", "", "", string(body))
+	if err != nil || st != http.StatusOK {
 		return false
 	}
-	defer resp.Body.Close()
 	var out map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&out)
-	if resp.StatusCode != http.StatusOK || out["access_token"] == nil {
+	_ = json.Unmarshal(raw, &out)
+	if out["access_token"] == nil {
 		return false
 	}
 	_ = b.cfg.SetSetting("trakt_access_token", out["access_token"])
@@ -804,21 +791,20 @@ func (b *Bridge) traktDeviceStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, _ := json.Marshal(map[string]any{"client_id": id})
-	resp, err := b.client.Post(traktAuth+"/oauth/device/code", "application/json", strings.NewReader(string(body)))
+	st, raw, err := b.traktDoRaw(true, http.MethodPost, "/oauth/device/code", "", "", string(body))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	defer resp.Body.Close()
 	var out map[string]any
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&out)
+	_ = json.Unmarshal(raw, &out)
 	if out == nil {
 		out = map[string]any{}
 	}
-	if resp.StatusCode != http.StatusOK {
-		out["error"] = fmt.Sprintf("device/code %d", resp.StatusCode)
+	if st != http.StatusOK {
+		out["error"] = fmt.Sprintf("device/code %d", st)
 	}
-	writeJSON(w, resp.StatusCode, out)
+	writeJSON(w, st, out)
 }
 
 // traktDeviceCancel 前端停止轮询即可（后端无持久轮询状态），占位幂等。
@@ -835,10 +821,7 @@ func (b *Bridge) traktDisconnect(w http.ResponseWriter, r *http.Request) {
 			revokePayload["client_secret"] = sec
 		}
 		body, _ := json.Marshal(revokePayload)
-		resp, err := b.client.Post(traktAuth+"/oauth/revoke", "application/json", strings.NewReader(string(body)))
-		if err == nil {
-			_ = resp.Body.Close()
-		}
+		_, _, _ = b.traktDoRaw(true, http.MethodPost, "/oauth/revoke", "", "", string(body))
 	}
 	for _, k := range []string{"trakt_access_token", "trakt_refresh_token", "trakt_expires_at"} {
 		_ = b.cfg.SetSetting(k, "")
@@ -875,18 +858,17 @@ func (b *Bridge) traktDeviceTokenPoll(w http.ResponseWriter, r *http.Request) {
 		tokenPayload["client_secret"] = sec
 	}
 	body, _ := json.Marshal(tokenPayload)
-	resp, err := b.client.Post(traktAuth+"/oauth/device/token", "application/json", strings.NewReader(string(body)))
+	st, raw, err := b.traktDoRaw(true, http.MethodPost, "/oauth/device/token", "", "", string(body))
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"error": err.Error()})
 		return
 	}
-	defer resp.Body.Close()
 	var out map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&out)
+	_ = json.Unmarshal(raw, &out)
 	if out == nil {
 		out = map[string]any{}
 	}
-	writeJSON(w, resp.StatusCode, out)
+	writeJSON(w, st, out)
 }
 
 // traktTokenSave [v1.2.0] 保存设备授权成功的 token（前端轮询到 200 后调用）。

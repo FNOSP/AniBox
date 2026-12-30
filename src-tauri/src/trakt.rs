@@ -216,8 +216,8 @@ fn mirror_endpoints() -> Vec<String> {
     mirror_sign::resolve_endpoints("FNTV_TRAKT_ENDPOINT", DEFAULT_TRAKT_ENDPOINTS)
 }
 
-fn mirror_secret() -> Option<String> {
-    mirror_sign::resolve_secret("FNTV_BGM_SECRET", option_env!("FNTV_BGM_SECRET"))
+fn mirror_secret() -> Option<crate::secret_vault::ZeroizingSecret> {
+    mirror_sign::bgm_secret()
 }
 
 fn is_mirror_gate_error(code: u16, text: &str) -> bool {

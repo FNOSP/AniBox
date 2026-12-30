@@ -1,29 +1,29 @@
-//! 构建脚本：注入飞牛 fnOS 影视客户端的签名材料（公开客户端凭据，**不入库**）。
+//! 构建脚本：统一加载并编译期密封所有本地构建凭据（**绝不入库，绝不以裸明文写进 .rdata**）。
 //!
-//! 来源文件：`<repo>/secrets/fn-authx.local`（被 `.gitignore` 忽略；示例见同目录
-//! `fn-authx.local.example`）。解析后以 `cargo:rustc-env` 注入编译期环境变量
-//! `ANIBOX_FN_AUTHX_KEY` / `ANIBOX_FN_AUTHX_SECRET`，运行时由
-//! `authx.rs` / `danmaku_shim.rs` 通过 `option_env!` 读取。
-//!
-//! 文件缺失或字段为空时**不中断构建**，只打印 `cargo:warning`：相关功能（NAS 字幕
-//! 搜索/下载等需要飞牛网关签名的接口）降级为「不带 Authx 头」，请求照常发出。
+//! 1. 从环境变量或 `<repo>/secrets/*.local`（均在 `.gitignore` 中）采集：
+//!    - 自建镜像准入密钥：`FNTV_TMDB_SECRET` / `FNTV_BGM_SECRET` / `FNTV_GH_SECRET`
+//!    - 飞牛网关签名材料：`ANIBOX_FN_AUTHX_KEY` / `ANIBOX_FN_AUTHX_SECRET`
+//!    - OpenSubtitles 共享 key：`ANIBOX_OPENSUB_KEY`
+//!    - 网盘开放平台凭据：115 / 百度 / 123 共 6 项
+//! 2. 使用每次编译独立随机熵源对每项值执行「随机字节置换 + 滚动密钥流混洗 + 双分片异或拆表」，
+//!    生成 `${OUT_DIR}/sealed_secrets.rs` 供 `src/secret_vault.rs` 按需解封；
+//!    不再通过 `cargo:rustc-env` 输出任何敏感凭据明文，彻底杜绝 `strings anibox.exe` 提取明文。
+//! 3. 第三方 fork 未携带 `secrets/*.local` 与构建环境变量时，对应槽位生成空表，客户端自动走
+//!    官方直连或静默关闭自托管服务，无法蹭用官方自建镜像。
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// 允许在 local 文件里出现的键名 → 目标编译期环境变量名。
-const KEYS: &[(&str, &str)] = &[
+/// 允许在 `secrets/fn-authx.local` 中出现的键名 → 目标规范名。
+const AUTHX_KEYS: &[(&str, &str)] = &[
     ("KEY", "ANIBOX_FN_AUTHX_KEY"),
     ("ANIBOX_FN_AUTHX_KEY", "ANIBOX_FN_AUTHX_KEY"),
     ("SECRET", "ANIBOX_FN_AUTHX_SECRET"),
     ("ANIBOX_FN_AUTHX_SECRET", "ANIBOX_FN_AUTHX_SECRET"),
 ];
 
-/// [lc-2616] 网盘**开放平台**应用凭据的（源键名 → 目标环境变量名）。
-///
-/// [lc-2624] 必须是**全局**常量：`parse()` 要用它判断某行是否属于网盘凭据，
-/// 而 `emit_cloud_app_credentials()` 要用它遍历。曾经这个表只定义在后者内部，
-/// 导致 `parse()` 匹配到的是上面那份飞牛 authx 的 `KEYS` —— 网盘六个键
-/// 一个都匹配不上，于是永远「未注入」。
+/// 网盘开放平台应用凭据（源键名 → 目标规范名）。
 const CLOUD_APP_KEYS: &[(&str, &str)] = &[
     ("DRIVE115_CLIENT_ID", "ANIBOX_115_CLIENT_ID"),
     ("DRIVE115_CLIENT_SECRET", "ANIBOX_115_CLIENT_SECRET"),
@@ -33,96 +33,38 @@ const CLOUD_APP_KEYS: &[(&str, &str)] = &[
     ("CLOUD123_CLIENT_SECRET", "ANIBOX_123_CLIENT_SECRET"),
 ];
 
+const ALL_ENV_VARS: &[&str] = &[
+    "FNTV_TMDB_SECRET",
+    "FNTV_BGM_SECRET",
+    "FNTV_GH_SECRET",
+    "ANIBOX_FN_AUTHX_KEY",
+    "ANIBOX_FN_AUTHX_SECRET",
+    "ANIBOX_OPENSUB_KEY",
+    "ANIBOX_115_CLIENT_ID",
+    "ANIBOX_115_CLIENT_SECRET",
+    "ANIBOX_BAIDU_APP_ID",
+    "ANIBOX_BAIDU_APP_SECRET",
+    "ANIBOX_123_CLIENT_ID",
+    "ANIBOX_123_CLIENT_SECRET",
+];
+
 fn main() {
-    emit_authx_materials();
-    emit_opensub_key();
-    emit_cloud_app_credentials();
+    emit_sealed_secrets();
     emit_common_controls_dependency();
     emit_build_epoch();
     tauri_build::build()
 }
 
-/// [lc-2635] 注入**本次构建的 UNIX 秒**（`cargo:rustc-env=ANIBOX_BUILD_EPOCH`）。
-///
-/// 语义（别改成"运行时取当前时间"）：取的是 build script 执行时刻 = 这个二进制被编译
-/// 出来的时间。cargo 只在 build.rs 自身或它声明的 rerun-if-changed 变化时才重跑本脚本，
-/// 所以增量构建下它保持不变 —— 这正是「安装包构建时间」应有的行为。
-/// 若在运行时取 `now()`，显示的会是「打开设置页的时刻」，毫无意义。
-///
-/// **只注入 UTC 秒，不在这里做时区换算**：build 脚本做 Windows 时区 FFI 风险高、
-/// 且项目里已有验证过的本地方案（`history.rs` 的 `SystemTimeToTzSpecificLocalTime`）。
-/// 换算放到运行时，见 `update::app_info`。
+/// 注入本次构建的 UNIX 秒（`ANIBOX_BUILD_EPOCH`，非敏感元数据）。
 fn emit_build_epoch() {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     println!("cargo:rustc-env=ANIBOX_BUILD_EPOCH={secs}");
 }
 
-/// [lc-2616] 注入网盘**开放平台**应用凭据（115 / 百度 / 123）。
-///
-/// 为什么需要：网页扫码通道 2024 后风控收紧（出码正常、扫码确认也成功，但换不到凭据）。
-/// 官方通道（115 `open/authDeviceCode`、百度 `openapi.baidu.com/oauth/2.0`、
-/// 123 `open-api.123pan.com/api/v1/oauth2`）**必须带自建应用的 client_id** ——
-/// 实测空 client_id 直接回 `{"code":40140106,"message":"App ID 无效"}`。
-///
-/// 来源：`<repo>/secrets/cloud-apps.local`（gitignore 覆盖），`KEY=value` 每行一项：
-///
-/// ```text
-/// DRIVE115_CLIENT_ID=...
-/// DRIVE115_CLIENT_SECRET=...
-/// BAIDU_APP_ID=...
-/// BAIDU_APP_SECRET=...
-/// CLOUD123_CLIENT_ID=...
-/// CLOUD123_CLIENT_SECRET=...
-/// ```
-///
-/// 缺失时**不中断构建**，只 warn：对应网盘的登录会明确提示「需配置应用凭据」，
-/// 阿里（内置桌面 client）与夸克不受影响。
-fn emit_cloud_app_credentials() {
-    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let repo_root = manifest.parent().map(Path::to_path_buf).unwrap_or(manifest);
-    let file = repo_root.join("secrets").join("cloud-apps.local");
-    if file.is_file() {
-        println!("cargo:rerun-if-changed={}", file.display());
-    }
-    let parsed = std::fs::read_to_string(&file).ok().map(|b| parse(&b));
-    let mut missing: Vec<&str> = Vec::new();
-    for (src_key, env_key) in CLOUD_APP_KEYS {
-        // 文件 → 构建进程环境变量（同名）→ 空
-        let from_file = parsed.as_ref().and_then(|m| {
-            m.iter()
-                .find(|(k, _)| k == src_key)
-                .map(|(_, v)| v.clone())
-        });
-        let value = from_file
-            .or_else(|| std::env::var(env_key).ok())
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
-        match value {
-            Some(v) => println!("cargo:rustc-env={env_key}={v}"),
-            None => missing.push(src_key),
-        }
-    }
-    if !missing.is_empty() {
-        println!(
-            "cargo:warning=未注入网盘开放平台凭据 {:?}（secrets/cloud-apps.local 缺失或缺该字段）：\
-             对应网盘将无法登录（阿里/夸克不受影响）",
-            missing
-        );
-    }
-}
-
 /// [lc-1749] 给链接器补 Common-Controls v6 清单依赖（Windows/MSVC）。
-///
-/// 背景：正式 `anibox.exe` 的清单由 tauri_build 经 winres 嵌入（含
-/// Microsoft.Windows.Common-Controls v6，tray-icon/muda 引入的 `TaskDialogIndirect`
-/// 等导入需要它）。但 **lib 单测可执行文件没有清单** —— 一旦（因代码引用或链接器
-/// GC 的边际变化）测试二进制引用到那些导入，加载器解析到 comctl32 v5.82，找不到
-/// `TaskDialogIndirect`，进程直接以 `STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139)` 退出，
-/// `cargo test --lib` 整体跑不起来，且换个写法又"自愈"，极难定位。
-/// 链接器会把该依赖并入清单（对正式 exe 是与 winres 嵌入清单的同名去重合并，不改变行为）。
 fn emit_common_controls_dependency() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
@@ -136,106 +78,84 @@ fn emit_common_controls_dependency() {
     );
 }
 
-fn emit_authx_materials() {
+fn repo_root() -> PathBuf {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
-    // src-tauri/ → 仓库根
-    let repo_root = manifest.parent().map(Path::to_path_buf).unwrap_or(manifest);
-    let secrets_dir = repo_root.join("secrets");
-    let file = secrets_dir.join("fn-authx.local");
+    manifest.parent().map(Path::to_path_buf).unwrap_or(manifest)
+}
 
-    // 只在路径存在时声明 rerun-if-changed（不存在的路径会导致每次构建都重跑脚本）。
-    if secrets_dir.is_dir() {
-        println!("cargo:rerun-if-changed={}", secrets_dir.display());
-    }
-    if file.is_file() {
-        println!("cargo:rerun-if-changed={}", file.display());
-    }
-
-    let parsed = std::fs::read_to_string(&file).ok().map(|body| parse(&body));
-
-    let mut emitted = 0usize;
-    for env_name in ["ANIBOX_FN_AUTHX_KEY", "ANIBOX_FN_AUTHX_SECRET"] {
-        let value = parsed
-            .as_ref()
-            .and_then(|m| m.iter().find(|(k, _)| k == env_name).map(|(_, v)| v.clone()))
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            // 文件缺失时的兜底：构建进程环境变量（便于 `set ANIBOX_FN_AUTHX_KEY=... && 打包.cmd`）
-            .or_else(|| {
-                std::env::var(env_name)
-                    .ok()
-                    .map(|v| v.trim().to_string())
-                    .filter(|v| !v.is_empty())
-            });
-        match value {
-            Some(v) => {
-                println!("cargo:rustc-env={env_name}={v}");
-                emitted += 1;
-            }
-            None => println!(
-                "cargo:warning=未注入 {env_name}（secrets/fn-authx.local 缺失或缺该字段）：\
-                 飞牛签名相关功能（NAS 字幕搜索/下载）将降级为未签名请求"
-            ),
-        }
-    }
-
-    if emitted == 0 {
-        println!(
-            "cargo:warning=未注入飞牛签名材料（secrets/fn-authx.local 不存在或为空），\
-             相关功能将不可用；配置方法见 docs/SECURITY-notes.md"
-        );
+fn watch_if_exists(p: &Path) {
+    if p.exists() {
+        println!("cargo:rerun-if-changed={}", p.display());
     }
 }
 
-/// [lc-1784] OpenSubtitles 内置共享 Api-Key（可选功能，缺失不致命）。
-/// 来源：`<repo>/secrets/opensubtitles.local`（**单行裸 key**，gitignore 覆盖；示例见
-/// `opensubtitles.local.example`）。注入 `ANIBOX_OPENSUB_KEY` 供
-/// subtitle_sources::BUILTIN_OPENSUB_KEY 编译期常量使用。
-/// 官方口径（forum.opensubtitles.com t/8038）：应用内置消费级 key 是预期模式（一应用一 key）；
-/// 匿名下载配额按 **IP + key** 计（每用户每天 ~5 次下载），不随用户数挤兑。
-/// 注册注意：key 设置里必须开启「允许匿名下载」，否则 /download 一律 401。
-fn emit_opensub_key() {
-    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let repo_root = manifest.parent().map(Path::to_path_buf).unwrap_or(manifest);
-    let file = repo_root.join("secrets").join("opensubtitles.local");
-    if file.is_file() {
-        println!("cargo:rerun-if-changed={}", file.display());
-    }
-    let value = std::fs::read_to_string(&file)
+fn read_env_trimmed(name: &str) -> Option<String> {
+    std::env::var(name)
         .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            std::env::var("ANIBOX_OPENSUB_KEY")
-                .ok()
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty())
-        });
-    match value {
-        Some(v) => println!("cargo:rustc-env=ANIBOX_OPENSUB_KEY={v}"),
-        None => println!(
-            "cargo:warning=未注入 ANIBOX_OPENSUB_KEY（secrets/opensubtitles.local 缺失）：\
-             OpenSubtitles 字幕源将不可用（可选功能，其余源不受影响）"
-        ),
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// 从单值或 `KEY=value` 混合文件解析目标密钥（严格保留 base64 尾部的 `=`）。
+fn read_mirror_secret_file(path: &Path, key_name: &str) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
     }
+    // 优先匹配显式 `KEY=value` 行（如 tmdb-mirror / gh-mirror）
+    for line in trimmed.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = l.split_once('=') {
+            if k.trim().eq_ignore_ascii_case(key_name) {
+                let val = v.trim().trim_matches('"').trim_matches('\'').trim();
+                if !val.is_empty() {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    // 单行裸值（如 bgm-mirror/.secret.local，Base64 结尾含 '=' 但不含 `KEY=` 前缀）
+    if !trimmed.contains('\n') && !trimmed.contains('\r') {
+        let looks_like_kv = trimmed
+            .split_once('=')
+            .map(|(k, _)| {
+                let kt = k.trim();
+                !kt.is_empty()
+                    && kt
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            })
+            .unwrap_or(false);
+        if !looks_like_kv {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+fn resolve_mirror_secret(repo: &Path, env_name: &str, candidates: &[&str]) -> Option<String> {
+    for rel in candidates {
+        let p = repo.join(rel);
+        watch_if_exists(&p);
+    }
+    if let Some(v) = read_env_trimmed(env_name) {
+        return Some(v);
+    }
+    for rel in candidates {
+        let p = repo.join(rel);
+        if let Some(v) = read_mirror_secret_file(&p, env_name) {
+            return Some(v);
+        }
+    }
+    None
 }
 
 /// 解析 `KEY=value` 行；忽略空行与 `#` 注释；值两侧引号会被去掉。
-///
-/// 返回 **(源键名, 值)** —— 必须用源键名（`BAIDU_APP_ID`），不能换成目标环境变量名
-/// （`ANIBOX_BAIDU_APP_ID`）：两个调用方都按源键名从结果里查。
-///
-/// ## 这个函数是两处共用的，别再收窄它
-///
-/// · `emit_authx_materials()`（飞牛签名）读 `secrets/fn-authx.local`，
-///   查的是 `ANIBOX_FN_AUTHX_KEY` / `ANIBOX_FN_AUTHX_SECRET` 以及短名 `KEY` / `SECRET`；
-/// · `emit_cloud_app_credentials()`（网盘开放平台）读 `secrets/cloud-apps.local`，
-///   查的是 `BAIDU_APP_ID` 等六个源键名。
-///
-/// [lc-2624] 曾经把这里收窄成「只认网盘键」，结果飞牛的 `KEY=` / `SECRET=` 被整行过滤，
-/// 构建日志刷屏「未注入飞牛签名材料」—— **收窄本函数会静默打断另一条注入链路**。
-/// 所以这里放行两张表的并集；具体某个文件用不用得到某个键，由调用方自己判断。
-fn parse(body: &str) -> Vec<(String, String)> {
+fn parse_kv_file(body: &str, allowed: &[(&str, &str)]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for raw in body.lines() {
         let line = raw.trim();
@@ -246,11 +166,275 @@ fn parse(body: &str) -> Vec<(String, String)> {
             continue;
         };
         let k = k.trim();
-        let known = KEYS.iter().chain(CLOUD_APP_KEYS.iter()).any(|(name, _)| name.eq_ignore_ascii_case(k));
-        if known {
+        if let Some((_, canonical)) = allowed
+            .iter()
+            .find(|(alias, _)| alias.eq_ignore_ascii_case(k))
+        {
             let v = v.trim().trim_matches('"').trim_matches('\'').trim();
-            out.push((k.to_string(), v.to_string()));
+            if !v.is_empty() {
+                out.push(((*canonical).to_string(), v.to_string()));
+            }
         }
     }
     out
+}
+
+fn load_authx(repo: &Path) -> (Option<String>, Option<String>) {
+    let secrets_dir = repo.join("secrets");
+    let file = secrets_dir.join("fn-authx.local");
+    watch_if_exists(&secrets_dir);
+    watch_if_exists(&file);
+
+    let parsed = std::fs::read_to_string(&file)
+        .ok()
+        .map(|b| parse_kv_file(&b, AUTHX_KEYS));
+
+    let get = |canonical: &str| -> Option<String> {
+        parsed
+            .as_ref()
+            .and_then(|m| m.iter().find(|(k, _)| k == canonical).map(|(_, v)| v.clone()))
+            .or_else(|| read_env_trimmed(canonical))
+    };
+
+    let key = get("ANIBOX_FN_AUTHX_KEY");
+    let secret = get("ANIBOX_FN_AUTHX_SECRET");
+    if key.is_none() {
+        println!(
+            "cargo:warning=未注入 ANIBOX_FN_AUTHX_KEY（secrets/fn-authx.local 缺失或缺该字段）：\
+             飞牛签名相关功能（NAS 字幕搜索/下载）将降级为未签名请求"
+        );
+    }
+    if secret.is_none() {
+        println!(
+            "cargo:warning=未注入 ANIBOX_FN_AUTHX_SECRET（secrets/fn-authx.local 缺失或缺该字段）：\
+             飞牛签名相关功能（NAS 字幕搜索/下载）将降级为未签名请求"
+        );
+    }
+    if key.is_none() && secret.is_none() {
+        println!(
+            "cargo:warning=未注入飞牛签名材料（secrets/fn-authx.local 不存在或为空），\
+             相关功能将不可用；配置方法见 docs/SECURITY-notes.md"
+        );
+    }
+    (key, secret)
+}
+
+fn load_opensub(repo: &Path) -> Option<String> {
+    let file = repo.join("secrets").join("opensubtitles.local");
+    watch_if_exists(&file);
+    let val = std::fs::read_to_string(&file)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| read_env_trimmed("ANIBOX_OPENSUB_KEY"));
+    if val.is_none() {
+        println!(
+            "cargo:warning=未注入 ANIBOX_OPENSUB_KEY（secrets/opensubtitles.local 缺失）：\
+             OpenSubtitles 字幕源将不可用（可选功能，其余源不受影响）"
+        );
+    }
+    val
+}
+
+fn load_cloud_apps(repo: &Path) -> [Option<String>; 6] {
+    let file = repo.join("secrets").join("cloud-apps.local");
+    watch_if_exists(&file);
+    let parsed = std::fs::read_to_string(&file)
+        .ok()
+        .map(|b| parse_kv_file(&b, CLOUD_APP_KEYS));
+
+    let mut missing: Vec<&str> = Vec::new();
+    let mut vals: Vec<Option<String>> = Vec::with_capacity(CLOUD_APP_KEYS.len());
+    for (src_key, canonical) in CLOUD_APP_KEYS {
+        let v = parsed
+            .as_ref()
+            .and_then(|m| m.iter().find(|(k, _)| k == canonical).map(|(_, v)| v.clone()))
+            .or_else(|| read_env_trimmed(canonical));
+        if v.is_none() {
+            missing.push(src_key);
+        }
+        vals.push(v);
+    }
+    if !missing.is_empty() {
+        println!(
+            "cargo:warning=未注入网盘开放平台凭据 {:?}（secrets/cloud-apps.local 缺失或缺该字段）：\
+             对应网盘将无法登录（阿里/夸克不受影响）",
+            missing
+        );
+    }
+    vals.try_into().expect("6 cloud slots")
+}
+
+// ── SplitMix64 + 编译期密封编码（与 secret_vault.rs 逐位对齐）──────────────
+
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn from_entropy(salt: u64, out_dir: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64 ^ ((d.as_nanos() >> 64) as u64))
+            .unwrap_or(0xA5A5_5A5A_1357_2468);
+        let pid = std::process::id() as u64;
+        let mut h = nanos ^ pid.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ salt.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        for b in out_dir.as_bytes() {
+            h = h.wrapping_mul(0x100_0000_01B3) ^ (*b as u64);
+        }
+        if h == 0 {
+            h = 0xD1B5_4A32_D192_ED03;
+        }
+        Self(h)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn next_u8(&mut self) -> u8 {
+        (self.next_u64() & 0xFF) as u8
+    }
+}
+
+fn derive_byte(seed: u64, orig_idx: usize, m: u8) -> u8 {
+    let mut x = seed
+        ^ (orig_idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (m as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((x ^ (x >> 31)) & 0xFF) as u8
+}
+
+fn write_slot_code(out: &mut String, idx: usize, secret: Option<&str>, rng: &mut SplitMix64) {
+    let Some(plain_str) = secret.map(str::trim).filter(|s| !s.is_empty()) else {
+        let _ = writeln!(
+            out,
+            "pub(crate) const SLOT_{idx:02}: SealedSlot = SealedSlot {{ seed: 0, perm: &[], part_a: &[], part_b: &[], mask: &[] }};"
+        );
+        return;
+    };
+    let plain = plain_str.as_bytes();
+    let n = plain.len();
+    assert!(n <= u16::MAX as usize, "secret slot too large");
+
+    let mut seed = rng.next_u64();
+    if seed == 0 {
+        seed = 0x9E37_79B9_7F4A_7C15;
+    }
+
+    // Fisher-Yates 随机字节置换（打乱字符物理存储顺序）
+    let mut perm: Vec<u16> = (0..n as u16).collect();
+    for i in (1..n).rev() {
+        let j = (rng.next_u64() as usize) % (i + 1);
+        perm.swap(i, j);
+    }
+
+    let mut part_a = Vec::with_capacity(n);
+    let mut part_b = Vec::with_capacity(n);
+    let mut mask = Vec::with_capacity(n);
+    for &orig_u16 in &perm {
+        let orig = orig_u16 as usize;
+        let m = rng.next_u8();
+        let split = rng.next_u8();
+        let ks = derive_byte(seed, orig, m);
+        let enc = plain[orig].wrapping_add(ks) ^ m;
+        part_a.push(enc ^ split);
+        part_b.push(split);
+        mask.push(m);
+    }
+
+    let _ = writeln!(
+        out,
+        "pub(crate) const SLOT_{idx:02}: SealedSlot = SealedSlot {{\n    seed: 0x{seed:016X}u64,\n    perm: &{perm:?},\n    part_a: &{part_a:?},\n    part_b: &{part_b:?},\n    mask: &{mask:?},\n}};"
+    );
+}
+
+fn emit_sealed_secrets() {
+    for env_name in ALL_ENV_VARS {
+        println!("cargo:rerun-if-env-changed={env_name}");
+    }
+
+    let repo = repo_root();
+    let tmdb = resolve_mirror_secret(
+        &repo,
+        "FNTV_TMDB_SECRET",
+        &["secrets/tmdb-mirror/.secret.local", "secrets/tmdb.local"],
+    );
+    let bgm = resolve_mirror_secret(
+        &repo,
+        "FNTV_BGM_SECRET",
+        &["secrets/bgm-mirror/.secret.local", "secrets/bgm.local"],
+    );
+    let gh = resolve_mirror_secret(
+        &repo,
+        "FNTV_GH_SECRET",
+        &["secrets/gh-mirror/.secret.local", "secrets/gh.local"],
+    );
+
+    let mut missing_mirrors = Vec::new();
+    if tmdb.is_none() {
+        missing_mirrors.push("FNTV_TMDB_SECRET");
+    }
+    if bgm.is_none() {
+        missing_mirrors.push("FNTV_BGM_SECRET");
+    }
+    if gh.is_none() {
+        missing_mirrors.push("FNTV_GH_SECRET");
+    }
+    if !missing_mirrors.is_empty() {
+        println!(
+            "cargo:warning=未注入镜像准入密钥 {:?}：对应镜像功能将降级直连官方域（第三方 fork 预期行为）",
+            missing_mirrors
+        );
+    }
+
+    let (authx_k, authx_s) = load_authx(&repo);
+    let opensub = load_opensub(&repo);
+    let [c115_id, c115_sec, cbd_id, cbd_sec, c123_id, c123_sec] = load_cloud_apps(&repo);
+
+    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR must be set by cargo");
+    let mut rng = SplitMix64::from_entropy(0x517C_C1B7_2722_0A95, &out_dir);
+
+    let authx_ok = usize::from(authx_k.is_some() && authx_s.is_some());
+    let tmdb_ok = usize::from(tmdb.is_some());
+    let bgm_ok = usize::from(bgm.is_some());
+    let gh_ok = usize::from(gh.is_some());
+    let osub_ok = usize::from(opensub.is_some());
+    let cloud_cnt = [&c115_id, &c115_sec, &cbd_id, &cbd_sec, &c123_id, &c123_sec]
+        .iter()
+        .filter(|v| v.is_some())
+        .count();
+
+    let mut code = String::with_capacity(8192);
+    code.push_str("// @generated by build.rs — 编译期密封密钥表（不含明文）\n");
+    let _ = writeln!(
+        code,
+        "pub(crate) const VAULT_SEAL_TAG: &str = \"ANIBOX_VAULT_SEALED:v1|authx={authx_ok}|tmdb={tmdb_ok}|bgm={bgm_ok}|gh={gh_ok}|cloud={cloud_cnt}|osub={osub_ok}\";"
+    );
+
+    let slots: [Option<&str>; 12] = [
+        tmdb.as_deref(),
+        bgm.as_deref(),
+        gh.as_deref(),
+        authx_k.as_deref(),
+        authx_s.as_deref(),
+        opensub.as_deref(),
+        c115_id.as_deref(),
+        c115_sec.as_deref(),
+        cbd_id.as_deref(),
+        cbd_sec.as_deref(),
+        c123_id.as_deref(),
+        c123_sec.as_deref(),
+    ];
+    for (idx, val) in slots.iter().enumerate() {
+        write_slot_code(&mut code, idx, *val, &mut rng);
+    }
+
+    let dest = Path::new(&out_dir).join("sealed_secrets.rs");
+    std::fs::write(&dest, code).expect("write sealed_secrets.rs");
 }

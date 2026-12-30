@@ -14,29 +14,12 @@
 //!
 //! 配置说明见 `docs/SECURITY-notes.md`。
 
-/// 读取运行时环境变量（优先），回退到构建期注入值；空串视为未设置。
-fn read_material(env_name: &str, compiled: Option<&'static str>) -> Option<String> {
-    if let Ok(v) = std::env::var(env_name) {
-        let v = v.trim();
-        if !v.is_empty() {
-            return Some(v.to_string());
-        }
-    }
-    compiled
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_string)
+fn authx_key() -> Option<crate::secret_vault::ZeroizingSecret> {
+    crate::secret_vault::fn_authx_key()
 }
 
-fn authx_key() -> Option<String> {
-    read_material("ANIBOX_FN_AUTHX_KEY", option_env!("ANIBOX_FN_AUTHX_KEY"))
-}
-
-fn authx_secret() -> Option<String> {
-    read_material(
-        "ANIBOX_FN_AUTHX_SECRET",
-        option_env!("ANIBOX_FN_AUTHX_SECRET"),
-    )
+fn authx_secret() -> Option<crate::secret_vault::ZeroizingSecret> {
+    crate::secret_vault::fn_authx_secret()
 }
 
 pub fn md5hex(s: &str) -> String {

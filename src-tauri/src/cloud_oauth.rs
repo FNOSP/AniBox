@@ -101,23 +101,17 @@ fn key_in_secrets_file(key: &str) -> bool {
     false
 }
 
-macro_rules! env_creds {
-    ($id:literal, $secret:literal) => {
-        AppCreds {
-            client_id: option_env!($id).unwrap_or("").to_string(),
-            client_secret: option_env!($secret).unwrap_or("").to_string(),
-        }
-    };
-}
-
 pub fn creds_115() -> AppCreds {
-    env_creds!("ANIBOX_115_CLIENT_ID", "ANIBOX_115_CLIENT_SECRET")
+    let (client_id, client_secret) = crate::secret_vault::cloud_115();
+    AppCreds { client_id, client_secret }
 }
 pub fn creds_baidu() -> AppCreds {
-    env_creds!("ANIBOX_BAIDU_APP_ID", "ANIBOX_BAIDU_APP_SECRET")
+    let (client_id, client_secret) = crate::secret_vault::cloud_baidu();
+    AppCreds { client_id, client_secret }
 }
 pub fn creds_123() -> AppCreds {
-    env_creds!("ANIBOX_123_CLIENT_ID", "ANIBOX_123_CLIENT_SECRET")
+    let (client_id, client_secret) = crate::secret_vault::cloud_123();
+    AppCreds { client_id, client_secret }
 }
 
 // ───────────────────────────── PKCE ─────────────────────────────

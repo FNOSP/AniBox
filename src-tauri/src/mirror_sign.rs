@@ -66,37 +66,29 @@ pub fn apply_auth(
         .header("x-fntv-sign", sig)
 }
 
-/// 密钥解析：运行时 env `runtime_var` → 编译期 `compile_time` → None。
-/// 空白视为未配置（`set /p` / 环境变量里常见尾随空白）。
-pub fn resolve_secret(runtime_var: &str, compile_time: Option<&'static str>) -> Option<String> {
-    if let Ok(s) = std::env::var(runtime_var) {
-        let t = s.trim().to_string();
-        if !t.is_empty() {
-            return Some(t);
-        }
-    }
-    if let Some(s) = compile_time {
-        let t = s.trim().to_string();
-        if !t.is_empty() {
-            return Some(t);
-        }
-    }
-    None
+/// TMDB 镜像准入密钥（编译期密封舱解封，离开作用域自动内存零化）。
+pub fn tmdb_secret() -> Option<crate::secret_vault::ZeroizingSecret> {
+    crate::secret_vault::tmdb_secret()
 }
 
-/// TMDB 镜像准入密钥（运行时 `FNTV_TMDB_SECRET` → 编译期注入 → None）。
-pub fn tmdb_secret() -> Option<String> {
-    resolve_secret("FNTV_TMDB_SECRET", option_env!("FNTV_TMDB_SECRET"))
+/// Bangumi / Trakt / JAV / Pixiv 与自托管服务共用的准入密钥（编译期密封舱解封，自动零化）。
+pub fn bgm_secret() -> Option<crate::secret_vault::ZeroizingSecret> {
+    crate::secret_vault::bgm_secret()
 }
 
-/// Bangumi / Trakt / JAV / Pixiv 与自托管服务共用的准入密钥（运行时 `FNTV_BGM_SECRET` → 编译期注入 → None）。
-pub fn bgm_secret() -> Option<String> {
-    resolve_secret("FNTV_BGM_SECRET", option_env!("FNTV_BGM_SECRET"))
+/// GitHub 镜像准入密钥（编译期密封舱解封，自动零化）。
+pub fn gh_secret() -> Option<crate::secret_vault::ZeroizingSecret> {
+    crate::secret_vault::gh_secret()
 }
 
-/// GitHub 镜像准入密钥（运行时 `FNTV_GH_SECRET` → 编译期注入 → None）。
-pub fn gh_secret() -> Option<String> {
-    resolve_secret("FNTV_GH_SECRET", option_env!("FNTV_GH_SECRET"))
+/// 零解封快速检查是否持有 BGM/自托管服务密钥（不还原明文到堆内存）。
+pub fn has_bgm_secret() -> bool {
+    crate::secret_vault::has_bgm_secret()
+}
+
+/// 零解封快速检查是否持有 GitHub 镜像密钥（不还原明文到堆内存）。
+pub fn has_gh_secret() -> bool {
+    crate::secret_vault::has_gh_secret()
 }
 
 /// 是否具备官方自托管服务准入资格（含 `inbox/iptv/ai/stats/img.690075.xyz`）。
@@ -105,7 +97,7 @@ pub fn gh_secret() -> Option<String> {
 /// - 第三方镜像轨（TMDB/BGM/Trakt/JAV/Pixiv/GitHub）一律直连官方域名；
 /// - 自托管业务域默认不连接，避免非官方构建占用自建服务器额度。
 pub fn has_official_service_access() -> bool {
-    bgm_secret().is_some()
+    has_bgm_secret()
 }
 
 /// 判断 URL 是否指向自建镜像/服务域（`*.690075.xyz` 或官方 `122983191.workers.dev`）。

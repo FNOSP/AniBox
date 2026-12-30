@@ -134,8 +134,8 @@ pub fn tmdb_img_url(rest: &str, has_secret: bool) -> String {
     }
 }
 
-/// TMDB 准入密钥（与 tmdb.rs 同一来源：运行时 env → 编译期注入）。
-pub fn tmdb_secret() -> Option<String> {
+/// TMDB 准入密钥（编译期密封舱解封，离开作用域自动清零）。
+pub fn tmdb_secret() -> Option<crate::secret_vault::ZeroizingSecret> {
     crate::mirror_sign::tmdb_secret()
 }
 
@@ -160,8 +160,8 @@ fn bgm_img_url(rest: &str, has_secret: bool) -> String {
     }
 }
 
-/// BGM 准入密钥（与 bgm.rs 同一来源：运行时 env → 编译期注入）。
-fn bgm_secret() -> Option<String> {
+/// BGM 准入密钥（编译期密封舱解封，离开作用域自动清零）。
+fn bgm_secret() -> Option<crate::secret_vault::ZeroizingSecret> {
     crate::mirror_sign::bgm_secret()
 }
 

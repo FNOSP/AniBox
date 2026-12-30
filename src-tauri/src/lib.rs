@@ -7,6 +7,7 @@ mod anime_ids;
 mod animeko_source;
 mod access_code;
 mod authx;
+mod secret_vault;
 mod bgm;
 mod bgm_account;
 mod cloud115;
@@ -240,6 +241,9 @@ use window_visual::{
 use tauri::{Emitter, Manager};
 
 pub fn run() {
+    // 保活非敏感的密封舱注入验收标记（不含任何密钥字符），供打包器二进制核验
+    let _ = secret_vault::seal_tag();
+
     // [lc-1440] 改名迁移（Fntv-Plus Tauri2 → AniBox）**必须在 Builder 之前**：
     //   identifier 变了 ⇒ app_data_dir / WebView profile 目录全换路径，
     //   而 WebView2 一创建就会锁住它的 profile（EBWebView 里的 leveldb），那时再搬就晚了。

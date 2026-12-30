@@ -236,7 +236,7 @@ pub(super) async fn mirror_get_full(
     // 缺密钥 = **配置错误 → 可降级**（按「镜像不可用」处理），不再直接失败：没有密钥就签不了名，
     // 连端点都不用试（省掉一次必然 401 的往返）。边界：只有「缺密钥」走这里；密钥**存在但错误**
     // 会拿到 401 bad_signature，那是确定性拒绝，仍按 Fatal 原样报错。
-    let Some(secret) = mirror_sign::resolve_secret("FNTV_TMDB_SECRET", option_env!("FNTV_TMDB_SECRET"))
+    let Some(secret) = mirror_sign::tmdb_secret()
     else {
         crate::libmpv::trace(
             "[tmdb] WARN 未配置 FNTV_TMDB_SECRET（镜像密钥缺失）→ 按镜像不可用处理，降级直连用户 key",

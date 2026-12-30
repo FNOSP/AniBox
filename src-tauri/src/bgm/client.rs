@@ -112,10 +112,10 @@ pub(super) fn is_current_season(year: i64, month: i64) -> bool {
 // 签名本体（hex 内层 / base64 外层）与端点解析在 crate::mirror_sign —— 全 crate 唯一实现，
 // bgm / tmdb 两个镜像共用，杜绝两份实现漂移。本文件只留「Bangumi 专属」的报错文案。
 
-/// 密钥解析：运行时 env → 编译期 option_env → **None**。
+/// 密钥解析：统一经 `mirror_sign::bgm_secret()` 从编译期密封舱按需解封（用完即零化）。
 /// None **不再是错误**（不再「缺密钥就直接失败」）：调用方按「镜像不可用」降级直连官方域。
-pub(super) fn secret() -> Option<String> {
-    mirror_sign::resolve_secret("FNTV_BGM_SECRET", option_env!("FNTV_BGM_SECRET"))
+pub(super) fn secret() -> Option<crate::secret_vault::ZeroizingSecret> {
+    mirror_sign::bgm_secret()
 }
 
 /// 端点列表：FNTV_BGM_ENDPOINT 覆盖（逗号分隔）→ 默认主址+兜底址。

@@ -26,13 +26,12 @@ const MAX_SOURCES: usize = 12;
 /// 内置共享 assrt token（与 sub-assrt.lua 的默认一致；用户可在设置里换成自己的）。
 const DEFAULT_ASSRT_TOKEN: &str = "tNjXZUnOJWcHznHDyalNMYqqP6IdDdpQ";
 
-/// [lc-1784] OpenSubtitles 内置共享 Api-Key：构建期由 secrets/opensubtitles.local 注入
-/// （见 build.rs emit_opensub_key）。官方预期「一应用一 key」模式；匿名下载配额按
-/// IP+key 计（每用户约 5 次/天），内置不会随用户数挤兑。未注入 = 空串 = 源不可用（非致命）。
-const BUILTIN_OPENSUB_KEY: &str = match option_env!("ANIBOX_OPENSUB_KEY") {
-    Some(v) => v,
-    None => "",
-};
+/// [lc-1784] OpenSubtitles 内置共享 Api-Key：构建期经 `secret_vault` 密封注入
+/// （见 build.rs）。官方预期「一应用一 key」模式；匿名下载配额按
+/// IP+key 计（每用户约 5 次/天），内置不会随用户数挤兑。未注入 = None = 源不可用（非致命）。
+fn builtin_opensub_key() -> Option<String> {
+    crate::secret_vault::opensub_key().map(|s| s.as_str().to_string())
+}
 
 /// [lc-1786] 生效的 OpenSubtitles key：use_builtin=true → 内置共享（未注入=None）；
 /// false → 用户 token（空则回落内置，防手滑失效）。
@@ -48,11 +47,7 @@ fn effective_osub_key(list: &[SubtitleSource], custom: Option<&str>) -> Option<S
     {
         return Some(k);
     }
-    if BUILTIN_OPENSUB_KEY.is_empty() {
-        None
-    } else {
-        Some(BUILTIN_OPENSUB_KEY.to_string())
-    }
+    builtin_opensub_key()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -371,12 +366,12 @@ fn effective_assrt_token(list: &[SubtitleSource], custom: Option<&str>) -> Strin
 pub fn sync_builtin_key(app: &AppHandle) {
     let Ok(dir) = app.path().app_data_dir() else { return };
     let p = dir.join("opensub-builtin.key");
-    if BUILTIN_OPENSUB_KEY.is_empty() {
+    let Some(key) = builtin_opensub_key() else {
         let _ = std::fs::remove_file(&p);
         return;
-    }
+    };
     let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(&p, BUILTIN_OPENSUB_KEY);
+    let _ = std::fs::write(&p, key);
 }
 
 fn source_item(kind: &str, id: &str, title: &str, hint: &str) -> Value {

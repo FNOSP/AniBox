@@ -81,11 +81,11 @@ pub(super) fn mirror_hosts_with_secret(custom_env: Option<String>, has_secret: b
 }
 
 pub(super) fn mirror_hosts() -> Vec<String> {
-    mirror_hosts_with_secret(std::env::var("FNTV_GH_MIRROR").ok(), gh_secret().is_some())
+    mirror_hosts_with_secret(std::env::var("FNTV_GH_MIRROR").ok(), crate::mirror_sign::has_gh_secret())
 }
 
 /// 镜像 `/version` 走签名轨；未配置 `FNTV_GH_SECRET` 时跳过自建镜像直走官方源。
-pub(super) fn gh_secret() -> Option<String> {
+pub(super) fn gh_secret() -> Option<crate::secret_vault::ZeroizingSecret> {
     crate::mirror_sign::gh_secret()
 }
 

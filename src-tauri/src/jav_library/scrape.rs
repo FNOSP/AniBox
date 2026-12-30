@@ -47,8 +47,8 @@ pub(super) fn site_base(site: &str) -> &'static str {
     SITE_BASES.iter().find(|(k, _)| *k == site).map(|(_, v)| *v).unwrap_or("")
 }
 
-pub(super) fn mirror_secret() -> Option<String> {
-    crate::mirror_sign::resolve_secret("FNTV_BGM_SECRET", option_env!("FNTV_BGM_SECRET"))
+pub(super) fn mirror_secret() -> Option<crate::secret_vault::ZeroizingSecret> {
+    crate::mirror_sign::bgm_secret()
 }
 
 /// 组装一个请求（method/body/业务头；签名头由 apply_auth 在镜像轨上补）

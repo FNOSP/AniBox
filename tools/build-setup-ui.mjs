@@ -181,6 +181,13 @@ total += 512 * 1024;
 fs.writeFileSync(path.join(STAGED, "totalsize.txt"), String(total), "utf8");
 log("totalsize.txt: " + total + " bytes (" + (total / 1024 / 1024).toFixed(1) + " MiB)");
 
-// ── 8. 汇总 ──
+// ── 8. 同步到 <cargo-target>/release/nsis/anibox-staged（兼容外部 CARGO_TARGET_DIR）──
+const targetStaged = path.join(resolveCargoTargetDir(), "release", "nsis", "anibox-staged");
+fs.rmSync(targetStaged, { recursive: true, force: true });
+fs.mkdirSync(targetStaged, { recursive: true });
 const stagedFiles = fs.readdirSync(STAGED).sort();
+for (const name of stagedFiles) {
+  fs.copyFileSync(path.join(STAGED, name), path.join(targetStaged, name));
+}
 log("staged 完成: " + stagedFiles.join(", "));
+log("已同步至 NSIS 构建目录: " + targetStaged);

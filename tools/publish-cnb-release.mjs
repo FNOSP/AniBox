@@ -275,7 +275,8 @@ async function main() {
       version,
       tag: args.tag,
       date: nowIso.slice(0, 10),
-      publishedAt: nowIso,
+      // 兼容桌面端 <= v4.8.0 旧客户端（Manifest.date 带 alias="publishedAt"，同传两字段会报 duplicate field 'date'）
+      ...(platform === 'desktop' ? {} : { publishedAt: nowIso }),
       type: platform === 'desktop' ? 'full' : undefined,
       file: uploaded.fileName,
       size: uploaded.size,

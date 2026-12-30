@@ -50,8 +50,13 @@ ${StrLoc}
 {{/if}}
 
 ; 自绘 UI 资材目录（由 tools/build-setup-ui.mjs 在 beforeBundleCommand 生成）。
-; 渲染后的 .nsi 位于 <target>\release\nsis\<arch>\，向上四级即 src-tauri。
-!define ANIBOX_STAGE "${__FILEDIR__}\..\..\..\..\installer\staged"
+; 优先读取同步到 <target>\release\nsis\anibox-staged 的资材（兼容外部 CARGO_TARGET_DIR），
+; 未命中时回退至默认 src-tauri\installer\staged。
+!if /FileExists "${__FILEDIR__}\..\anibox-staged\AniBoxSetupUi.exe"
+  !define ANIBOX_STAGE "${__FILEDIR__}\..\anibox-staged"
+!else
+  !define ANIBOX_STAGE "${__FILEDIR__}\..\..\..\..\installer\staged"
+!endif
 
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 

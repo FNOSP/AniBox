@@ -31,7 +31,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
@@ -49,6 +51,10 @@ class FnMusicApiClient {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val http: OkHttpClient = buildInsecureDirectClient()
+    private val apiHttp: OkHttpClient = http.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
     fun buildAuthHeaders(token: String): Map<String, String> {
         val headers = linkedMapOf(
@@ -149,14 +155,32 @@ class FnMusicApiClient {
         runCatching {
             val base = FnServerUrl.normalize(rawServer)
             require(base.isNotEmpty()) { "请输入飞牛服务器地址" }
+            val safeUser = username.trim()
+            require(safeUser.isNotEmpty()) { "请输入飞牛音乐账号" }
+            require(password.isNotEmpty()) { "请输入密码" }
+            val safeDeviceId = normalizeDeviceId(deviceId)
             val cfg = fetchSysConfig(base).getOrNull()
             val body = buildJsonObject {
-                put("username", JsonPrimitive(username.trim()))
-                put("password", JsonPrimitive(password))
-                put("deviceId", JsonPrimitive(deviceId))
+                put("username", JsonPrimitive(safeUser))
+                put("password", JsonPrimitive(hashPasswordForLogin(password)))
+                put("deviceId", JsonPrimitive(safeDeviceId))
             }
-            val res = callJson(base, "/music/api/v1/user/password-login", "POST", "", body = body).getOrThrow()
-            parseLoginSession(base, username.trim(), deviceId, cfg?.serverName.orEmpty(), res)
+            val callRes = callJsonDetailed(
+                base = base,
+                path = "/music/api/v1/user/password-login",
+                method = "POST",
+                token = "",
+                body = body,
+                authErrorMode = AuthErrorMode.PASSWORD_LOGIN,
+            ).getOrThrow()
+            parseLoginSession(
+                base = callRes.finalBase,
+                fallbackUser = safeUser,
+                deviceId = safeDeviceId,
+                serverName = cfg?.serverName.orEmpty(),
+                res = callRes.json,
+                cookieToken = callRes.cookieMusicToken,
+            )
         }
     }
 
@@ -167,13 +191,29 @@ class FnMusicApiClient {
     ): Result<MusicSession> = withContext(Dispatchers.IO) {
         runCatching {
             val base = FnServerUrl.normalize(rawServer)
+            require(base.isNotEmpty()) { "请输入飞牛服务器地址" }
+            val safeDeviceId = normalizeDeviceId(deviceId)
             val cfg = fetchSysConfig(base).getOrNull()
             val body = buildJsonObject {
                 put("code", JsonPrimitive(code))
-                put("deviceId", JsonPrimitive(deviceId))
+                put("deviceId", JsonPrimitive(safeDeviceId))
             }
-            val res = callJson(base, "/music/api/v1/user/auth-login", "POST", "", body = body).getOrThrow()
-            parseLoginSession(base, "", deviceId, cfg?.serverName.orEmpty(), res)
+            val callRes = callJsonDetailed(
+                base = base,
+                path = "/music/api/v1/user/auth-login",
+                method = "POST",
+                token = "",
+                body = body,
+                authErrorMode = AuthErrorMode.OAUTH_LOGIN,
+            ).getOrThrow()
+            parseLoginSession(
+                base = callRes.finalBase,
+                fallbackUser = "",
+                deviceId = safeDeviceId,
+                serverName = cfg?.serverName.orEmpty(),
+                res = callRes.json,
+                cookieToken = callRes.cookieMusicToken,
+            )
         }
     }
 
@@ -610,6 +650,18 @@ class FnMusicApiClient {
 
     // ───────────────────────── HTTP 核心与解析器 ─────────────────────────
 
+    internal enum class AuthErrorMode {
+        SESSION,
+        PASSWORD_LOGIN,
+        OAUTH_LOGIN,
+    }
+
+    private data class JsonCallResponse(
+        val json: JsonObject,
+        val finalBase: String,
+        val cookieMusicToken: String,
+    )
+
     private fun callJson(
         base: String,
         path: String,
@@ -617,50 +669,84 @@ class FnMusicApiClient {
         token: String,
         query: Map<String, String> = emptyMap(),
         body: JsonObject? = null,
-    ): Result<JsonObject> = runCatching {
-        val url = buildString {
-            append(base.trimEnd('/'))
-            append(path)
-            if (query.isNotEmpty()) {
-                append('?')
-                append(query.entries.joinToString("&") { (k, v) -> "${urlEncode(k)}=${urlEncode(v)}" })
+        authErrorMode: AuthErrorMode = AuthErrorMode.SESSION,
+    ): Result<JsonObject> = callJsonDetailed(
+        base = base,
+        path = path,
+        method = method,
+        token = token,
+        query = query,
+        body = body,
+        authErrorMode = authErrorMode,
+    ).map { it.json }
+
+    private fun callJsonDetailed(
+        base: String,
+        path: String,
+        method: String,
+        token: String,
+        query: Map<String, String> = emptyMap(),
+        body: JsonObject? = null,
+        authErrorMode: AuthErrorMode = AuthErrorMode.SESSION,
+    ): Result<JsonCallResponse> = runCatching {
+        var currentBase = FnServerUrl.normalize(base)
+        var currentPath = path
+        val upperMethod = method.uppercase()
+        val jsonStr = if (upperMethod == "POST") body?.toString() ?: "{}" else ""
+
+        repeat(4) { hop ->
+            val url = buildString {
+                append(currentBase.trimEnd('/'))
+                append(currentPath)
+                if (query.isNotEmpty() && !currentPath.contains('?')) {
+                    append('?')
+                    append(query.entries.joinToString("&") { (k, v) -> "${urlEncode(k)}=${urlEncode(v)}" })
+                }
+            }
+            val builder = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json")
+            if (token.isNotBlank()) {
+                builder.header("Cookie", "music-token=${urlEncode(token)}")
+            }
+            if (upperMethod == "POST") {
+                builder.post(jsonStr.toRequestBody(jsonMediaType))
+            } else {
+                builder.get()
+            }
+            apiHttp.newCall(builder.build()).execute().use { resp ->
+                if (resp.code in listOf(301, 302, 307, 308) && hop < 3) {
+                    val loc = resp.header("Location").orEmpty()
+                    if (loc.isNotBlank()) {
+                        val (nextBase, nextPath) = FnServerUrl.splitRedirect(currentBase, loc)
+                        currentBase = nextBase
+                        currentPath = nextPath
+                        return@repeat
+                    }
+                }
+                val cookieToken = extractMusicTokenFromCookies(resp.headers("Set-Cookie"))
+                val raw = resp.body?.string().orEmpty().trim()
+                if (resp.code == 401) {
+                    error(mapAuthFailureMessage(code = 120001, rawMsg = "", mode = authErrorMode))
+                }
+                if (raw.isEmpty()) {
+                    if (resp.isSuccessful) {
+                        return@runCatching JsonCallResponse(JsonObject(emptyMap()), currentBase, cookieToken)
+                    }
+                    error("HTTP ${resp.code}")
+                }
+                val parsed = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrElse {
+                    error("HTTP ${resp.code}: 响应非 JSON")
+                }
+                val code = parsed.int("code")
+                if (code != 0 && code != 200) {
+                    error(mapAuthFailureMessage(code = code, rawMsg = parsed.str("msg"), mode = authErrorMode))
+                }
+                return@runCatching JsonCallResponse(parsed, currentBase, cookieToken)
             }
         }
-        val builder = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "application/json")
-        if (token.isNotBlank()) {
-            builder.header("Cookie", "music-token=${urlEncode(token)}")
-        }
-        if (method.equals("POST", ignoreCase = true)) {
-            val jsonStr = body?.toString() ?: "{}"
-            builder.post(jsonStr.toRequestBody(jsonMediaType))
-        } else {
-            builder.get()
-        }
-        http.newCall(builder.build()).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty().trim()
-            if (resp.code == 401) {
-                error("飞牛音乐登录已过期，请重新登录")
-            }
-            if (raw.isEmpty()) {
-                if (resp.isSuccessful) return@use JsonObject(emptyMap())
-                error("HTTP ${resp.code}")
-            }
-            val parsed = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrElse {
-                error("HTTP ${resp.code}: 响应非 JSON")
-            }
-            val code = parsed.int("code")
-            if (code == 99999 || code == 120001) {
-                error("飞牛音乐登录已过期，请重新登录")
-            }
-            if (code != 0 && code != 200) {
-                val msg = parsed.str("msg").ifBlank { "请求失败 (code=$code)" }
-                error(msg)
-            }
-            parsed
-        }
+        error("请求重定向次数过多")
     }
 
     private fun parseLoginSession(
@@ -669,9 +755,12 @@ class FnMusicApiClient {
         deviceId: String,
         serverName: String,
         res: JsonObject,
+        cookieToken: String = "",
     ): MusicSession {
         val data = res.obj("data") ?: res
-        val token = data.str("userToken").ifBlank { data.str("token") }
+        val token = data.str("userToken")
+            .ifBlank { data.str("token") }
+            .ifBlank { cookieToken }
         require(token.isNotBlank()) { "登录成功但响应缺少 userToken" }
         val user = data.obj("user")
         val uname = user?.str("username").orEmpty()
@@ -916,6 +1005,74 @@ class FnMusicApiClient {
         }
 
         private fun urlEncode(v: String): String = URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+
+        /**
+         * 飞牛音乐 `/music/api/v1/user/password-login` 密码哈希规范（对齐官方 Web/App 前端 `sha256(password)`）：
+         * 原样按 UTF-8 做 SHA-256 并输出 64 位小写十六进制字符串（密码不做 trim）。
+         */
+        internal fun hashPasswordForLogin(rawPassword: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(rawPassword.toByteArray(Charsets.UTF_8))
+            return buildString(digest.size * 2) {
+                for (b in digest) {
+                    val v = b.toInt() and 0xFF
+                    append("0123456789abcdef"[v ushr 4])
+                    append("0123456789abcdef"[v and 0x0F])
+                }
+            }
+        }
+
+        internal fun normalizeDeviceId(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.length in 16..64) return trimmed
+            val bytes = ByteArray(16)
+            SecureRandom().nextBytes(bytes)
+            return buildString(32) {
+                for (b in bytes) {
+                    val v = b.toInt() and 0xFF
+                    append("0123456789abcdef"[v ushr 4])
+                    append("0123456789abcdef"[v and 0x0F])
+                }
+            }
+        }
+
+        internal fun extractMusicTokenFromCookies(setCookieHeaders: List<String>): String {
+            for (header in setCookieHeaders) {
+                val part = header.substringBefore(';').trim()
+                if (part.startsWith("music-token=")) {
+                    val encoded = part.removePrefix("music-token=").trim()
+                    if (encoded.isNotEmpty()) {
+                        return runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrDefault(encoded)
+                    }
+                }
+            }
+            return ""
+        }
+
+        internal fun mapAuthFailureMessage(
+            code: Int,
+            rawMsg: String,
+            mode: AuthErrorMode,
+        ): String = when (code) {
+            120001 -> when (mode) {
+                AuthErrorMode.PASSWORD_LOGIN ->
+                    "用户名或密码错误（若未设置飞牛音乐独立密码，请使用一键授权登录）"
+                AuthErrorMode.OAUTH_LOGIN ->
+                    "飞牛 NAS 授权已失效或无效，请重新一键授权"
+                AuthErrorMode.SESSION ->
+                    "飞牛音乐登录已过期，请重新登录"
+            }
+            99999 -> when (mode) {
+                AuthErrorMode.SESSION -> "飞牛音乐登录已过期，请重新登录"
+                else -> rawMsg.ifBlank { "鉴权失败，请重试" }
+            }
+            120002 -> "该飞牛音乐账号已被禁用"
+            120005 -> "用户名格式不正确"
+            120006 -> "请输入密码"
+            110002 -> "飞牛音乐尚未初始化，请先在网页端完成初始化"
+            100002 -> "请求参数不完整或格式不正确"
+            else -> rawMsg.ifBlank { "请求失败 (code=$code)" }
+        }
 
         private fun buildInsecureDirectClient(): OkHttpClient {
             val trustAll = object : X509TrustManager {

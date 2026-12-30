@@ -50,7 +50,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = autoBuildNumber
-        versionName = "2.03"
+        versionName = "2.10"
         aniboxSecrets.forEach { (k, quotedVal) ->
             buildConfigField("String", k, quotedVal)
         }

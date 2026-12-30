@@ -48,7 +48,7 @@ export function DisclaimerModal({
 
   return createPortal(
     <div
-      className={`ddet-mask${closing ? " dsc-mask-closing" : ""}`}
+      className={`ddet-mask dsc-global-mask${closing ? " dsc-mask-closing" : ""}`}
       onClick={isFirst ? undefined : () => run(onClose)}
     >
       <div className="ddet dsc-modal" onClick={(e) => e.stopPropagation()}>

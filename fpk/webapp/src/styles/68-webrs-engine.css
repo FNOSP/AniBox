@@ -151,6 +151,10 @@
   font-weight: 500;
   cursor: pointer;
 }
+.wbe-link-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 
 .wbe-link-btn:hover {
   text-decoration: underline;

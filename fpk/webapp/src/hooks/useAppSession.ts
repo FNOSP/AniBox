@@ -236,9 +236,11 @@ export function useAppSession({
   // 启动静默检查更新（CNB 优先 → 官网 → GitHub 兜底，6 小时缓存）
   useEffect(() => {
     if (!sessionOk || webUpdateCheckedRef.current) return;
-    webUpdateCheckedRef.current = true;
     let alive = true;
     const timer = window.setTimeout(() => {
+      if (!alive || webUpdateCheckedRef.current) return;
+      // 在真正发起检查时才置位，避免 React 严格模式或快速重渲染提前清掉定时器导致自动更新提示永久失效
+      webUpdateCheckedRef.current = true;
       void getLiveVersion()
         .then((ver) => checkWebUpdate(false, ver))
         .then((res) => {

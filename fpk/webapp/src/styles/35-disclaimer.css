@@ -102,7 +102,8 @@
   }
 }
 
-/* ── 第三方在线源逐项开启合规确认弹窗扩展 ── */
+/* ── 全局免责声明与第三方在线源逐项开启合规确认弹窗顶层遮罩 ── */
+.ddet-mask.dsc-global-mask,
 .ddet-mask.dsc-src-mask {
   z-index: 12000;
 }

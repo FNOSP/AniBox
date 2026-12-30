@@ -24,7 +24,9 @@ import { SoraniAuthModal, notifySoraniAuthChanged } from "../../webrs/SoraniAuth
 import {
   WEBRS_ENABLED_KEY,
   WEBRS_MACCMS_KEY,
+  isWebrsSourceEnabled,
   readEnabledKey,
+  writeEnabledKey,
   type MaccmsCatItem,
   type WebrsCatalogItem,
   type WebrsGroup,
@@ -65,8 +67,8 @@ export function WebrsEngineSection({
   const [group, setGroup] = useState<SubGroup>("maccms");
   const [srcs, setSrcs] = useState<WebrsRuleInfo[]>([]);
   const [loading, setLoading] = useState(true);
-  const [enMac, setEnMac] = useState<string[]>(() => readEnabledKey(WEBRS_MACCMS_KEY));
-  const [enKaz, setEnKaz] = useState<string[]>(() => readEnabledKey(WEBRS_ENABLED_KEY));
+  const [enMac, setEnMac] = useState<string[] | null>(() => readEnabledKey(WEBRS_MACCMS_KEY));
+  const [enKaz, setEnKaz] = useState<string[] | null>(() => readEnabledKey(WEBRS_ENABLED_KEY));
   const [tests, setTests] = useState<Record<string, TestStatus>>({});
   const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
   const [testing, setTesting] = useState(false);
@@ -134,63 +136,118 @@ export function WebrsEngineSection({
     return () => window.removeEventListener("anibox:sorani-auth-changed", onSorani);
   }, [loadSoraniAcct]);
 
+  const panelOn = !!settings.webrsPanelEnabled;
   const macSrcs = useMemo(() => srcs.filter((r) => (r.kind ?? "kazumi") === "maccms"), [srcs]);
   const kazSrcs = useMemo(() => srcs.filter((r) => (r.kind ?? "kazumi") !== "maccms"), [srcs]);
   const viewSrcs = group === "maccms" ? macSrcs : kazSrcs;
 
   const isEnabled = useCallback(
     (r: WebrsRuleInfo) => {
+      if (!panelOn) return false;
       const isMac = (r.kind ?? "kazumi") === "maccms";
-      const list = isMac ? enMac : enKaz;
-      return list.includes(r.name);
+      return isWebrsSourceEnabled(isMac ? enMac : enKaz, r.name);
     },
-    [enMac, enKaz],
+    [panelOn, enMac, enKaz],
   );
 
-  const writeEnabled = (isMac: boolean, next: string[]) => {
+  const writeEnabled = useCallback((isMac: boolean, next: string[] | null) => {
     if (isMac) setEnMac(next);
     else setEnKaz(next);
-    try {
-      localStorage.setItem(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
+    writeEnabledKey(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY, next);
     notifyWebrs();
-  };
+  }, []);
+
+  /**
+   * 总开关从关闭切为开启时：若两个分组曾为全空（如旧版清空过），自动恢复为 `null`（全部默认打开），
+   * 实现「总开关默认关闭，开启一次之后全部子源默认打开，无需逐个手动开启」。
+   */
+  const ensureDefaultAllEnabledOnMasterOpen = useCallback(() => {
+    let changed = false;
+    if (enMac !== null && enMac.length === 0) {
+      setEnMac(null);
+      writeEnabledKey(WEBRS_MACCMS_KEY, null);
+      changed = true;
+    }
+    if (enKaz !== null && enKaz.length === 0) {
+      setEnKaz(null);
+      writeEnabledKey(WEBRS_ENABLED_KEY, null);
+      changed = true;
+    }
+    if (changed) notifyWebrs();
+  }, [enMac, enKaz]);
 
   const toggleSource = (r: WebrsRuleInfo) => {
     const isMac = (r.kind ?? "kazumi") === "maccms";
-    const cur = isMac ? enMac : enKaz;
-    if (cur.includes(r.name)) {
-      writeEnabled(isMac, cur.filter((x) => x !== r.name));
+    const groupAll = isMac ? macSrcs : kazSrcs;
+    const applyToggle = () => {
+      const cur = readEnabledKey(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY);
+      const curNames = cur === null ? groupAll.map((x) => x.name) : cur;
+      const next = curNames.includes(r.name)
+        ? curNames.filter((x) => x !== r.name)
+        : [...curNames, r.name];
+      // 若所有源都已被勾选，归一化回 null（默认全部打开）
+      const normalized =
+        groupAll.length > 0 && groupAll.every((x) => next.includes(x.name)) ? null : next;
+      writeEnabled(isMac, normalized);
+    };
+
+    if (!panelOn) {
+      // 总开关尚处于关闭状态时，先弹一次合规确认，确认后自动打开总开关并启用该源
+      askConfirmEnable(
+        "在线源引擎（详情页在线资源搜索）",
+        async () => {
+          await doTogglePanel(true, true);
+          const cur = readEnabledKey(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY);
+          if (cur !== null && !cur.includes(r.name)) {
+            writeEnabled(isMac, [...cur, r.name]);
+          }
+        },
+        "开启总开关后全部已装在线源将默认打开，您可随时按需单独关闭或一键全部关闭。",
+      );
       return;
     }
-    const label = r.name.toLowerCase() === "sorani" ? "青空 (sorani)" : r.name;
-    askConfirmEnable(
-      `${isMac ? "影视采集源" : "番剧规则源"}「${label}」`,
-      () => {
-        const latest = readEnabledKey(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY);
-        if (!latest.includes(r.name)) {
-          writeEnabled(isMac, [...latest, r.name]);
-        }
-      },
-      "启用后详情页在线搜索将向该第三方源发起检索与解析请求。",
-    );
+    applyToggle();
+  };
+
+  const enableAllCurrentGroup = () => {
+    const isMac = group === "maccms";
+    if (!panelOn) {
+      askConfirmEnable(
+        "在线源引擎（详情页在线资源搜索）",
+        async () => {
+          await doTogglePanel(true, true);
+          writeEnabled(isMac, null);
+          showAppToast(isMac ? "已开启总开关并一键打开全部影视采集源" : "已开启总开关并一键打开全部番剧规则源");
+        },
+        "开启总开关后全部已装在线源将默认打开，您可随时按需单独关闭或一键全部关闭。",
+      );
+      return;
+    }
+    writeEnabled(isMac, null);
+    showAppToast(isMac ? "已一键打开全部影视采集源" : "已一键打开全部番剧规则源");
   };
 
   const disableAllCurrentGroup = () => {
     const isMac = group === "maccms";
     writeEnabled(isMac, []);
+    showAppToast(isMac ? "已全部关闭影视采集源" : "已全部关闭番剧规则源");
   };
 
   const enabledCount = useMemo(() => viewSrcs.filter(isEnabled).length, [viewSrcs, isEnabled]);
 
-  const doTogglePanel = async (next: boolean) => {
+  const doTogglePanel = async (next: boolean, silent = false) => {
     if (toggleBusy) return;
     setToggleBusy(true);
     try {
+      if (next) ensureDefaultAllEnabledOnMasterOpen();
       await patchSettings({ webrsPanelEnabled: next });
-      showAppToast(next ? "已开启剧集详情页在线资源搜索" : "已关闭剧集详情页在线资源搜索");
+      if (!silent) {
+        showAppToast(
+          next
+            ? "已开启剧集详情页在线资源搜索（全部在线源已默认打开）"
+            : "已关闭剧集详情页在线资源搜索",
+        );
+      }
     } finally {
       setToggleBusy(false);
     }
@@ -202,7 +259,7 @@ export function WebrsEngineSection({
       askConfirmEnable(
         "在线源引擎（详情页在线资源搜索）",
         () => doTogglePanel(true),
-        "开启后可在详情页使用您下方逐条手动确认启用的第三方采集源与番剧规则源。",
+        "开启后全部已安装的影视采集源与番剧规则源将默认打开，您可随时在下方一键全部关闭或单独调整。",
       );
       return;
     }
@@ -472,7 +529,7 @@ export function WebrsEngineSection({
           value={
             settings.webrsPanelEnabled
               ? "已开启：无片源详情页自动展示，库内剧集可点击地球图标切换"
-              : "已关闭：开启后可在剧集与番剧详情页搜索并直接播放第三方在线源"
+              : "默认关闭：开启一次后下方全部在线源将默认打开，可按需一键全开或全部关闭"
           }
           control={
             <SettingsSwitch
@@ -790,8 +847,21 @@ export function WebrsEngineSection({
         title={`${group === "maccms" ? "影视采集源列表" : "番剧规则源列表"}（已启用 ${enabledCount} / ${viewSrcs.length}）`}
         action={
           <div className="wbe-bulk">
-            <button type="button" className="wbe-link-btn" onClick={disableAllCurrentGroup}>
-              全部停用
+            <button
+              type="button"
+              className="wbe-link-btn"
+              disabled={viewSrcs.length === 0 || (panelOn && enabledCount === viewSrcs.length)}
+              onClick={enableAllCurrentGroup}
+            >
+              一键全部打开
+            </button>
+            <button
+              type="button"
+              className="wbe-link-btn"
+              disabled={viewSrcs.length === 0 || enabledCount === 0}
+              onClick={disableAllCurrentGroup}
+            >
+              全部关闭
             </button>
           </div>
         }

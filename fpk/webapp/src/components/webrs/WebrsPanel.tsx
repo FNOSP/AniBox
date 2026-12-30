@@ -10,13 +10,14 @@ import {
 } from "../../lib/webrsStream";
 import { PlayGlyph } from "../common/PlayGlyph";
 import { SoraniAuthModal } from "./SoraniAuthModal";
-import { useSourceEnableConfirm } from "../settings/SourceDisclaimerModal";
 import {
   WEBRS_ENABLED_KEY,
   WEBRS_MACCMS_KEY,
   agoOf,
+  isWebrsSourceEnabled,
   loadEnabled,
   readEnabledKey,
+  writeEnabledKey,
   type MaccmsCatItem,
   type WebrsCatalogItem,
   type WebrsGroup,
@@ -67,8 +68,8 @@ export function WebrsPanel({
 }) {
   const [kw, setKw] = useState(title);
   const [srcs, setSrcs] = useState<WebrsRuleInfo[]>([]);
-  const [enKaz, setEnKaz] = useState<string[]>(() => readEnabledKey(WEBRS_ENABLED_KEY));
-  const [enMac, setEnMac] = useState<string[]>(() => readEnabledKey(WEBRS_MACCMS_KEY));
+  const [enKaz, setEnKaz] = useState<string[] | null>(() => readEnabledKey(WEBRS_ENABLED_KEY));
+  const [enMac, setEnMac] = useState<string[] | null>(() => readEnabledKey(WEBRS_MACCMS_KEY));
   const [groups, setGroups] = useState<WebrsGroup[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -79,7 +80,6 @@ export function WebrsPanel({
   const [resolving, setResolving] = useState(false);
   const [mgrOpen, setMgrOpen] = useState(false);
   const [soraniAuthOpen, setSoraniAuthOpen] = useState(false);
-  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
   const [recent, setRecent] = useState<
     { title: string; episode: string; sourceName: string; playedAt?: number }[]
   >([]);
@@ -102,7 +102,7 @@ export function WebrsPanel({
   const isEnabled = useCallback(
     (name: string) => {
       const list = kindOf(name) === "maccms" ? enMac : enKaz;
-      return list.includes(name);
+      return isWebrsSourceEnabled(list, name);
     },
     [kindOf, enKaz, enMac],
   );
@@ -259,37 +259,53 @@ export function WebrsPanel({
 
   const toggleSource = (r: WebrsRuleInfo) => {
     const isMac = (r.kind ?? "kazumi") === "maccms";
+    const key = isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY;
+    const allInKind = srcs.filter((x) => ((x.kind ?? "kazumi") === "maccms") === isMac);
     const cur = isMac ? enMac : enKaz;
-    if (cur.includes(r.name)) {
-      const next = cur.filter((x) => x !== r.name);
-      if (isMac) setEnMac(next);
-      else setEnKaz(next);
-      try {
-        localStorage.setItem(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      window.dispatchEvent(new Event("anibox:webrs-changed"));
-      return;
-    }
-    const label = r.name.toLowerCase() === "sorani" ? "青空 (sorani)" : r.name;
-    askConfirmEnable(
-      `${isMac ? "影视采集源" : "番剧规则源"}「${label}」`,
-      () => {
-        const latest = readEnabledKey(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY);
-        const next = latest.includes(r.name) ? latest : [...latest, r.name];
-        if (isMac) setEnMac(next);
-        else setEnKaz(next);
-        try {
-          localStorage.setItem(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY, JSON.stringify(next));
-        } catch {
-          /* ignore */
-        }
-        window.dispatchEvent(new Event("anibox:webrs-changed"));
-      },
-      "启用后详情页在线搜索将向该第三方源发起检索与解析请求。",
-    );
+    const curNames = cur === null ? allInKind.map((x) => x.name) : cur;
+    const next = curNames.includes(r.name)
+      ? curNames.filter((x) => x !== r.name)
+      : [...curNames, r.name];
+    const normalized =
+      allInKind.length > 0 && allInKind.every((x) => next.includes(x.name)) ? null : next;
+    if (isMac) setEnMac(normalized);
+    else setEnKaz(normalized);
+    writeEnabledKey(key, normalized);
+    window.dispatchEvent(new Event("anibox:webrs-changed"));
   };
+
+  const enableAllSources = () => {
+    const kaz = viewSrcs.filter((x) => (x.kind ?? "kazumi") !== "maccms");
+    const mac = viewSrcs.filter((x) => (x.kind ?? "kazumi") === "maccms");
+    if (kaz.length > 0) {
+      setEnKaz(null);
+      writeEnabledKey(WEBRS_ENABLED_KEY, null);
+    }
+    if (mac.length > 0) {
+      setEnMac(null);
+      writeEnabledKey(WEBRS_MACCMS_KEY, null);
+    }
+    window.dispatchEvent(new Event("anibox:webrs-changed"));
+  };
+
+  const disableAllSources = () => {
+    const kaz = viewSrcs.filter((x) => (x.kind ?? "kazumi") !== "maccms");
+    const mac = viewSrcs.filter((x) => (x.kind ?? "kazumi") === "maccms");
+    if (kaz.length > 0) {
+      setEnKaz([]);
+      writeEnabledKey(WEBRS_ENABLED_KEY, []);
+    }
+    if (mac.length > 0) {
+      setEnMac([]);
+      writeEnabledKey(WEBRS_MACCMS_KEY, []);
+    }
+    window.dispatchEvent(new Event("anibox:webrs-changed"));
+  };
+
+  const enabledCount = useMemo(
+    () => viewSrcs.filter((r) => isEnabled(r.name)).length,
+    [viewSrcs, isEnabled],
+  );
 
   const okGroups = (groups ?? []).filter((g) => g.status === "ok" && g.items.length > 0);
   const currentEps = roads[roadIdx]?.episodes ?? [];
@@ -449,16 +465,36 @@ export function WebrsPanel({
               <div className="pdt-ol-modal-hd">
                 <div>
                   <h3>在线源筛选</h3>
-                  <span>共 {viewSrcs.length} 个源</span>
+                  <span>
+                    已启用 {enabledCount} / {viewSrcs.length}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  className="pdt-ol-icon-btn"
-                  onClick={() => setMgrOpen(false)}
-                  aria-label="关闭"
-                >
-                  <X size={15} />
-                </button>
+                <div className="pdt-ol-modal-acts">
+                  <button
+                    type="button"
+                    className="pdt-ol-mini-btn"
+                    disabled={viewSrcs.length === 0 || enabledCount === viewSrcs.length}
+                    onClick={enableAllSources}
+                  >
+                    一键全部打开
+                  </button>
+                  <button
+                    type="button"
+                    className="pdt-ol-mini-btn"
+                    disabled={viewSrcs.length === 0 || enabledCount === 0}
+                    onClick={disableAllSources}
+                  >
+                    全部关闭
+                  </button>
+                  <button
+                    type="button"
+                    className="pdt-ol-icon-btn"
+                    onClick={() => setMgrOpen(false)}
+                    aria-label="关闭"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
               </div>
               <div className="pdt-ol-modal-list">
                 {viewSrcs.map((r) => {
@@ -495,7 +531,6 @@ export function WebrsPanel({
           onClose={() => setSoraniAuthOpen(false)}
         />
       )}
-      {confirmModal}
     </div>
   );
 }

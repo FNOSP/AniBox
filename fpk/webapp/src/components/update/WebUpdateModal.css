@@ -1,4 +1,9 @@
 /* components/update/WebUpdateModal.css —— Web 端更新提示弹窗样式（适配深浅主题） */
+.ddet-mask.wum-mask {
+  /* 高于顶栏 (50) 与设置模态弹窗 (60)，确保首页自动弹窗与设置页手动检查更新均处于最顶层不被遮挡 */
+  z-index: 12100;
+}
+
 .wum-modal {
   max-width: 520px;
 }

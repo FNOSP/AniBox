@@ -24,14 +24,15 @@ import {
 import {
   WEBRS_ENABLED_KEY,
   WEBRS_MACCMS_KEY,
+  isWebrsSourceEnabled,
   readEnabledKey,
+  writeEnabledKey,
   type WebrsGroup,
   type WebrsRoad,
   type WebrsRuleInfo,
   type WebrsSearchItem,
 } from "../../webrs/webrsTypes";
 import { SoraniAuthModal } from "../../webrs/SoraniAuthModal";
-import { useSourceEnableConfirm } from "../../settings/SourceDisclaimerModal";
 
 function sortGroups(list: WebrsGroup[]): WebrsGroup[] {
   return [...list].sort((a, b) => {
@@ -67,8 +68,8 @@ export function PolarisOnlinePanel({
 }) {
   const [kw, setKw] = useState(title);
   const [srcs, setSrcs] = useState<WebrsRuleInfo[]>([]);
-  const [enKaz, setEnKaz] = useState<string[]>(() => readEnabledKey(WEBRS_ENABLED_KEY));
-  const [enMac, setEnMac] = useState<string[]>(() => readEnabledKey(WEBRS_MACCMS_KEY));
+  const [enKaz, setEnKaz] = useState<string[] | null>(() => readEnabledKey(WEBRS_ENABLED_KEY));
+  const [enMac, setEnMac] = useState<string[] | null>(() => readEnabledKey(WEBRS_MACCMS_KEY));
 
   const [groups, setGroups] = useState<WebrsGroup[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -90,7 +91,6 @@ export function PolarisOnlinePanel({
 
   const [mgrOpen, setMgrOpen] = useState(false);
   const [soraniAuthOpen, setSoraniAuthOpen] = useState(false);
-  const { askConfirmEnable, modal: confirmModal } = useSourceEnableConfirm();
   const [soraniLoggedIn, setSoraniLoggedIn] = useState<boolean | null>(null);
 
   const pendingSoraniEp = useRef<WebrsSearchItem | null>(null);
@@ -116,7 +116,7 @@ export function PolarisOnlinePanel({
   const isEnabled = useCallback(
     (name: string) => {
       const list = kindOf(name) === "maccms" ? enMac : enKaz;
-      return list.includes(name);
+      return isWebrsSourceEnabled(list, name);
     },
     [kindOf, enKaz, enMac],
   );
@@ -349,35 +349,33 @@ export function PolarisOnlinePanel({
 
   const toggleSource = (r: WebrsRuleInfo) => {
     const isMac = (r.kind ?? "kazumi") === "maccms";
+    const key = isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY;
+    const allInKind = srcs.filter((x) => ((x.kind ?? "kazumi") === "maccms") === isMac);
     const cur = isMac ? enMac : enKaz;
-    if (cur.includes(r.name)) {
-      const next = cur.filter((x) => x !== r.name);
-      if (isMac) setEnMac(next);
-      else setEnKaz(next);
-      try {
-        localStorage.setItem(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      window.dispatchEvent(new Event("anibox:webrs-changed"));
-      return;
+    const curNames = cur === null ? allInKind.map((x) => x.name) : cur;
+    const next = curNames.includes(r.name)
+      ? curNames.filter((x) => x !== r.name)
+      : [...curNames, r.name];
+    const normalized =
+      allInKind.length > 0 && allInKind.every((x) => next.includes(x.name)) ? null : next;
+    if (isMac) setEnMac(normalized);
+    else setEnKaz(normalized);
+    writeEnabledKey(key, normalized);
+    window.dispatchEvent(new Event("anibox:webrs-changed"));
+  };
+
+  const enableAllSources = () => {
+    const kaz = viewSrcs.filter((x) => (x.kind ?? "kazumi") !== "maccms");
+    const mac = viewSrcs.filter((x) => (x.kind ?? "kazumi") === "maccms");
+    if (kaz.length > 0) {
+      setEnKaz(null);
+      writeEnabledKey(WEBRS_ENABLED_KEY, null);
     }
-    askConfirmEnable(
-      `${isMac ? "影视采集源" : "番剧规则源"}「${srcLabel(r.name)}」`,
-      () => {
-        const latest = readEnabledKey(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY);
-        const next = latest.includes(r.name) ? latest : [...latest, r.name];
-        if (isMac) setEnMac(next);
-        else setEnKaz(next);
-        try {
-          localStorage.setItem(isMac ? WEBRS_MACCMS_KEY : WEBRS_ENABLED_KEY, JSON.stringify(next));
-        } catch {
-          /* ignore */
-        }
-        window.dispatchEvent(new Event("anibox:webrs-changed"));
-      },
-      "启用后详情页在线搜索将向该第三方源发起检索与解析请求。",
-    );
+    if (mac.length > 0) {
+      setEnMac(null);
+      writeEnabledKey(WEBRS_MACCMS_KEY, null);
+    }
+    window.dispatchEvent(new Event("anibox:webrs-changed"));
   };
 
   const disableAllSources = () => {
@@ -385,19 +383,11 @@ export function PolarisOnlinePanel({
     const mac = viewSrcs.filter((x) => (x.kind ?? "kazumi") === "maccms");
     if (kaz.length > 0) {
       setEnKaz([]);
-      try {
-        localStorage.setItem(WEBRS_ENABLED_KEY, JSON.stringify([]));
-      } catch {
-        /* ignore */
-      }
+      writeEnabledKey(WEBRS_ENABLED_KEY, []);
     }
     if (mac.length > 0) {
       setEnMac([]);
-      try {
-        localStorage.setItem(WEBRS_MACCMS_KEY, JSON.stringify([]));
-      } catch {
-        /* ignore */
-      }
+      writeEnabledKey(WEBRS_MACCMS_KEY, []);
     }
     window.dispatchEvent(new Event("anibox:webrs-changed"));
   };
@@ -642,8 +632,21 @@ export function PolarisOnlinePanel({
                   </span>
                 </div>
                 <div className="pdt-ol-modal-acts">
-                  <button type="button" className="pdt-ol-mini-btn" onClick={disableAllSources}>
-                    全部停用
+                  <button
+                    type="button"
+                    className="pdt-ol-mini-btn"
+                    disabled={viewSrcs.length === 0 || enabledNames.length === viewSrcs.length}
+                    onClick={enableAllSources}
+                  >
+                    一键全部打开
+                  </button>
+                  <button
+                    type="button"
+                    className="pdt-ol-mini-btn"
+                    disabled={viewSrcs.length === 0 || enabledNames.length === 0}
+                    onClick={disableAllSources}
+                  >
+                    全部关闭
                   </button>
                   <button
                     type="button"
@@ -693,7 +696,6 @@ export function PolarisOnlinePanel({
           onClose={() => setSoraniAuthOpen(false)}
         />
       )}
-      {confirmModal}
     </div>
   );
 }

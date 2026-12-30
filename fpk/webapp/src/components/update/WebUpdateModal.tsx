@@ -93,7 +93,7 @@ export function WebUpdateModal({
 
   return createPortal(
     <div
-      className={`ddet-mask${closing ? " dsc-mask-closing" : ""}`}
+      className={`ddet-mask wum-mask${closing ? " dsc-mask-closing" : ""}`}
       onClick={() => runClose()}
     >
       <div className="ddet dsc-modal wum-modal" onClick={(e) => e.stopPropagation()}>

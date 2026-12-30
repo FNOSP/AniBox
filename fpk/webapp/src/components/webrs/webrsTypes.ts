@@ -45,19 +45,38 @@ export type MaccmsCatItem = {
 export const WEBRS_ENABLED_KEY = "anibox.webrs.enabledSources";
 export const WEBRS_MACCMS_KEY = "anibox.webrs.maccmsEnabled";
 
-/** 读取指定 localStorage 勾选名单（未手动配置过一律返回空数组，确保所有第三方在线源默认关闭）。 */
-export function readEnabledKey(key: string): string[] {
+/**
+ * 读取指定 localStorage 勾选名单：
+ * - `null` 表示未做手动排除，即「默认全部打开」（随总开关开启后自动覆盖所有已装与新增源）；
+ * - `string[]` 表示用户手动精细勾选后的名单（`[]` 表示「全部关闭」）。
+ */
+export function readEnabledKey(key: string): string[] | null {
   try {
     const raw = localStorage.getItem(key);
-    if (raw == null) return [];
+    if (raw == null) return null;
     const v = JSON.parse(raw);
-    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
-export function loadEnabled(): string[] {
+/** 写入指定分组的勾选名单；传 `null` 恢复为「默认全部打开」。 */
+export function writeEnabledKey(key: string, next: string[] | null): void {
+  try {
+    if (next == null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 判断指定源在当前名单下是否处于启用态（`null` 代表全部默认打开）。 */
+export function isWebrsSourceEnabled(enabledList: string[] | null, name: string): boolean {
+  return enabledList === null ? true : enabledList.includes(name);
+}
+
+export function loadEnabled(): string[] | null {
   return readEnabledKey(WEBRS_ENABLED_KEY);
 }
 

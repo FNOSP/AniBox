@@ -22,7 +22,7 @@ export const ANIBOX_LICENSE_URL = "https://www.gnu.org/licenses/agpl-3.0.html";
 export const ANIBOX_NOTICES_URL = `${ANIBOX_GITHUB_URL}/blob/main/THIRD_PARTY_NOTICES.md`;
 
 const PROJECT_SUMMARY =
-  "AniBox 是面向飞牛影视（fnOS）的跨端开源客户端与 NAS 增强应用，独立端口直连、零改动原媒体库且支持多人账号隔离。Web 端提供放映厅轮播、影院详情、mpv 风格网页播放器及手机竖屏/横屏真全屏适配，并内置弹幕源、IPTV 直播源、红果短剧、本地片头片尾音频指纹分析与在线源五大引擎，可通过授权码供桌面端与 Android 端（手机 / 平板 / 车机）共享使用。";
+  "AniBox 是面向飞牛影视（fnOS）的跨端开源客户端与 NAS 增强应用，独立端口直连、零改动原媒体库且支持多人账号隔离。Web 端提供放映厅轮播、影院详情、mpv 风格网页播放器、手机竖屏与横屏真全屏适配及本地片头片尾音频指纹分析，并提供弹幕源、IPTV 直播源、红果短剧、详情页在线源与音乐源等可选第三方扩展模块（默认全部关闭，须由用户逐项阅读免责条款并手动确认后按需开启），可通过授权码供桌面端与 Android 端（手机 / 平板 / 车机）共享使用。";
 
 export interface UpdateCheckFeedback {
   checkedAt: number;

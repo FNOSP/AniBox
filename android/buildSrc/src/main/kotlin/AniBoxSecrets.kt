@@ -71,6 +71,26 @@ object AniBoxSecrets {
             }
         }
 
+        val ghSecret = run {
+            val env = System.getenv("FNTV_GH_SECRET")?.trim().orEmpty()
+            if (env.isNotEmpty()) env else {
+                val file = listOf(
+                    rootProject.file("../secrets/gh-mirror/.secret.local"),
+                    rootProject.file("../secrets/gh.local"),
+                ).firstOrNull { it.isFile }
+                val raw = file?.readText()?.trim().orEmpty()
+                when {
+                    raw.isEmpty() -> ""
+                    raw.contains("=") -> {
+                        val props = Properties()
+                        raw.reader().use { props.load(it) }
+                        props.getProperty("FNTV_GH_SECRET")?.trim().orEmpty()
+                    }
+                    else -> raw
+                }
+            }
+        }
+
         val dandanPair = run {
             val envId = System.getenv("DANDANPLAY_APP_ID")?.trim().orEmpty()
             val envSec = System.getenv("DANDANPLAY_APP_SECRET")?.trim().orEmpty()
@@ -100,6 +120,7 @@ object AniBoxSecrets {
             "FN_AUTHX_SECRET" to quote(authxPair.second),
             "FNTV_TMDB_SECRET" to quote(tmdbSecret),
             "FNTV_BGM_SECRET" to quote(bgmSecret),
+            "FNTV_GH_SECRET" to quote(ghSecret),
             "DANDANPLAY_APP_ID" to quote(dandanPair.first),
             "DANDANPLAY_APP_SECRET" to quote(dandanPair.second),
             "BUILD_TIME" to quote(buildTime),

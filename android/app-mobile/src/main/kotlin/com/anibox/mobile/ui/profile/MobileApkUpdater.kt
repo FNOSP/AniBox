@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.anibox.core.network.MirrorSigner
 import com.anibox.mobile.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -118,8 +119,31 @@ object MobileApkUpdater {
         }
     }
 
+    private fun isOwnGhMirror(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("gh.690075.xyz") || lower.contains("fntv-gh-mirror.122983191.workers.dev")
+    }
+
+    private fun hasOfficialGhMirror(): Boolean = BuildConfig.FNTV_GH_SECRET.isNotBlank()
+
+    private fun maybeSignGhMirror(builder: Request.Builder, method: String, url: String): Request.Builder {
+        if (isOwnGhMirror(url) && hasOfficialGhMirror()) {
+            val pwq = runCatching { MirrorSigner.extractPathWithQuery(url) }.getOrDefault("")
+            if (pwq.isNotEmpty()) {
+                MirrorSigner.applyOwnPathAuth(
+                    builder = builder,
+                    secret = BuildConfig.FNTV_GH_SECRET,
+                    method = method,
+                    pathWithQuery = pwq,
+                )
+            }
+        }
+        return builder
+    }
+
     private fun buildCandidates(rawUrl: String, fallbackUrls: List<String>): List<DownloadSourceCandidate> {
         val allUrls = (listOf(rawUrl) + fallbackUrls).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val allowOwnGhMirror = hasOfficialGhMirror()
         val seen = LinkedHashSet<String>()
         val cnbList = mutableListOf<DownloadSourceCandidate>()
         val officialList = mutableListOf<DownloadSourceCandidate>()
@@ -127,6 +151,7 @@ object MobileApkUpdater {
         val githubList = mutableListOf<DownloadSourceCandidate>()
 
         fun addCandidate(url: String) {
+            if (!allowOwnGhMirror && isOwnGhMirror(url)) return
             if (!seen.add(url)) return
             val label = labelForUrl(url)
             val cand = DownloadSourceCandidate(label, url)
@@ -146,8 +171,10 @@ object MobileApkUpdater {
             val tag = ghMatch?.groupValues?.getOrNull(1) ?: mirrorMatch?.groupValues?.getOrNull(1)
             val fileName = ghMatch?.groupValues?.getOrNull(2) ?: mirrorMatch?.groupValues?.getOrNull(2)
             if (!tag.isNullOrBlank() && !fileName.isNullOrBlank()) {
-                for ((_, host) in MIRROR_HOSTS) {
-                    addCandidate("$host/app/$tag/$fileName")
+                if (allowOwnGhMirror) {
+                    for ((_, host) in MIRROR_HOSTS) {
+                        addCandidate("$host/app/$tag/$fileName")
+                    }
                 }
                 addCandidate("https://github.com/FNOSP/AniBox/releases/download/$tag/$fileName")
             }
@@ -157,11 +184,14 @@ object MobileApkUpdater {
 
     private fun probeSingleSource(candidate: DownloadSourceCandidate): ProbedSource? {
         val startNs = System.nanoTime()
-        val headReq = Request.Builder()
-            .url(candidate.url)
-            .head()
-            .header("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}")
-            .build()
+        val headReq = maybeSignGhMirror(
+            Request.Builder()
+                .url(candidate.url)
+                .head()
+                .header("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}"),
+            method = "HEAD",
+            url = candidate.url,
+        ).build()
         val headOk = runCatching {
             probeClient.newCall(headReq).execute().use { resp ->
                 val contentType = resp.header("Content-Type").orEmpty().lowercase()
@@ -183,12 +213,15 @@ object MobileApkUpdater {
 
         // 部分镜像不支持 HEAD 时，回退轻量 Range GET 探测首字节
         val rangeStartNs = System.nanoTime()
-        val getReq = Request.Builder()
-            .url(candidate.url)
-            .get()
-            .header("Range", "bytes=0-0")
-            .header("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}")
-            .build()
+        val getReq = maybeSignGhMirror(
+            Request.Builder()
+                .url(candidate.url)
+                .get()
+                .header("Range", "bytes=0-0")
+                .header("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}"),
+            method = "GET",
+            url = candidate.url,
+        ).build()
         val getOk = runCatching {
             probeClient.newCall(getReq).execute().use { resp ->
                 val contentType = resp.header("Content-Type").orEmpty().lowercase()
@@ -266,10 +299,13 @@ object MobileApkUpdater {
             val attempt = runCatching {
                 if (partFile.exists()) partFile.delete()
 
-                val request = Request.Builder()
-                    .url(source.url)
-                    .header("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}")
-                    .build()
+                val request = maybeSignGhMirror(
+                    Request.Builder()
+                        .url(source.url)
+                        .header("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}"),
+                    method = "GET",
+                    url = source.url,
+                ).build()
                 val call = client.newCall(request)
                 activeCall.set(call)
 

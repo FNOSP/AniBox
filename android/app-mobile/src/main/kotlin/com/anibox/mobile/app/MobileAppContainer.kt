@@ -52,6 +52,7 @@ class MobileAppContainer(
     val mediaRepository: FnMediaRepository = FnMediaRepository(
         apiClient = apiClient,
         bgmSecret = BuildConfig.FNTV_BGM_SECRET,
+        tmdbSecret = BuildConfig.FNTV_TMDB_SECRET,
         cacheDir = appContext.cacheDir,
     )
 

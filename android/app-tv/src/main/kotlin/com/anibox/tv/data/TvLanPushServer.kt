@@ -2,6 +2,7 @@ package com.anibox.tv.data
 
 import android.os.Build
 import com.anibox.core.model.FnSession
+import com.anibox.core.network.MirrorSigner
 import com.anibox.core.network.SharedHttpClient
 import com.anibox.core.network.TvPairCommitBody
 import com.anibox.core.network.TvPairPurpose
@@ -105,7 +106,9 @@ sealed interface TvLanPushEvent {
  * - AES-256 对称密钥仅由 TV 本地随机生成并编码于屏幕动态二维码中，中继服务器全程仅存密文且阅后即焚；
  * - 离开扫码页自动停止轮询，不占用任何后台网络资源。
  */
-class TvLanPushServer {
+class TvLanPushServer(
+    private val bgmSecret: String = "",
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val http = SharedHttpClient.newBuilder()
@@ -387,15 +390,27 @@ class TvLanPushServer {
     }
 
     private fun requestCreate(purpose: TvPairPurpose, tvDevice: String): Result<TvRelayCreateResponse> = runCatching {
+        val fullUrl = "${TvPairingProtocol.DEFAULT_RELAY_BASE_URL}${TvPairingProtocol.PATH_CREATE}"
+        if (MirrorSigner.isOwnServiceUrl(fullUrl) && bgmSecret.isBlank()) {
+            error("当前为非官方构建，未启用官方跨网扫码中继服务")
+        }
         val bodyStr = TvPairingProtocol.json.encodeToString(
             TvRelayCreateRequest(purpose = purpose.wire, tvDevice = tvDevice),
         )
-        val req = Request.Builder()
-            .url("${TvPairingProtocol.DEFAULT_RELAY_BASE_URL}${TvPairingProtocol.PATH_CREATE}")
+        val rb = Request.Builder()
+            .url(fullUrl)
             .post(bodyStr.toRequestBody(jsonMediaType))
             .header("User-Agent", TV_USER_AGENT)
             .header(TvPairingProtocol.CLIENT_HEADER, TvPairingProtocol.TV_CLIENT_VALUE)
-            .build()
+        if (MirrorSigner.isOwnServiceUrl(fullUrl) && bgmSecret.isNotBlank()) {
+            MirrorSigner.applyOwnPathAuth(
+                builder = rb,
+                secret = bgmSecret,
+                method = "POST",
+                pathWithQuery = TvPairingProtocol.PATH_CREATE,
+            )
+        }
+        val req = rb.build()
 
         http.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
@@ -410,14 +425,26 @@ class TvLanPushServer {
     }
 
     private fun requestPoll(pairId: String, tvToken: String, since: Int): Result<TvRelayPollResponse> = runCatching {
-        val url = "${TvPairingProtocol.DEFAULT_RELAY_BASE_URL}${TvPairingProtocol.PATH_POLL}?id=$pairId&since=$since"
-        val req = Request.Builder()
+        val pathWithQuery = "${TvPairingProtocol.PATH_POLL}?id=$pairId&since=$since"
+        val url = "${TvPairingProtocol.DEFAULT_RELAY_BASE_URL}$pathWithQuery"
+        if (MirrorSigner.isOwnServiceUrl(url) && bgmSecret.isBlank()) {
+            error("当前为非官方构建，未启用官方跨网扫码中继服务")
+        }
+        val rb = Request.Builder()
             .url(url)
             .get()
             .header("User-Agent", TV_USER_AGENT)
             .header(TvPairingProtocol.CLIENT_HEADER, TvPairingProtocol.TV_CLIENT_VALUE)
             .header(TvPairingProtocol.TV_TOKEN_HEADER, tvToken)
-            .build()
+        if (MirrorSigner.isOwnServiceUrl(url) && bgmSecret.isNotBlank()) {
+            MirrorSigner.applyOwnPathAuth(
+                builder = rb,
+                secret = bgmSecret,
+                method = "GET",
+                pathWithQuery = pathWithQuery,
+            )
+        }
+        val req = rb.build()
 
         http.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()

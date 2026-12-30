@@ -48,6 +48,7 @@ class TvAppContainer(context: Context) {
     val mediaRepository = FnMediaRepository(
         apiClient = apiClient,
         bgmSecret = BuildConfig.FNTV_BGM_SECRET,
+        tmdbSecret = BuildConfig.FNTV_TMDB_SECRET,
         cacheDir = appContext.cacheDir,
     )
 
@@ -98,7 +99,7 @@ class TvAppContainer(context: Context) {
     val nasServiceClient by lazy { TvNasServiceClient(appContext) }
     val iptvRepository by lazy { TvIptvRepository(appContext, nasServiceClient) }
     val duanjuRepository by lazy { TvDuanjuRepository(appContext, nasServiceClient) }
-    val lanPushServer by lazy { TvLanPushServer() }
+    val lanPushServer by lazy { TvLanPushServer(bgmSecret = BuildConfig.FNTV_BGM_SECRET) }
 
     val usageStatsReporter: UsageStatsReporter = UsageStatsReporter(
         store = TvUsageStatsStore(appContext),

@@ -1,6 +1,7 @@
 package com.anibox.mobile.ui.tvlink
 
 import android.os.Build
+import com.anibox.core.network.MirrorSigner
 import com.anibox.core.network.SharedHttpClient
 import com.anibox.core.network.TvPairApiResponse
 import com.anibox.core.network.TvPairCommitBody
@@ -133,12 +134,25 @@ internal object TvLinkClient {
         path: String,
         bodyJson: String,
     ): Result<TvPairApiResponse> = runCatching {
-        val req = Request.Builder()
-            .url("$baseUrl$path")
+        val fullUrl = "$baseUrl$path"
+        val bgmSecret = BuildConfig.FNTV_BGM_SECRET
+        if (MirrorSigner.isOwnServiceUrl(fullUrl) && bgmSecret.isBlank()) {
+            error("当前为非官方构建，未启用官方跨网扫码中继服务")
+        }
+        val rb = Request.Builder()
+            .url(fullUrl)
             .post(bodyJson.toRequestBody(jsonMediaType))
             .header("User-Agent", mobileUserAgent)
             .header(TvPairingProtocol.CLIENT_HEADER, TvPairingProtocol.MOBILE_CLIENT_VALUE)
-            .build()
+        if (MirrorSigner.isOwnServiceUrl(fullUrl) && bgmSecret.isNotBlank()) {
+            MirrorSigner.applyOwnPathAuth(
+                builder = rb,
+                secret = bgmSecret,
+                method = "POST",
+                pathWithQuery = path,
+            )
+        }
+        val req = rb.build()
 
         client.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()

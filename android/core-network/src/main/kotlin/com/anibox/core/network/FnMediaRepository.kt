@@ -63,6 +63,7 @@ import javax.net.ssl.X509TrustManager
 class FnMediaRepository(
     private val apiClient: FnApiClient,
     private val bgmSecret: String = "",
+    private val tmdbSecret: String = "",
     cacheDir: File? = null,
 ) {
     private val imgDiskDir: File? = cacheDir?.let { File(it, "img_disk_7d").apply { mkdirs() } }
@@ -2119,28 +2120,31 @@ class FnMediaRepository(
         }
 
         runCatching {
+            val plan = if (isExternal) {
+                MirrorSigner.resolveMirrorImageRequest(
+                    rawUrl = url,
+                    tmdbSecret = tmdbSecret,
+                    bgmSecret = bgmSecret,
+                ) ?: return@withContext null
+            } else {
+                null
+            }
+            val finalUrl = plan?.url ?: url
             val builder = Request.Builder()
-                .url(url)
+                .url(finalUrl)
                 .get()
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android) AniBoxAndroid/0.1")
             if (!isExternal && session != null) {
                 builder
                     .header("Authorization", session.token)
                     .header("Cookie", "mode=relay; Trim-MC-token=${session.token}")
-            } else if (url.startsWith("https://bgm.690075.xyz/") && bgmSecret.isNotBlank()) {
-                val parsedUri = URI(url)
-                val pathWithQuery = buildString {
-                    append(parsedUri.rawPath)
-                    if (!parsedUri.rawQuery.isNullOrBlank()) {
-                        append("?").append(parsedUri.rawQuery)
-                    }
-                }
-                val ts = System.currentTimeMillis() / 1000L
-                val sig = MirrorSigner.sign(bgmSecret, ts, "GET", pathWithQuery, "")
-                builder
-                    .header("x-fntv-app", MirrorSigner.APP_ID)
-                    .header("x-fntv-ts", ts.toString())
-                    .header("x-fntv-sign", sig)
+            } else if (plan != null && !plan.signSecret.isNullOrBlank()) {
+                MirrorSigner.applyOwnPathAuth(
+                    builder = builder,
+                    secret = plan.signSecret,
+                    method = "GET",
+                    pathWithQuery = plan.signPath,
+                )
             }
             val req = builder.build()
             imageHttp.newCall(req).execute().use { resp ->

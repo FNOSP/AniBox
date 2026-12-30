@@ -31,6 +31,7 @@ param(
     [int]$MaxAttempts = 3,
     [int]$RetryDelaySeconds = 15,
     [switch]$AllowDegradedAuthx,
+    [switch]$AllowDegradedMirrors,
     [switch]$NoCopyToRelease
 )
 
@@ -307,7 +308,12 @@ foreach ($n in @('FNTV_BGM_SECRET', 'FNTV_TMDB_SECRET', 'FNTV_GH_SECRET')) {
     }
 }
 if ($missing.Count -gt 0) {
-    Write-Log ("缺少镜像密钥：" + ($missing -join ', ') + ' —— 打包仍可继续，但对应镜像功能会降级。') 'WARN'
+    $mMsg = "缺少镜像密钥：" + ($missing -join ', ')
+    if (-not $AllowDegradedMirrors) {
+        Write-Log "$mMsg —— 已中止构建（正式 Windows 包必须完整注入三大自建镜像密钥，防降级）。" 'ERROR'
+        exit 2
+    }
+    Write-Log "$mMsg —— 已按 -AllowDegradedMirrors 放行降级打包。" 'WARN'
 }
 else {
     Write-Log '三个镜像密钥均已就绪。' 'OK'
@@ -419,6 +425,30 @@ $cargoTargetDir = if ($env:CARGO_TARGET_DIR) {
     if ($cfgMatch) { $cfgMatch.Matches[0].Groups[1].Value } else { Join-Path $RepoRoot 'src-tauri/target' }
 }
 $bundleDir = Join-Path $cargoTargetDir 'release/bundle/nsis'
+$mainExe   = Join-Path $cargoTargetDir 'release/anibox.exe'
+
+# 双向二进制安全验收：确认密封注入生效且绝无任何裸明文密钥落入 anibox.exe
+if (Test-Path -LiteralPath $mainExe) {
+    Write-Log "执行 anibox.exe 密封注入与零明文泄漏校验：$mainExe"
+    $verifyScript = @"
+import { verifyReleaseBinary } from './tools/packager/lib/artifact-verify.mjs';
+const r = verifyReleaseBinary(process.argv[1], { authxWarningSeen: false });
+for (const c of r.checks) {
+  console.log((c.ok ? '[OK] ' : '[FAIL] ') + c.label);
+}
+if (!r.ok) process.exit(4);
+"@
+    $verifyOut = $verifyScript | & node --input-type=module - $mainExe 2>&1
+    foreach ($line in $verifyOut) {
+        $s = $line.ToString()
+        Write-Log $s $(if ($s.StartsWith('[FAIL]')) { 'ERROR' } else { 'OK' })
+    }
+    if ($LASTEXITCODE -ne 0 -and -not $AllowDegradedAuthx -and -not $AllowDegradedMirrors) {
+        Write-Log '二进制密封/防明文泄漏校验未通过，拒绝交付！' 'ERROR'
+        exit 4
+    }
+}
+
 $expected  = Join-Path $bundleDir "AniBox_${version}_x64-setup.exe"
 
 if (-not (Test-Path -LiteralPath $expected)) {

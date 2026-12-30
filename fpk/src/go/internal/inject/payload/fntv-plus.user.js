@@ -19964,7 +19964,7 @@ html.fntv-boot-hide #root{visibility:hidden}
         ipcRenderer.once("version-info", (_e, info) => {
           if (!info || !info.version) return;
           const ver = String(info.version).replace(/-web$/, "");
-          const bt = "2026-12-29 21:43" ? " (2026-12-29 21:43)" : "";
+          const bt = "2026-12-30 10:41" ? " (2026-12-30 10:41)" : "";
           aboutVer.textContent = "\u7248\u672C\uFF1Av" + ver + bt;
         });
       } catch (_) {

@@ -246,6 +246,19 @@ pub(crate) async fn mirror_call_authed(
     }
 }
 
+/// 按方法名构造 reqwest RequestBuilder（支持 GET/POST/PUT/PATCH/DELETE/HEAD 等）。
+/// 历史 Bug：此前仅区分 POST 与 GET，导致 `bgm_episode_watched` 传入 `"PUT"` 时签名用 PUT+body
+/// 而实际发出 GET，服务端验签 100% 返回 401 bad_signature（DENIED）。
+pub(super) fn build_request(
+    client: &reqwest::Client,
+    method: &str,
+    url: &str,
+) -> reqwest::RequestBuilder {
+    let m = reqwest::Method::from_bytes(method.trim().to_ascii_uppercase().as_bytes())
+        .unwrap_or(reqwest::Method::GET);
+    client.request(m, url)
+}
+
 pub(super) async fn mirror_call_full(
     method: &str,
     path_with_query: &str,
@@ -278,13 +291,10 @@ pub(super) async fn mirror_call_full(
     let eps = mirror_sign::healthy_endpoints(endpoints());
     for ep in eps {
         let url = format!("{ep}{path_with_query}");
-        let mut rb = if method == "POST" {
-            http().post(&url)
-        } else {
-            http().get(&url)
-        };
-        // 准入三件套（ts/签名由共享实现现算，与 URL 上实际发送的 path+query 对齐）
-        rb = mirror_sign::apply_auth(rb, &secret, method, path_with_query, body_text)
+        let method_upper = method.trim().to_ascii_uppercase();
+        let mut rb = build_request(http(), &method_upper, &url);
+        // 准入三件套（ts/签名由共享实现现算，method 与实际发出的 HTTP 方法完全一致）
+        rb = mirror_sign::apply_auth(rb, &secret, &method_upper, path_with_query, body_text)
             .header("accept", "application/json");
         for (k, v) in extra {
             rb = rb.header(*k, *v);
@@ -410,11 +420,8 @@ pub(super) async fn direct_call(
         if attempt > 1 {
             tokio::time::sleep(Duration::from_millis(DIRECT_RETRY_BACKOFF_MS)).await;
         }
-        let mut rb = if method == "POST" {
-            direct_client().post(&url)
-        } else {
-            direct_client().get(&url)
-        };
+        let method_upper = method.trim().to_ascii_uppercase();
+        let mut rb = build_request(direct_client(), &method_upper, &url);
         rb = rb.header("accept", "application/json");
         for (k, v) in extra {
             rb = rb.header(*k, *v);

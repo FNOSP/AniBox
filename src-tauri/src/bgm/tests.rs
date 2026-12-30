@@ -14,6 +14,25 @@ fn decode_2xx_body_tolerates_empty_write_response() {
     assert!(e.contains("不是合法 JSON"), "应报 JSON 解码失败：{e}");
 }
 
+/// 验证写操作（PUT/PATCH/DELETE 等）按真实 HTTP 方法构造请求，不再被误发成 GET 导致镜像签名被拒（DENIED）。
+#[test]
+fn build_request_preserves_http_method() {
+    let c = reqwest::Client::new();
+    for (input, expect) in [
+        ("GET", "GET"),
+        ("POST", "POST"),
+        ("PUT", "PUT"),
+        ("put", "PUT"),
+        ("PATCH", "PATCH"),
+        ("DELETE", "DELETE"),
+    ] {
+        let req = build_request(&c, input, "https://bgm.690075.xyz/v0/users/-/collections/-/episodes/1")
+            .build()
+            .expect("构造请求应成功");
+        assert_eq!(req.method().as_str(), expect, "方法 {input} 不得被折成 GET");
+    }
+}
+
 /// [lc-2219] subject 封面回退（不触网）：medium → common → large → grid → small，
 /// 空串按"没有"处理（/calendar 缺 images 时才走这条，避免列表显示占位图）。
 #[test]

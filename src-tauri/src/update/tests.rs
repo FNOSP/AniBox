@@ -85,6 +85,53 @@ fn classify_hotfix_vs_full() {
 }
 
 #[test]
+fn resolve_update_type_handles_patch_full_release_and_missing_patch_url() {
+    let full_patch_manifest: Manifest = serde_json::from_str(
+        r#"{
+            "version": "4.9.1",
+            "date": "2026-12-30",
+            "type": "full",
+            "downloadUrl": "https://cnb.cool/anibox-releases/app/-/releases/download/v4.9.1/AniBox_4.9.1_x64-setup.exe",
+            "patchUrl": ""
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(resolve_update_type("4.9.0", &full_patch_manifest), Some("full"));
+
+    let no_patch_url_manifest: Manifest = serde_json::from_str(
+        r#"{
+            "version": "4.9.1",
+            "date": "2026-12-30",
+            "downloadUrl": "https://cnb.cool/anibox-releases/app/-/releases/download/v4.9.1/AniBox_4.9.1_x64-setup.exe"
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(resolve_update_type("4.9.0", &no_patch_url_manifest), Some("full"));
+
+    let hotfix_manifest: Manifest = serde_json::from_str(
+        r#"{
+            "version": "4.9.1",
+            "date": "2026-12-30",
+            "type": "hotfix",
+            "patchUrl": "https://example.com/patch-4.9.1.json"
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(resolve_update_type("4.9.0", &hotfix_manifest), Some("hotfix"));
+
+    let minor_bump_with_patch: Manifest = serde_json::from_str(
+        r#"{
+            "version": "4.10.0",
+            "date": "2026-12-30",
+            "type": "hotfix",
+            "patchUrl": "https://example.com/patch-4.10.0.json"
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(resolve_update_type("4.9.0", &minor_bump_with_patch), Some("full"));
+}
+
+#[test]
 fn manifest_parses_gitee_shape() {
     let m: Manifest = serde_json::from_str(
         r#"{

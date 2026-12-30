@@ -263,6 +263,9 @@ pub(super) struct Manifest {
     /// 兼容同时包含 `date` 与 `publishedAt` 的 CNB 更新清单，避免 serde `alias` 触发 `duplicate field 'date'` 失败。
     #[serde(default, rename = "publishedAt", alias = "published_at")]
     pub(super) published_at: String,
+    /// 清单显式声明的更新类型（"full" | "hotfix"），可选。
+    #[serde(default, rename = "type", alias = "updateType", alias = "update_type")]
+    pub(super) update_type: String,
     #[serde(default, alias = "changelog")]
     pub(super) notes: String,
     #[serde(default, rename = "downloadUrl", alias = "download_url")]
@@ -413,6 +416,23 @@ pub fn classify_update(current: &str, latest: &str) -> Option<&'static str> {
     let full = num_at(&l, 0) > num_at(&c, 0)
         || (num_at(&l, 0) == num_at(&c, 0) && num_at(&l, 1) > num_at(&c, 1));
     Some(if full { "full" } else { "hotfix" })
+}
+
+/// 结合清单声明与 patchUrl 实际可用性判定最终更新类型：
+/// - 主/次版本提升始终为 `full`；
+/// - 仅 patch 位提升时，若清单显式声明 `type="full"` 或未提供 `patchUrl`，降级为 `full`，
+///   避免小版本全量发版误走热补丁分支报错。
+pub(super) fn resolve_update_type(current: &str, manifest: &Manifest) -> Option<&'static str> {
+    let inferred = classify_update(current, &manifest.raw_version())?;
+    if inferred == "full" {
+        return Some("full");
+    }
+    if manifest.update_type.trim().eq_ignore_ascii_case("full")
+        || manifest.patch_url.trim().is_empty()
+    {
+        return Some("full");
+    }
+    Some("hotfix")
 }
 
 /// 补丁是否适用于当前应用版本（版本更新 + 最低版本满足 + 至少一个文件）。

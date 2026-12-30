@@ -173,7 +173,7 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
 
     let latest_raw = m.raw_version();
     let latest = normalize_display_version(&latest_raw);
-    let kind = classify_update(&current, &latest_raw);
+    let kind = resolve_update_type(&current, &m);
     let has_update = kind.is_some();
     let update_type = kind.unwrap_or("full").to_string();
     trace(&format!(

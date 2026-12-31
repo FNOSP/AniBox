@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 pub const PROXY_PORT: u16 = 22346;
 const PROXY_FALLBACK_PORT: u16 = 22348;
-const EXPECTED_PROXY_VER: &str = "20261221-quark-v6";
+const EXPECTED_PROXY_VER: &str = "20261231-strm-v7";
 
 static ACTIVE_PROXY_PORT: AtomicU16 = AtomicU16::new(PROXY_PORT);
 

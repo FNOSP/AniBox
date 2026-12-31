@@ -41,12 +41,15 @@ type PlayVideoParams struct {
 
 // CloudStorageInfo 云存储信息
 type CloudStorageInfo struct {
-	CloudType   CloudType `json:"cloudType"`
-	DownloadURL string    `json:"downloadUrl"`
-	Cookie      string    `json:"cookie"`
-	Referer     string    `json:"referer"`
-	Origin      string    `json:"origin"`
-	IsM3U8      bool      `json:"isM3u8"`
+	CloudType     CloudType         `json:"cloudType"`
+	DownloadURL   string            `json:"downloadUrl"`
+	Cookie        string            `json:"cookie"`
+	Referer       string            `json:"referer"`
+	Origin        string            `json:"origin"`
+	IsM3U8        bool              `json:"isM3u8"`
+	QualityIndex  int               `json:"qualityIndex"`
+	RawHeaderJSON string            `json:"rawHeaderJson,omitempty"`
+	ExtraHeaders  map[string]string `json:"extraHeaders,omitempty"`
 }
 
 // SkipInfo 跳过片头片尾信息

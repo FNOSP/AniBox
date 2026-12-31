@@ -179,17 +179,21 @@ func probeQuarkMeta(ctx context.Context, client *http.Client, targetURL string, 
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	req.Header.Set("Range", "bytes=0-0")
+	req.Header.Set("Range", "bytes=0-15")
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := client.Do(req)
 	if err != nil {
 		return quarkMeta{}, 0, err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64))
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
 
 	if resp.StatusCode != http.StatusPartialContent {
 		return quarkMeta{}, resp.StatusCode, fmt.Errorf("probe status %d", resp.StatusCode)
+	}
+	if len(head) >= 4 && !LooksLikeMediaHead(head) {
+		return quarkMeta{}, resp.StatusCode, fmt.Errorf("probe non-media container head: %s",
+			FormatHeadDiagnostic("cdn+proxy", "container head mismatch", resp.StatusCode, resp.Header.Get("Content-Type"), head))
 	}
 	total := parseTotalFromContentRange(resp.Header.Get("Content-Range"))
 	if total <= 0 {

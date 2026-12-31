@@ -112,42 +112,37 @@ func isQuarkThrottledOriginal(q fnapi.DirectLinkQuality) bool {
 	return false
 }
 
-// ParseCloudInfo 解析云存储信息
+// ParseCloudInfo 解析云存储信息（融合 Zerk-Play 路由矩阵与 AniBox 夸克非 VIP 选流 + qualities[].url 兜底）
 func ParseCloudInfo(info fnapi.StreamResponse) *CloudStorageInfo {
-	if info.CloudStorageInfo == nil || info.CloudStorageInfo.Disabled {
+	linkURL, qIdx, isM3U8, ok := pickCloudLinkFromStream(info)
+	if !ok {
 		return nil
-	}
-
-	// 收集所有非空直链
-	validLinks := make([]*fnapi.DirectLinkQuality, 0, len(info.DirectLinkQualities))
-	for i := range info.DirectLinkQualities {
-		if strings.TrimSpace(info.DirectLinkQualities[i].URL) != "" {
-			validLinks = append(validLinks, &info.DirectLinkQualities[i])
-		}
-	}
-	if len(validLinks) == 0 {
-		return nil
-	}
-
-	// 夸克非 VIP（is_vip=false）：[0] 原画下载直链（dl-pc-*）被夸克硬限速至 30~60KB/s，
-	// 实测 [1] 在线播放流（video-play-* / 流畅）可达 ~1.8MB/s+，优先选非限速在线流（对齐飞牛官方行为）。
-	// 夸克 VIP/SVIP（is_vip=true）仍走 [0] 原画。
-	chosen := validLinks[0]
-	if CloudType(info.CloudStorageInfo.CloudStorageType) == QuarkPan &&
-		!info.CloudStorageInfo.IsVIP &&
-		len(validLinks) > 1 {
-		for _, cand := range validLinks {
-			if !isQuarkThrottledOriginal(*cand) {
-				chosen = cand
-				break
-			}
-		}
 	}
 
 	result := &CloudStorageInfo{
-		DownloadURL: strings.TrimSpace(chosen.URL),
-		CloudType:   CloudType(info.CloudStorageInfo.CloudStorageType),
-		IsM3U8:      chosen.IsM3U8,
+		DownloadURL:   linkURL,
+		CloudType:     CloudType(info.CloudStorageInfo.CloudStorageType),
+		IsM3U8:        isM3U8,
+		QualityIndex:  qIdx,
+		RawHeaderJSON: info.Header.RawJSON(),
+	}
+
+	if len(info.Header.Extra) > 0 {
+		extra := make(map[string]string, len(info.Header.Extra))
+		for k, vals := range info.Header.Extra {
+			name := strings.TrimSpace(k)
+			if name == "" || len(vals) == 0 {
+				continue
+			}
+			sep := ", "
+			if strings.EqualFold(name, "cookie") {
+				sep = "; "
+			}
+			extra[name] = strings.Join(vals, sep)
+		}
+		if len(extra) > 0 {
+			result.ExtraHeaders = extra
+		}
 	}
 
 	if len(info.Header.Cookie) > 0 {
@@ -191,16 +186,26 @@ const quarkDesktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/53
 
 func buildCloudDirectHeaders(baseReq *http.Request, cloudInfo *CloudStorageInfo, streamData fnapi.StreamResponse) map[string]string {
 	headers := utils.PassthroughHeaders(baseReq)
+	// 先保留飞牛 /v/api/v1/stream 下发的全部扩展网盘头（过滤 NAS 私密头防止泄露给第三方主机）
+	for k, v := range cloudInfo.ExtraHeaders {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if lk == "" || strings.TrimSpace(v) == "" ||
+			lk == "authorization" || lk == "authx" || lk == "signx" || lk == "host" ||
+			strings.HasPrefix(lk, "x-trim-") || strings.HasPrefix(lk, "x-fn-") || strings.HasPrefix(lk, "x-nas-") {
+			continue
+		}
+		headers[k] = v
+	}
 	isQuark := cloudInfo.CloudType == QuarkPan || looksLikeQuarkURL(cloudInfo.DownloadURL)
 	if cloudInfo.Cookie != "" {
 		headers["Cookie"] = cloudInfo.Cookie
 	}
 	ua := getStreamUserAgent(streamData)
 	if ua != "" && !strings.EqualFold(ua, "trim_player") && !strings.HasPrefix(strings.ToLower(ua), "go-http-client") {
-		// 严格保留飞牛 /v/api/v1/stream 下发的签名 UA（对齐 FlyNarwhal），避免篡改 UA 触发夸克降速
+		// 严格保留飞牛 /v/api/v1/stream 下发的签名 UA（对齐 FlyNarwhal / Zerk-Play），避免篡改 UA 触发网盘降速
 		headers["User-Agent"] = ua
 	} else {
-		headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+		headers["User-Agent"] = fnosWebUserAgent
 	}
 	if cloudInfo.Referer != "" {
 		headers["Referer"] = cloudInfo.Referer
@@ -300,21 +305,20 @@ func PlayVideoHandler(c *gin.Context) {
 		}
 	}
 
-	var (
-		nasURL       = fnApi.GetVideoURL(targetMediaGuid)
-		targetUrl    = nasURL
-		proxyType    = TransparentProxy
-		skipVerify   = params.SkipVerify == 1
-		extraHeaders = utils.PassthroughHeaders(c.Request)
-	)
+	route := ResolveFnosPlayRoute(c.Request, fnApi, params, targetMediaGuid, streamResp.Data)
+	targetUrl := route.TargetURL
+	proxyType := TransparentProxy
+	skipVerify := route.SkipVerify
+	extraHeaders := route.Headers
+	useCloudDirect := route.IsCloudDirect
 
-	cloudInfo := ParseCloudInfo(streamResp.Data)
-	useCloudDirect := cloudInfo != nil && params.UseNasLocal != 1
 	if freshResolve && streamResp.Data.CloudStorageInfo != nil {
-		logger.Infof("[cloud] type=%d disabled=%v dlCount=%d hdrCookie=%v hdrUA=%v hdrRef=%v useDirect=%v",
+		logger.Infof("[cloud] type=%d disabled=%v dlCount=%d qIdx=%d transport=%s hdrCookie=%v hdrUA=%v hdrRef=%v useDirect=%v",
 			streamResp.Data.CloudStorageInfo.CloudStorageType,
 			streamResp.Data.CloudStorageInfo.Disabled,
 			len(streamResp.Data.DirectLinkQualities),
+			route.QualityIndex,
+			route.TransportKind,
 			len(streamResp.Data.Header.Cookie) > 0,
 			len(streamResp.Data.Header.UserAgent) > 0,
 			len(streamResp.Data.Header.Referer) > 0,
@@ -322,40 +326,22 @@ func PlayVideoHandler(c *gin.Context) {
 		)
 	}
 
-	// 云盘直链模式
 	if useCloudDirect {
-		logger.Infof("启用云存储直连: type=%d isM3U8=%v", cloudInfo.CloudType, cloudInfo.IsM3U8)
-
-		targetUrl = cloudInfo.DownloadURL
-		// 禁止跳过证书验证，云厂商的证书通常是合法的，不需要跳过验证
-		skipVerify = false
-		extraHeaders = buildCloudDirectHeaders(c.Request, cloudInfo, streamResp.Data)
-
-		// 选择播放策略：
-		// 夸克网盘此前走 ChunkedProxy（cloud.go），但 lc-1004 已去掉 10MiB 切片，
-		// 遗留的 getMetaInfo(bytes=0-0) 强校验 206 在遇到 M3U8/200/403/412 时直接 500，
-		// 且缺少重签重试与 NAS 回退。统一改走透明代理（DynamicProxyWithOptions），
-		// 同时支持跨域重定向保留云盘 Cookie/Referer、401/403/410/412 自动重签与失败回退 NAS 中转。
-		if cloudInfo.CloudType == Cloud115Pan {
+		logger.Infof("启用云存储/STRM 路由: type=%d transport=%s isM3U8=%v qIdx=%d",
+			route.CloudType, route.TransportKind, route.IsM3U8, route.QualityIndex)
+		if route.CloudType == Cloud115Pan {
 			// 115 特殊处理：仅在真的重新解析直链时限速。命中缓存说明这是播放器的续传/拖动请求，
 			// 排队 1s 只会让拖动变卡，对风控没有任何意义（并没有产生新的解析请求）。
 			if freshResolve {
 				_ = waitLimiter()
 			}
 		}
-	} else {
-		// 本地 NAS 转发模式 ---
-		// 只有请求 NAS 时才需要 Authorization Token
-		extraHeaders["Authorization"] = params.Token
-		// [lc-295] 注入 persist:fntv 会话 Cookie(Trim-MC-token), 与 webview/主进程同源鉴权,
-		// 否则 NAS 媒体流接口会被弹回登录页 HTML(playvideo 返回 500 / 解析 JSON 失败 '<')。
-		extraHeaders["Cookie"] = params.Cookie + "; mode=relay"
 	}
 
 	// 执行代理
 	// [lc-1004] 云盘直链的签名 query 常有数百字节，每请求全量打印是撑爆 stdout 管道的主因之一。
 	// Info 只留 host+path（足以判断打到了哪台 CDN），完整 URL 降到 Debug。
-	logger.Infof("开始代理 | 模式: %v | 目标: %s", proxyType, briefURL(targetUrl))
+	logger.Infof("开始代理 | 线路: %s | 目标: %s", route.TransportKind, briefURL(targetUrl))
 	logger.Debugf("开始代理 | 完整目标 URL: %s", targetUrl)
 
 	switch proxyType {
@@ -364,15 +350,20 @@ func PlayVideoHandler(c *gin.Context) {
 		handler := utils.NewCloudStorageHandler(targetUrl, extraHeaders, skipVerify)
 		handler.HandleRequest(c)
 	default:
-		// 透明代理 (本地 NAS 或 夸克/115/阿里/百度等直链)
+		// 透明代理 (本地 NAS 或 STRM / 夸克 / 115 / 阿里 / 百度等直链)
 		var refresh utils.UpstreamRefreshFunc
 		var fallback utils.UpstreamFallbackFunc
 		var secondaryFallback utils.UpstreamFallbackFunc
 		if useCloudDirect {
-			cloudType := cloudInfo.CloudType
+			cloudType := route.CloudType
 			baseReq := c.Request
 			selfHost := c.Request.Host
 			streamData := streamResp.Data
+			chosenIdx := route.QualityIndex
+			if chosenIdx < 0 {
+				chosenIdx = 0
+			}
+			rawHeaderJSON := route.RawHeaderJSON
 			refresh = func() (string, map[string]string, bool) {
 				fnApi.InvalidateStreamCache(targetMediaGuid, params.Account)
 				if cloudType == Cloud115Pan {
@@ -385,20 +376,20 @@ func PlayVideoHandler(c *gin.Context) {
 					logger.Errorf("重签云盘直链失败: %v", rerr)
 					return "", nil, false
 				}
-				newCloud := ParseCloudInfo(refreshed.Data)
-				if newCloud == nil || newCloud.DownloadURL == "" {
+				newRoute := ResolveFnosPlayRoute(baseReq, fnApi, params, targetMediaGuid, refreshed.Data)
+				if !newRoute.IsCloudDirect || newRoute.TargetURL == "" {
 					return "", nil, false
 				}
-				newHeaders := buildCloudDirectHeaders(baseReq, newCloud, refreshed.Data)
-				return newCloud.DownloadURL, newHeaders, true
+				return newRoute.TargetURL, newRoute.Headers, true
 			}
+			// 二级回退（对齐 Zerk-Play）：NAS media/range/{mediaGuid}?direct_link_quality_index=<idx> + X-Wp-Header
 			fallback = func() (string, map[string]string, bool, bool) {
-				fbHeaders := utils.PassthroughHeaders(baseReq)
-				fbHeaders["Authorization"] = params.Token
-				fbHeaders["Cookie"] = params.Cookie + "; mode=relay"
-				return nasURL, fbHeaders, params.SkipVerify == 1, true
+				fbURL := fnApi.GetVideoURLWithQualityIndex(targetMediaGuid, chosenIdx)
+				fbHeaders := buildNasProxyFallbackHeaders(baseReq, params, rawHeaderJSON)
+				return fbURL, fbHeaders, params.SkipVerify == 1, true
 			}
-			// 三级兜底：若飞牛 NAS /media/range 也不支持该网盘文件，自动调 play/play 建 HLS 转码流
+			// 三级极端兜底：仅当直连与 NAS media/range（含 direct_link_quality_index + X-Wp-Header）均失败时，
+			// 才最后尝试飞牛服务端 play/play 转码 HLS
 			secondaryFallback = func() (string, map[string]string, bool, bool) {
 				playMediaGuid := streamData.FileStream.GUID
 				if playMediaGuid == "" {
@@ -445,7 +436,7 @@ func PlayVideoHandler(c *gin.Context) {
 					Channels:       2,
 				})
 				if perr != nil || playResp == nil || !playResp.Success || playResp.Data.PlayLink == "" {
-					logger.Errorf("[cloud] play/play 三级回退失败: err=%v", perr)
+					logger.Errorf("[cloud] play/play 极端兜底失败: err=%v", perr)
 					return "", nil, false, false
 				}
 				raw := playResp.Data.PlayLink
@@ -465,25 +456,18 @@ func PlayVideoHandler(c *gin.Context) {
 				return hlsURL, map[string]string{}, false, true
 			}
 		}
-		isQuarkDirect := useCloudDirect && cloudInfo != nil && !cloudInfo.IsM3U8 &&
-			(cloudInfo.CloudType == QuarkPan || looksLikeQuarkURL(targetUrl))
-		isBaiduDirect := useCloudDirect && cloudInfo != nil && !cloudInfo.IsM3U8 &&
-			(cloudInfo.CloudType == BaiduPan || looksLikeBaiduURL(targetUrl))
 		proxyOpts := utils.DynamicProxyOptions{
 			Refresh:              refresh,
 			Fallback:             fallback,
 			SecondaryFallback:    secondaryFallback,
-			PreserveCloudHeaders: useCloudDirect,
+			PreserveCloudHeaders: route.PreserveCloudHeaders,
+			TransportTag:         route.TransportKind,
 		}
-		if isQuarkDirect {
-			// 对齐 FlyNarwhal quark_cdn_proxy / OpenList v4.2.6：
-			// 夸克 CDN（含 88VIP / SVIP）对单次 >10MiB 大 Range 会触发限速，
-			// 统一走 10MiB 分片 + 3 并发滑窗代理；非 206（如 M3U8）或失败自动降级透明代理+三级回退。
-			utils.ServeCloudChunkedProxy(c, "quark", targetUrl, extraHeaders, skipVerify, proxyOpts)
-		} else if isBaiduDirect {
-			// 百度网盘 PCS/CDN 对单条整文件长 Range 常限速在 1.5~2.2MB/s（低于 4K 原盘码率），
-			// 启用同款 10MiB 分片 + 3 并发边下边吐滑窗加速；非 206 或风控自动降级透明代理+三级回退。
-			utils.ServeCloudChunkedProxy(c, "baidu", targetUrl, extraHeaders, skipVerify, proxyOpts)
+		if route.UseChunkedProvider != "" {
+			// 对齐 Zerk-Play / FlyNarwhal / OpenList v4.2.6：
+			// 夸克/百度单连接限速 CDN 走 10MiB 分片 + 3 并发边下边吐滑窗（探活含 16 字节容器魔数校验）；
+			// 非 206、非合法容器字节或风控自动降级透明代理 + NAS(X-Wp-Header) + play/play 兜底。
+			utils.ServeCloudChunkedProxy(c, route.UseChunkedProvider, targetUrl, extraHeaders, skipVerify, proxyOpts)
 		} else {
 			utils.DynamicProxyWithOptions(c, targetUrl, extraHeaders, skipVerify, proxyOpts)
 		}

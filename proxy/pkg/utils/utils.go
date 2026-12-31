@@ -180,6 +180,7 @@ type DynamicProxyOptions struct {
 	Fallback             UpstreamFallbackFunc
 	SecondaryFallback    UpstreamFallbackFunc
 	PreserveCloudHeaders bool
+	TransportTag         string
 }
 
 // DynamicProxyWithRefresh 透明代理（支持云盘直链 401/403/410/412 自动重签重试，避免短错误体污染 mpv 流长度）。
@@ -203,6 +204,14 @@ func DynamicProxyWithOptions(c *gin.Context, targetURL string, extraHeaders map[
 	fallback := opts.Fallback
 	secondaryFallback := opts.SecondaryFallback
 	preserveCloudHeaders := opts.PreserveCloudHeaders
+	transportTag := strings.TrimSpace(opts.TransportTag)
+	if transportTag == "" {
+		if preserveCloudHeaders {
+			transportTag = "cdn"
+		} else {
+			transportTag = "nas"
+		}
+	}
 	// 使用recover来捕获可能的panic
 	defer func() {
 		if err := recover(); err != nil {
@@ -388,8 +397,10 @@ func DynamicProxyWithOptions(c *gin.Context, targetURL string, extraHeaders map[
 		if fbResp, ok := tryFallback(err.Error()); ok {
 			resp = fbResp
 		} else {
-			logger.Errorf("代理上游请求失败: %v", err)
-			c.JSON(502, gin.H{"error": "Proxy error", "details": err.Error()})
+			diag := FormatHeadDiagnostic(transportTag, err.Error(), 0, "", nil)
+			logger.Errorf("代理上游请求失败: %s", diag)
+			c.Header("X-AniBox-Stream-Diagnostic", diag)
+			c.JSON(502, gin.H{"error": "Proxy error", "details": err.Error(), "diagnostic": diag})
 			return
 		}
 	}
@@ -437,7 +448,10 @@ func DynamicProxyWithOptions(c *gin.Context, targetURL string, extraHeaders map[
 			if fbResp, ok := tryFallback("上游 " + origStatus + " 且重签失败"); ok {
 				resp = fbResp
 			} else {
-				c.JSON(http.StatusBadGateway, gin.H{"error": "upstream forbidden and refresh failed"})
+				diag := InspectUpstreamHead(c.Request.Context(), client, targetNoUser.String(), extraHeaders, transportTag, "上游 "+origStatus+" 且重签/回退均失败")
+				logger.Errorf("流代理全部通道失败: %s", diag)
+				c.Header("X-AniBox-Stream-Diagnostic", diag)
+				c.JSON(http.StatusBadGateway, gin.H{"error": "upstream forbidden and refresh failed", "diagnostic": diag})
 				return
 			}
 		}
@@ -459,10 +473,10 @@ func DynamicProxyWithOptions(c *gin.Context, targetURL string, extraHeaders map[
 		resp.Status, resp.Header.Get("Content-Length"), resp.Header.Get("Content-Range"))
 	logger.Debugf("响应头部: %v", resp.Header)
 
-	// [lc-652] STRM/网盘直链 HLS：m3u8 分片常为相对路径（如 media-xxx-549.ts?auth_key=...）。
+	// [lc-652] STRM/网盘直链或飞牛 media/range 隐式返回的 HLS：m3u8 分片常为相对路径（如 media-xxx-549.ts?auth_key=...）。
 	// 若不重写，播放器会基于「本地 playvideo 代理 URL」拼接分片 → 请求打回本地代理、
 	// 却只有网盘签名参数(缺 domain/token/account) → Go 侧 parseQueryParam 400 → 整集跳过。
-	// 故把相对分片/URI 重写为基于上游 m3u8 地址(target)的绝对 URL，让播放器直连网盘 CDN。
+	// 故把相对分片/URI 重写为基于上游 m3u8 地址(target)的绝对 URL，让播放器直连网盘 CDN，并补齐标准 HLS Content-Type。
 	if isM3U8Response(resp) {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		if err == nil {
@@ -475,6 +489,10 @@ func DynamicProxyWithOptions(c *gin.Context, targetURL string, extraHeaders map[
 			} else {
 				// 即使无需重写（分片已是绝对 URL），也要恢复已被 ReadAll 消费的 Body
 				resp.Body = io.NopCloser(bytes.NewReader(body))
+			}
+			ctLower := strings.ToLower(resp.Header.Get("Content-Type"))
+			if !strings.Contains(ctLower, "mpegurl") {
+				resp.Header.Set("Content-Type", "application/vnd.apple.mpegurl")
 			}
 		}
 	}
@@ -579,24 +597,18 @@ func isHopByHopHeader(key string) bool {
 	return false
 }
 
-// isM3U8Response 判断上游响应是否为 HLS 播放列表(m3u8)
+// isM3U8Response 判断上游响应是否为 HLS 播放列表(m3u8)（对齐 Zerk-Play 64 字节 #EXTM3U 嗅探，兼容无后缀 media/range）
 func isM3U8Response(resp *http.Response) bool {
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(ct, "mpegurl") || strings.Contains(ct, "mpeg-url") {
 		return true
 	}
-	// 有些网盘不返回标准 Content-Type，通过 body 前缀兜底判断
-	if ct == "" || strings.Contains(ct, "text/plain") || strings.Contains(ct, "application/octet-stream") || strings.Contains(ct, "binary") {
-		// 只读一小段探测（注意：不能消费 Body，需恢复）
+	// 有些网盘或飞牛 media/range 不返回标准 Content-Type，通过 body 前 64 字节嗅探 #EXTM3U 兜底判断
+	if ct == "" || strings.Contains(ct, "text/") || strings.Contains(ct, "application/octet-stream") || strings.Contains(ct, "binary") {
 		probe, err := io.ReadAll(io.LimitReader(resp.Body, 64))
 		if err == nil {
-			// [lc-666] 恢复 body 用 io.MultiReader（探测字节 + 剩余流），只消费 64 字节！
-			//   旧实现 `rest, _ := io.ReadAll(resp.Body)` 会把剩余流整块读进内存：
-			//   视频流 Content-Type 恰为 application/octet-stream → 整个视频文件(如 378MB)
-			//   被缓冲完才发给播放器 → 外部播放黑屏 3.8 秒（lc-652 引入，3.4.0 之前秒开）。
-			//   MultiReader 下 ContentLength 保持不变（未消费任何字节），勿覆盖。
 			resp.Body = io.NopCloser(io.MultiReader(bytes.NewReader(probe), resp.Body))
-			return bytes.HasPrefix(probe, []byte("#EXTM3U"))
+			return SniffHlsPrefix(probe)
 		}
 	}
 	return false

@@ -297,7 +297,9 @@ type Header struct {
 	UserAgent []string `json:"User-Agent,omitempty"`
 	Cookie    []string `json:"Cookie,omitempty"`
 	Referer   []string `json:"Referer,omitempty"`
-	Origin    []string `json:"Origin,omitempty"`
+	Origin    []string            `json:"Origin,omitempty"`
+	Extra     map[string][]string `json:"-"`
+	rawJSON   []byte
 }
 
 // StreamRequestData 流请求数据
@@ -310,6 +312,7 @@ type StreamRequestData struct {
 
 // Quality 质量信息
 type Quality struct {
+	URL         string `json:"url,omitempty"`
 	Bitrate     int    `json:"bitrate"`
 	Resolution  string `json:"resolution"`
 	Progressive bool   `json:"progressive"`

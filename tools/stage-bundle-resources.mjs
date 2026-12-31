@@ -232,6 +232,8 @@ function collect() {
     'patch-subtitle-controls.mjs',
     // [lc-3163] 网络流防抢流（thumbz 禁预热/悬停防抖/缓冲熔断、电影免 16MB hash 拉流、防锯齿缓冲）
     'patch-network-smooth.mjs',
+    // [lc-3170] 根治多版本 modernz 崩溃、皮肤门控命令行兜底、弹幕 clear 菜单路由与右键菜单锁死 OSC
+    'patch-modernz-osc-guard.mjs',
   ];
   if (IS_WIN) patchTools.push('patch-mpv-icon.mjs');
   for (const tool of patchTools) {

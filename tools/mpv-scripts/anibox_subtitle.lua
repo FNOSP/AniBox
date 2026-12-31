@@ -364,6 +364,10 @@ local function toast(text)
 end
 
 local function skin_is_glass()
+    local opt_skin = mp.get_opt('anibox_skin')
+    if opt_skin and opt_skin ~= '' then
+        return opt_skin == 'glass' or opt_skin == 'clear'
+    end
     local f = io.open(mp.find_config_file('script-opts/anibox_skin.conf') or '', 'r')
     if not f then return false end
     local glass = false

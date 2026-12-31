@@ -431,12 +431,16 @@ func (b *Bridge) proxyToBuiltinDanmu(w http.ResponseWriter, r *http.Request, str
 	}
 	rp := httputil.NewSingleHostReverseProxy(target)
 	rp.Transport = builtinDanmuLoopbackTransport
+	// 对 /api/stream/* SSE 流式端点关闭反代缓冲，确保手机端与 TV 端 350ms 毫秒级收到首包
+	if strings.HasPrefix(trimmed, "/api/stream/") || strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
+		rp.FlushInterval = -1
+	}
 	origDirector := rp.Director
 	rp.Director = func(req *http.Request) {
 		origDirector(req)
 		pathOut := trimmed
-		// 若客户端直接请求 /api/v2/... 且配置了自定义 TOKEN，自动补齐 /<TOKEN> 前缀防止 401
-		if strings.HasPrefix(pathOut, "/api/v2/") {
+		// 若客户端直接请求 /api/v2/... 或 /api/stream/... 且配置了自定义 TOKEN，自动补齐 /<TOKEN> 前缀防止 401
+		if strings.HasPrefix(pathOut, "/api/v2/") || strings.HasPrefix(pathOut, "/api/stream/") {
 			tok := strings.TrimSpace(b.readBuiltinDanmuToken())
 			if tok != "" && tok != "87654321" {
 				pathOut = "/" + url.PathEscape(tok) + pathOut

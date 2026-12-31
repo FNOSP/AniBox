@@ -122,8 +122,10 @@ src-tauri/resources/danmu-api/.cache/
 # ==== A 级止血：AI 规则 / 凭据 / 二进制 / 生成数据 / 设计稿 / 开发辅助脚本 ====
 # AI 助手规则与配置（个人化，不入库）
 /AGENTS.md
+/android/AGENTS.md
 /CLAUDE.md
 /GEMINI.md
+/.agents/
 /.zcode/
 /.claude/
 /.cursor/
@@ -181,6 +183,7 @@ src-tauri/resources/danmu-api/.cache/
 # Android 客户端本地状态与构建产物（不入库）
 /android/.gradle/
 /android/**/.gradle/
+/android/**/.kotlin/
 /android/**/build/
 /android/local.properties
 /android/*.iml

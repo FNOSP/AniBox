@@ -31,6 +31,7 @@ data class DandanplayAnimeCandidate(
     val animeTitle: String,
     val typeDescription: String,
     val episodes: List<DandanplayEpisodeCandidate>,
+    val episodeCount: Int = episodes.size,
     val sourceBaseUrl: String = "",
     val sourceToken: String = "",
     val sourceName: String = "",
@@ -106,6 +107,75 @@ class DandanplayClient(
         val triedEpisodeIds = HashSet<Long>()
         var fallbackMatch: Triple<String, String, Long>? = null
         var fetchAttempts = 0
+
+        // 非官方自建 / AniBox NAS 内置弹幕引擎：优先走 SSE 流式匹配（POST /api/stream/match），
+        // 350ms~1s 内由 B站/腾讯/优酷/爱奇艺等快源秒级返回精确 episodeId，不再死等 25 源打包接口卡 35s；
+        // 对不支持 SSE 的第三方源毫秒级缓存并自动回退传统 /api/v2/search/episodes。
+        if (!isOfficialDandanplay) {
+            val primaryQuery = queries.first()
+            val hasWarmSearchCache = !bypassCircuitBreaker &&
+                DanmakuMemoryCache.getSearchAnimes(normalizedBaseUrl, primaryQuery) != null
+            if (!hasWarmSearchCache) {
+                val streamOutcome = DanmakuStreamSearchClient.streamMatchEpisode(
+                    httpClient = http,
+                    effectiveBaseUrl = effectiveBaseUrl(),
+                    normalizedBaseUrl = normalizedBaseUrl,
+                    cleanToken = token.trim().trim('/'),
+                    queryTitle = primaryQuery,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                )
+                when (streamOutcome) {
+                    is StreamMatchResult.Matched -> {
+                        val candidates = listOf(streamOutcome.hit) + streamOutcome.fallbackRanked
+                        val hitResult = tryFetchCommentsFromStreamHits(
+                            hits = candidates,
+                            triedEpisodeIds = triedEpisodeIds,
+                            bypassCircuitBreaker = bypassCircuitBreaker,
+                        )
+                        if (hitResult != null) return@withContext hitResult
+                        return@withContext DandanplayMatchResult(
+                            animeTitle = streamOutcome.hit.animeTitle,
+                            episodeTitle = streamOutcome.hit.episodeTitle,
+                            episodeId = streamOutcome.hit.episodeId,
+                            items = emptyList(),
+                            statusNote = "该集暂无弹幕",
+                        )
+                    }
+                    is StreamMatchResult.Candidates -> {
+                        if (streamOutcome.ranked.isNotEmpty()) {
+                            val hitResult = tryFetchCommentsFromStreamHits(
+                                hits = streamOutcome.ranked,
+                                triedEpisodeIds = triedEpisodeIds,
+                                bypassCircuitBreaker = bypassCircuitBreaker,
+                            )
+                            if (hitResult != null) return@withContext hitResult
+                            val best = streamOutcome.ranked.first()
+                            return@withContext DandanplayMatchResult(
+                                animeTitle = best.animeTitle,
+                                episodeTitle = best.episodeTitle,
+                                episodeId = best.episodeId,
+                                items = emptyList(),
+                                statusNote = "该集暂无弹幕",
+                            )
+                        }
+                        // SSE 完整支持但冷查未命中候选：直接结束，不再回头再撞一次必慢 30s+ 的同步打包接口
+                        return@withContext DandanplayMatchResult(statusNote = "未匹配到弹幕源")
+                    }
+                    is StreamMatchResult.Failed -> {
+                        if (streamOutcome.shouldTripCircuitBreaker) {
+                            DanmakuSourceHealthGuard.markUnhealthy(normalizedBaseUrl, streamOutcome.reason)
+                        }
+                        return@withContext DandanplayMatchResult(
+                            statusNote = "弹幕源响应超时或异常（${streamOutcome.reason}）",
+                        )
+                    }
+                    StreamMatchResult.Unsupported -> {
+                        // 传统第三方源不支持 SSE，无缝回退下方 /api/v2/search/episodes
+                    }
+                }
+            }
+        }
 
         for (q in queries) {
             val cachedAnimes = if (!bypassCircuitBreaker) {
@@ -236,6 +306,7 @@ class DandanplayClient(
                     animeTitle = title,
                     typeDescription = typeDesc,
                     episodes = eps,
+                    episodeCount = eps.size,
                     sourceBaseUrl = normalizedBaseUrl,
                     sourceToken = token,
                     sourceName = sourceName,
@@ -243,6 +314,136 @@ class DandanplayClient(
             } else {
                 null
             }
+        }
+    }
+
+    /**
+     * 渐进流式手动搜索作品：
+     * - 非官方源（AniBox NAS 内置弹幕引擎）优先走 `GET /api/stream/search`，快源 350ms 逐批回调 `onBatch` 秒现；
+     * - 官方源或不支持 SSE 的第三方源自动回退 `searchAnimes()` 并回调一次 `onBatch`。
+     */
+    suspend fun streamSearchAnimes(
+        keyword: String,
+        onBatch: (List<DandanplayAnimeCandidate>) -> Unit,
+    ): List<DandanplayAnimeCandidate> = withContext(Dispatchers.IO) {
+        val q = keyword.trim()
+        if (!isConfigured || q.isEmpty()) return@withContext emptyList()
+        if (!isOfficialDandanplay) {
+            val collected = mutableListOf<DandanplayAnimeCandidate>()
+            val status = DanmakuStreamSearchClient.streamSearchAnimes(
+                httpClient = http,
+                effectiveBaseUrl = effectiveBaseUrl(),
+                normalizedBaseUrl = normalizedBaseUrl,
+                cleanToken = token.trim().trim('/'),
+                sourceName = sourceName,
+                keyword = q,
+                onBatch = { batch ->
+                    collected += batch
+                    onBatch(batch)
+                },
+            )
+            when (status) {
+                is StreamSearchStatus.Completed -> return@withContext collected
+                is StreamSearchStatus.Failed -> return@withContext collected
+                StreamSearchStatus.Unsupported -> Unit
+            }
+        }
+        val fallback = searchAnimes(q)
+        if (fallback.isNotEmpty()) {
+            onBatch(fallback)
+        }
+        fallback
+    }
+
+    /** 按 `animeId` 拉取分集列表（配合流式手动搜索点击作品时 20ms 按需展开） */
+    suspend fun fetchBangumiEpisodes(animeId: Long): List<DandanplayEpisodeCandidate> = withContext(Dispatchers.IO) {
+        if (!isConfigured || animeId <= 0L) return@withContext emptyList()
+        val root = signedGet("/api/v2/bangumi/$animeId", "", readTimeoutSec = SEARCH_READ_TIMEOUT_SEC)
+            ?: return@withContext emptyList()
+        val bangumiObj = root["bangumi"] as? JsonObject ?: return@withContext emptyList()
+        val eps = bangumiObj["episodes"] as? JsonArray ?: return@withContext emptyList()
+        eps.mapNotNull { epEl ->
+            val epObj = epEl as? JsonObject ?: return@mapNotNull null
+            val epId = epObj["episodeId"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+            val epTitle = epObj["episodeTitle"]?.jsonPrimitive?.content.orEmpty()
+            if (epId > 0L) DandanplayEpisodeCandidate(epId, epTitle) else null
+        }
+    }
+
+    private suspend fun tryFetchCommentsFromStreamHits(
+        hits: List<StreamMatchHit>,
+        triedEpisodeIds: MutableSet<Long>,
+        bypassCircuitBreaker: Boolean,
+    ): DandanplayMatchResult? {
+        var attempts = 0
+        for (hit in hits) {
+            if (hit.episodeId <= 0L || !triedEpisodeIds.add(hit.episodeId)) continue
+            if (!bypassCircuitBreaker) {
+                val cachedItems = DanmakuMemoryCache.getEpisodeComments(normalizedBaseUrl, hit.episodeId)
+                if (!cachedItems.isNullOrEmpty()) {
+                    return DandanplayMatchResult(
+                        animeTitle = hit.animeTitle,
+                        episodeTitle = hit.episodeTitle,
+                        episodeId = hit.episodeId,
+                        items = cachedItems,
+                        statusNote = "已匹配 ${cachedItems.size} 条弹幕",
+                        sourceBaseUrl = normalizedBaseUrl,
+                        sourceToken = token,
+                        sourceName = sourceName,
+                    )
+                }
+            }
+            attempts++
+            val commentRes = signedGetResult(
+                path = "/api/v2/comment/${hit.episodeId}",
+                query = "withRelated=true",
+                readTimeoutSec = STREAM_COMMENT_READ_TIMEOUT_SEC,
+            )
+            val commentRoot = when (commentRes) {
+                is SignedGetResult.Success -> commentRes.root
+                is SignedGetResult.EmptyOrClientError -> null
+                is SignedGetResult.TransportOrServerError -> return DandanplayMatchResult(
+                    animeTitle = hit.animeTitle,
+                    episodeTitle = hit.episodeTitle,
+                    episodeId = hit.episodeId,
+                    statusNote = "弹幕拉取超时（${commentRes.reason}）",
+                    sourceBaseUrl = normalizedBaseUrl,
+                    sourceToken = token,
+                    sourceName = sourceName,
+                )
+            }
+            val comments = commentRoot?.get("comments") as? JsonArray
+            if (comments != null && comments.isNotEmpty()) {
+                val items = parseComments(comments)
+                if (items.isNotEmpty()) {
+                    DanmakuMemoryCache.putEpisodeComments(normalizedBaseUrl, hit.episodeId, items)
+                    return DandanplayMatchResult(
+                        animeTitle = hit.animeTitle,
+                        episodeTitle = hit.episodeTitle,
+                        episodeId = hit.episodeId,
+                        items = items,
+                        statusNote = "已匹配 ${items.size} 条弹幕",
+                        sourceBaseUrl = normalizedBaseUrl,
+                        sourceToken = token,
+                        sourceName = sourceName,
+                    )
+                }
+            }
+            if (attempts >= MAX_STREAM_COMMENT_ATTEMPTS) break
+        }
+        return null
+    }
+
+    private fun effectiveBaseUrl(): String {
+        val cleanToken = token.trim().trim('/')
+        return if (
+            !isOfficialDandanplay &&
+            cleanToken.isNotBlank() &&
+            !normalizedBaseUrl.endsWith("/$cleanToken")
+        ) {
+            "$normalizedBaseUrl/$cleanToken"
+        } else {
+            normalizedBaseUrl
         }
     }
 
@@ -345,15 +546,7 @@ class DandanplayClient(
         readTimeoutSec: Long? = null,
     ): SignedGetResult {
         val cleanToken = token.trim().trim('/')
-        val effectiveBase = if (
-            !isOfficialDandanplay &&
-            cleanToken.isNotBlank() &&
-            !normalizedBaseUrl.endsWith("/$cleanToken")
-        ) {
-            "$normalizedBaseUrl/$cleanToken"
-        } else {
-            normalizedBaseUrl
-        }
+        val effectiveBase = effectiveBaseUrl()
         val url = if (query.isNotBlank()) "$effectiveBase$path?$query" else "$effectiveBase$path"
         val rb = Request.Builder()
             .url(url)
@@ -385,7 +578,7 @@ class DandanplayClient(
                 override fun onFailure(call: Call, e: IOException) {
                     if (!cont.isActive) return
                     val reason = e.javaClass.simpleName.ifBlank { "网络错误" }
-                    if (!isOfficialDandanplay && !call.isCanceled()) {
+                    if (!isOfficialDandanplay && !call.isCanceled() && DanmakuStreamSearchClient.isHardConnectionFailure(e)) {
                         DanmakuSourceHealthGuard.markUnhealthy(normalizedBaseUrl, reason)
                     }
                     cont.resume(SignedGetResult.TransportOrServerError(reason))
@@ -619,8 +812,11 @@ class DandanplayClient(
         const val CONNECT_TIMEOUT_SEC = 5L
         const val SEARCH_READ_TIMEOUT_SEC = 8L
         const val COMMENT_READ_TIMEOUT_SEC = 12L
+        // 流式匹配已在 350ms~1s 拿到 episodeId；放宽单集弹幕下载读超时至 12s，避免 2.5 小时大片（2~3MB/3万条）冷爬 7s 功亏一篑
+        const val STREAM_COMMENT_READ_TIMEOUT_SEC = 12L
         const val MAX_AUTO_SEARCH_QUERIES = 3
         const val MAX_BANGUMI_FALLBACKS = 2
         const val MAX_COMMENT_ATTEMPTS = 3
+        const val MAX_STREAM_COMMENT_ATTEMPTS = 2
     }
 }

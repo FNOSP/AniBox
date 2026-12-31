@@ -59,10 +59,13 @@ import com.anibox.core.network.DandanplayEpisodeCandidate
 import com.anibox.core.network.DandanplayMatchResult
 import com.anibox.mobile.ui.profile.DanmakuSourceStore
 import com.anibox.mobile.ui.profile.NasServiceStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.math.abs
@@ -120,45 +123,72 @@ fun PlayerDanmakuSheetContent(
     var queryText by remember(defaultQuery) { mutableStateOf(defaultQuery) }
     var searching by remember { mutableStateOf(false) }
     var loadingEpId by remember { mutableStateOf<Long?>(null) }
+    var expandingAnimeId by remember { mutableStateOf<Long?>(null) }
     var searchHint by remember { mutableStateOf<String?>(null) }
     var candidates by remember { mutableStateOf<List<DandanplayAnimeCandidate>>(emptyList()) }
     var selectedAnime by remember { mutableStateOf<DandanplayAnimeCandidate?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
 
     val triggerSearch = {
         val q = queryText.trim()
-        if (q.isNotEmpty() && !searching) {
+        if (q.isNotEmpty()) {
+            searchJob?.cancel()
             searching = true
             searchHint = null
             selectedAnime = null
-            scope.launch {
-                val merged = coroutineScope {
-                    val customJobs = enabledCustomSources.map { src ->
-                        async {
+            candidates = emptyList()
+            val seenKeys = LinkedHashSet<String>()
+            val acc = mutableListOf<DandanplayAnimeCandidate>()
+            val appendBatch: (List<DandanplayAnimeCandidate>) -> Unit = { batch ->
+                val fresh = synchronized(seenKeys) {
+                    batch.filter { item ->
+                        val key = "${item.sourceBaseUrl.trimEnd('/').lowercase()}|${item.animeId}|${item.animeTitle}"
+                        seenKeys.add(key)
+                    }.also { acc.addAll(it) }
+                }
+                if (fresh.isNotEmpty()) {
+                    val snapshot = synchronized(seenKeys) { acc.toList() }
+                    scope.launch(Dispatchers.Main.immediate) {
+                        candidates = snapshot
+                    }
+                }
+            }
+            searchJob = scope.launch {
+                try {
+                    coroutineScope {
+                        val customJobs = enabledCustomSources.map { src ->
+                            async {
+                                withTimeoutOrNull(7_500L) {
+                                    runCatching {
+                                        DandanplayClient(
+                                            appId = "",
+                                            appSecret = "",
+                                            baseUrl = src.baseUrl,
+                                            token = src.token,
+                                            sourceName = src.name,
+                                        ).streamSearchAnimes(q, onBatch = appendBatch)
+                                    }.getOrDefault(emptyList())
+                                }.orEmpty()
+                            }
+                        }
+                        val mainJob = async {
                             withTimeoutOrNull(8_000L) {
                                 runCatching {
-                                    DandanplayClient(
-                                        appId = "",
-                                        appSecret = "",
-                                        baseUrl = src.baseUrl,
-                                        token = src.token,
-                                        sourceName = src.name,
-                                    ).searchAnimes(q)
+                                    dandanplayClient.streamSearchAnimes(q, onBatch = appendBatch)
                                 }.getOrDefault(emptyList())
                             }.orEmpty()
                         }
+                        mainJob.await()
+                        customJobs.awaitAll()
                     }
-                    val mainJob = async {
-                        withTimeoutOrNull(8_000L) {
-                            runCatching { dandanplayClient.searchAnimes(q) }.getOrDefault(emptyList())
-                        }.orEmpty()
+                    val finalList = synchronized(seenKeys) { acc.toList() }
+                    candidates = finalList
+                    if (finalList.isEmpty()) {
+                        searchHint = "未搜到相关作品，可删减副标题重试"
                     }
-                    mainJob.await() + customJobs.awaitAll().flatten()
+                } finally {
+                    searching = false
                 }
-                candidates = merged
-                if (merged.isEmpty()) {
-                    searchHint = "未搜到相关作品，可删减副标题重试"
-                }
-                searching = false
             }
         }
     }
@@ -391,6 +421,8 @@ fun PlayerDanmakuSheetContent(
                 candidates.forEach { cand ->
                     val singleEp = cand.episodes.singleOrNull()
                     val isLoadingSingle = singleEp != null && loadingEpId == singleEp.episodeId
+                    val isExpanding = expandingAnimeId == cand.animeId && cand.episodes.isEmpty()
+                    val displayEpCount = cand.episodeCount.coerceAtLeast(cand.episodes.size)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -398,8 +430,45 @@ fun PlayerDanmakuSheetContent(
                             .clickable {
                                 if (singleEp != null) {
                                     loadEpisodeDanmaku(cand, singleEp)
-                                } else {
+                                } else if (cand.episodes.isNotEmpty()) {
                                     selectedAnime = cand
+                                } else if (expandingAnimeId == null && cand.animeId > 0L) {
+                                    // 流式搜索返回的候选按需 20ms 拉取 /api/v2/bangumi/{animeId} 展开分集
+                                    expandingAnimeId = cand.animeId
+                                    searchHint = null
+                                    scope.launch {
+                                        val isCustomSrc = cand.sourceBaseUrl.isNotBlank() &&
+                                            enabledCustomSources.any {
+                                                it.baseUrl.trimEnd('/').equals(cand.sourceBaseUrl.trimEnd('/'), ignoreCase = true)
+                                            }
+                                        val client = if (isCustomSrc) {
+                                            DandanplayClient(
+                                                appId = "",
+                                                appSecret = "",
+                                                baseUrl = cand.sourceBaseUrl,
+                                                token = cand.sourceToken,
+                                                sourceName = cand.sourceName,
+                                            )
+                                        } else {
+                                            dandanplayClient
+                                        }
+                                        val fetchedEps = withContext(Dispatchers.IO) {
+                                            withTimeoutOrNull(6_000L) {
+                                                runCatching { client.fetchBangumiEpisodes(cand.animeId) }.getOrDefault(emptyList())
+                                            }.orEmpty()
+                                        }
+                                        expandingAnimeId = null
+                                        if (fetchedEps.isEmpty()) {
+                                            searchHint = "该条目暂无可选分集"
+                                        } else if (fetchedEps.size == 1) {
+                                            val updated = cand.copy(episodes = fetchedEps, episodeCount = 1)
+                                            loadEpisodeDanmaku(updated, fetchedEps.first())
+                                        } else {
+                                            val updated = cand.copy(episodes = fetchedEps, episodeCount = fetchedEps.size)
+                                            candidates = candidates.map { if (it.animeId == cand.animeId && it.sourceBaseUrl == cand.sourceBaseUrl) updated else it }
+                                            selectedAnime = updated
+                                        }
+                                    }
                                 }
                             }
                             .padding(horizontal = 6.dp, vertical = 8.dp),
@@ -419,7 +488,11 @@ fun PlayerDanmakuSheetContent(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = listOf(cand.sourceName, cand.typeDescription, "共 ${cand.episodes.size} 集")
+                                text = listOf(
+                                    cand.sourceName,
+                                    cand.typeDescription,
+                                    if (displayEpCount > 0) "共 $displayEpCount 集" else "",
+                                )
                                     .filter { it.isNotBlank() }
                                     .joinToString(" / "),
                                 color = PlayerGlassTokens.MutedText,
@@ -428,7 +501,7 @@ fun PlayerDanmakuSheetContent(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        if (isLoadingSingle) {
+                        if (isLoadingSingle || isExpanding) {
                             Spacer(modifier = Modifier.width(6.dp))
                             CircularProgressIndicator(
                                 modifier = Modifier.size(13.dp),

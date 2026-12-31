@@ -667,6 +667,7 @@ fun TvPlayerScreen(
         resolvedSeriesTitle,
         resolvedSeasonNum,
         resolvedEpisodeNum,
+        resolvedIsMovie,
         danmakuReloadTick,
     ) {
         val info = activePlayInfo ?: return@LaunchedEffect
@@ -675,16 +676,18 @@ fun TvPlayerScreen(
             danmakuStatus = ""
             return@LaunchedEffect
         }
-        // 等真实集号解析就绪（不再按默认 1 集抢跑误匹配）
-        if (resolvedEpisodeNum <= 0) return@LaunchedEffect
+        // 剧集需等真实集号解析就绪（防默认 1 集抢跑误匹配）；电影无分集号直接按 S1E1 触发匹配
+        if (!resolvedIsMovie && resolvedEpisodeNum <= 0) return@LaunchedEffect
         val qTitle = resolvedSeriesTitle.ifBlank { seriesTitle }.ifBlank { info.title }
         if (qTitle.isBlank()) return@LaunchedEffect
+        val targetSeason = if (resolvedIsMovie) 1 else resolvedSeasonNum
+        val targetEpisode = if (resolvedIsMovie) 1 else resolvedEpisodeNum
 
         danmakuStatus = "正在匹配弹幕"
         val outcome = TvDanmakuAutoMatcher.match(
             rawTitle = qTitle,
-            episodeNumber = resolvedEpisodeNum,
-            seasonNumber = resolvedSeasonNum,
+            episodeNumber = targetEpisode,
+            seasonNumber = targetSeason,
             officialClient = container.dandanplayClient,
             nasPrefs = nasPrefs,
             danmakuPrefs = danmakuPrefs,

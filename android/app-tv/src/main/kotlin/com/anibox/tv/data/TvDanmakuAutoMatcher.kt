@@ -28,8 +28,10 @@ data class TvDanmakuMatchOutcome(
  */
 object TvDanmakuAutoMatcher {
     private const val TAG = "AniBoxTvDanmaku"
+    // NAS 内置 /danmu-api 现已走 SSE 流式早停（350ms~1s 命中，无命中 5.8s 自动止损），
+    // 外层给 14s 兜底长电影海量弹幕冷爬下载，快源仍通过 onPartial 秒现
     private const val PRIMARY_SOURCE_TIMEOUT_MS = 15_000L
-    private const val EXTRA_SOURCE_TIMEOUT_MS = 7_500L
+    private const val EXTRA_SOURCE_TIMEOUT_MS = 14_000L
 
     private data class ExtraSource(
         val name: String,

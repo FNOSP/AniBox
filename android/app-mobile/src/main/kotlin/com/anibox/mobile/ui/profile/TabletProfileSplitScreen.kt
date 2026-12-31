@@ -160,8 +160,8 @@ internal fun TabletProfileSplitScreen(
     val mediaItems = listOf(
         SplitNavItem(
             pane = TabletProfilePane.TV_LINK,
-            title = "扫码连接电视",
-            badge = "TV",
+            title = "扫一扫",
+            badge = "TV / NAS",
             icon = Icons.Rounded.QrCodeScanner,
             iconBg = Color(0xFF0A84FF),
         ),

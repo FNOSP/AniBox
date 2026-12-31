@@ -107,6 +107,7 @@ import com.anibox.mobile.ui.player.DanmakuConfigStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.ThemeMode
+import com.anibox.mobile.ui.tvlink.MobileQrScanBus
 import com.anibox.mobile.ui.tvlink.TvLinkPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -365,12 +366,18 @@ fun ProfileScreen(
 
     val accountGroupRows = listOf(
         SettingsRowSpec(
-            title = "扫一扫连接电视",
-            keywords = "tv scan qr qrcode 扫码 扫一扫 电视 联动 投屏 授权",
-            trailingText = "TV 联动",
+            title = "扫一扫",
+            keywords = "tv scan qr qrcode nas log 扫码 扫一扫 电视 联动 投屏 授权 日志 配对",
+            trailingText = "电视 / 日志 / NAS",
             icon = Icons.Rounded.QrCodeScanner,
             iconBgColor = Color(0xFF0A84FF),
-            onClick = { showTvLinkPage = true },
+            onClick = {
+                MobileQrScanBus.open(
+                    onTicketSubmitted = {
+                        feedbackCount = feedbackStore.loadTickets().size
+                    },
+                )
+            },
         ),
         SettingsRowSpec(
             title = "社区账号",
@@ -680,6 +687,9 @@ fun ProfileScreen(
                         }
                         TabletProfilePane.TV_LINK -> TvLinkPage(
                             session = session,
+                            onTicketSubmitted = {
+                                feedbackCount = feedbackStore.loadTickets().size
+                            },
                             onDismiss = {},
                         )
                         TabletProfilePane.HISTORY -> WatchHistoryDialog(

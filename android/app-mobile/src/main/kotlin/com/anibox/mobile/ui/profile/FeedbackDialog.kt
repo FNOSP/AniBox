@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +59,7 @@ import com.anibox.core.network.FeedbackThread
 import com.anibox.core.network.FeedbackTicketSummary
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.tvlink.MobileQrScanBus
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -232,6 +234,50 @@ fun FeedbackDialog(
                 }
 
                 if (tabIndex == 0) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0A84FF).copy(alpha = 0.12f))
+                            .clickable {
+                                MobileQrScanBus.open(
+                                    title = "扫电视报错码",
+                                    hint = "请扫描 AniBox TV 报错页或问题诊断页的二维码",
+                                    onTicketSubmitted = { tid ->
+                                        tickets = store.loadTickets()
+                                        onTicketsChanged(tickets.size)
+                                        tip = "已代发电视日志工单（工单号 $tid），可在「我的工单」查看回复"
+                                    },
+                                )
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCodeScanner,
+                                contentDescription = null,
+                                tint = Color(0xFF0A84FF),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "扫一扫代发电视报错日志",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF0A84FF),
+                            )
+                        }
+                        Text(
+                            text = "TV 联动",
+                            fontSize = 12.sp,
+                            color = Color(0xFF0A84FF),
+                        )
+                    }
+
                     OutlinedTextField(
                         value = message,
                         onValueChange = { if (it.length <= 1000) message = it },

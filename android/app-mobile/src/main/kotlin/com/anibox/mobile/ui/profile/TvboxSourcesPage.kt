@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -55,6 +56,7 @@ import com.anibox.core.tvbox.BuiltinTvboxSources
 import com.anibox.core.tvbox.TvboxRuntimeEngine
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
+import com.anibox.mobile.ui.tvlink.MobileQrScanBus
 import kotlinx.coroutines.launch
 
 private data class SourceTestStatus(
@@ -225,21 +227,62 @@ fun TvboxSourcesPage(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Link,
-                        contentDescription = null,
-                        tint = palette.text0,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "TVBox 配置链接导入",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.text0,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = null,
+                            tint = palette.text0,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "TVBox 配置链接导入",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.text0,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF0A84FF).copy(alpha = 0.14f))
+                            .clickable {
+                                MobileQrScanBus.open(
+                                    title = "扫码导入订阅源",
+                                    hint = "支持扫描 TVBox 配置链接二维码，或直接扫描 AniBox 电视二维码",
+                                    onCustomRawResult = { raw ->
+                                        val clean = raw.trim()
+                                        if (clean.startsWith("http://", ignoreCase = true) ||
+                                            clean.startsWith("https://", ignoreCase = true)
+                                        ) {
+                                            configUrl = clean
+                                            importMsg = "已扫码填入订阅链接，点击解析即可预览导入"
+                                            importErr = ""
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    },
+                                )
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            tint = Color(0xFF0A84FF),
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text("扫一扫", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0A84FF))
+                    }
                 }
 
                 OutlinedTextField(

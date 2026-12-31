@@ -94,6 +94,8 @@ internal fun TvQrScannerView(
     onQrDetected: (String) -> Unit,
     onBannerMessage: (String) -> Unit,
     onBack: () -> Unit,
+    title: String = "扫一扫",
+    hintText: String = "支持扫描 AniBox 电视二维码、电视日志码与 NAS 配对码",
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -314,7 +316,7 @@ internal fun TvQrScannerView(
                 )
             }
             Text(
-                text = "扫一扫连接电视",
+                text = title,
                 color = Color.White,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
@@ -355,7 +357,7 @@ internal fun TvQrScannerView(
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Text(
-                text = "请对准 AniBox TV 页面上的专属动态二维码",
+                text = hintText,
                 color = Color.White.copy(alpha = 0.85f),
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center,

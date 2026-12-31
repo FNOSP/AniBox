@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
@@ -73,6 +74,7 @@ import com.anibox.core.network.StrmResolveTrace
 import com.anibox.core.network.StrmResolver
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.tvlink.MobileQrScanBus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -691,6 +693,26 @@ fun DiagnosticsLabDialog(
                             ) {
                                 Text("提交反馈并附日志", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = palette.text0)
                             }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0A84FF).copy(alpha = 0.14f))
+                                .clickable {
+                                    MobileQrScanBus.open(
+                                        title = "扫电视报错码",
+                                        hint = "对准 AniBox TV 问题诊断或报错页的二维码，一键代发工单",
+                                    )
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("扫一扫代发电视日志工单", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0A84FF))
                         }
                     }
                 }

@@ -22,8 +22,11 @@ enum class TvPairPurpose(val wire: String, val displayName: String) {
     ;
 
     companion object {
+        fun fromWireOrNull(raw: String?): TvPairPurpose? =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) }
+
         fun fromWire(raw: String?): TvPairPurpose =
-            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: LOGIN
+            fromWireOrNull(raw) ?: LOGIN
     }
 }
 
@@ -155,8 +158,10 @@ object TvPairingProtocol {
     const val SCHEME_PREFIX = "anibox-tv://pair/v2?d="
     const val DEFAULT_RELAY_BASE_URL = "https://690075.xyz"
     const val CLIENT_HEADER = "X-AniBox-Client"
-    const val TV_CLIENT_VALUE = "anibox-tv/2"
-    const val MOBILE_CLIENT_VALUE = "anibox-mobile/2"
+    const val CAPABILITIES_HEADER = "X-AniBox-Capabilities"
+    const val TV_CLIENT_VALUE = "anibox-tv/2.1"
+    const val MOBILE_CLIENT_VALUE = "anibox-mobile/2.1"
+    const val MOBILE_CAPABILITIES_VALUE = "login,config,search,log_report"
     const val TV_TOKEN_HEADER = "X-AniBox-Tv-Token"
     const val PATH_CREATE = "/api/rc/tv-pair/create"
     const val PATH_HANDSHAKE = "/api/rc/tv-pair/handshake"
@@ -207,6 +212,9 @@ object TvPairingProtocol {
         val payload = json.decodeFromString<TvPairQrPayload>(decodedBytes.toString(Charsets.UTF_8))
         require(payload.version == PROTOCOL_VERSION) {
             "电视端配对协议版本（v${payload.version}）暂不支持，请更新客户端"
+        }
+        require(TvPairPurpose.fromWireOrNull(payload.purpose) != null) {
+            "当前手机端暂不支持电视二维码用途（${payload.purpose}），请更新 AniBox 手机端"
         }
         require(payload.pairId.isNotBlank() && payload.secretKey.isNotBlank()) { "二维码凭证缺失" }
         val keyBytes = Base64.getUrlDecoder().decode(payload.secretKey)

@@ -37,9 +37,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -155,37 +157,57 @@ fun TvLogReportQrModal(
         String.format(Locale.US, "%.1f KB", bytes / 1024.0)
     }
 
+    val modalShape = RoundedCornerShape(TvMetrics.RadiusXl)
+    val modalBgBrush = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color(0xFA242A36),
+                Color(0xF51A1F29),
+            ),
+        )
+    }
+    val modalBorderBrush = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color(0x52FFFFFF),
+                Color(0x1CFFFFFF),
+            ),
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB80E1117))
+            .background(Color(0xDE090C12))
             .padding(horizontal = 56.dp, vertical = 32.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
-                .widthIn(max = 920.dp)
+                .widthIn(max = 940.dp)
                 .fillMaxWidth()
-                .tvFrostedGlass(shape = RoundedCornerShape(TvMetrics.RadiusXl), level = TvGlassLevel.PANEL)
-                .padding(32.dp),
+                .clip(modalShape)
+                .background(modalBgBrush)
+                .border(1.2.dp, modalBorderBrush, modalShape)
+                .padding(34.dp),
             horizontalArrangement = Arrangement.spacedBy(32.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 左栏：高清二维码或成功/异常状态块
             Column(
-                modifier = Modifier.widthIn(min = 248.dp, max = 264.dp),
+                modifier = Modifier.widthIn(min = 264.dp, max = 284.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(224.dp)
+                        .size(230.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(
                             if (stage == TvPairStage.CONFIRMED) {
-                                palette.success.copy(alpha = 0.16f)
+                                palette.success.copy(alpha = 0.18f)
                             } else {
-                                Color.White.copy(alpha = 0.08f)
+                                Color(0xFF141821)
                             },
                         )
                         .border(
@@ -193,7 +215,7 @@ fun TvLogReportQrModal(
                             color = if (stage == TvPairStage.CONFIRMED) {
                                 palette.success.copy(alpha = 0.55f)
                             } else {
-                                Color.White.copy(alpha = 0.22f)
+                                Color.White.copy(alpha = 0.24f)
                             },
                             shape = RoundedCornerShape(20.dp),
                         ),
@@ -330,6 +352,7 @@ fun TvLogReportQrModal(
                     color = statusColor,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -338,7 +361,7 @@ fun TvLogReportQrModal(
             // 右栏：报错摘要、包含内容与遥控操作按钮
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -359,7 +382,7 @@ fun TvLogReportQrModal(
                 }
 
                 Text(
-                    text = "打开 AniBox 手机端「我的」扫一扫，无需电视打字即可预览脱敏日志并一键提交工单，后续开发者回复也将同步至手机端「我的工单」。",
+                    text = "打开最新版 AniBox 手机端任意「扫一扫」入口扫描左侧二维码，即可在手机预览脱敏日志并一键发布官方工单，后续回复同步至手机端「我的工单」。",
                     color = palette.textSecondary,
                     fontSize = 15.sp,
                     lineHeight = 22.sp,
@@ -370,9 +393,9 @@ fun TvLogReportQrModal(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .background(Color(0xFF2D3443))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(

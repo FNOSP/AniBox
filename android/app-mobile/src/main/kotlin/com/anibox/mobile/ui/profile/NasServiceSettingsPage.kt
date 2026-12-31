@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -44,6 +47,7 @@ import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.iptv.IptvRepository
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.tvlink.MobileQrScanBus
 import kotlinx.coroutines.launch
 
 /**
@@ -148,6 +152,42 @@ fun NasServiceSettingsPage(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF0A84FF).copy(alpha = 0.14f))
+                                .clickable(enabled = !activating) {
+                                    MobileQrScanBus.open(
+                                        title = "扫码配对 NAS",
+                                        hint = "支持扫描 Web 端 NAS 配对码或 AniBox 电视二维码",
+                                        onCustomRawResult = { raw ->
+                                            val (srv, auth) = NasServiceStore.parseMusicLinkOrPair(raw)
+                                            if (srv.isNotBlank()) {
+                                                config = config.copy(
+                                                    serverUrl = srv,
+                                                    authCode = auth.ifBlank { config.authCode },
+                                                )
+                                                statusError = false
+                                                statusText = "已扫码识别 NAS 地址，请点击「测试并激活」"
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        },
+                                    )
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCodeScanner,
+                                contentDescription = null,
+                                tint = Color(0xFF0A84FF),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text("扫一扫", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0A84FF))
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -30,6 +31,7 @@ import com.anibox.tv.ui.components.TvQrCodeImage
 import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.components.rememberTvVerticalFocusChain
 import com.anibox.tv.ui.theme.TvThemeTokens
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -48,8 +50,12 @@ fun TvProfileNasIptvPane(
     val pairState by container.lanPushServer.sessionState.collectAsState()
 
     val sessionOwner = remember { Any() }
-    DisposableEffect(sessionOwner) {
+    LaunchedEffect(sessionOwner) {
+        // 防抖 450ms：遥控器在侧栏快速向下路过本页去往「问题诊断」时不抢发云端建码请求
+        delay(450L)
         container.lanPushServer.createSession(TvPairPurpose.CONFIG, owner = sessionOwner)
+    }
+    DisposableEffect(sessionOwner) {
         onDispose {
             container.lanPushServer.clearSession(owner = sessionOwner)
         }

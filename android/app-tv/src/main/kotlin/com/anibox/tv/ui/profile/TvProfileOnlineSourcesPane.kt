@@ -22,6 +22,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,8 +75,12 @@ fun TvProfileOnlineSourcesPane() {
     var probeResults by remember { mutableStateOf<Map<String, TvSourceProbeState>>(emptyMap()) }
 
     val sessionOwner = remember { Any() }
-    DisposableEffect(sessionOwner) {
+    LaunchedEffect(sessionOwner) {
+        // 防抖 450ms：遥控器快速切栏路过时不占用云端建码冷却额度
+        kotlinx.coroutines.delay(450L)
         container.lanPushServer.createSession(TvPairPurpose.CONFIG, owner = sessionOwner)
+    }
+    DisposableEffect(sessionOwner) {
         onDispose {
             container.lanPushServer.clearSession(owner = sessionOwner)
         }

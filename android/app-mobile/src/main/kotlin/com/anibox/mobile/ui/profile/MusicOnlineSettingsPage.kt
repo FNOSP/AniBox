@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -48,6 +51,7 @@ import com.anibox.mobile.ui.music.theme.MusicHomeMode
 import com.anibox.mobile.ui.music.theme.MusicPlayerStyle
 import com.anibox.mobile.ui.music.theme.MusicUiPreferences
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.tvlink.MobileQrScanBus
 import kotlinx.coroutines.launch
 
 /**
@@ -397,6 +401,40 @@ fun MusicOnlineSettingsPage(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF0A84FF).copy(alpha = 0.14f))
+                                .clickable(enabled = !probing) {
+                                    MobileQrScanBus.open(
+                                        title = "扫码配对音乐源",
+                                        hint = "支持扫描 Web 端音乐源配对码或 AniBox 电视二维码",
+                                        onCustomRawResult = { raw ->
+                                            val (parsedSrv, parsedAuth) = NasServiceStore.parseMusicLinkOrPair(raw)
+                                            if (parsedSrv.isNotBlank()) {
+                                                linkDraft = "$parsedSrv/api/v1/music-online"
+                                                if (parsedAuth.isNotBlank()) authDraft = parsedAuth
+                                                statusError = false
+                                                statusText = "已扫码识别音乐源链接与授权码，请点击「保存」或「测试并激活」"
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        },
+                                    )
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCodeScanner,
+                                contentDescription = null,
+                                tint = Color(0xFF0A84FF),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text("扫一扫", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0A84FF))
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)

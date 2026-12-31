@@ -104,6 +104,8 @@ import com.anibox.mobile.ui.profile.UiPerformanceSampler
 import com.anibox.mobile.ui.theme.GlasmioMotion
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.ThemeMode
+import com.anibox.mobile.ui.tvlink.MobileQrScanBus
+import com.anibox.mobile.ui.tvlink.TvLinkPage
 import kotlinx.coroutines.delay
 
 @Composable
@@ -1032,6 +1034,25 @@ fun AppShell(
                     },
                     onDismissExitConfirm = { showExitAppConfirm = false },
                 )
+
+                // 全 App 统一「扫一扫」联动宿主（登录页 / 我的 / 反馈 / 诊断 / NAS / 音乐源 / 在线源统一复用）
+                val activeQrScan by MobileQrScanBus.activeRequest.collectAsState()
+                AnimatedVisibility(
+                    visible = activeQrScan != null,
+                    enter = GlasmioMotion.pushEnter(),
+                    exit = GlasmioMotion.popExit(),
+                ) {
+                    activeQrScan?.let { scanReq ->
+                        TvLinkPage(
+                            session = session,
+                            scannerTitle = scanReq.title,
+                            scannerHint = scanReq.hint,
+                            onCustomRawResult = scanReq.onCustomRawResult,
+                            onTicketSubmitted = scanReq.onTicketSubmitted,
+                            onDismiss = { MobileQrScanBus.dismiss() },
+                        )
+                    }
+                }
             }
         }
     }

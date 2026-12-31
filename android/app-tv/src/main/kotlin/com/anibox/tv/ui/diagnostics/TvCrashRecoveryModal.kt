@@ -2,6 +2,7 @@ package com.anibox.tv.ui.diagnostics
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,9 +22,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,10 +61,28 @@ fun TvCrashRecoveryModal(
 
     BackHandler(onBack = onDismiss)
 
+    val modalShape = RoundedCornerShape(TvMetrics.RadiusXl)
+    val modalBgBrush = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color(0xFA242A36),
+                Color(0xF51A1F29),
+            ),
+        )
+    }
+    val modalBorderBrush = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color(0x52FFFFFF),
+                Color(0x1CFFFFFF),
+            ),
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xAD0E1117))
+            .background(Color(0xDE090C12))
             .padding(horizontal = 64.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -69,8 +90,10 @@ fun TvCrashRecoveryModal(
             modifier = Modifier
                 .widthIn(max = 680.dp)
                 .fillMaxWidth()
-                .tvFrostedGlass(shape = RoundedCornerShape(TvMetrics.RadiusXl), level = TvGlassLevel.PANEL)
-                .padding(32.dp),
+                .clip(modalShape)
+                .background(modalBgBrush)
+                .border(1.2.dp, modalBorderBrush, modalShape)
+                .padding(34.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Row(

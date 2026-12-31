@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit
 data class TvHandshakeResult(
     val tvDevice: String,
     val message: String,
+    val serverPurpose: String = "",
     val tvLogReport: TvLogReportPayload? = null,
 )
 
@@ -93,6 +94,7 @@ internal object TvLinkClient {
                         TvHandshakeResult(
                             tvDevice = resp.tvDevice.ifBlank { payload.tvDevice },
                             message = resp.msg.ifBlank { "已连接电视，请确认授权" },
+                            serverPurpose = resp.purpose.trim(),
                             tvLogReport = decodedLog,
                         ),
                     )
@@ -166,6 +168,7 @@ internal object TvLinkClient {
             .post(bodyJson.toRequestBody(jsonMediaType))
             .header("User-Agent", mobileUserAgent)
             .header(TvPairingProtocol.CLIENT_HEADER, TvPairingProtocol.MOBILE_CLIENT_VALUE)
+            .header(TvPairingProtocol.CAPABILITIES_HEADER, TvPairingProtocol.MOBILE_CAPABILITIES_VALUE)
         if (MirrorSigner.isOwnServiceUrl(fullUrl) && bgmSecret.isNotBlank()) {
             MirrorSigner.applyOwnPathAuth(
                 builder = rb,

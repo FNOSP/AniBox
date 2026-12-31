@@ -79,4 +79,19 @@ class TvLogReportProtocolTest {
         assertTrue(safe.contains("[PHONE_REDACTED]"))
         assertTrue(safe.contains("[EMAIL_REDACTED]"))
     }
+
+    @Test
+    fun `parseQrContent rejects unknown purpose instead of silently falling back to login`() {
+        val key = TvPairingProtocol.generateSecretKey()
+        val qr = TvPairingProtocol.encodeQrContent(
+            TvPairQrPayload(
+                pairId = "abcdef0123456789abcdef01",
+                purpose = "future_unknown_mode",
+                secretKey = key,
+                expiresAtMs = System.currentTimeMillis() + 60_000L,
+            ),
+        )
+        val parsed = TvPairingProtocol.parseQrContent(qr)
+        assertTrue("未知 purpose 必须明确报错提示更新，不能静默回退登录", parsed.isFailure)
+    }
 }

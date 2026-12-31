@@ -63,6 +63,7 @@ import com.anibox.core.network.TvPairPurpose
 import com.anibox.core.network.TvPairQrPayload
 import com.anibox.core.network.TvPairingProtocol
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.ui.iptv.IptvRepository
 import com.anibox.mobile.ui.profile.DanmakuSourceStore
 import com.anibox.mobile.ui.profile.FeedbackLocalStore
 import com.anibox.mobile.ui.profile.LocalEmbeddedInSplitPane
@@ -76,25 +77,34 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class TvLinkPhase {
-    HUB,         // 平板分栏嵌入态入口卡片，不自动抢占摄像头
-    SCANNING,    // 全屏相机扫码
-    CONNECTING,  // 与电视端安全握手
-    AUTHORIZING, // 按用途展示电视授权确认表单
-    DONE,        // 授权完成结果反馈
+    HUB,             // 平板分栏嵌入态入口卡片，不自动抢占摄像头
+    SCANNING,        // 全屏相机扫码
+    CONNECTING,      // 与电视端安全握手
+    AUTHORIZING,     // 按用途展示电视授权确认表单
+    NAS_PAIR_CONFIRM,// 扫到 Web 端 NAS/音乐源配对码后的一键激活确认
+    DONE,            // 授权完成结果反馈
 }
 
+private data class ScannedNasPairTarget(
+    val serverUrl: String,
+    val authCode: String,
+)
+
 /**
- * 手机端 <-> AniBox TV 专属联动页面：
- * - 仅解析 `anibox-tv://pair/v1?d=...` 动态一次性二维码；
- * - 握手成功后电视端实时展示「已在手机扫码」状态，手机端确认后通过 HMAC-SHA256 签名直传授权：
- *   1. LOGIN：手机已登录飞牛时一键免输密码同步双线路会话，亦支持手动输入其他飞牛账号；
- *   2. CONFIG：自动带出本机已配的 AniBox NAS / M3U / 自定义弹幕源，一键同步至电视；
- *   3. SEARCH：手机直接输入中文片名连续推送至电视搜索。
+ * 手机端统一「扫一扫」与 AniBox 跨端联动页面：
+ * - 自动识别并分发全部 AniBox 二维码协议：
+ *   1. `anibox-tv://pair/v2?d=...`：TV 端扫码授权登录 / 同步配置 / 远程搜片 / 一键发布电视报错日志工单；
+ *   2. `anibox://pair?...` 与 `anibox-music://pair?...`：一键配对并激活 Web 端 NAS 增强服务与音乐源引擎；
+ *   3. 调用方自定义扫码结果回调（例如在线源页直接扫配置订阅链接回填）。
  */
 @Composable
 fun TvLinkPage(
     session: FnSession?,
     onDismiss: () -> Unit,
+    scannerTitle: String = "扫一扫",
+    scannerHint: String = "支持扫描 AniBox 电视二维码、电视日志码与 NAS 配对码",
+    onCustomRawResult: ((String) -> Boolean)? = null,
+    onTicketSubmitted: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -128,6 +138,9 @@ fun TvLinkPage(
     var logReportMessage by remember { mutableStateOf("") }
     var logReportContact by remember(feedbackStore) { mutableStateOf(feedbackStore.loadLastContact()) }
     var logReportIncludeLog by remember { mutableStateOf(true) }
+
+    // Web NAS 配对码状态
+    var scannedNasTarget by remember { mutableStateOf<ScannedNasPairTarget?>(null) }
 
     // LOGIN 模式状态
     var useCurrentSession by remember(session) { mutableStateOf(session != null) }
@@ -171,47 +184,86 @@ fun TvLinkPage(
 
     fun handleQrRawText(raw: String) {
         if (phase == TvLinkPhase.CONNECTING) return
-        val parsed = TvPairingProtocol.parseQrContent(raw)
-        if (parsed.isFailure) {
-            scanBanner = parsed.exceptionOrNull()?.message ?: "仅支持扫描 AniBox TV 端二维码"
-            return
-        }
-        val payload = parsed.getOrThrow()
-        if (payload.isExpired()) {
-            scanBanner = "电视二维码已过期，请在电视端点击刷新"
+        val trimmed = raw.trim()
+
+        // 1. 优先识别 AniBox TV 跨网加密二维码（任意扫码入口均可无缝联动电视登录/同步/搜片/日志上报）
+        if (trimmed.startsWith(TvPairingProtocol.SCHEME_PREFIX) || trimmed.startsWith("anibox-tv://pair/v1?")) {
+            val parsed = TvPairingProtocol.parseQrContent(trimmed)
+            if (parsed.isFailure) {
+                scanBanner = parsed.exceptionOrNull()?.message ?: "无法识别该电视二维码"
+                return
+            }
+            val payload = parsed.getOrThrow()
+            if (payload.isExpired()) {
+                scanBanner = "电视二维码已过期，请在电视端点击刷新"
+                return
+            }
+
+            activePayload = payload
+            actionError = null
+            scanBanner = null
+            phase = TvLinkPhase.CONNECTING
+            scope.launch {
+                TvLinkClient.handshake(
+                    payload = payload,
+                    mobileUser = session?.username.orEmpty(),
+                ).onSuccess { res ->
+                    connectedTvDevice = res.tvDevice
+                    val effectivePurpose = TvPairPurpose.fromWireOrNull(res.serverPurpose) ?: payload.parsedPurpose
+                    val syncedPayload = if (effectivePurpose.wire != payload.purpose) {
+                        payload.copy(purpose = effectivePurpose.wire)
+                    } else {
+                        payload
+                    }
+                    activePayload = syncedPayload
+                    if (syncedPayload.parsedPurpose == TvPairPurpose.LOG_REPORT) {
+                        val report = res.tvLogReport
+                        if (report == null) {
+                            scanBanner = "电视端未返回诊断日志，请刷新电视二维码重试"
+                            phase = if (embedded) TvLinkPhase.HUB else TvLinkPhase.SCANNING
+                            return@onSuccess
+                        }
+                        receivedTvLogReport = report
+                        logReportMessage = report.buildDefaultTicketMessage()
+                        logReportIncludeLog = true
+                    } else {
+                        receivedTvLogReport = null
+                    }
+                    phase = TvLinkPhase.AUTHORIZING
+                }.onFailure { err ->
+                    val msg = err.message ?: "无法连接到电视端"
+                    scanBanner = msg
+                    phase = if (embedded) TvLinkPhase.HUB else TvLinkPhase.SCANNING
+                }
+            }
             return
         }
 
-        activePayload = payload
-        actionError = null
-        scanBanner = null
-        phase = TvLinkPhase.CONNECTING
-        scope.launch {
-            TvLinkClient.handshake(
-                payload = payload,
-                mobileUser = session?.username.orEmpty(),
-            ).onSuccess { res ->
-                connectedTvDevice = res.tvDevice
-                if (payload.parsedPurpose == TvPairPurpose.LOG_REPORT) {
-                    val report = res.tvLogReport
-                    if (report == null) {
-                        scanBanner = "电视端未返回诊断日志，请刷新电视二维码重试"
-                        phase = if (embedded) TvLinkPhase.HUB else TvLinkPhase.SCANNING
-                        return@onSuccess
-                    }
-                    receivedTvLogReport = report
-                    logReportMessage = report.buildDefaultTicketMessage()
-                    logReportIncludeLog = true
-                } else {
-                    receivedTvLogReport = null
-                }
-                phase = TvLinkPhase.AUTHORIZING
-            }.onFailure { err ->
-                val msg = err.message ?: "无法连接到电视端"
-                scanBanner = msg
-                phase = if (embedded) TvLinkPhase.HUB else TvLinkPhase.SCANNING
+        // 2. 识别 Web 端 NAS 增强服务 / 音乐源引擎配对二维码（anibox:// 或 anibox-music://）
+        if (trimmed.startsWith("anibox://", ignoreCase = true) ||
+            trimmed.startsWith("anibox-music://", ignoreCase = true)
+        ) {
+            if (onCustomRawResult?.invoke(trimmed) == true) {
+                onDismiss()
+                return
+            }
+            val (srv, auth) = NasServiceStore.parseMusicLinkOrPair(trimmed)
+            if (srv.isNotBlank()) {
+                scannedNasTarget = ScannedNasPairTarget(serverUrl = srv, authCode = auth)
+                actionError = null
+                scanBanner = null
+                phase = TvLinkPhase.NAS_PAIR_CONFIRM
+                return
             }
         }
+
+        // 3. 交由特定调用方消费（例如在线源页扫码识别 http(s) 订阅链接）
+        if (onCustomRawResult?.invoke(trimmed) == true) {
+            onDismiss()
+            return
+        }
+
+        scanBanner = "未识别到 AniBox 电视二维码或 NAS 配对码"
     }
 
     val hubGalleryLauncher = rememberLauncherForActivityResult(
@@ -263,6 +315,7 @@ fun TvLinkPage(
                 ).onSuccess { ticketId ->
                     feedbackStore.saveLastContact(logReportContact)
                     feedbackStore.prependTicket(ticketId, content)
+                    onTicketSubmitted?.invoke(ticketId)
                     // 尽力将工单号加密回传电视端（即便电视已关闭扫码弹窗也不影响工单发布成功）
                     TvLinkClient.commit(
                         payload = payload,
@@ -404,6 +457,8 @@ fun TvLinkPage(
                 onQrDetected = ::handleQrRawText,
                 onBannerMessage = { scanBanner = it },
                 onBack = { if (embedded) phase = TvLinkPhase.HUB else onDismiss() },
+                title = scannerTitle,
+                hintText = scannerHint,
                 modifier = modifier,
             )
         }
@@ -971,9 +1026,110 @@ fun TvLinkPage(
             }
         }
 
-        TvLinkPhase.DONE -> {
+        TvLinkPhase.NAS_PAIR_CONFIRM -> {
+            val target = scannedNasTarget
             ProfileSubPageScaffold(
-                title = "电视授权完成",
+                title = "配对 NAS 增强服务",
+                onBack = { phase = if (embedded) TvLinkPhase.HUB else TvLinkPhase.SCANNING },
+            ) {
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "已识别 AniBox NAS 增强服务配对码",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.text0,
+                        )
+                        Text(
+                            text = "服务地址：${target?.serverUrl.orEmpty()}",
+                            fontSize = 13.sp,
+                            color = palette.text1,
+                        )
+                        Text(
+                            text = if (target?.authCode.isNullOrBlank()) "授权码：未附带（激活后可在设置页补充）" else "授权码：已自动解析",
+                            fontSize = 13.sp,
+                            color = palette.text2,
+                        )
+                    }
+                }
+                if (!actionError.isNullOrBlank()) {
+                    Text(
+                        text = actionError.orEmpty(),
+                        fontSize = 13.sp,
+                        color = palette.danger,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+                Button(
+                    onClick = {
+                        if (busy || target == null) return@Button
+                        busy = true
+                        actionError = null
+                        scope.launch {
+                            val store = NasServiceStore(context)
+                            val baseCfg = store.load().copy(
+                                enabled = true,
+                                serverUrl = target.serverUrl,
+                                authCode = target.authCode.ifBlank { store.load().authCode },
+                            )
+                            store.save(baseCfg)
+                            val res = store.activateAndProbe(baseCfg, BuildConfig.VERSION_NAME)
+                            busy = false
+                            res.onSuccess { r ->
+                                val synced = baseCfg.copy(
+                                    enabled = true,
+                                    instanceId = r.instanceId,
+                                    useIptv = true,
+                                    iptvPlaylistPath = r.iptvEndpoint,
+                                    iptvEpgPath = r.iptvEpgEndpoint,
+                                    iptvServerVersion = r.iptvVersion,
+                                )
+                                store.save(synced)
+                                if (r.iptv) {
+                                    IptvRepository.syncFromNas(context, force = true, overrideConfig = synced)
+                                }
+                                connectedTvDevice = target.serverUrl
+                                doneMessage = "NAS 增强服务已激活（v${r.serverVersion.ifBlank { "2.0" }}）"
+                                doneSubMessage = "弹幕、直播、短剧与音乐源引擎配置已自动联动就绪"
+                                phase = TvLinkPhase.DONE
+                            }.onFailure { err ->
+                                actionError = err.message ?: "激活 NAS 增强服务失败"
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF0A84FF),
+                        contentColor = Color.White,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    } else {
+                        Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("一键保存并激活 NAS 服务", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        TvLinkPhase.DONE -> {
+            val doneTitle = when (activePayload?.parsedPurpose) {
+                TvPairPurpose.LOG_REPORT -> "电视日志已发布"
+                else -> if (scannedNasTarget != null && activePayload == null) "NAS 服务已配对" else "电视授权完成"
+            }
+            ProfileSubPageScaffold(
+                title = doneTitle,
                 onBack = onDismiss,
             ) {
                 SettingsGroupCard {

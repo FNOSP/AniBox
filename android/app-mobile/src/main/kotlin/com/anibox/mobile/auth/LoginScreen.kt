@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -79,6 +80,7 @@ import com.anibox.mobile.ui.components.GlassCard
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
+import com.anibox.mobile.ui.tvlink.MobileQrScanBus
 import kotlinx.coroutines.launch
 
 private enum class LoginTab(val label: String, val icon: ImageVector) {
@@ -183,7 +185,10 @@ fun LoginScreen(
                         .shadow(8.dp, RoundedCornerShape(12.dp))
                         .clip(RoundedCornerShape(12.dp)),
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
                     Text(
                         text = "连接飞牛影视",
                         fontSize = 19.sp,
@@ -194,6 +199,20 @@ fun LoginScreen(
                         text = "同步片库、字幕与播放进度",
                         fontSize = 11.5.sp,
                         color = palette.text2,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .liquidGlassSurface(cornerRadius = 12.dp, isDark = palette.isDark)
+                        .clickable { MobileQrScanBus.open() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCodeScanner,
+                        contentDescription = "扫一扫",
+                        tint = palette.text0,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }

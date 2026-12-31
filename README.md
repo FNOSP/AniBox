@@ -1,15 +1,16 @@
 # AniBox 飞牛影视与私有云全平台客户端
 
 <p align="center">
-  <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/desktop-4.8.0-2ea44f" alt="Desktop Version" /></a>
-  <a href="fpk/README.md"><img src="https://img.shields.io/badge/Web%20fpk-v2.0-8a6fd6" alt="Web fpk Version" /></a>
-  <a href="#手机端anibox-android手机--平板--车机横屏--v20"><img src="https://img.shields.io/badge/Android-v2.0-3DDC84?logo=android&logoColor=white" alt="Android Version" /></a>
+  <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/desktop-4.9.0-2ea44f" alt="Desktop Version" /></a>
+  <a href="fpk/README.md"><img src="https://img.shields.io/badge/Web%20fpk-v2.0.6-8a6fd6" alt="Web fpk Version" /></a>
+  <a href="#手机端anibox-android手机--平板--车机横屏--v220"><img src="https://img.shields.io/badge/Android-v2.20-3DDC84?logo=android&logoColor=white" alt="Android Version" /></a>
+  <a href="#tv-端anibox-android-tv客厅-10-foot-影院--v110"><img src="https://img.shields.io/badge/Android%20TV-v1.1.0-00ACC1?logo=android&logoColor=white" alt="Android TV Version" /></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white" alt="Tauri" /></a>
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white" alt="Rust" /></a>
   <a href="https://www.fnnas.com/"><img src="https://img.shields.io/badge/%E9%A3%9E%E7%89%9B%E5%BD%B1%E8%A7%86-fnOS-056de2" alt="飞牛影视" /></a>
   <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FFNOSP%2FAniBox%2Fbadge-data%2Fdownloads.json&query=%24.total&label=%E4%B8%8B%E8%BD%BD&suffix=%E6%AC%A1&color=2ea44f&logo=github&logoColor=white" alt="Downloads" /></a>
-  <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20fnOS%20%7C%20Android-blue" alt="Platform" /></a>
+  <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20fnOS%20%7C%20Android%20%7C%20Android%20TV-blue" alt="Platform" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-green" alt="License" /></a>
   <a href="https://github.com/FNOSP/AniBox/stargazers"><img src="https://img.shields.io/github/stars/FNOSP/AniBox?style=flat&logo=github&logoColor=white" alt="Stars" /></a>
   <a href="https://github.com/FNOSP/AniBox/forks"><img src="https://img.shields.io/github/forks/FNOSP/AniBox?style=flat&logo=github&logoColor=white" alt="Forks" /></a>
@@ -39,10 +40,10 @@
 
 **把飞牛影视与你的私有云，变成全平台的私人影院。**
 
-AniBox 是一款面向 **飞牛影视（fnOS）** 的开源第三方客户端，覆盖 **桌面端（Tauri 2 + Rust + React）**、**Web 端（AniBox fpk 独立端口双架构应用）** 与 **原生 Android 端（Jetpack Compose + libmpv）** 三大平台。桌面端与手机端围绕「电影级自绘界面 + 强悍本地播放内核」打造，Web 端进一步集成弹幕源、IPTV 直播源、红果短剧、本地片头片尾音频指纹分析与在线源引擎，并通过 `ABK1_` 授权码让三端能力互通共享。
+AniBox 是一款面向 **飞牛影视（fnOS）** 的开源第三方客户端，覆盖 **桌面端（Tauri 2 + Rust + React）**、**Web 端（AniBox fpk 独立端口双架构应用）**、**原生 Android 端（手机 / 平板 / 车机）** 与 **原生 Android TV 端（客厅 10-Foot 大屏影院）** 四大平台。桌面端与移动/电视端围绕「电影级自绘界面 + 强悍本地播放内核」打造，Web 端进一步集成弹幕源、IPTV 直播源、红果短剧、本地片头片尾音频指纹分析、在线源与音乐源引擎，并通过 `ABK1_` 授权码与跨网端到端加密扫码配对让四端能力互通共享。
 
 <p align="center">
-  <strong>官网（国内高速下载）</strong>：<a href="https://690075.xyz">https://690075.xyz</a> &nbsp;｜&nbsp; <strong>发布页</strong>：<a href="https://github.com/FNOSP/AniBox/releases">GitHub Releases</a> &nbsp;｜&nbsp; <strong>Web 端</strong>：<a href="#web-端anibox-fpk独立端口直连--内置五大引擎--v20">AniBox fpk</a> &nbsp;｜&nbsp; <strong>手机端</strong>：<a href="#手机端anibox-android手机--平板--车机横屏--v20">AniBox Android</a>
+  <strong>官网（国内高速下载）</strong>：<a href="https://690075.xyz">https://690075.xyz</a> &nbsp;｜&nbsp; <strong>发布页</strong>：<a href="https://github.com/FNOSP/AniBox/releases">GitHub Releases</a> &nbsp;｜&nbsp; <strong>Web 端</strong>：<a href="#web-端anibox-fpk独立端口直连--内置五大引擎--v20">AniBox fpk</a> &nbsp;｜&nbsp; <strong>手机端</strong>：<a href="#手机端anibox-android手机--平板--车机横屏--v220">AniBox Android</a> &nbsp;｜&nbsp; <strong>TV 端</strong>：<a href="#tv-端anibox-android-tv客厅-10-foot-影院--v110">AniBox TV</a>
 </p>
 
 <p align="center">
@@ -71,7 +72,9 @@ AniBox 是一款面向 **飞牛影视（fnOS）** 的开源第三方客户端，
 - **桌面端（v4.8.0）纯 Rust 迁移与大规模瘦身**：弹幕与 NAS 字幕代理全量迁入纯 Rust 并移除旧 Node 运行时依赖；升级放映厅 WebGL 水波纹幕布转场、PotPlayer 双通道整季切集追踪、Animeko 订阅源引擎与 13 条高速在线源流式先搜先现；深度拆解核心模块，**入口主 JS 从 `1,716.51 kB` 降至 `349.18 kB`（-79.7%）**、**首屏主 CSS 从 `795.31 kB` 降至 `209.05 kB`（-73.7%）**，全仓复用 `reqwest` 连接池。
 - **Web 端（v2.0）五大引擎一体化与双层真全屏**：独立端口直连（默认 `22350`）与多人账号隔离模式，升级三层高精度片头片尾检测（章节直读 + 声学指纹 + 多集共识）、`danmu_api` SSE 流式聚合、IPTV 六标签工作台、`hongguo-web` 内核自动热更新与回滚，以及手机竖屏响应式与双层真全屏 Web 播放器；**首屏入口 JS 由 `1,701.89 kB` 压降至 `328.25 kB`（-80.7%）**，加固 SSRF / 路径穿越 / 并发竞争等高危隐患并开启 Gzip 静态压缩。
 - **手机端（v2.0）全场景适配与能耗治理**：升级为 **手机 / 平板 / 车机** 全场景原生 Android 客户端，新增矮横屏/车机左侧液态玻璃导航栏与统一三端方向策略；拆分独立轻量 IPTV 直播播放器，补齐红果短剧、离线缓存与轻小说阅读器；修复 libmpv 音画同步并加入 4s `avsync` 看门狗，`SharedHttpClient` 统一收敛 23 处连接池、剥离 200ms 播放位置流切断整树重组，滑离轮播静置 3s 渲染帧数归 **`0`**。
-- **全端更新源与安全隔离收口**：三端更新清单统一切换为腾讯 CNB 公开免鉴权静态 JSON（弃用 Gitee，仅留最新 3 个版本）；全端统一镜像准入签名与无密钥直连官方策略，确保自建镜像仅服务于官方发布包。
+- **四端更新源与安全隔离收口**：四端更新清单统一切换为腾讯 CNB 公开免鉴权静态 JSON（弃用 Gitee，仅留最新 3 个版本）；全端统一镜像准入签名与无密钥直连官方策略，确保自建镜像仅服务于官方发布包。
+- **TV 端（v1.1.0）正式加入四端生态**：基于 Kotlin + Jetpack Compose + `androidx.tv:tv-material` 原生打造客厅 10-Foot 影院体验，兼容 Android 5.0+（`arm64-v8a` / `armeabi-v7a` 双架构），支持跨网 `AES-256-GCM` 端到端加密扫码配对、独立窗口模态弹窗防穿透、直播频道行尾快捷收藏、选集与跨页进度 0ms 同步以及手机扫码一键上报日志工单闭环。
+- **手机端（v2.20）与双端内核同步升级**：手机端新增原生飞牛音乐模块与横屏/车机全栈适配；手机与 TV 双端统一收敛 `MpvSyncProfile` 音画同步基线消除起播 underrun、落地弹幕多源并发秒现与 NAS 内置弹幕 SSE 流式早停匹配，并加强 STRM / OpenList / 夸克直连三阶兜底与公网端口登录兼容性。
 
 ---
 
@@ -177,7 +180,7 @@ AniBox 彻底告别套壳网页的割裂感，用原生级自绘界面与克制�
 
 ---
 
-## 手机端：AniBox Android（手机 · 平板 · 车机横屏 · v2.0）
+## 手机端：AniBox Android（手机 · 平板 · 车机横屏 · v2.20）
 
 把私人影院装进口袋，甚至带进座舱。AniBox 同步推出原生 **Android 客户端（Kotlin + Jetpack Compose + libmpv）**，覆盖 **手机单手竖屏、平板大屏双栏与车机横屏** 三种形态：
 
@@ -220,6 +223,44 @@ AniBox 彻底告别套壳网页的割裂感，用原生级自绘界面与克制�
 
 ---
 
+## TV 端：AniBox Android TV（客厅 10-Foot 影院 · v1.1.0）
+
+专为客厅 3 米大屏与遥控器交互原生打造的 **Android TV 客户端（Kotlin + Jetpack Compose + `androidx.tv:tv-material` + libmpv / ExoPlayer）**，兼容 `arm64-v8a` / `armeabi-v7a` 双架构，最低支持 **Android 5.0（API 21）**：
+
+- **10-Foot 影院视觉与全向遥控器焦点体系**：全站统一浅灰半透玻璃材质、160×90 预模糊氛围底图与 `pqoqubbw/icons` 动态图标体系；顶部悬浮玻璃导航栏集成「首页 / 发现 / 直播 / 短剧 / 搜索 / 我的」方向键移焦即刻切页；所有模态弹窗与播放报错卡片均使用独立 `Dialog` 窗口彻底隔离底层抢焦。
+- **跨网端到端加密扫码登录与手机端一键配对**：支持「AniBox 手机端扫码直连」与手动填写服务器；扫码采用 `AES-256-GCM` 端到端加密动态一次性二维码（10 分钟有效、阅后即焚），手机 5G 或不同 Wi-Fi 均可扫码一键向电视端同步飞牛登录态、NAS 增强服务（`ABK1_` 授权）、IPTV 直播源与在线影视源清单。
+- **双引擎播放器、AFR 帧率匹配与多源流式弹幕**：Android 8.0+ 支持 `libmpv` 与 `ExoPlayer` 双内核、Anime4K 实时超分、音频直通透传与 **AFR 自动刷新率匹配**（严格锁定原物理分辨率绝不降 4K）；Android 5.0–7.1 自动启用 ExoPlayer 硬解兼容与 Conscrypt 现代 TLS/CA 补丁。支持 `MpvSyncProfile` 音画同步基线、NAS 内置弹幕 SSE 流式早停匹配与智能片头片尾自动跳过。
+- **直播频道快捷收藏、跨页进度 0ms 同步与自动排障**：直播频道抽屉每行尾部内置独立可聚焦心形收藏钮（右键直达、支持连续收藏），并支持长按 OK / `Menu` / `Bookmark` 键原地收藏；新增 `TvPlaybackSyncBus` 实现退出播放后进度 0ms 同步详情页与首页续播；内置自动报错日志检验中心，闪退后弹出播放安全保护并支持手机扫码一键上报工单。
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/pic/TV/首页.png"><img src="docs/pic/TV/首页.png" alt="AniBox TV 端首页放映厅轮播与悬浮导航栏" /></a>
+      <br /><b>首页 · 放映厅与悬浮玻璃导航</b>
+      <br /><sub>10-Foot 沉浸海报舞台、透明艺术字 Logo、2:3 海报立卡与一键续播控制台</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/pic/TV/详情页.png"><img src="docs/pic/TV/详情页.png" alt="AniBox TV 端沉浸详情页与选集列表" /></a>
+      <br /><b>详情页 · 三源评分与横向选集</b>
+      <br /><sub>TMDB / IMDb 评分徽章、分辨率规格标签、一键继续播放与横排选集条</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/pic/TV/发现页.png"><img src="docs/pic/TV/发现页.png" alt="AniBox TV 端发现页今日焦点趋势与热门排行榜" /></a>
+      <br /><b>发现页 · 焦点趋势与热门榜单</b>
+      <br /><sub>精选流、每日新番与分类检索三分区联动，实时呈现热门剧集、电影与动漫榜单</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/pic/TV/直播.png"><img src="docs/pic/TV/直播.png" alt="AniBox TV 端 IPTV 直播大厅与分类频道墙" /></a>
+      <br /><b>直播 · IPTV 大厅与快捷收藏</b>
+      <br /><sub>自动同步 NAS 直播源与自定义 M3U，支持分组筛选、多线路容灾与遥控器一键收藏</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 安装与上手
 
 ### 1. 下载与更新通道
@@ -231,7 +272,8 @@ AniBox 彻底告别套壳网页的割裂感，用原生级自绘界面与克制�
 | **Windows 10 / 11 (x64)** | `.exe` (NSIS 安装包) | 内置随包 `mpv.exe`、`portable_config`、`proxy.exe` 与运行组件，开箱即用。 |
 | **macOS** | `.dmg` (`_aarch64` / `_x64`) | Apple Silicon 请选 `_aarch64.dmg`，Intel 请选 `_x64.dmg`。 |
 | **飞牛 fnOS (NAS)** | `.fpk` (`all` 双架构合一) | 独立端口直连（默认 `22350`），内置五大引擎，依赖 fnOS `nodejs_v22`。 |
-| **Android (手机 / 平板 / 车机)** | `.apk` (`arm64-v8a`) | 原生 Android 客户端（Android 8.0+），内置 `libmpv` 硬解，支持应用内更新。 |
+| **Android (手机 / 平板 / 车机)** | `.apk` (`arm64-v8a`) | 原生 Android 客户端（Android 8.0+），内置 `libmpv` 硬解与音乐模块，支持应用内更新。 |
+| **Android TV (智能电视 / 盒子)** | `.apk` (`arm64-v8a` / `armeabi-v7a`) | 原生 TV 端（Android 5.0+），10-Foot 遥控器交互、跨网扫码配对与双内核播放。 |
 | **热补丁** | `-hotfix` | 桌面端「设置 → 关于与维护」在线获取，无需重装全量包。 |
 
 <details>
@@ -280,7 +322,7 @@ AniBox 在 Windows 上依赖 **Microsoft Edge WebView2 Runtime（≥ 109）**，
 | **画质与脚本** | `portable_config` 集成 uosc / modernz、Anime4K 着色器、NVIDIA RTX VSR / HDR、`smart_skip` |
 | **本地中转与代理** | Go `proxy.exe`（NAS 拉流中转、夸克 10MiB 三并发滑窗代理）、多源弹幕聚合与网盘直链续签 |
 | **Web 端（fpk）** | **React + TypeScript + Vite**（`fpk/webapp`）+ **Go 后端**（`fpk/src/go`）+ `nodejs_v22` 托管弹幕 / IPTV / 红果短剧三大引擎 |
-| **Android 端** | **Kotlin + Jetpack Compose + Material 3 + libmpv**（OpenGL ES `gpu-next`），模块化 `core-*` 架构 |
+| **Android / Android TV 端** | **Kotlin + Jetpack Compose + Material 3 / `tv-material` + libmpv / ExoPlayer**，共享 `core-*` 模块化架构 |
 | **自定义协议与元数据** | `fntvimg`（三级图片缓存代理）、`fntvweb`（热补丁覆盖层）；Bangumi、TMDB、AniList GraphQL、Trakt OAuth & Scrobble |
 
 ### 本地开发与构建
@@ -326,9 +368,10 @@ AniBox/
 ├── fpk/                           # 飞牛 fnOS 独立端口 Web 应用（AniBox fpk，双架构）
 │   ├── webapp/                    # Web 端独立前端源码（React + Vite + 手机竖屏/真全屏适配）
 │   └── src/go/                    # Go 后端服务（代理、鉴权、片头片尾分析、在线源、三大引擎托管）
-├── android/                       # 原生 Android 客户端（Kotlin + Jetpack Compose + libmpv）
-│   ├── app-mobile/                # 手机 / 平板 / 车机横屏主应用（含 IPTV / 短剧 / 离线 / 小说）
-│   └── core-{model,network,danmaku,player}/  # 共享核心模块
+├── android/                       # 原生 Android & TV 客户端（Kotlin + Jetpack Compose + libmpv）
+│   ├── app-mobile/                # 手机 / 平板 / 车机横屏主应用（含音乐 / IPTV / 短剧 / 离线 / 小说）
+│   ├── app-tv/                    # Android TV 客厅 10-Foot 主应用（遥控器焦点 / 扫码配对 / 直播 / 短剧）
+│   └── core-{model,network,danmaku,player,tvbox}/  # 四端共享核心模块
 ├── docs/                          # 文档与实机截图（docs/pic/、docs/GIF/）
 ├── tools/                         # 构建辅助、资源裁剪与发版脚本
 ├── THIRD_PARTY_NOTICES.md         # 随包第三方组件归属与许可声明

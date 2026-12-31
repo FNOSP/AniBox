@@ -78,6 +78,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
@@ -117,6 +118,7 @@ dependencies {
     // TVBox / CatVod spider.jar 宿主标准公共库（避免插件后台线程缺类崩溃）
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("org.jsoup:jsoup:1.18.1")
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.compose.ui.tooling)

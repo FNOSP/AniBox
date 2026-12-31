@@ -5,8 +5,10 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.Choreographer
 import android.view.FrameMetrics
 import android.view.Window
+import androidx.annotation.RequiresApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,7 +63,8 @@ data class TvPerformanceSamplerState(
 
 /**
  * TV 端原生 UI 流畅度 15 秒采样器（完整移植自手机端 UiPerformanceSampler）：
- * - 基于 Window.OnFrameMetricsAvailableListener 统计真实帧总耗时（P50 / P95 / >50ms 掉帧数）；
+ * - Android 7.0+（API 24+）：基于 Window.OnFrameMetricsAvailableListener 统计真实帧总耗时；
+ * - Android 5.0–6.0（API 21–23）：自动回退 Choreographer.FrameCallback 统计相邻帧间隔耗时，保证全版本无崩溃；
  * - 自动在 15 秒后落盘并更新 StateFlow，供诊断页查看及扫码发布日志时自动附带。
  */
 object TvUiPerformanceSampler {
@@ -73,8 +76,7 @@ object TvUiPerformanceSampler {
     private val _state = MutableStateFlow(TvPerformanceSamplerState())
     val state: StateFlow<TvPerformanceSamplerState> = _state.asStateFlow()
 
-    private var activeWindow: Window? = null
-    private var activeListener: Window.OnFrameMetricsAvailableListener? = null
+    private var stopActiveHook: (() -> Unit)? = null
     private var tickRunnable: Runnable? = null
 
     fun ensureLoaded(context: Context) {
@@ -94,20 +96,23 @@ object TvUiPerformanceSampler {
         val frameDurationsMs = ArrayList<Double>(2048)
         val startMs = System.currentTimeMillis()
 
-        val listener = Window.OnFrameMetricsAvailableListener { _, frameMetrics, _ ->
-            val totalNs = frameMetrics.getMetric(FrameMetrics.TOTAL_DURATION)
-            if (totalNs > 0L) {
+        stopActiveHook = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Api24FrameMetricsHook.attach(window, mainHandler) { durationMs ->
                 synchronized(frameDurationsMs) {
                     if (frameDurationsMs.size < 4000) {
-                        frameDurationsMs.add(totalNs / 1_000_000.0)
+                        frameDurationsMs.add(durationMs)
+                    }
+                }
+            }
+        } else {
+            attachLegacyChoreographerHook { durationMs ->
+                synchronized(frameDurationsMs) {
+                    if (frameDurationsMs.size < 4000) {
+                        frameDurationsMs.add(durationMs)
                     }
                 }
             }
         }
-
-        activeWindow = window
-        activeListener = listener
-        window.addOnFrameMetricsAvailableListener(listener, mainHandler)
         _state.value = _state.value.copy(running = true, remainingSec = (SAMPLE_DURATION_MS / 1000L).toInt())
 
         val dm = appCtx.resources.displayMetrics
@@ -146,15 +151,54 @@ object TvUiPerformanceSampler {
     fun stopIfRunning() {
         tickRunnable?.let { mainHandler.removeCallbacks(it) }
         tickRunnable = null
-        val w = activeWindow
-        val l = activeListener
-        if (w != null && l != null) {
-            runCatching { w.removeOnFrameMetricsAvailableListener(l) }
-        }
-        activeWindow = null
-        activeListener = null
+        stopActiveHook?.invoke()
+        stopActiveHook = null
         if (_state.value.running) {
             _state.value = _state.value.copy(running = false, remainingSec = 0)
+        }
+    }
+
+    private fun attachLegacyChoreographerHook(onFrameMs: (Double) -> Unit): () -> Unit {
+        var stopped = false
+        var lastFrameNs = 0L
+        val choreographer = runCatching { Choreographer.getInstance() }.getOrNull() ?: return {}
+        val callback = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (stopped) return
+                if (lastFrameNs > 0L && frameTimeNanos > lastFrameNs) {
+                    val deltaMs = (frameTimeNanos - lastFrameNs) / 1_000_000.0
+                    if (deltaMs in 1.0..1000.0) {
+                        onFrameMs(deltaMs)
+                    }
+                }
+                lastFrameNs = frameTimeNanos
+                choreographer.postFrameCallback(this)
+            }
+        }
+        choreographer.postFrameCallback(callback)
+        return {
+            stopped = true
+            runCatching { choreographer.removeFrameCallback(callback) }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N)
+    private object Api24FrameMetricsHook {
+        fun attach(
+            window: Window,
+            handler: Handler,
+            onFrameMs: (Double) -> Unit,
+        ): () -> Unit {
+            val listener = Window.OnFrameMetricsAvailableListener { _, frameMetrics, _ ->
+                val totalNs = frameMetrics.getMetric(FrameMetrics.TOTAL_DURATION)
+                if (totalNs > 0L) {
+                    onFrameMs(totalNs / 1_000_000.0)
+                }
+            }
+            window.addOnFrameMetricsAvailableListener(listener, handler)
+            return {
+                runCatching { window.removeOnFrameMetricsAvailableListener(listener) }
+            }
         }
     }
 

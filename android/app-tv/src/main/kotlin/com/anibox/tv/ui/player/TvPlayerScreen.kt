@@ -65,6 +65,7 @@ import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.model.VideoAspectMode
 import com.anibox.core.player.PlaybackEngineMode
+import com.anibox.core.player.PlayerEngineCapabilities
 import com.anibox.core.tvbox.OnlineSourceSessionCache
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.app.TvImageCache
@@ -121,6 +122,7 @@ fun TvPlayerScreen(
 
     val playerState by controller.state.collectAsState()
     val positionSec by controller.playbackPositionSec.collectAsState()
+    val exoSubtitleCues by controller.exoSubtitleCues.collectAsState()
     val playerPrefs by container.prefStore.playerPrefs.collectAsState()
     val danmakuPrefs by container.prefStore.danmakuPrefs.collectAsState()
     val nasPrefs by container.prefStore.nasIptvPrefs.collectAsState()
@@ -1284,6 +1286,15 @@ fun TvPlayerScreen(
             onSurfaceChange = { surface -> afrController.attachSurface(surface) },
         )
 
+        // 1.5 ExoPlayer 直通模式文字字幕叠加层（兼容 Android 5.0–7.1 与杜比视界直通）
+        if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER && exoSubtitleCues.isNotEmpty()) {
+            TvExoSubtitleOverlay(
+                cues = exoSubtitleCues,
+                subtitleScale = playerState.subtitleScale,
+                bottomPaddingDp = if (overlay.layer == TvPlayerLayer.CONTROLS) 196 else 52,
+            )
+        }
+
         // 2. 高性能原生弹幕层
         if (danmakuPrefs.enabled && danmakuItems.isNotEmpty()) {
             TvDanmakuOverlay(
@@ -1326,12 +1337,13 @@ fun TvPlayerScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     val isParseError = loadError != null && activePlayInfo == null
+                    val canSwitchEngine = !isParseError && PlayerEngineCapabilities.isLibmpvSupported
                     TvActionPill(
                         onClick = {
-                            if (isParseError) {
+                            if (!canSwitchEngine) {
                                 loadError = null
                                 reloadAttempt++
-                                TvToastBus.show("正在重新获取播放地址")
+                                TvToastBus.show(if (isParseError) "正在重新获取播放地址" else "正在重新加载播放")
                             } else {
                                 val alt = if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER) {
                                     PlaybackEngineMode.MPV
@@ -1355,7 +1367,7 @@ fun TvPlayerScreen(
                             },
                     ) { _, fg ->
                         Text(
-                            text = if (isParseError) "重新加载" else "切换内核重试",
+                            text = if (canSwitchEngine) "切换内核重试" else "重新加载",
                             color = fg,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,

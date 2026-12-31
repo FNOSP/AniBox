@@ -128,7 +128,12 @@ internal object QuarkRangeProxyServer {
         val p = port
         if (p <= 0) return null
         val now = System.currentTimeMillis()
-        sessions.entries.removeIf { now - it.value.createdAtMs > 30L * 60_000L }
+        val it = sessions.entries.iterator()
+        while (it.hasNext()) {
+            if (now - it.next().value.createdAtMs > 30L * 60_000L) {
+                it.remove()
+            }
+        }
         val id = UUID.randomUUID().toString().replace("-", "").take(16)
         val cleanHeaders = normalizeCdnHeaders(headers)
         sessions[id] = ProxySession(

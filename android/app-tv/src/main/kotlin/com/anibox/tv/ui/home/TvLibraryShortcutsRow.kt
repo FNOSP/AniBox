@@ -111,7 +111,7 @@ fun TvLibraryShortcutsRow(
         TvPivotRow(
             state = rowListState,
             modifier = Modifier
-                .focusRestorer(fallback = firstCardFocus)
+                .focusRestorer { firstCardFocus }
                 .focusGroup(),
         ) {
             itemsIndexed(libraries, key = { _, lib -> "lib_short_${lib.guid}" }) { idx, lib ->

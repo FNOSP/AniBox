@@ -10,7 +10,6 @@ import kotlinx.serialization.json.intOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.IDN
 import java.net.URI
-import java.util.Base64
 
 /**
  * TVBox 配置链接解析器（纯函数，对齐桌面端 src-tauri/src/tvbox.rs）：
@@ -85,7 +84,7 @@ object TvboxConfigParser {
         for (i in runs.indices.reversed()) {
             val cleaned = runs[i].filter { it != '\r' && it != '\n' && it != ' ' && it != '\t' }
             val padded = padBase64(cleaned)
-            val decoded = runCatching { Base64.getDecoder().decode(padded) }.getOrNull() ?: continue
+            val decoded = runCatching { CompatBase64.decode(padded) }.getOrNull() ?: continue
             val text = runCatching { decoded.toString(Charsets.UTF_8) }.getOrNull() ?: continue
             if (text.trimStart('\uFEFF').trimStart().startsWith("{")) {
                 return text to true
@@ -285,7 +284,7 @@ object TvboxConfigParser {
                     val target = raw.substringAfter("ext=", raw).let { extPart ->
                         if (raw.contains("ext=")) {
                             runCatching {
-                                Base64.getDecoder().decode(padBase64(extPart)).toString(Charsets.UTF_8)
+                                CompatBase64.decode(padBase64(extPart)).toString(Charsets.UTF_8)
                             }.getOrDefault(raw)
                         } else {
                             raw

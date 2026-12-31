@@ -2,8 +2,10 @@ package com.anibox.tv.data
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.player.PlaybackEngineMode
+import com.anibox.core.player.PlayerEngineCapabilities
 import com.anibox.tv.player.TvAfrMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -176,6 +178,9 @@ class TvPrefStore(context: Context) {
     }
 
     private fun detectDefaultPerformanceMode(): TvPerformanceMode {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return TvPerformanceMode.LITE
+        }
         val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val info = ActivityManager.MemoryInfo()
         val isLowRam = am?.isLowRamDevice == true
@@ -188,11 +193,19 @@ class TvPrefStore(context: Context) {
 
     private fun loadPlayerPrefs(): TvPlayerPrefs {
         val savedPerf = TvPerformanceMode.fromKey(prefs.getString("perf_mode", null))
+        val rawEngine = PlaybackEngineMode.fromKey(prefs.getString("engine_mode", PlaybackEngineMode.AUTO.key))
+        val effectiveEngine = PlayerEngineCapabilities.resolveEffectiveMode(rawEngine)
+        val rawAfr = TvAfrMode.fromKey(prefs.getString("afr_mode", TvAfrMode.OFF.key))
+        val effectiveAfr = if (PlayerEngineCapabilities.isAfrDisplayModeSupported) rawAfr else TvAfrMode.OFF
         return TvPlayerPrefs(
-            engineMode = PlaybackEngineMode.fromKey(prefs.getString("engine_mode", PlaybackEngineMode.AUTO.key)),
+            engineMode = effectiveEngine,
             hwdecMode = prefs.getString("hwdec_mode", "mediacodec-copy").orEmpty().ifBlank { "mediacodec-copy" },
-            defaultShader = ShaderPreset.fromKey(prefs.getString("default_shader", ShaderPreset.OFF.key)),
-            autoAnimeShader = prefs.getBoolean("auto_anime_shader", false),
+            defaultShader = if (PlayerEngineCapabilities.isLibmpvSupported) {
+                ShaderPreset.fromKey(prefs.getString("default_shader", ShaderPreset.OFF.key))
+            } else {
+                ShaderPreset.OFF
+            },
+            autoAnimeShader = PlayerEngineCapabilities.isLibmpvSupported && prefs.getBoolean("auto_anime_shader", false),
             seekStepSec = prefs.getInt("seek_step_sec", 10).coerceIn(5, 60),
             autoPlayNext = prefs.getBoolean("auto_play_next", true),
             subtitleScale = prefs.getFloat("subtitle_scale", 1.15f).coerceIn(0.6f, 2.2f),
@@ -201,7 +214,7 @@ class TvPrefStore(context: Context) {
             useNasSmartSkip = prefs.getBoolean("use_nas_smart_skip", true),
             autoSkipIntro = prefs.getBoolean("auto_skip_intro_v2", true),
             autoSkipOutro = prefs.getBoolean("auto_skip_outro_v2", true),
-            afrMode = TvAfrMode.fromKey(prefs.getString("afr_mode", TvAfrMode.OFF.key)),
+            afrMode = effectiveAfr,
             audioPassthrough = prefs.getBoolean("audio_passthrough", false),
             performanceMode = savedPerf ?: detectDefaultPerformanceMode(),
         )

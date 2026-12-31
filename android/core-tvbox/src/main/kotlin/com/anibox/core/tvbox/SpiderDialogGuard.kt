@@ -1,6 +1,7 @@
 package com.anibox.core.tvbox
 
 import android.app.Activity
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -86,7 +87,7 @@ object SpiderDialogGuard {
                     val clicked = clickAnyButton(root)
                     if (!clicked) {
                         runCatching {
-                            val wm = root.context.getSystemService(WindowManager::class.java)
+                            val wm = root.context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
                             wm?.removeViewImmediate(root)
                         }
                     }

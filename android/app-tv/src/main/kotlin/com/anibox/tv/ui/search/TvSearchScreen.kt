@@ -196,7 +196,7 @@ fun TvSearchScreen(
             vodLibItems.forEach {
                 if (it.tmdbId > 0) put("tmdb:${it.tmdbId}", it)
                 val n = normalizeTitleKey(it.title)
-                if (n.isNotEmpty()) putIfAbsent("t:$n", it)
+                if (n.isNotEmpty() && !containsKey("t:$n")) put("t:$n", it)
             }
         }
     }

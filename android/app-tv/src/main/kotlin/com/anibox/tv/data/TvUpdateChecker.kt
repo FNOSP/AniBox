@@ -2,16 +2,19 @@ package com.anibox.tv.data
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import androidx.core.content.FileProvider
 import com.anibox.core.model.AppErrorReporter
+import com.anibox.core.network.SharedHttpClient
 import com.anibox.tv.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.TimeUnit
 
 data class TvReleaseInfo(
     val hasUpdate: Boolean = false,
@@ -62,18 +65,27 @@ object TvUpdateChecker {
             require(downloadUrl.startsWith("http://") || downloadUrl.startsWith("https://")) {
                 "无效的安装包下载地址"
             }
-            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            val apkFile = File(updatesDir, "AniBox-TV-update.apk")
-            val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10_000
-                readTimeout = 25_000
-                setRequestProperty("User-Agent", "AniBox-TV/${BuildConfig.VERSION_NAME}")
+            val updatesDir = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                File(context.externalCacheDir ?: context.cacheDir, "updates").apply { mkdirs() }
+            } else {
+                File(context.cacheDir, "updates").apply { mkdirs() }
             }
-            try {
-                if (conn.responseCode !in 200..299) error("下载失败 HTTP ${conn.responseCode}")
-                val total = conn.contentLengthLong.coerceAtLeast(1L)
+            val apkFile = File(updatesDir, "AniBox-TV-update.apk")
+            val downloadClient = SharedHttpClient.newBuilder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder()
+                .url(downloadUrl)
+                .header("User-Agent", "AniBox-TV/${BuildConfig.VERSION_NAME}")
+                .get()
+                .build()
+            downloadClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("下载失败 HTTP ${resp.code}")
+                val body = resp.body ?: error("安装包响应体为空")
+                val total = body.contentLength().coerceAtLeast(1L)
                 var done = 0L
-                conn.inputStream.use { input ->
+                body.byteStream().use { input ->
                     apkFile.outputStream().use { out ->
                         val buf = ByteArray(16 * 1024)
                         while (true) {
@@ -85,13 +97,19 @@ object TvUpdateChecker {
                         }
                     }
                 }
-            } finally {
-                conn.disconnect()
             }
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } else {
+                apkFile.setReadable(true, false)
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(Uri.fromFile(apkFile), "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
             context.startActivity(intent)
         }
@@ -172,18 +190,19 @@ object TvUpdateChecker {
     }
 
     private fun httpGet(url: String): String {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 4000
-            readTimeout = 5000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "AniBox-TV/${BuildConfig.VERSION_NAME}")
-        }
-        return try {
-            if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
-            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            conn.disconnect()
+        val client = SharedHttpClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .header("User-Agent", "AniBox-TV/${BuildConfig.VERSION_NAME}")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            return resp.body?.string().orEmpty()
         }
     }
 

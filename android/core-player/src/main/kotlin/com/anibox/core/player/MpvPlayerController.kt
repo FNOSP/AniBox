@@ -1,6 +1,7 @@
 package com.anibox.core.player
 
 import android.content.Context
+import android.os.Build
 import android.system.Os
 import android.util.Log
 import android.view.Surface
@@ -72,8 +73,8 @@ class MpvPlayerController(
     private val isTv: Boolean = false,
 ) {
     private val appContext = context.applicationContext
-    private val shaderDir: File = ShaderInstaller.ensureInstalled(appContext)
-    private val fontInfo = SubtitleFontProvider.ensureFontReady(appContext)
+    private val shaderDir: File by lazy { ShaderInstaller.ensureInstalled(appContext) }
+    private val fontInfo by lazy { SubtitleFontProvider.ensureFontReady(appContext) }
     val subtitleFontFamily: String get() = fontInfo.fontFamily
 
     private var mpv: MPVLib? = null
@@ -119,9 +120,11 @@ class MpvPlayerController(
     @Volatile
     private var preferredHwdec: String = "mediacodec-copy"
     @Volatile
-    private var preferredEngineMode: PlaybackEngineMode = PlaybackEngineMode.AUTO
+    private var preferredEngineMode: PlaybackEngineMode =
+        if (PlayerEngineCapabilities.isLibmpvSupported) PlaybackEngineMode.AUTO else PlaybackEngineMode.EXOPLAYER
     @Volatile
-    private var activeEngine: PlaybackEngineMode = PlaybackEngineMode.MPV
+    private var activeEngine: PlaybackEngineMode =
+        if (PlayerEngineCapabilities.isLibmpvSupported) PlaybackEngineMode.MPV else PlaybackEngineMode.EXOPLAYER
     @Volatile
     private var skipExoForCurrentLoad: Boolean = false
     @Volatile
@@ -164,8 +167,19 @@ class MpvPlayerController(
         },
         onFallbackToMpv = { req, resumeSec, reason ->
             if (!playerActive) return@ExoPlayerEngine
+            if (!PlayerEngineCapabilities.isLibmpvSupported) {
+                Log.w(TAG, "ExoPlayer fallback skipped on API ${Build.VERSION.SDK_INT}: $reason")
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    isBuffering = false,
+                    isPlaying = false,
+                    error = "播放失败：$reason（${PlayerEngineCapabilities.unavailableReason()}）",
+                )
+                return@ExoPlayerEngine
+            }
             Log.w(TAG, "ExoPlayer fallback to libmpv software decode: $reason")
             activeEngine = PlaybackEngineMode.MPV
+            _exoSubtitleCues.value = emptyList()
             skipExoForCurrentLoad = true
             // ExoPlayer 硬解异常或音画滞后回退时，同步强制 libmpv 使用 FFmpeg 多线程软解，避免落回同一故障硬解器
             forceSoftForSyncFallback = true
@@ -182,6 +196,11 @@ class MpvPlayerController(
         onPositionTick = { posSec, _ ->
             if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
                 updatePlaybackPosition(posSec, forceEmit = false)
+            }
+        },
+        onSubtitleCues = { cues ->
+            if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+                _exoSubtitleCues.value = cues
             }
         },
     )
@@ -241,9 +260,23 @@ class MpvPlayerController(
         PlayerUiState(
             backend = MpvRenderBackend.detectPreferred(appContext),
             shaderPreset = ShaderPreset.OFF,
+            activeEngine = if (PlayerEngineCapabilities.isLibmpvSupported) {
+                PlaybackEngineMode.MPV
+            } else {
+                PlaybackEngineMode.EXOPLAYER
+            },
+            preferredEngineMode = if (PlayerEngineCapabilities.isLibmpvSupported) {
+                PlaybackEngineMode.AUTO
+            } else {
+                PlaybackEngineMode.EXOPLAYER
+            },
         )
     )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private val _exoSubtitleCues = MutableStateFlow<List<String>>(emptyList())
+    /** ExoPlayer 直通模式下的实时文字字幕行（供 TV/手机叠加字幕层显示）。 */
+    val exoSubtitleCues: StateFlow<List<String>> = _exoSubtitleCues.asStateFlow()
 
     private val _playbackPositionSec = MutableStateFlow(0.0)
     /** 高频播放进度流（200ms 节流），由进度条/弹幕/片头跳过单独订阅，避免驱动整棵播放器 UI 树高频重组。 */
@@ -268,7 +301,8 @@ class MpvPlayerController(
         }
     }
 
-    private val eventObserver = object : MPVLib.EventObserver {
+    private val eventObserver: MPVLib.EventObserver by lazy {
+        object : MPVLib.EventObserver {
         override fun event(eventId: Int) {
             when (eventId) {
                 MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
@@ -501,9 +535,11 @@ class MpvPlayerController(
                 -> checkAndHandleDolbyVision()
             }
         }
+        }
     }
 
-    private val logObserver = object : MPVLib.LogObserver {
+    private val logObserver: MPVLib.LogObserver by lazy {
+        object : MPVLib.LogObserver {
         override fun logMessage(prefix: String, level: Int, text: String) {
             val trimmed = text.trim()
             if (trimmed.isEmpty()) return
@@ -518,9 +554,14 @@ class MpvPlayerController(
                 MobilePlayTracer.log("MPV-W", "[$prefix] $trimmed")
             }
         }
+        }
     }
 
     fun initialize(backend: MpvRenderBackend = _state.value.backend) {
+        if (!PlayerEngineCapabilities.isLibmpvSupported) {
+            Log.i(TAG, "skip libmpv init on API ${Build.VERSION.SDK_INT} (< 26), locked to ExoPlayer")
+            return
+        }
         if (mpv != null) return
         val effectiveBackend = if (forcedLegacyBackend) MpvRenderBackend.OPENGL_LEGACY else backend
         val budget = PlaybackBudget.resolve(
@@ -653,7 +694,8 @@ class MpvPlayerController(
             lastSurfaceWidth = width
             lastSurfaceHeight = height
         }
-        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+        if (!PlayerEngineCapabilities.isLibmpvSupported || activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            activeEngine = PlaybackEngineMode.EXOPLAYER
             exoEngine.attachSurface(surface)
             return
         }
@@ -736,8 +778,9 @@ class MpvPlayerController(
     }
 
     fun setPreferredEngineMode(mode: PlaybackEngineMode) {
-        preferredEngineMode = mode
-        _state.value = _state.value.copy(preferredEngineMode = mode)
+        val resolved = PlayerEngineCapabilities.resolveEffectiveMode(mode)
+        preferredEngineMode = resolved
+        _state.value = _state.value.copy(preferredEngineMode = resolved)
     }
 
     /**
@@ -756,10 +799,19 @@ class MpvPlayerController(
 
     /** 在播放过程中手动切换播放内核（libmpv / ExoPlayer 直通），保留当前播放进度 */
     fun switchEngine(mode: PlaybackEngineMode) {
-        setPreferredEngineMode(mode)
+        if (!PlayerEngineCapabilities.isLibmpvSupported && mode == PlaybackEngineMode.MPV) {
+            emitFallbackNotice(PlayerEngineCapabilities.unavailableReason())
+            val req = currentRequest ?: return
+            val resumePos = currentPositionSec.coerceAtLeast(0.0)
+            prepareForSwitch()
+            load(req.copy(startPositionSec = resumePos), deferStartSeek = true)
+            return
+        }
+        val effective = PlayerEngineCapabilities.resolveEffectiveMode(mode)
+        setPreferredEngineMode(effective)
         val req = currentRequest ?: return
         val resumePos = currentPositionSec.coerceAtLeast(0.0)
-        skipExoForCurrentLoad = (mode == PlaybackEngineMode.MPV)
+        skipExoForCurrentLoad = (effective == PlaybackEngineMode.MPV)
         prepareForSwitch()
         load(req.copy(startPositionSec = resumePos), deferStartSeek = true)
     }
@@ -835,7 +887,8 @@ class MpvPlayerController(
         }
         val tvHdrDirect = isTv && preHint.isHdrOr10Bit && request.initialShader == ShaderPreset.OFF && !hasAssExternal
         val tvPassthroughDirect = isTv && audioPassthroughEnabled && request.initialShader == ShaderPreset.OFF && !hasAssExternal
-        val shouldUseExo = !skipExoForCurrentLoad && (
+        val libmpvAllowed = PlayerEngineCapabilities.isLibmpvSupported
+        val shouldUseExo = !libmpvAllowed || (!skipExoForCurrentLoad && (
             preferredEngineMode == PlaybackEngineMode.EXOPLAYER ||
                 (preferredEngineMode == PlaybackEngineMode.AUTO && (
                     preHint.isDolbyVision ||
@@ -844,7 +897,7 @@ class MpvPlayerController(
                         request.isLive ||
                         (request.preferDirectEngine && request.initialShader == ShaderPreset.OFF)
                     ))
-            )
+            ))
         val startPos = if (request.isLive) 0.0 else request.startPositionSec.coerceAtLeast(0.0)
         updatePlaybackPosition(startPos, forceEmit = true)
         _state.value = _state.value.copy(videoFps = 0f)
@@ -852,7 +905,7 @@ class MpvPlayerController(
             loadWithExoDirect(
                 request = request,
                 deferStartSeek = deferStartSeek,
-                allowFallbackToMpv = preferredEngineMode == PlaybackEngineMode.AUTO,
+                allowFallbackToMpv = libmpvAllowed && preferredEngineMode == PlaybackEngineMode.AUTO,
                 preHint = preHint,
                 tvHdrDirect = tvHdrDirect,
                 tvPassthroughDirect = tvPassthroughDirect,
@@ -861,6 +914,7 @@ class MpvPlayerController(
         }
         if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
             exoEngine.stop()
+            _exoSubtitleCues.value = emptyList()
             activeEngine = PlaybackEngineMode.MPV
             _state.value = _state.value.copy(activeEngine = PlaybackEngineMode.MPV)
             currentSurface?.let { s ->
@@ -1418,6 +1472,7 @@ class MpvPlayerController(
         pendingResumeSec = 0.0
         lastAddedExternalSid = -1
         lastAddedExternalAssPath = null
+        _exoSubtitleCues.value = emptyList()
         exoEngine.stop()
         mpv?.let {
             it.setPropertyBoolean("pause", true)
@@ -2017,6 +2072,7 @@ class MpvPlayerController(
             lastAppliedAssStyleOverrides = ""
         }
         detachSurface()
+        _exoSubtitleCues.value = emptyList()
         exoEngine.release()
         mpv?.let {
             it.removeObserver(eventObserver)

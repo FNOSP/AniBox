@@ -6,7 +6,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.security.SecureRandom
-import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -186,12 +185,12 @@ object TvPairingProtocol {
     fun generateSecretKey(): String {
         val bytes = ByteArray(AES_KEY_BYTES)
         random.nextBytes(bytes)
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        return CompatBase64.encodeUrlNoPad(bytes)
     }
 
     fun encodeQrContent(payload: TvPairQrPayload): String {
         val raw = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
-        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(raw)
+        val encoded = CompatBase64.encodeUrlNoPad(raw)
         return "$SCHEME_PREFIX$encoded"
     }
 
@@ -208,7 +207,7 @@ object TvPairingProtocol {
         }
         val b64 = trimmed.removePrefix(SCHEME_PREFIX).trim()
         require(b64.isNotEmpty()) { "二维码内容不完整" }
-        val decodedBytes = Base64.getUrlDecoder().decode(b64)
+        val decodedBytes = CompatBase64.decodeUrl(b64)
         val payload = json.decodeFromString<TvPairQrPayload>(decodedBytes.toString(Charsets.UTF_8))
         require(payload.version == PROTOCOL_VERSION) {
             "电视端配对协议版本（v${payload.version}）暂不支持，请更新客户端"
@@ -217,7 +216,7 @@ object TvPairingProtocol {
             "当前手机端暂不支持电视二维码用途（${payload.purpose}），请更新 AniBox 手机端"
         }
         require(payload.pairId.isNotBlank() && payload.secretKey.isNotBlank()) { "二维码凭证缺失" }
-        val keyBytes = Base64.getUrlDecoder().decode(payload.secretKey)
+        val keyBytes = CompatBase64.decodeUrl(payload.secretKey)
         require(keyBytes.size == AES_KEY_BYTES) { "二维码加密密钥长度无效" }
         payload
     }
@@ -231,7 +230,7 @@ object TvPairingProtocol {
         purpose: String,
         body: TvPairCommitBody,
     ): TvEncryptedBlob {
-        val keyBytes = Base64.getUrlDecoder().decode(secretKeyB64)
+        val keyBytes = CompatBase64.decodeUrl(secretKeyB64)
         require(keyBytes.size == AES_KEY_BYTES) { "无效的加密密钥" }
         val iv = ByteArray(GCM_IV_BYTES)
         random.nextBytes(iv)
@@ -243,10 +242,9 @@ object TvPairingProtocol {
         cipher.updateAAD(aad)
         val encrypted = cipher.doFinal(plaintext)
 
-        val enc = Base64.getUrlEncoder().withoutPadding()
         return TvEncryptedBlob(
-            cipher = enc.encodeToString(encrypted),
-            iv = enc.encodeToString(iv),
+            cipher = CompatBase64.encodeUrlNoPad(encrypted),
+            iv = CompatBase64.encodeUrlNoPad(iv),
         )
     }
 
@@ -260,10 +258,9 @@ object TvPairingProtocol {
         cipherB64: String,
         ivB64: String,
     ): Result<TvPairCommitBody> = runCatching {
-        val dec = Base64.getUrlDecoder()
-        val keyBytes = dec.decode(secretKeyB64)
-        val cipherBytes = dec.decode(cipherB64)
-        val ivBytes = dec.decode(ivB64)
+        val keyBytes = CompatBase64.decodeUrl(secretKeyB64)
+        val cipherBytes = CompatBase64.decodeUrl(cipherB64)
+        val ivBytes = CompatBase64.decodeUrl(ivB64)
         require(keyBytes.size == AES_KEY_BYTES && ivBytes.size == GCM_IV_BYTES) { "密文参数无效" }
 
         val aad = "ANIBOX_TV_PAIR_V2|$pairId|$purpose".toByteArray(Charsets.UTF_8)
@@ -282,7 +279,7 @@ object TvPairingProtocol {
         secretKeyB64: String,
         payload: TvLogReportPayload,
     ): TvEncryptedBlob {
-        val keyBytes = Base64.getUrlDecoder().decode(secretKeyB64)
+        val keyBytes = CompatBase64.decodeUrl(secretKeyB64)
         require(keyBytes.size == AES_KEY_BYTES) { "无效的加密密钥" }
         val iv = ByteArray(GCM_IV_BYTES)
         random.nextBytes(iv)
@@ -295,10 +292,9 @@ object TvPairingProtocol {
         cipher.updateAAD(aad)
         val encrypted = cipher.doFinal(compressed)
 
-        val enc = Base64.getUrlEncoder().withoutPadding()
         return TvEncryptedBlob(
-            cipher = enc.encodeToString(encrypted),
-            iv = enc.encodeToString(iv),
+            cipher = CompatBase64.encodeUrlNoPad(encrypted),
+            iv = CompatBase64.encodeUrlNoPad(iv),
         )
     }
 
@@ -310,10 +306,9 @@ object TvPairingProtocol {
         cipherB64: String,
         ivB64: String,
     ): Result<TvLogReportPayload> = runCatching {
-        val dec = Base64.getUrlDecoder()
-        val keyBytes = dec.decode(secretKeyB64)
-        val cipherBytes = dec.decode(cipherB64)
-        val ivBytes = dec.decode(ivB64)
+        val keyBytes = CompatBase64.decodeUrl(secretKeyB64)
+        val cipherBytes = CompatBase64.decodeUrl(cipherB64)
+        val ivBytes = CompatBase64.decodeUrl(ivB64)
         require(keyBytes.size == AES_KEY_BYTES && ivBytes.size == GCM_IV_BYTES) { "日志密文参数无效" }
 
         val aad = "ANIBOX_TV_LOG_V2|${TvPairPurpose.LOG_REPORT.wire}".toByteArray(Charsets.UTF_8)

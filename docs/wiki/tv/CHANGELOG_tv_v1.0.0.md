@@ -2,7 +2,7 @@
 
 ## TV 端 v1.0.0 Beta（2026-12-30）
 
-> AniBox **Android TV 端首次公测版本**（兼容 `arm64-v8a` / `armeabi-v7a` 双架构，支持 Android 8.0 及以上智能电视与电视盒子）。围绕客厅 3 米 10-Foot 观影场景原生打造，深度打通飞牛影视本地库、手机端跨网加密扫码配对与 NAS 增强服务生态。
+> AniBox **Android TV 端首次公测版本**（兼容 `arm64-v8a` / `armeabi-v7a` 双架构，支持 **Android 5.0 及以上**智能电视与电视盒子；Android 8.0+ 启用 `libmpv` + `ExoPlayer` 双播放内核，Android 5.0–7.1 自动启用 `ExoPlayer` 兼容硬解内核、内置文字字幕叠层、Conscrypt 现代 TLS/CA 补丁与流畅省内存模式）。围绕客厅 3 米 10-Foot 观影场景原生打造，深度打通飞牛影视本地库、手机端跨网加密扫码配对与 NAS 增强服务生态。
 
 ### 核心功能
 

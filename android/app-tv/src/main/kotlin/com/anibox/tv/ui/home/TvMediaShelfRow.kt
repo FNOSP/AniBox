@@ -162,7 +162,7 @@ fun TvMediaShelfRow(
             state = rowListState,
             modifier = Modifier
                 .onFocusChanged { onRowFocusChanged(it.hasFocus) }
-                .focusRestorer(fallback = firstPosterFocus)
+                .focusRestorer { firstPosterFocus }
                 .focusGroup()
                 .onPreviewKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

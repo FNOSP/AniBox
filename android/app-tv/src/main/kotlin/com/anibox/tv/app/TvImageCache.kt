@@ -54,6 +54,7 @@ object TvImageCache {
         }.getOrDefault(4L * 1024L * 1024L * 1024L)
         val totalGb = totalBytes / (1024f * 1024f * 1024f)
         val target = when {
+            totalGb <= 1.5f -> 10 * 1024 * 1024
             totalGb <= 2.5f -> 16 * 1024 * 1024
             totalGb <= 4.5f -> 24 * 1024 * 1024
             else -> 36 * 1024 * 1024

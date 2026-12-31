@@ -173,7 +173,7 @@ internal fun TvSpotlightContinueConsole(
             TvPivotRow(
                 state = rowListState,
                 modifier = Modifier
-                    .focusRestorer(fallback = firstCardFocusRequester)
+                    .focusRestorer { firstCardFocusRequester }
                     .focusGroup(),
                 contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(cardGap),

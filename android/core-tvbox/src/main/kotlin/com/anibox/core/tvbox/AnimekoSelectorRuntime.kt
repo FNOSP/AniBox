@@ -2,6 +2,7 @@ package com.anibox.core.tvbox
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
@@ -300,7 +301,12 @@ internal class AnimekoSelectorRuntime(context: Context) {
     private fun extractChannelName(raw: String, regex: Regex?): String {
         if (regex == null) return raw
         val m = regex.find(raw) ?: return raw
-        return runCatching { m.groups["ch"]?.value }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        val named = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { m.groups["ch"]?.value }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        return named
             ?: m.groupValues.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
             ?: raw
     }

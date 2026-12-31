@@ -4,18 +4,20 @@ import android.content.Context
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
+import android.util.DisplayMetrics
 import android.view.Display
 import android.view.WindowManager
 import com.anibox.core.model.FnSession
+import com.anibox.core.network.SharedHttpClient
 import com.anibox.tv.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.Request
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 data class TvProbeEndpoint(
     val name: String,
@@ -108,45 +110,63 @@ object TvDeviceCapabilityInspector {
             wm.defaultDisplay
         } ?: return "未检测到主显示输出"
 
-        val mode = display.mode
-        val modeDesc = if (mode != null) {
-            String.format(
-                Locale.US,
-                "当前输出：%dx%d @ %.2fHz",
-                mode.physicalWidth,
-                mode.physicalHeight,
-                mode.refreshRate,
-            )
+        val modeDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val mode = display.mode
+            if (mode != null) {
+                String.format(
+                    Locale.US,
+                    "当前输出：%dx%d @ %.2fHz",
+                    mode.physicalWidth,
+                    mode.physicalHeight,
+                    mode.refreshRate,
+                )
+            } else {
+                String.format(Locale.US, "当前刷新率：%.2fHz", display.refreshRate)
+            }
         } else {
-            String.format(Locale.US, "当前刷新率：%.2fHz", display.refreshRate)
+            val dm = DisplayMetrics()
+            runCatching { display.getRealMetrics(dm) }
+            if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                String.format(Locale.US, "当前输出：%dx%d @ %.2fHz", dm.widthPixels, dm.heightPixels, display.refreshRate)
+            } else {
+                String.format(Locale.US, "当前刷新率：%.2fHz", display.refreshRate)
+            }
         }
-        val rates = display.supportedModes
-            ?.map { String.format(Locale.US, "%.2fHz", it.refreshRate) }
-            ?.distinct()
-            ?.take(8)
-            .orEmpty()
+        val rates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            display.supportedModes
+                ?.map { String.format(Locale.US, "%.2fHz", it.refreshRate) }
+                ?.distinct()
+                ?.take(8)
+                .orEmpty()
+        } else {
+            emptyList()
+        }
         val rateLine = if (rates.isNotEmpty()) "支持刷新率：${rates.joinToString(" / ")}" else ""
 
-        val caps = display.hdrCapabilities
-        val hdrLine = if (caps == null) {
-            "HDR 能力：仅支持 SDR（libmpv 自动启用 BT.2446a 色调映射）"
-        } else {
-            val types = caps.supportedHdrTypes.map { t ->
-                when (t) {
-                    Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION -> "Dolby Vision"
-                    Display.HdrCapabilities.HDR_TYPE_HDR10 -> "HDR10"
-                    Display.HdrCapabilities.HDR_TYPE_HLG -> "HLG"
-                    Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS -> "HDR10+"
-                    else -> "HDR($t)"
+        val hdrLine = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val caps = display.hdrCapabilities
+            if (caps == null) {
+                "HDR 能力：仅支持 SDR"
+            } else {
+                val types = caps.supportedHdrTypes.map { t ->
+                    when (t) {
+                        Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION -> "Dolby Vision"
+                        Display.HdrCapabilities.HDR_TYPE_HDR10 -> "HDR10"
+                        Display.HdrCapabilities.HDR_TYPE_HLG -> "HLG"
+                        Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS -> "HDR10+"
+                        else -> "HDR($t)"
+                    }
+                }
+                val peak = caps.desiredMaxLuminance.toInt()
+                if (types.isEmpty()) {
+                    "HDR 能力：仅支持 SDR"
+                } else {
+                    val peakText = if (peak > 0) "，峰值亮度 ${peak} nits" else ""
+                    "HDR 硬件支持：${types.joinToString(" / ")}$peakText"
                 }
             }
-            val peak = caps.desiredMaxLuminance.toInt()
-            if (types.isEmpty()) {
-                "HDR 能力：仅支持 SDR（libmpv 自动启用 BT.2446a 色调映射）"
-            } else {
-                val peakText = if (peak > 0) "，峰值亮度 ${peak} nits" else ""
-                "HDR 硬件支持：${types.joinToString(" / ")}$peakText"
-            }
+        } else {
+            "HDR 能力：仅支持 SDR（Android ${Build.VERSION.RELEASE} 不提供系统 HDR 探测）"
         }
         return listOf(modeDesc, rateLine, hdrLine).filter { it.isNotBlank() }.joinToString("\n")
     }
@@ -218,15 +238,18 @@ object TvDeviceCapabilityInspector {
     private fun probeOnce(ep: TvProbeEndpoint): TvProbeResult {
         val start = System.currentTimeMillis()
         return runCatching {
-            val conn = (URL(ep.url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 5_000
-                readTimeout = 5_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "AniBox-TV/${BuildConfig.VERSION_NAME}")
-            }
-            try {
-                val code = conn.responseCode
+            val client = SharedHttpClient.newBuilder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+            val req = Request.Builder()
+                .url(ep.url)
+                .header("User-Agent", "AniBox-TV/${BuildConfig.VERSION_NAME}")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val code = resp.code
                 val ms = (System.currentTimeMillis() - start).coerceAtLeast(1L)
                 TvProbeResult(
                     name = ep.name,
@@ -235,8 +258,6 @@ object TvDeviceCapabilityInspector {
                     latencyMs = ms,
                     note = "HTTP $code",
                 )
-            } finally {
-                conn.disconnect()
             }
         }.getOrElse { e ->
             TvProbeResult(

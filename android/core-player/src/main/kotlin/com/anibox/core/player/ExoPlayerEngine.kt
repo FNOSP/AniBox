@@ -18,6 +18,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -45,6 +46,7 @@ class ExoPlayerEngine(
     private val onStateSnapshot: (ExoSnapshot) -> Unit,
     private val onFallbackToMpv: (request: PlaybackRequest, resumeSec: Double, reason: String) -> Unit,
     private val onPositionTick: (positionSec: Double, durationSec: Double) -> Unit = { _, _ -> },
+    private val onSubtitleCues: (List<String>) -> Unit = {},
 ) {
     data class ExoSnapshot(
         val isLoading: Boolean = false,
@@ -195,6 +197,20 @@ class ExoPlayerEngine(
         override fun onTracksChanged(tracks: Tracks) {
             if (!active) return
             refreshTracks(tracks)
+        }
+
+        override fun onCues(cueGroup: CueGroup) {
+            if (!active) return
+            val lines = cueGroup.cues
+                .mapNotNull { cue ->
+                    val raw = cue.text?.toString()?.trim().orEmpty()
+                    if (raw.isEmpty()) return@mapNotNull null
+                    raw.replace(ASS_TAG_REGEX, "")
+                        .replace("\\N", "\n", ignoreCase = true)
+                        .trim()
+                        .takeIf { it.isNotEmpty() }
+                }
+            onSubtitleCues(lines)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -356,17 +372,30 @@ class ExoPlayerEngine(
         val renderersFactory = DefaultRenderersFactory(appContext)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)
+        val budget = PlaybackBudget.resolve(appContext, isSoftwareDecode = false)
+        val isUltraLowRam = budget.totalRamGb <= 1.5f || budget.isLowRamDevice
         val loadControl = when {
             request.isLive -> {
                 // 直播低延迟稳态缓冲：首帧 1s 秒开 + 2.5s~15s 缓冲窗口，保证 HLS 直播音画零漂移
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(2_500, 15_000, 1_000, 2_000)
+                    .setBufferDurationsMs(2_500, if (isUltraLowRam) 10_000 else 15_000, 1_000, 2_000)
                     .build()
             }
             request.preferDirectEngine -> {
                 // 短剧/直链 MP4 快启稳态缓冲：1s 首帧秒开 + 8s~30s 平滑缓存
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(8_000, 30_000, 1_000, 2_000)
+                    .setBufferDurationsMs(
+                        if (isUltraLowRam) 5_000 else 8_000,
+                        if (isUltraLowRam) 18_000 else 30_000,
+                        1_000,
+                        2_000,
+                    )
+                    .build()
+            }
+            isUltraLowRam -> {
+                // 1GB/低配老电视盒点播省内存缓冲，防止触发系统 LMK 杀进程
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(8_000, 22_000, 1_500, 3_000)
                     .build()
             }
             else -> {
@@ -423,6 +452,7 @@ class ExoPlayerEngine(
             droppedFramesTotal = 0
             currentRequest = request
             trackRefs.clear()
+            onSubtitleCues(emptyList())
             val startMs = (request.startPositionSec.coerceAtLeast(0.0) * 1000.0).toLong()
             val isDvHint = request.hdrHint?.contains("dolby", ignoreCase = true) == true ||
                 request.hdrHint?.contains("dovi", ignoreCase = true) == true ||
@@ -574,6 +604,7 @@ class ExoPlayerEngine(
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                     .build()
+                onSubtitleCues(emptyList())
                 emitSnapshot(currentSnapshot.copy(currentSid = -1))
                 return@runOnMain
             }
@@ -610,6 +641,7 @@ class ExoPlayerEngine(
             active = false
             mainHandler.removeCallbacks(progressPoller)
             trackRefs.clear()
+            onSubtitleCues(emptyList())
             player?.let {
                 it.playWhenReady = false
                 it.stop()
@@ -634,6 +666,7 @@ class ExoPlayerEngine(
             droppedFramesTotal = 0
             mainHandler.removeCallbacks(progressPoller)
             trackRefs.clear()
+            onSubtitleCues(emptyList())
             player?.let {
                 it.removeAnalyticsListener(analyticsListener)
                 it.removeListener(listener)
@@ -756,5 +789,6 @@ class ExoPlayerEngine(
 
     companion object {
         private const val TAG = "ExoPlayerEngine"
+        private val ASS_TAG_REGEX = Regex("""\{[^}]*\}""")
     }
 }

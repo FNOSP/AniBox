@@ -133,13 +133,14 @@ object TvDanmakuAutoMatcher {
         val mergedMap = LinkedHashMap<String, DanmakuItem>()
         primaryRes?.items.orEmpty().forEach { item ->
             val key = "${(item.timeSec * 2).toInt()}|${item.text}"
-            mergedMap.putIfAbsent(key, item)
+            if (!mergedMap.containsKey(key)) mergedMap[key] = item
         }
         var extraAdded = 0
         extraResults.forEach { er ->
             er.items.forEach { item ->
                 val key = "${(item.timeSec * 2).toInt()}|${item.text}"
-                if (mergedMap.putIfAbsent(key, item) == null) {
+                if (!mergedMap.containsKey(key)) {
+                    mergedMap[key] = item
                     extraAdded++
                 }
             }

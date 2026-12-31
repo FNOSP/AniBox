@@ -380,7 +380,12 @@ object StrmResolver {
                 existingUa.equals("trim_player", ignoreCase = true) ||
                 existingUa.contains("AniBox", ignoreCase = true)
             ) {
-                entries.removeIf { it.key.equals("User-Agent", ignoreCase = true) }
+                val it = entries.iterator()
+                while (it.hasNext()) {
+                    if (it.next().key.equals("User-Agent", ignoreCase = true)) {
+                        it.remove()
+                    }
+                }
                 put("User-Agent", DEFAULT_BROWSER_UA)
             }
             if (StrmUrlSanitizer.looksLikeQuarkUrl(targetUrl) &&

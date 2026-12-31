@@ -17,7 +17,6 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
-import java.util.Base64
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
@@ -302,7 +301,7 @@ class DandanplayClient(
     private fun sign(path: String, timestampSec: Long): String {
         val raw = "$appId$timestampSec$path$appSecret"
         val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
-        return Base64.getEncoder().encodeToString(digest)
+        return CompatBase64.encode(digest)
     }
 
     private fun buildSearchQueries(rawTitle: String, seasonNumber: Int): List<String> {

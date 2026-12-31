@@ -213,7 +213,10 @@ class AndroidCspSpiderRuntime(context: Context) {
     private fun getOrLoadClassLoader(rawJarUrl: String): DexClassLoader {
         val jarUrl = normalizeJarUrl(rawJarUrl)
         classLoaders[jarUrl]?.let { return it }
-        val lock = jarLocks.computeIfAbsent(jarUrl) { Any() }
+        val lock = jarLocks[jarUrl] ?: run {
+            val fresh = Any()
+            jarLocks.putIfAbsent(jarUrl, fresh) ?: fresh
+        }
         synchronized(lock) {
             classLoaders[jarUrl]?.let { return it }
             val key = sha1Hex(jarUrl)

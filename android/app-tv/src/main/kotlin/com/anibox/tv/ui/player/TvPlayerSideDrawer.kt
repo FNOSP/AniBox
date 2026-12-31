@@ -36,6 +36,7 @@ import com.anibox.core.model.MpvMediaStats
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.model.VideoAspectMode
 import com.anibox.core.player.PlaybackEngineMode
+import com.anibox.core.player.PlayerEngineCapabilities
 import com.anibox.core.player.PlayerUiState
 import com.anibox.tv.data.TvDanmakuPrefs
 import com.anibox.tv.data.TvPlayerPrefs
@@ -287,15 +288,18 @@ internal fun TvPlayerCenterDialogHost(
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val libmpvSupported = PlayerEngineCapabilities.isLibmpvSupported
+                    val afrSupported = PlayerEngineCapabilities.isAfrDisplayModeSupported
+
                     item { TvGlassSectionTitle("播放内核") }
                     item {
                         GlassChoiceRow(
-                            options = PlaybackEngineMode.entries,
+                            options = PlayerEngineCapabilities.availableEngineModes,
                             labelOf = { mode ->
                                 when (mode) {
                                     PlaybackEngineMode.AUTO -> "自动推荐"
                                     PlaybackEngineMode.MPV -> "libmpv"
-                                    PlaybackEngineMode.EXOPLAYER -> "ExoPlayer 直通"
+                                    PlaybackEngineMode.EXOPLAYER -> if (libmpvSupported) "ExoPlayer 直通" else "ExoPlayer 兼容硬解"
                                 }
                             },
                             selected = { it == playerState.preferredEngineMode },
@@ -303,40 +307,54 @@ internal fun TvPlayerCenterDialogHost(
                             firstItemModifier = Modifier.focusRequester(entryFocus),
                         )
                     }
-
-                    item { TvGlassSectionTitle("硬件解码") }
-                    item {
-                        GlassChoiceRow(
-                            options = listOf(
-                                "mediacodec-copy" to "MediaCodec 拷贝",
-                                "mediacodec" to "MediaCodec 直通",
-                                "no" to "软件解码",
-                            ),
-                            labelOf = { it.second },
-                            selected = { it.first == playerPrefs.hwdecMode },
-                            onSelect = { onSelectHwdec(it.first) },
-                        )
+                    if (!libmpvSupported) {
+                        item {
+                            Text(
+                                text = PlayerEngineCapabilities.unavailableReason(),
+                                color = Color.White.copy(alpha = 0.66f),
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                            )
+                        }
                     }
 
-                    item { TvGlassSectionTitle("Anime4K 实时超分（libmpv）") }
-                    item {
-                        val presets = remember { ShaderPreset.entries.filter { it.tvRecommended } }
-                        GlassChoiceRow(
-                            options = presets,
-                            labelOf = { it.displayName.substringBefore("（").trim() },
-                            selected = { it == playerState.shaderPreset },
-                            onSelect = onSelectShader,
-                        )
+                    if (libmpvSupported) {
+                        item { TvGlassSectionTitle("硬件解码") }
+                        item {
+                            GlassChoiceRow(
+                                options = listOf(
+                                    "mediacodec-copy" to "MediaCodec 拷贝",
+                                    "mediacodec" to "MediaCodec 直通",
+                                    "no" to "软件解码",
+                                ),
+                                labelOf = { it.second },
+                                selected = { it.first == playerPrefs.hwdecMode },
+                                onSelect = { onSelectHwdec(it.first) },
+                            )
+                        }
+
+                        item { TvGlassSectionTitle("Anime4K 实时超分（libmpv）") }
+                        item {
+                            val presets = remember { ShaderPreset.entries.filter { it.tvRecommended } }
+                            GlassChoiceRow(
+                                options = presets,
+                                labelOf = { it.displayName.substringBefore("（").trim() },
+                                selected = { it == playerState.shaderPreset },
+                                onSelect = onSelectShader,
+                            )
+                        }
                     }
 
-                    item { TvGlassSectionTitle("AFR 自动刷新率匹配") }
-                    item {
-                        GlassChoiceRow(
-                            options = TvAfrMode.entries,
-                            labelOf = { it.label },
-                            selected = { it == playerPrefs.afrMode },
-                            onSelect = onSelectAfr,
-                        )
+                    if (afrSupported) {
+                        item { TvGlassSectionTitle("AFR 自动刷新率匹配") }
+                        item {
+                            GlassChoiceRow(
+                                options = TvAfrMode.entries,
+                                labelOf = { it.label },
+                                selected = { it == playerPrefs.afrMode },
+                                onSelect = onSelectAfr,
+                            )
+                        }
                     }
                 }
             }

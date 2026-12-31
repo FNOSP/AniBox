@@ -62,6 +62,7 @@ import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.model.VideoAspectMode
 import com.anibox.core.player.PlaybackEngineMode
+import com.anibox.core.player.PlayerEngineCapabilities
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.data.TvIptvChannel
 import com.anibox.tv.ui.components.TvActionPill
@@ -366,6 +367,7 @@ fun TvLivePlayerScreen(
                     textAlign = TextAlign.Center,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val libmpvSupported = PlayerEngineCapabilities.isLibmpvSupported
                     TvActionPill(
                         onClick = {
                             autoTriedLines = emptySet()
@@ -378,7 +380,11 @@ fun TvLivePlayerScreen(
                         modifier = Modifier
                             .focusRequester(errorRetryFocus)
                             .focusProperties {
-                                right = if (effectiveLines.size > 1) errorSwitchLineFocus else errorSwitchEngineFocus
+                                right = when {
+                                    effectiveLines.size > 1 -> errorSwitchLineFocus
+                                    libmpvSupported -> errorSwitchEngineFocus
+                                    else -> errorReportFocus
+                                }
                                 left = FocusRequester.Cancel
                             },
                     ) { _, fg ->
@@ -395,7 +401,7 @@ fun TvLivePlayerScreen(
                                 .focusRequester(errorSwitchLineFocus)
                                 .focusProperties {
                                     left = errorRetryFocus
-                                    right = errorSwitchEngineFocus
+                                    right = if (libmpvSupported) errorSwitchEngineFocus else errorReportFocus
                                 },
                         ) { _, fg ->
                             TvAnimatedIcon(Icons.Rounded.SwapHoriz, null, tint = fg, modifier = Modifier.size(18.dp))
@@ -408,28 +414,30 @@ fun TvLivePlayerScreen(
                         }
                     }
 
-                    val altEngine = if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER) {
-                        PlaybackEngineMode.MPV
-                    } else {
-                        PlaybackEngineMode.EXOPLAYER
-                    }
-                    TvActionPill(
-                        onClick = {
-                            controller.switchEngine(altEngine)
-                            ownedGenRef.set(controller.currentGeneration())
-                            TvToastBus.show("已切换至 ${altEngine.displayName} 重试")
-                        },
-                        horizontalPadding = 20.dp,
-                        verticalPadding = 11.dp,
-                        modifier = Modifier
-                            .focusRequester(errorSwitchEngineFocus)
-                            .focusProperties {
-                                left = if (effectiveLines.size > 1) errorSwitchLineFocus else errorRetryFocus
-                                right = errorReportFocus
+                    if (libmpvSupported) {
+                        val altEngine = if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER) {
+                            PlaybackEngineMode.MPV
+                        } else {
+                            PlaybackEngineMode.EXOPLAYER
+                        }
+                        TvActionPill(
+                            onClick = {
+                                controller.switchEngine(altEngine)
+                                ownedGenRef.set(controller.currentGeneration())
+                                TvToastBus.show("已切换至 ${altEngine.displayName} 重试")
                             },
-                    ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Tune, null, tint = fg, modifier = Modifier.size(18.dp))
-                        Text("切内核重试", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            horizontalPadding = 20.dp,
+                            verticalPadding = 11.dp,
+                            modifier = Modifier
+                                .focusRequester(errorSwitchEngineFocus)
+                                .focusProperties {
+                                    left = if (effectiveLines.size > 1) errorSwitchLineFocus else errorRetryFocus
+                                    right = errorReportFocus
+                                },
+                        ) { _, fg ->
+                            TvAnimatedIcon(Icons.Rounded.Tune, null, tint = fg, modifier = Modifier.size(18.dp))
+                            Text("切内核重试", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
 
                     TvActionPill(
@@ -445,7 +453,11 @@ fun TvLivePlayerScreen(
                         modifier = Modifier
                             .focusRequester(errorReportFocus)
                             .focusProperties {
-                                left = errorSwitchEngineFocus
+                                left = when {
+                                    libmpvSupported -> errorSwitchEngineFocus
+                                    effectiveLines.size > 1 -> errorSwitchLineFocus
+                                    else -> errorRetryFocus
+                                }
                                 right = errorOpenDrawerFocus
                             },
                     ) { _, fg ->

@@ -24,6 +24,7 @@ import com.anibox.core.tvbox.SpiderDialogGuard
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.app.TvAppContainer
 import com.anibox.tv.app.TvImageCache
+import com.anibox.tv.app.TvLegacyTlsSupport
 import com.anibox.tv.diagnostics.TvCrashHistoryStore
 import com.anibox.tv.diagnostics.TvUiPerformanceSampler
 import com.anibox.tv.ui.components.TvLaunchSplashOverlay
@@ -44,6 +45,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TvCrashHistoryStore.installCrashHandler(this)
+        TvLegacyTlsSupport.installIfNeeded(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { splashView ->
                 splashView.remove()

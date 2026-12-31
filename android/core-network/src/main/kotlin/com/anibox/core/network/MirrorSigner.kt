@@ -3,7 +3,6 @@ package com.anibox.core.network
 import okhttp3.Request
 import java.net.URI
 import java.security.MessageDigest
-import java.util.Base64
 
 /**
  * 镜像图片请求路由结果：
@@ -50,7 +49,7 @@ object MirrorSigner {
     ): String {
         val bodyDigestHex = hex(sha256(body))
         val payload = "$APP_ID$tsSec$method$pathWithQuery$bodyDigestHex$secret"
-        return Base64.getEncoder().encodeToString(sha256(payload))
+        return CompatBase64.encode(sha256(payload))
     }
 
     /** 判断 URL 是否指向官方自建镜像/服务域（`*.690075.xyz` 或官方 `122983191.workers.dev`）。 */

@@ -162,7 +162,9 @@ class TvIptvRepository(
             } else if (line.startsWith("http://", true) || line.startsWith("https://", true) || line.startsWith("rtsp://", true)) {
                 val name = pendingName.ifBlank { "频道 ${metaMap.size + 1}" }
                 val key = "$pendingGroup|$name"
-                metaMap.putIfAbsent(key, Triple(name, pendingGroup, pendingLogo))
+                if (!metaMap.containsKey(key)) {
+                    metaMap[key] = Triple(name, pendingGroup, pendingLogo)
+                }
                 val srcList = grouped.getOrPut(key) { mutableListOf() }
                 if (srcList.none { it.url == line }) {
                     srcList += TvIptvSourceLine(url = line, label = "线路 ${srcList.size + 1}")

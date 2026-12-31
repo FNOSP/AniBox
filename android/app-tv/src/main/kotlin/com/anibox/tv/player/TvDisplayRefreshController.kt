@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Build
 import android.view.Display
 import android.view.Surface
+import androidx.annotation.RequiresApi
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -50,6 +51,9 @@ class TvDisplayRefreshController(
     }
 
     fun applyForVideo(videoFps: Float, mode: TvAfrMode): TvAfrAppliedResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return TvAfrAppliedResult(switched = false)
+        }
         if (mode == TvAfrMode.OFF || videoFps < 10f || videoFps > 125f) {
             return TvAfrAppliedResult(switched = false)
         }
@@ -125,7 +129,7 @@ class TvDisplayRefreshController(
                 runCatching { surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
             }
         }
-        if (act != null && originalModeId != 0 && appliedModeId != originalModeId) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && act != null && originalModeId != 0 && appliedModeId != originalModeId) {
             runCatching {
                 val lp = act.window.attributes
                 lp.preferredDisplayModeId = originalModeId
@@ -136,6 +140,7 @@ class TvDisplayRefreshController(
         lastAppliedFps = 0f
     }
 
+    @RequiresApi(Build.VERSION_CODES.M)
     private fun pickBestDisplayMode(
         candidates: List<Display.Mode>,
         videoFps: Float,

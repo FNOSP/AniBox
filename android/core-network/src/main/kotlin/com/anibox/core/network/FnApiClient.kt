@@ -574,7 +574,13 @@ class FnApiClient(
 
     private fun captureCookies(url: String, headers: Headers) {
         val host = hostOf(url) ?: return
-        val table = cookieStore.computeIfAbsent(host) { ConcurrentHashMap() }
+        val existing = cookieStore[host]
+        val table = if (existing != null) {
+            existing
+        } else {
+            val fresh = ConcurrentHashMap<String, String>()
+            cookieStore.putIfAbsent(host, fresh) ?: fresh
+        }
         for (raw in headers.values("Set-Cookie")) {
             val first = raw.substringBefore(';').trim()
             val eq = first.indexOf('=')

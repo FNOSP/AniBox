@@ -102,7 +102,7 @@ fun TvDiscoverScreen(
             libItems.forEach { item ->
                 if (item.tmdbId > 0) put("tmdb:${item.tmdbId}", item)
                 val norm = normalizeTitleKey(item.title)
-                if (norm.isNotEmpty()) putIfAbsent("title:$norm", item)
+                if (norm.isNotEmpty() && !containsKey("title:$norm")) put("title:$norm", item)
             }
         }
     }

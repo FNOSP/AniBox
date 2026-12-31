@@ -145,7 +145,7 @@ class FnApiClient(
         val headers = linkedMapOf(
             "Authorization" to token,
             "Cookie" to "mode=relay; Trim-MC-token=$token",
-            "User-Agent" to "Mozilla/5.0 (Linux; Android) AniBoxAndroid/0.1",
+            "User-Agent" to FnStreamRoutingPolicy.DEFAULT_WEB_USER_AGENT,
         )
         if (authxCredentials.isConfigured) {
             FnAuthxSigner.sign(authxCredentials.apiKey, authxCredentials.apiSecret, path, "")?.let {

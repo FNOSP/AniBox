@@ -875,13 +875,15 @@ class FnMediaRepository(
         }
 
         val streamPath = "/v/api/v1/media/range/$mediaGuid"
-        val defaultStreamUrl = "${FnServerUrl.normalize(session.server)}$streamPath"
+        val defaultStreamUrl = FnStreamRoutingPolicy.buildMediaRangeUrl(session.server, mediaGuid)
         val defaultHeaders = apiClient.buildDirectStreamHeaders(session.token, streamPath)
 
-        // STRM / 网盘外链直链适配（1:1 对齐桌面端 proxy/internal/logic/api/playvideo.go 与 Web 端 webapp_stream.go）：
-        // 1) 优先调用 POST /v/api/v1/stream 获取 direct_link_qualities / qualities 外链与配套 Cookie / User-Agent；
-        // 2) 对 STRM (9001) / 夸克 / OpenList / 内网地址做短超时探活 + 302 追踪 + 假 200 JSON 拦截 + 三级回退；
-        // 3) 仅在未命中外部直链时，对飞牛 media/range/{mediaGuid} 做轻探识别 .strm 文本或外域 302，不可达时回退转码。
+        // STRM / 网盘外链直链适配（统一融合 Zerk-Play-2.0 路由矩阵与 AniBox 已有增强）：
+        // 1) 调用 POST /v/api/v1/stream 获取 cloud_storage_type、direct_link_qualities（夸克非 VIP 跳原画并记索引）、
+        //    qualities[].url 兜底与原始 header（用于直连与 NAS 回退 X-Wp-Header）；
+        // 2) 115 m3u8 走飞牛 /v/api/v1/wp/m3u8?originalUrl=...（强制 HLS MIME）；夸克滑窗代理增加前 16 字节容器魔数自检；
+        // 3) 失败优先回退 NAS /media/range/{mediaGuid}?direct_link_quality_index=<idx> + X-Wp-Header（含 64 字节 #EXTM3U 嗅探）；
+        // 4) 极端场景（直连与 NAS 中转均不可达）再自动回退 play/play 兜底，并采集 32 字节头诊断详情。
         val fetchStartMs = System.currentTimeMillis()
         MobilePlayTracer.log("FnPlay", "fetchPlayInfo start guid=$resolvedGuid preferredMedia=${preferredMediaGuid.orEmpty()}")
         val streamDirect = callStreamDirectLink(session, mediaGuid)
@@ -896,6 +898,19 @@ class FnMediaRepository(
         val fallbackRes = streamDirect?.fallbackResolution.orEmpty()
         val fallbackBitrate = streamDirect?.fallbackBitrateBps ?: 0L
         val videoCodec = streamDirect?.videoCodec.orEmpty()
+        val cloudType = streamDirect?.cloudStorageType ?: FnStreamRoutingPolicy.CLOUD_TYPE_LOCAL
+        val directQualityIndex = streamDirect?.qualityIndex?.coerceAtLeast(0) ?: 0
+        val wpHeaderJson = streamDirect?.wpHeaderJson.orEmpty()
+        val nasFallbackUrl = if (cloudType != FnStreamRoutingPolicy.CLOUD_TYPE_LOCAL) {
+            FnStreamRoutingPolicy.buildMediaRangeUrl(session.server, mediaGuid, directQualityIndex)
+        } else {
+            defaultStreamUrl
+        }
+        val nasFallbackHeaders = if (cloudType != FnStreamRoutingPolicy.CLOUD_TYPE_LOCAL) {
+            FnStreamRoutingPolicy.buildNasProxyFallbackHeaders(defaultHeaders, wpHeaderJson)
+        } else {
+            defaultHeaders
+        }
 
         val resolution = if (!directExternalUrl.isNullOrBlank()) {
             val baseDirectHeaders = buildDirectStreamLinkHeaders(
@@ -904,37 +919,70 @@ class FnMediaRepository(
                 directExternalUrl = directExternalUrl,
                 defaultHeaders = defaultHeaders,
             )
-            val isQuarkLike = streamDirect?.cloudStorageType == FN_CLOUD_TYPE_QUARK ||
+            val isQuarkLike = cloudType == FnStreamRoutingPolicy.CLOUD_TYPE_QUARK ||
                 StrmUrlSanitizer.looksLikeQuarkUrl(directExternalUrl)
-            val is115Like = streamDirect?.cloudStorageType == FN_CLOUD_TYPE_115 ||
+            val is115Like = cloudType == FnStreamRoutingPolicy.CLOUD_TYPE_115 ||
                 StrmUrlSanitizer.looksLike115Url(directExternalUrl)
-            val isStrmOrLocalLike = streamDirect?.cloudStorageType == FN_CLOUD_TYPE_STRM ||
+            val is115M3u8 = cloudType == FnStreamRoutingPolicy.CLOUD_TYPE_115 && streamDirect?.isM3u8 == true
+            val isStrmOrLocalLike = cloudType == FnStreamRoutingPolicy.CLOUD_TYPE_STRM ||
                 StrmResolver.looksLikeStrmUrl(directExternalUrl) ||
                 StrmUrlSanitizer.isPrivateUrl(directExternalUrl) ||
                 StrmUrlSanitizer.looksLikeAlistOrOpenListUrl(directExternalUrl)
             MobilePlayTracer.log(
                 "FnPlay",
-                "direct hit cloudType=${streamDirect?.cloudStorageType ?: -1} isQuark=$isQuarkLike isStrmOrLocal=$isStrmOrLocalLike isM3u8=${streamDirect?.isM3u8} url=${MobilePlayTracer.briefUrl(directExternalUrl)} hdrKeys=${baseDirectHeaders.keys}",
+                "direct hit cloudType=$cloudType qIdx=$directQualityIndex isQuark=$isQuarkLike is115M3u8=$is115M3u8 isStrmOrLocal=$isStrmOrLocalLike isM3u8=${streamDirect?.isM3u8} url=${MobilePlayTracer.briefUrl(directExternalUrl)} hdrKeys=${baseDirectHeaders.keys}",
             )
-            if ((isQuarkLike || isStrmOrLocalLike) && !is115Like) {
-                resolveExternalDirectOrFallback(
-                    session = session,
-                    mediaGuid = mediaGuid,
-                    infoObj = infoObj,
-                    initialUrl = directExternalUrl,
-                    initial = streamDirect,
-                    initialHeaders = baseDirectHeaders,
-                    defaultStreamUrl = defaultStreamUrl,
-                    defaultHeaders = defaultHeaders,
-                    isQuarkLike = isQuarkLike,
-                )
-            } else {
-                // 115 等公网限流/一次性签名直链：不额外发探测请求，但保留 NAS/转码运行时兜底能力
-                ResolvedPlayEndpoint(
-                    url = directExternalUrl,
-                    headers = baseDirectHeaders,
-                    isDirectExternal = StrmResolver.isDifferentHost(defaultStreamUrl, directExternalUrl),
-                )
+            when {
+                is115M3u8 -> {
+                    // 对齐 Zerk-Play：115 m3u8 通过飞牛 /v/api/v1/wp/m3u8?originalUrl=<encoded> 重写切片地址
+                    val wpUrl = FnStreamRoutingPolicy.buildWpM3u8Url(session.server, directExternalUrl)
+                    val wpBaseHeaders = apiClient.buildDirectStreamHeaders(session.token, "/v/api/v1/wp/m3u8")
+                    val mergedHeaders = buildMap {
+                        putAll(FnStreamRoutingPolicy.buildNasProxyFallbackHeaders(wpBaseHeaders, wpHeaderJson))
+                        baseDirectHeaders.forEach { (k, v) ->
+                            if (!k.equals("Authorization", true) && !k.equals("Cookie", true) && v.isNotBlank()) {
+                                put(k, v)
+                            }
+                        }
+                    }
+                    ResolvedPlayEndpoint(
+                        url = wpUrl,
+                        headers = mergedHeaders,
+                        isDirectExternal = true,
+                        mimeType = FnStreamRoutingPolicy.MIME_HLS,
+                        transportTag = "nas-m3u8",
+                    )
+                }
+                (isQuarkLike || isStrmOrLocalLike) && !is115Like -> {
+                    resolveExternalDirectOrFallback(
+                        session = session,
+                        mediaGuid = mediaGuid,
+                        infoObj = infoObj,
+                        initialUrl = directExternalUrl,
+                        initial = streamDirect,
+                        initialHeaders = baseDirectHeaders,
+                        defaultStreamUrl = defaultStreamUrl,
+                        defaultHeaders = defaultHeaders,
+                        nasFallbackUrl = nasFallbackUrl,
+                        nasFallbackHeaders = nasFallbackHeaders,
+                        isQuarkLike = isQuarkLike,
+                    )
+                }
+                else -> {
+                    // 115 非 m3u8 / 阿里 / 123 公网直链：不额外发重型探测请求，按 isM3u8 设 HLS MIME，保留 NAS+转码运行时兜底
+                    val explicitMime = if (streamDirect?.isM3u8 == true || directExternalUrl.contains(".m3u8", ignoreCase = true)) {
+                        FnStreamRoutingPolicy.MIME_HLS
+                    } else {
+                        null
+                    }
+                    ResolvedPlayEndpoint(
+                        url = directExternalUrl,
+                        headers = baseDirectHeaders,
+                        isDirectExternal = StrmResolver.isDifferentHost(defaultStreamUrl, directExternalUrl),
+                        mimeType = explicitMime,
+                        transportTag = "cdn",
+                    )
+                }
             }
         } else {
             MobilePlayTracer.log("FnPlay", "no direct_link_qualities -> StrmResolver.resolve ${MobilePlayTracer.briefUrl(defaultStreamUrl)}")
@@ -949,24 +997,37 @@ class FnMediaRepository(
             }
             MobilePlayTracer.log(
                 "FnPlay",
-                "StrmResolver done ok=${trace?.isReachableMedia} code=${trace?.statusCode} ext=${trace?.isExternalRedirect} strm=${trace?.isStrmText} err=${trace?.error} final=${MobilePlayTracer.briefUrl(trace?.finalUrl.orEmpty())}",
+                "StrmResolver done ok=${trace?.isReachableMedia} code=${trace?.statusCode} ext=${trace?.isExternalRedirect} strm=${trace?.isStrmText} m3u8=${trace?.isM3u8} err=${trace?.error} final=${MobilePlayTracer.briefUrl(trace?.finalUrl.orEmpty())}",
             )
             when {
                 trace != null && trace.isReachableMedia && (trace.isStrmText || trace.isExternalRedirect) -> {
                     val target = trace.finalUrl.ifBlank { defaultStreamUrl }
                     val external = StrmResolver.isDifferentHost(defaultStreamUrl, target)
                     val hdrs = if (external) trace.resolvedHeaders else defaultHeaders
+                    val sniffedMime = if (trace.isM3u8) FnStreamRoutingPolicy.MIME_HLS else null
                     val quarkLocal = if (external &&
                         !trace.isM3u8 &&
                         trace.totalSize > 0L &&
                         StrmUrlSanitizer.looksLikeQuarkUrl(target)
                     ) {
-                        QuarkRangeProxyServer.register(
+                        val registered = QuarkRangeProxyServer.register(
                             targetUrl = target,
                             headers = hdrs,
                             totalSize = trace.totalSize,
                             contentType = trace.contentType,
                         )
+                        if (registered != null) {
+                            val check = QuarkRangeProxyServer.selfCheck(registered)
+                            MobilePlayTracer.log("QuarkProxy", "selfCheck $check")
+                            if (check.startsWith("ok")) {
+                                registered
+                            } else {
+                                QuarkRangeProxyServer.unregister(registered)
+                                null
+                            }
+                        } else {
+                            null
+                        }
                     } else {
                         null
                     }
@@ -975,17 +1036,20 @@ class FnMediaRepository(
                             url = quarkLocal,
                             headers = emptyMap(),
                             isDirectExternal = true,
+                            transportTag = "cdn+proxy",
                         )
                     } else {
                         ResolvedPlayEndpoint(
                             url = target,
                             headers = hdrs,
                             isDirectExternal = external,
+                            mimeType = sniffedMime,
+                            transportTag = if (external) "cdn" else "nas",
                         )
                     }
                 }
                 trace != null && !trace.isReachableMedia && (trace.isStrmText || trace.isExternalRedirect) -> {
-                    // 飞牛 /media/range 解析出的 STRM/302 外部目标在当前网络不可达（如外网直连内网 OpenList）→ 自动降级飞牛转码
+                    // 飞牛 /media/range 解析出的 STRM/302 外部目标在当前网络不可达 → 极端场景自动兜底飞牛转码
                     val tc = requestFallbackTranscodeStream(
                         session = session,
                         fileGuid = effectiveFileGuid,
@@ -1003,28 +1067,43 @@ class FnMediaRepository(
                             headers = tc.headers,
                             isDirectExternal = false,
                             transcodePlayLink = tc.playLinkPath,
-                            fallbackNotice = "直链当前不可达，已自动通过飞牛服务端转发播放",
+                            fallbackNotice = "直链当前不可达，已自动回退飞牛服务端转码",
+                            mimeType = FnStreamRoutingPolicy.MIME_HLS,
+                            transportTag = "transcode",
                         )
                     } else {
+                        val diag = FnStreamRoutingPolicy.formatHeadDiagnostic(
+                            transportTag = "nas",
+                            reason = trace.error ?: "STRM 外部目标不可达且服务端转码回退失败",
+                            statusCode = trace.statusCode,
+                            contentType = trace.contentType,
+                            mimeHint = null,
+                            head = trace.headBytes,
+                        )
                         ResolvedPlayEndpoint(
-                            url = defaultStreamUrl,
-                            headers = defaultHeaders,
+                            url = nasFallbackUrl,
+                            headers = nasFallbackHeaders,
                             isDirectExternal = false,
+                            transportTag = "nas",
+                            diagnosticDetail = diag,
                         )
                     }
                 }
                 else -> {
+                    val sniffedMime = if (trace?.isM3u8 == true) FnStreamRoutingPolicy.MIME_HLS else null
                     ResolvedPlayEndpoint(
                         url = defaultStreamUrl,
                         headers = defaultHeaders,
                         isDirectExternal = false,
+                        mimeType = sniffedMime,
+                        transportTag = "nas",
                     )
                 }
             }
         }
         MobilePlayTracer.log(
             "FnPlay",
-            "fetchPlayInfo resolved in ${System.currentTimeMillis() - fetchStartMs}ms -> ${MobilePlayTracer.briefUrl(resolution.url)} ext=${resolution.isDirectExternal} tc=${resolution.transcodePlayLink.isNotEmpty()} hdrKeys=${resolution.headers.keys}",
+            "fetchPlayInfo resolved in ${System.currentTimeMillis() - fetchStartMs}ms -> [${resolution.transportTag}] ${MobilePlayTracer.briefUrl(resolution.url)} mime=${resolution.mimeType} ext=${resolution.isDirectExternal} tc=${resolution.transcodePlayLink.isNotEmpty()} hdrKeys=${resolution.headers.keys}",
         )
 
         FnPlayInfo(
@@ -1039,14 +1118,20 @@ class FnMediaRepository(
             resumeSec = infoObj.double("ts") ?: itemObj?.double("ts") ?: 0.0,
             durationSec = infoObj.double("duration") ?: itemObj?.double("duration") ?: 0.0,
             isDirectExternal = resolution.isDirectExternal,
-            fallbackStreamUrl = defaultStreamUrl,
-            fallbackHeaders = defaultHeaders,
+            fallbackStreamUrl = nasFallbackUrl,
+            fallbackHeaders = nasFallbackHeaders,
             transcodePlayLink = resolution.transcodePlayLink,
             fileGuid = effectiveFileGuid,
             fallbackTranscodeResolution = fallbackRes,
             fallbackTranscodeBitrateBps = fallbackBitrate,
             videoCodec = videoCodec,
             fallbackNotice = resolution.fallbackNotice,
+            mimeType = resolution.mimeType,
+            transportTag = resolution.transportTag,
+            cloudStorageType = cloudType,
+            directQualityIndex = directQualityIndex,
+            wpHeaderJson = wpHeaderJson,
+            diagnosticDetail = resolution.diagnosticDetail,
         )
     }.onFailure { err ->
         if (err is kotlinx.coroutines.CancellationException) throw err
@@ -1124,10 +1209,16 @@ class FnMediaRepository(
         error("直播源暂不可用：$reason")
     }
 
+    private data class PickedDirectLink(
+        val url: String,
+        val qualityIndex: Int = 0,
+        val isM3u8: Boolean = false,
+    )
+
     /**
-     * 从 /v/api/v1/stream 响应中挑选最优直链：
+     * 从 /v/api/v1/stream 响应中挑选最优直链并记录在 direct_link_qualities 中的真实下标：
      * 1) 优先读取 direct_link_qualities[]；夸克非 VIP（cloudType=4 && isVip=false）跳过被硬限速的原画（dl-pc-*），
-     *    优先选用在线播放流（video-play-* / 流畅）；
+     *    优先选用在线播放流（video-play-* / 流畅），同步记录下标供 NAS 回退传 direct_link_quality_index；
      * 2) 兜底检查 qualities[].url（对齐 Web 端 webapp_stream_strm_sub.go：部分 STRM 源不填 direct_link_qualities）；
      * 3) 最后回落常规直链字段并统一做 URL 清洗编码。
      */
@@ -1135,27 +1226,33 @@ class FnMediaRepository(
         data: JsonObject,
         cloudType: Int,
         isVip: Boolean,
-    ): String? {
+    ): PickedDirectLink? {
         val qualities = data["direct_link_qualities"] as? JsonArray
         if (qualities != null && qualities.isNotEmpty()) {
-            val valid = qualities.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
+            val valid = qualities.mapIndexedNotNull { idx, el ->
+                val obj = el as? JsonObject ?: return@mapIndexedNotNull null
                 val raw = (obj.str("url") ?: obj.str("play_url"))?.trim().orEmpty()
                 val u = StrmUrlSanitizer.sanitizeUrl(raw)
-                if (u.startsWith("http://", true) || u.startsWith("https://", true)) obj to u else null
+                if (u.startsWith("http://", true) || u.startsWith("https://", true)) {
+                    val m3u8 = (obj["is_m3u8"] as? JsonPrimitive)?.booleanOrNull
+                        ?: u.contains(".m3u8", ignoreCase = true)
+                    Triple(idx, obj, PickedDirectLink(url = u, qualityIndex = idx, isM3u8 = m3u8))
+                } else {
+                    null
+                }
             }
             if (valid.isNotEmpty()) {
-                if (cloudType == FN_CLOUD_TYPE_QUARK && !isVip && valid.size > 1) {
-                    val fast = valid.firstOrNull { (obj, u) ->
+                if (cloudType == FnStreamRoutingPolicy.CLOUD_TYPE_QUARK && !isVip && valid.size > 1) {
+                    val fast = valid.firstOrNull { (_, obj, picked) ->
                         val res = obj.str("resolution")?.trim().orEmpty()
-                        val host = StrmUrlSanitizer.hostOf(u)
+                        val host = StrmUrlSanitizer.hostOf(picked.url)
                         val isThrottledOrig = res == "原画" || res.equals("original", ignoreCase = true) ||
                             host.startsWith("dl-pc-") || host.startsWith("dl-")
                         !isThrottledOrig
                     }
-                    if (fast != null) return fast.second
+                    if (fast != null) return fast.third
                 }
-                return valid.first().second
+                return valid.first().third
             }
         }
         val streamQualities = data["qualities"] as? JsonArray
@@ -1165,11 +1262,16 @@ class FnMediaRepository(
                 val raw = (obj.str("url") ?: obj.str("play_url"))?.trim().orEmpty()
                 val u = StrmUrlSanitizer.sanitizeUrl(raw)
                 if (u.startsWith("http://", true) || u.startsWith("https://", true)) {
-                    return u
+                    val m3u8 = (obj["is_m3u8"] as? JsonPrimitive)?.booleanOrNull
+                        ?: u.contains(".m3u8", ignoreCase = true)
+                    return PickedDirectLink(url = u, qualityIndex = 0, isM3u8 = m3u8)
                 }
             }
         }
-        return extractDirectLinkFromPlayInfo(data)?.let(StrmUrlSanitizer::sanitizeUrl)?.takeIf { it.isNotBlank() }
+        return extractDirectLinkFromPlayInfo(data)
+            ?.let(StrmUrlSanitizer::sanitizeUrl)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { u -> PickedDirectLink(url = u, qualityIndex = 0, isM3u8 = u.contains(".m3u8", ignoreCase = true)) }
     }
 
     private fun extractDirectLinkFromPlayInfo(infoObj: JsonObject): String? {
@@ -1196,6 +1298,9 @@ class FnMediaRepository(
         val isDirectExternal: Boolean = false,
         val transcodePlayLink: String = "",
         val fallbackNotice: String = "",
+        val mimeType: String? = null,
+        val transportTag: String = "nas",
+        val diagnosticDetail: String = "",
     )
 
     private data class FnStreamDirectLink(
@@ -1207,6 +1312,8 @@ class FnMediaRepository(
         val rawHeaders: Map<String, String> = emptyMap(),
         val cloudStorageType: Int = 0,
         val isM3u8: Boolean = false,
+        val qualityIndex: Int = 0,
+        val wpHeaderJson: String = "",
         val fileGuid: String = "",
         val videoGuid: String = "",
         val audioGuid: String = "",
@@ -1257,13 +1364,12 @@ class FnMediaRepository(
     }
 
     /**
-     * STRM / OpenList / 夸克等外部直链短超时预检与三级回退：
-     * 1) 使用 StrmResolver 轻量探测前 2KB，支持自签 HTTPS、.strm 嵌套解析、跨主机剥离飞牛私密头、
-     *    拦截 Alist/OpenList 假 200 JSON/HTML 报错、以及外网访问私网 IP 的 2.5s 快速失败；
-     * 2) 若 302 落点命中夸克 CDN 且非 M3U8，自动启用本地 10MiB×3 并发滑窗代理（支持 403/412 自动回源重跟 302）；
-     * 3) 若首次探活返回 401/403/410/412 或假 200 错误体，自动重调一次 /v/api/v1/stream 刷新直链再探；
-     * 4) 若外部直链不可用（典型：外网访问局域网 192.168.x.x:5255 OpenList STRM），依次探测飞牛 NAS /media/range 中转，
-     *    若 /media/range 仍不可达则自动三级回退飞牛服务端转码 HLS（POST /v/api/v1/play/play）。
+     * STRM / OpenList / 夸克等外部直链短超时预检与统一三级回退（对齐 Zerk-Play-2.0 + 保留 AniBox 增强）：
+     * 1) StrmResolver 轻探前 2KB：支持自签 HTTPS、.strm 嵌套解析、跨主机剥离私密头、假 200 JSON/HTML 拦截、私网快失败；
+     * 2) 夸克 CDN 命中时启动 10MiB×3 滑窗代理并执行前 16 字节容器魔数 selfCheck，自检不通过立即切 NAS 代理；
+     * 3) 401/403/410/412 或假 200 错误体自动重签一次 /v/api/v1/stream；
+     * 4) 二级回退：飞牛 NAS /media/range/{mediaGuid}?direct_link_quality_index=<idx> + X-Wp-Header（附带 #EXTM3U 嗅探）；
+     * 5) 三级极端兜底：仅当直连与 NAS media/range 均不可达时，自动调用 play/play 服务端转码；若仍失败输出 32 字节头诊断。
      */
     private suspend fun resolveExternalDirectOrFallback(
         session: FnSession,
@@ -1274,6 +1380,8 @@ class FnMediaRepository(
         initialHeaders: Map<String, String>,
         defaultStreamUrl: String,
         defaultHeaders: Map<String, String>,
+        nasFallbackUrl: String,
+        nasFallbackHeaders: Map<String, String>,
         isQuarkLike: Boolean,
     ): ResolvedPlayEndpoint = withContext(Dispatchers.IO) {
         fun wrapReachableTrace(
@@ -1281,33 +1389,46 @@ class FnMediaRepository(
             trace: StrmResolveTrace,
             knownM3u8: Boolean,
             knownQuark: Boolean,
-        ): ResolvedPlayEndpoint {
+        ): ResolvedPlayEndpoint? {
             val target = trace.finalUrl.ifBlank { entryUrl }
             val external = StrmResolver.isDifferentHost(defaultStreamUrl, target)
-            val hdrs = if (external) trace.resolvedHeaders else defaultHeaders
-            val isM3u8 = knownM3u8 || trace.isM3u8
+            val hdrs = if (external) trace.resolvedHeaders else nasFallbackHeaders
+            val isM3u8 = knownM3u8 || trace.isM3u8 || FnStreamRoutingPolicy.sniffHlsPrefix(trace.headBytes)
+            val mime = if (isM3u8) FnStreamRoutingPolicy.MIME_HLS else null
             val landedQuark = knownQuark || StrmUrlSanitizer.looksLikeQuarkUrl(target)
             if (landedQuark && !isM3u8 && trace.totalSize > 0L) {
                 val proxyTarget = target
                 val refreshOrigin = if (entryUrl != proxyTarget) entryUrl else null
-                QuarkRangeProxyServer.register(
+                val localUrl = QuarkRangeProxyServer.register(
                     targetUrl = proxyTarget,
                     headers = hdrs,
                     totalSize = trace.totalSize,
                     contentType = trace.contentType,
                     refreshUrl = refreshOrigin,
-                )?.let { localUrl ->
-                    return ResolvedPlayEndpoint(
-                        url = localUrl,
-                        headers = emptyMap(),
-                        isDirectExternal = true,
-                    )
+                )
+                if (localUrl != null) {
+                    val check = QuarkRangeProxyServer.selfCheck(localUrl)
+                    MobilePlayTracer.log("QuarkProxy", "selfCheck $check")
+                    if (check.startsWith("ok")) {
+                        return ResolvedPlayEndpoint(
+                            url = localUrl,
+                            headers = emptyMap(),
+                            isDirectExternal = true,
+                            mimeType = null,
+                            transportTag = "cdn+proxy",
+                        )
+                    }
+                    // 对齐 Zerk-Play：自检未通过说明 CDN 实际没有返回合法容器字节，注销代理并交由 NAS 中转接管
+                    QuarkRangeProxyServer.unregister(localUrl)
+                    return null
                 }
             }
             return ResolvedPlayEndpoint(
                 url = target,
                 headers = hdrs,
                 isDirectExternal = external,
+                mimeType = mime,
+                transportTag = if (external) "cdn" else "nas",
             )
         }
 
@@ -1322,15 +1443,15 @@ class FnMediaRepository(
         }
         MobilePlayTracer.log(
             "FnPlay",
-            "direct probe#1 ok=${firstTrace?.isReachableMedia} code=${firstTrace?.statusCode} size=${firstTrace?.totalSize} err=${firstTrace?.error} final=${MobilePlayTracer.briefUrl(firstTrace?.finalUrl.orEmpty())}",
+            "direct probe#1 ok=${firstTrace?.isReachableMedia} code=${firstTrace?.statusCode} size=${firstTrace?.totalSize} m3u8=${firstTrace?.isM3u8} err=${firstTrace?.error} final=${MobilePlayTracer.briefUrl(firstTrace?.finalUrl.orEmpty())}",
         )
         if (firstTrace != null && firstTrace.isReachableMedia) {
-            return@withContext wrapReachableTrace(
+            wrapReachableTrace(
                 entryUrl = initialUrl,
                 trace = firstTrace,
                 knownM3u8 = initial?.isM3u8 == true,
                 knownQuark = isQuarkLike,
-            )
+            )?.let { return@withContext it }
         }
 
         val shouldRefreshStream = firstTrace != null && (
@@ -1361,23 +1482,23 @@ class FnMediaRepository(
                     "direct probe#2 ok=${secondTrace?.isReachableMedia} code=${secondTrace?.statusCode} err=${secondTrace?.error} final=${MobilePlayTracer.briefUrl(secondTrace?.finalUrl.orEmpty())}",
                 )
                 if (secondTrace != null && secondTrace.isReachableMedia) {
-                    val refreshedQuark = refreshed.cloudStorageType == FN_CLOUD_TYPE_QUARK ||
+                    val refreshedQuark = refreshed.cloudStorageType == FnStreamRoutingPolicy.CLOUD_TYPE_QUARK ||
                         StrmUrlSanitizer.looksLikeQuarkUrl(refreshedUrl)
-                    return@withContext wrapReachableTrace(
+                    wrapReachableTrace(
                         entryUrl = refreshedUrl,
                         trace = secondTrace,
                         knownM3u8 = refreshed.isM3u8,
                         knownQuark = refreshedQuark,
-                    )
+                    )?.let { return@withContext it }
                 }
             }
         }
 
-        // 二级回退：探活飞牛 NAS /media/range 中转（同时验证 302 落点是否真正可达）
-        val nasTrace = withTimeoutOrNull(5_500L) {
+        // 二级回退（对齐 Zerk-Play）：探活飞牛 NAS /media/range?direct_link_quality_index=<idx> + X-Wp-Header（含 #EXTM3U 嗅探）
+        val nasTrace = withTimeoutOrNull(6_000L) {
             StrmResolver.resolve(
-                inputUrl = defaultStreamUrl,
-                headers = defaultHeaders,
+                inputUrl = nasFallbackUrl,
+                headers = nasFallbackHeaders,
                 originHostUrl = defaultStreamUrl,
                 preserveExternalHeaders = false,
                 fastTimeoutForDifferentPrivateHost = true,
@@ -1385,26 +1506,33 @@ class FnMediaRepository(
         }
         MobilePlayTracer.log(
             "FnPlay",
-            "direct fallback NAS /media/range ok=${nasTrace?.isReachableMedia} code=${nasTrace?.statusCode} ext=${nasTrace?.isExternalRedirect} err=${nasTrace?.error}",
+            "direct fallback NAS /media/range ok=${nasTrace?.isReachableMedia} code=${nasTrace?.statusCode} m3u8=${nasTrace?.isM3u8} ext=${nasTrace?.isExternalRedirect} err=${nasTrace?.error}",
         )
         if (nasTrace != null && nasTrace.isReachableMedia) {
             if (nasTrace.isExternalRedirect || nasTrace.isStrmText) {
-                return@withContext wrapReachableTrace(
-                    entryUrl = defaultStreamUrl,
+                wrapReachableTrace(
+                    entryUrl = nasFallbackUrl,
                     trace = nasTrace,
                     knownM3u8 = nasTrace.isM3u8,
                     knownQuark = false,
-                )
+                )?.let { return@withContext it.copy(fallbackNotice = "直链不可用，已自动切换飞牛中转播放") }
+            }
+            val nasMime = if (nasTrace.isM3u8 || FnStreamRoutingPolicy.sniffHlsPrefix(nasTrace.headBytes)) {
+                FnStreamRoutingPolicy.MIME_HLS
+            } else {
+                null
             }
             return@withContext ResolvedPlayEndpoint(
-                url = defaultStreamUrl,
-                headers = defaultHeaders,
+                url = nasFallbackUrl,
+                headers = nasFallbackHeaders,
                 isDirectExternal = false,
                 fallbackNotice = "直链不可用，已自动切换飞牛中转播放",
+                mimeType = nasMime,
+                transportTag = "nas",
             )
         }
 
-        // 三级回退：调用飞牛服务端转码/封装 HLS（NAS 本机拉取内网 OpenList/STRM 再推送手机端）
+        // 三级极端兜底：直连与 NAS media/range(X-Wp-Header) 均不可达时，最后尝试飞牛服务端转码 HLS
         val fGuid = initial?.fileGuid.orEmpty().ifBlank { mediaGuid }
         val vGuid = initial?.videoGuid.orEmpty().ifBlank { infoObj.str("video_guid").orEmpty() }
         val aGuid = initial?.audioGuid.orEmpty().ifBlank { infoObj.str("audio_guid").orEmpty() }
@@ -1425,31 +1553,50 @@ class FnMediaRepository(
                 headers = tc.headers,
                 isDirectExternal = false,
                 transcodePlayLink = tc.playLinkPath,
-                fallbackNotice = "直链当前不可达，已自动通过飞牛服务端转发播放",
+                fallbackNotice = "直链与飞牛中转均不可达，已自动回退服务端转码",
+                mimeType = FnStreamRoutingPolicy.MIME_HLS,
+                transportTag = "transcode",
             )
         }
 
-        MobilePlayTracer.log("FnPlay", "direct fallback play/play failed -> return NAS defaultStreamUrl")
+        val diag = FnStreamRoutingPolicy.formatHeadDiagnostic(
+            transportTag = if (nasTrace != null) "nas" else "cdn",
+            reason = nasTrace?.error ?: firstTrace?.error ?: "直链、飞牛中转与转码均不可用",
+            statusCode = nasTrace?.statusCode ?: firstTrace?.statusCode ?: 0,
+            contentType = nasTrace?.contentType ?: firstTrace?.contentType.orEmpty(),
+            mimeHint = null,
+            head = nasTrace?.headBytes ?: firstTrace?.headBytes ?: ByteArray(0),
+        )
+        MobilePlayTracer.log("FnPlay", "all fallbacks failed -> diag=$diag")
         ResolvedPlayEndpoint(
-            url = defaultStreamUrl,
-            headers = defaultHeaders,
+            url = nasFallbackUrl,
+            headers = nasFallbackHeaders,
             isDirectExternal = false,
+            transportTag = "nas",
+            diagnosticDetail = diag,
         )
     }
 
     /**
-     * 运行时兜底回退（当外部 STRM/网盘直链前置探活通过或跳过，但播放器实际开播双内核均失败时调用）：
-     * 优先尝试飞牛 NAS `/media/range` 中转（验证可达），不可达时自动创建飞牛服务端转码 HLS（携带当前续播进度）。
+     * 运行时阶梯兜底（对齐 Zerk-Play + 极端场景 play/play 最后兜底）：
+     * - 阶段 1（当前为 cdn / cdn+proxy / nas-m3u8）：优先切换飞牛 NAS media/range?direct_link_quality_index=<idx> + X-Wp-Header
+     *   并执行 64 字节 #EXTM3U 嗅探；若 NAS media/range 本身探活不通，直接顺延至阶段 2；
+     * - 阶段 2（当前已是 nas 中转或阶段 1 探活失败，且尚未进入 transcode）：自动回退调用一次飞牛服务端 play/play 转码；
+     * - 阶段 3（已在 transcode 仍失败）：返回 null，由调用方触发 32 字节头诊断并向用户展示完整原因。
      */
     suspend fun resolveRuntimeFallbackPlayInfo(
         session: FnSession,
         failedInfo: FnPlayInfo,
         resumeSec: Double,
     ): FnPlayInfo? = withContext(Dispatchers.IO) {
+        if (failedInfo.transcodePlayLink.isNotBlank() || failedInfo.transportTag == "transcode") {
+            return@withContext null
+        }
         val nasUrl = failedInfo.fallbackStreamUrl.trim()
         val nasHeaders = failedInfo.fallbackHeaders
-        if (nasUrl.isNotBlank() && nasUrl != failedInfo.streamUrl) {
-            val nasTrace = withTimeoutOrNull(5_000L) {
+        val canTryNas = failedInfo.transportTag != "nas" && nasUrl.isNotBlank() && nasUrl != failedInfo.streamUrl
+        if (canTryNas) {
+            val nasTrace = withTimeoutOrNull(6_000L) {
                 StrmResolver.resolve(
                     inputUrl = nasUrl,
                     headers = nasHeaders,
@@ -1460,14 +1607,21 @@ class FnMediaRepository(
             }
             MobilePlayTracer.log(
                 "FnPlay",
-                "runtime fallback NAS ok=${nasTrace?.isReachableMedia} code=${nasTrace?.statusCode} ext=${nasTrace?.isExternalRedirect} err=${nasTrace?.error}",
+                "runtime fallback NAS ok=${nasTrace?.isReachableMedia} code=${nasTrace?.statusCode} m3u8=${nasTrace?.isM3u8} ext=${nasTrace?.isExternalRedirect} err=${nasTrace?.error}",
             )
             if (nasTrace != null && nasTrace.isReachableMedia && !nasTrace.isExternalRedirect && !nasTrace.isStrmText) {
+                val nasMime = if (nasTrace.isM3u8 || FnStreamRoutingPolicy.sniffHlsPrefix(nasTrace.headBytes)) {
+                    FnStreamRoutingPolicy.MIME_HLS
+                } else {
+                    null
+                }
                 return@withContext failedInfo.copy(
                     streamUrl = nasUrl,
                     headers = nasHeaders,
                     resumeSec = resumeSec.coerceAtLeast(0.0),
                     isDirectExternal = false,
+                    mimeType = nasMime,
+                    transportTag = "nas",
                     fallbackNotice = "直链播放异常，已自动切换飞牛中转播放",
                 )
             }
@@ -1492,8 +1646,58 @@ class FnMediaRepository(
             resumeSec = resumeSec.coerceAtLeast(0.0),
             isDirectExternal = false,
             transcodePlayLink = tc.playLinkPath,
-            fallbackNotice = "直链播放异常，已自动通过飞牛服务端转发播放",
+            mimeType = FnStreamRoutingPolicy.MIME_HLS,
+            transportTag = "transcode",
+            fallbackNotice = "中转仍无法播放，已自动回退飞牛服务端转码",
         )
+    }
+
+    /** 极端场景：由用户在错误浮层手动触发一次飞牛服务端转码（play/play）兜底。 */
+    suspend fun requestManualTranscodePlayInfo(
+        session: FnSession,
+        currentInfo: FnPlayInfo,
+        resumeSec: Double,
+    ): Result<FnPlayInfo> = withContext(Dispatchers.IO) {
+        runCatching {
+            val fGuid = currentInfo.fileGuid.ifBlank { currentInfo.mediaGuid }
+            val tc = requestFallbackTranscodeStream(
+                session = session,
+                fileGuid = fGuid,
+                videoGuid = currentInfo.videoGuid,
+                audioGuid = currentInfo.audioGuid,
+                preferredResolution = currentInfo.fallbackTranscodeResolution,
+                preferredBitrateBps = currentInfo.fallbackTranscodeBitrateBps,
+                videoCodec = currentInfo.videoCodec,
+                startSec = resumeSec.coerceAtLeast(0.0),
+            ) ?: error("飞牛服务端转码会话创建失败（play/play 不可用）")
+            currentInfo.copy(
+                streamUrl = tc.url,
+                headers = tc.headers,
+                resumeSec = resumeSec.coerceAtLeast(0.0),
+                isDirectExternal = false,
+                transcodePlayLink = tc.playLinkPath,
+                mimeType = FnStreamRoutingPolicy.MIME_HLS,
+                transportTag = "transcode",
+                fallbackNotice = "已手动切换飞牛服务端转码",
+            )
+        }
+    }
+
+    /** 当全部回退仍失败时采集前 32 字节头诊断信息（对齐 Zerk-Play FnOsPlayback._fail / _inspectHead）。 */
+    suspend fun diagnosePlaybackFailure(
+        info: FnPlayInfo,
+        rawError: String,
+    ): String = withContext(Dispatchers.IO) {
+        val probed = withTimeoutOrNull(6_000L) {
+            StrmResolver.inspectHeadDiagnostic(
+                url = info.streamUrl,
+                headers = info.headers,
+                transportTag = info.transportTag,
+                mimeHint = info.mimeType,
+                reason = rawError,
+            )
+        }
+        probed ?: info.diagnosticDetail.ifBlank { "[${info.transportTag}] $rawError" }
     }
 
     /**
@@ -1795,12 +1999,10 @@ class FnMediaRepository(
             "/v/api/v1/stream cloudType=$cloudType vip=$cloudIsVip disabled=$cloudDisabled dlCount=${dlArr?.size ?: 0} hdrKeys=${(data["header"] as? JsonObject)?.keys}",
         )
         if (cloudDisabled) return null
-        val url = pickPreferredDirectLink(data, cloudType, cloudIsVip) ?: return null
-        val isM3u8 = dlArr?.firstOrNull { el ->
-            val obj = el as? JsonObject ?: return@firstOrNull false
-            (obj.str("url") ?: obj.str("play_url")) == url
-        }?.let { (it as? JsonObject)?.get("is_m3u8") as? JsonPrimitive }?.booleanOrNull
-            ?: url.contains(".m3u8", ignoreCase = true)
+        val picked = pickPreferredDirectLink(data, cloudType, cloudIsVip) ?: return null
+        val url = picked.url
+        val isM3u8 = picked.isM3u8
+        val wpHeaderJson = (data["header"] as? JsonObject)?.toString()?.takeIf { it != "{}" }.orEmpty()
         val fileGuid = (data["file_stream"] as? JsonObject)?.str("guid").orEmpty()
         val videoObj = data["video_stream"] as? JsonObject
         val videoGuid = videoObj?.str("guid").orEmpty()
@@ -1847,6 +2049,8 @@ class FnMediaRepository(
             rawHeaders = rawHeaders,
             cloudStorageType = cloudType,
             isM3u8 = isM3u8,
+            qualityIndex = picked.qualityIndex,
+            wpHeaderJson = wpHeaderJson,
             fileGuid = fileGuid,
             videoGuid = videoGuid,
             audioGuid = audioGuid,

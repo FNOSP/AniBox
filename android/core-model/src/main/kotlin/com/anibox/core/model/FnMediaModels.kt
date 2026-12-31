@@ -129,6 +129,12 @@ data class FnPlayInfo(
     val fallbackTranscodeBitrateBps: Long = 0L,
     val videoCodec: String = "",
     val fallbackNotice: String = "",
+    val mimeType: String? = null,
+    val transportTag: String = "nas",
+    val cloudStorageType: Int = 0,
+    val directQualityIndex: Int = 0,
+    val wpHeaderJson: String = "",
+    val diagnosticDetail: String = "",
 )
 
 @Serializable

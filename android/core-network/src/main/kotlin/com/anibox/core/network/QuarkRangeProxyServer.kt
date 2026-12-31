@@ -146,6 +146,38 @@ internal object QuarkRangeProxyServer {
         return localUrl
     }
 
+    fun unregister(localUrl: String) {
+        val id = localUrl.substringAfter("/s/", "").substringBefore('?')
+        if (id.isNotBlank()) {
+            sessions.remove(id)
+        }
+    }
+
+    /**
+     * 回环前 16 字节容器魔数自检（对齐 Zerk-Play QuarkCdnProxy.selfCheck）：
+     * 在把本地代理 URL 交给播放器之前确认首包确实是合法音视频容器字节，
+     * 若 CDN 返回错误页/JSON/空响应则立即注销并交由调用方回退飞牛 NAS 中转。
+     */
+    fun selfCheck(localUrl: String): String {
+        if (localUrl.isBlank()) return "bad empty url"
+        return runCatching {
+            val req = Request.Builder()
+                .url(localUrl)
+                .get()
+                .header("Range", "bytes=0-15")
+                .header("Accept-Encoding", "identity")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val head = resp.body?.bytes()?.let { if (it.size > 16) it.copyOf(16) else it } ?: ByteArray(0)
+                val ok = resp.isSuccessful && FnStreamRoutingPolicy.looksLikeMediaContainer(head)
+                val hex = head.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+                "${if (ok) "ok" else "bad"} http=${resp.code} ctype=${resp.header("Content-Type").orEmpty()} head=$hex"
+            }
+        }.getOrElse { e ->
+            "error ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
     private fun normalizeCdnHeaders(headers: Map<String, String>): Map<String, String> = buildMap {
         headers.forEach { (k, v) ->
             val name = k.trim()

@@ -55,15 +55,17 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
     isBuffering: Boolean,
     statusText: String?,
     showSwitchRoute: Boolean,
+    showManualTranscode: Boolean = false,
     onBack: () -> Unit,
     onSwitchRoute: () -> Unit,
+    onManualTranscode: () -> Unit = {},
     onRetry: () -> Unit,
 ) {
     if (!isInPipMode && activeError != null && !isLoading && !isBuffering) {
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(horizontal = 32.dp)
+                .padding(horizontal = 28.dp)
                 .mpvGlassPanel(cornerRadius = 18.dp, baseColor = Color(0xCC17181C))
                 .padding(horizontal = 22.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -72,18 +74,19 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
             Text(
                 text = activeError,
                 color = Color.White,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
                 fontWeight = FontWeight.Medium,
-                maxLines = 3,
+                maxLines = 6,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(Color.White.copy(alpha = 0.16f))
                         .clickable(onClick = onBack)
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
                         text = "返回",
@@ -98,7 +101,7 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
                             .clip(RoundedCornerShape(999.dp))
                             .background(Color(0xFF2E6BE6))
                             .clickable(onClick = onSwitchRoute)
-                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
                         Text(
                             text = "切换线路",
@@ -108,12 +111,28 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
                         )
                     }
                 }
+                if (showManualTranscode) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.20f))
+                            .clickable(onClick = onManualTranscode)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = "服务端转码",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(Color.White)
                         .clickable(onClick = onRetry)
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
                         text = "重试",

@@ -21,6 +21,7 @@ data class StrmResolveTrace(
     val isM3u8: Boolean = false,
     val isReachableMedia: Boolean = false,
     val resolvedHeaders: Map<String, String> = emptyMap(),
+    val headBytes: ByteArray = ByteArray(0),
 )
 
 /**
@@ -119,6 +120,7 @@ object StrmResolver {
         var detectedM3u8 = false
         var reachableMedia = false
         var resolvedHeaders: Map<String, String> = emptyMap()
+        var capturedHead: ByteArray = ByteArray(0)
         var payloadError: String? = null
 
         runCatching {
@@ -173,8 +175,10 @@ object StrmResolver {
                     // 读取最多 MAX_PROBE_BYTES 样本后立刻取消连接，防止 200 OK 整文件拉流
                     val sample = readUpTo(resp.body?.byteStream(), MAX_PROBE_BYTES)
                     runCatching { call.cancel() }
+                    capturedHead = if (sample.size > 32) sample.copyOf(32) else sample
 
-                    val isM3u8Now = StrmUrlSanitizer.looksLikeM3u8(current, lastType, sample)
+                    val isM3u8Now = StrmUrlSanitizer.looksLikeM3u8(current, lastType, sample) ||
+                        FnStreamRoutingPolicy.sniffHlsPrefix(sample)
                     val isTextLike = lastType.startsWith("text/", ignoreCase = true) ||
                         looksLikeStrmUrl(current)
 
@@ -250,6 +254,87 @@ object StrmResolver {
             isM3u8 = detectedM3u8,
             isReachableMedia = reachableMedia && finalErr == null,
             resolvedHeaders = resolvedHeaders,
+            headBytes = capturedHead,
+        )
+    }
+
+    /**
+     * 64 字节轻嗅探（对齐 Zerk-Play FnOsPlayback._sniffMime）：
+     * 当飞牛 media/range 或无扩展名链接实际返回 #EXTM3U 播放列表时，显式返回 application/x-mpegURL，
+     * 防止 Android Media3 因缺少 .m3u8 后缀按 progressive 解析报 PARSING_CONTAINER_UNSUPPORTED。
+     */
+    suspend fun sniffMimeType(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+    ): String? = withContext(Dispatchers.IO) {
+        if (url.isBlank()) return@withContext null
+        runCatching {
+            val trace = resolve(
+                inputUrl = url,
+                headers = headers,
+                originHostUrl = url,
+                preserveExternalHeaders = true,
+                fastTimeoutForDifferentPrivateHost = true,
+            )
+            if (trace.isM3u8 || FnStreamRoutingPolicy.sniffHlsPrefix(trace.headBytes)) {
+                FnStreamRoutingPolicy.MIME_HLS
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * 失败头诊断（对齐 Zerk-Play FnOsPlayback._inspectHead）：
+     * 重放一次 Range: bytes=0-31 轻请求，收集 HTTP 状态码、Content-Type 与前 32 字节 Hex/ASCII。
+     */
+    suspend fun inspectHeadDiagnostic(
+        url: String,
+        headers: Map<String, String>,
+        transportTag: String,
+        mimeHint: String?,
+        reason: String? = null,
+    ): String = withContext(Dispatchers.IO) {
+        if (url.isBlank()) {
+            return@withContext FnStreamRoutingPolicy.formatHeadDiagnostic(
+                transportTag = transportTag,
+                reason = reason ?: "播放地址为空",
+                statusCode = 0,
+                contentType = "",
+                mimeHint = mimeHint,
+                head = ByteArray(0),
+            )
+        }
+        val trace = runCatching {
+            resolve(
+                inputUrl = url,
+                headers = headers,
+                originHostUrl = url,
+                preserveExternalHeaders = true,
+                fastTimeoutForDifferentPrivateHost = true,
+            )
+        }.getOrNull()
+        if (trace == null) {
+            return@withContext FnStreamRoutingPolicy.formatHeadDiagnostic(
+                transportTag = transportTag,
+                reason = reason ?: "探针请求异常",
+                statusCode = 0,
+                contentType = "",
+                mimeHint = mimeHint,
+                head = ByteArray(0),
+            )
+        }
+        val combinedReason = listOfNotNull(
+            reason?.takeIf { it.isNotBlank() },
+            trace.error?.takeIf { it.isNotBlank() && it != reason },
+        ).joinToString(" / ")
+        FnStreamRoutingPolicy.formatHeadDiagnostic(
+            transportTag = transportTag,
+            reason = combinedReason.ifBlank { null },
+            statusCode = trace.statusCode,
+            contentType = trace.contentType,
+            mimeHint = mimeHint,
+            head = trace.headBytes,
         )
     }
 

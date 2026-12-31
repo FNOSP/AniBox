@@ -288,6 +288,7 @@ fun FullPlayerScreen(
     var loadedMediaKey by remember { mutableStateOf<String?>(null) }
     var runtimeFallbackTriedKey by remember { mutableStateOf<String?>(null) }
     var runtimeFallbackInProgress by remember { mutableStateOf(false) }
+    var diagnosticErrorText by remember { mutableStateOf<String?>(null) }
     var manualShaderTouched by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
     // null = 跟随「播放时自动横屏」设置与视频宽高比自动匹配，true = 手动竖屏，false = 手动横屏
@@ -618,6 +619,7 @@ fun FullPlayerScreen(
         loadedMediaKey = null
         runtimeFallbackTriedKey = null
         runtimeFallbackInProgress = false
+        diagnosticErrorText = null
         nasSubtitlesLoadedForKey = null
         audioRestoredForKey = null
         subtitleAppliedForKey = null
@@ -801,6 +803,7 @@ fun FullPlayerScreen(
                         referer = customReferer,
                         initialShader = targetInitialShader,
                         hdrHint = activeVerHdr,
+                        mimeType = info.mimeType,
                     )
                 )
             }
@@ -1509,67 +1512,100 @@ fun FullPlayerScreen(
             )
         }
 
-        // 外部 STRM / 网盘直链运行时兜底：若前置探活通过或跳过、但双内核实际开播仍失败，自动尝试一次飞牛 NAS 中转或服务端转码
-        LaunchedEffect(state.error, activePlayInfo?.itemGuid, activePlayInfo?.streamUrl, loadedMediaKey) {
-            val err = state.error ?: return@LaunchedEffect
+        // 外部 STRM / 网盘直链运行时阶梯兜底（对齐 Zerk-Play + 极端 play/play 兜底 + 32 字节诊断）：
+        // 1) 直连失败 → 自动切飞牛 NAS media/range?direct_link_quality_index + X-Wp-Header（带 #EXTM3U 嗅探）；
+        // 2) NAS 中转仍失败 → 自动切飞牛服务端 play/play 转码兜底；
+        // 3) 全部自动回退均失败 → 采集前 32 字节头诊断详情直接提示给用户。
+        LaunchedEffect(state.error, activePlayInfo?.itemGuid, activePlayInfo?.streamUrl, activePlayInfo?.transportTag, loadedMediaKey) {
+            val err = state.error ?: run {
+                diagnosticErrorText = null
+                return@LaunchedEffect
+            }
             if (loadErrorText != null || activeDirectRequest != null || isExiting) return@LaunchedEffect
             val activeSession = session ?: return@LaunchedEffect
             val activeRepo = repository ?: return@LaunchedEffect
             val info = activePlayInfo ?: return@LaunchedEffect
-            if (!info.isDirectExternal || info.isLive) return@LaunchedEffect
-            val attemptKey = "${loadedMediaKey.orEmpty()}|${info.mediaGuid}|${info.streamUrl}"
+            if (info.isLive) return@LaunchedEffect
+            val attemptKey = "${loadedMediaKey.orEmpty()}|${info.mediaGuid}|${info.transportTag}|${info.streamUrl}"
             if (runtimeFallbackTriedKey == attemptKey) return@LaunchedEffect
             runtimeFallbackTriedKey = attemptKey
-            runtimeFallbackInProgress = true
-            statusText = "直链播放异常，正在自动切换飞牛中转..."
-            val resumeSec = controller.currentPositionSec.takeIf { it > 0.5 } ?: info.resumeSec
-            Log.w("AniBoxPlay", "External direct playback failed ($err), trying NAS/transcode runtime fallback @${resumeSec}s")
-            val fallbackInfo = runCatching {
-                activeRepo.resolveRuntimeFallbackPlayInfo(activeSession, info, resumeSec)
+
+            val canAutoFallback = info.transcodePlayLink.isBlank() &&
+                info.transportTag != "transcode" &&
+                (info.isDirectExternal || info.cloudStorageType != 0)
+            if (canAutoFallback) {
+                runtimeFallbackInProgress = true
+                statusText = if (info.transportTag == "nas") {
+                    "中转播放异常，正在自动回退服务端转码..."
+                } else {
+                    "直链播放异常，正在自动切换飞牛中转..."
+                }
+                val resumeSec = controller.currentPositionSec.takeIf { it > 0.5 } ?: info.resumeSec
+                Log.w("AniBoxPlay", "Playback failed [${info.transportTag}] ($err), trying runtime fallback @${resumeSec}s")
+                val fallbackInfo = runCatching {
+                    activeRepo.resolveRuntimeFallbackPlayInfo(activeSession, info, resumeSec)
+                }.getOrNull()
+                runtimeFallbackInProgress = false
+                if (fallbackInfo != null && fallbackInfo.streamUrl.isNotBlank() && !isExiting) {
+                    activePlayInfo = fallbackInfo
+                    diagnosticErrorText = null
+                    if (fallbackInfo.transcodePlayLink.isNotBlank()) {
+                        activeTranscodePlayLink = fallbackInfo.transcodePlayLink
+                    }
+                    statusText = null
+                    skipToast = fallbackInfo.fallbackNotice.ifBlank { "已自动切换飞牛中转播放" }
+                    val customUa = fallbackInfo.headers.entries
+                        .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                        ?.value
+                    val customReferer = fallbackInfo.headers.entries
+                        .firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                        ?.value
+                    val filteredHeaders = fallbackInfo.headers.filterKeys {
+                        !it.equals("User-Agent", ignoreCase = true) && !it.equals("Referer", ignoreCase = true)
+                    }
+                    controller.prepareForSwitch()
+                    controller.load(
+                        PlaybackRequest(
+                            url = fallbackInfo.streamUrl,
+                            title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
+                            startPositionSec = resumeSec,
+                            headers = filteredHeaders,
+                            userAgent = customUa,
+                            referer = customReferer,
+                            initialShader = state.shaderPreset,
+                            mimeType = fallbackInfo.mimeType,
+                        ),
+                        deferStartSeek = true,
+                    )
+                    return@LaunchedEffect
+                }
+                statusText = null
+            }
+            // 所有自动回退均不可行或失败 → 采集前 32 字节响应头诊断详情直接呈现给用户
+            val diag = runCatching {
+                activeRepo.diagnosePlaybackFailure(info, err)
             }.getOrNull()
-            runtimeFallbackInProgress = false
-            if (fallbackInfo != null && fallbackInfo.streamUrl.isNotBlank() && !isExiting) {
-                activePlayInfo = fallbackInfo
-                if (fallbackInfo.transcodePlayLink.isNotBlank()) {
-                    activeTranscodePlayLink = fallbackInfo.transcodePlayLink
-                }
-                statusText = null
-                skipToast = fallbackInfo.fallbackNotice.ifBlank { "已自动切换飞牛中转播放" }
-                val customUa = fallbackInfo.headers.entries
-                    .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
-                    ?.value
-                val customReferer = fallbackInfo.headers.entries
-                    .firstOrNull { it.key.equals("Referer", ignoreCase = true) }
-                    ?.value
-                val filteredHeaders = fallbackInfo.headers.filterKeys {
-                    !it.equals("User-Agent", ignoreCase = true) && !it.equals("Referer", ignoreCase = true)
-                }
-                controller.prepareForSwitch()
-                controller.load(
-                    PlaybackRequest(
-                        url = fallbackInfo.streamUrl,
-                        title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
-                        startPositionSec = resumeSec,
-                        headers = filteredHeaders,
-                        userAgent = customUa,
-                        referer = customReferer,
-                        initialShader = state.shaderPreset,
-                    ),
-                    deferStartSeek = true,
-                )
-            } else {
-                statusText = null
+            if (!isExiting && !diag.isNullOrBlank()) {
+                diagnosticErrorText = diag
             }
         }
 
         // 4. 加载/缓冲/错误居中悬浮面板
+        val canShowManualTranscode = !runtimeFallbackInProgress &&
+            session != null &&
+            repository != null &&
+            activePlayInfo != null &&
+            activePlayInfo?.isLive != true &&
+            activePlayInfo?.transcodePlayLink.isNullOrBlank() &&
+            activePlayInfo?.transportTag != "transcode"
         PlayerCenterStatusOverlay(
             isInPipMode = isInPipMode,
-            activeError = if (runtimeFallbackInProgress) null else (loadErrorText ?: state.error),
+            activeError = if (runtimeFallbackInProgress) null else (loadErrorText ?: diagnosticErrorText ?: state.error),
             isLoading = state.isLoading || runtimeFallbackInProgress,
             isBuffering = state.isBuffering,
             statusText = statusText,
             showSwitchRoute = loadErrorIsNetwork && session != null,
+            showManualTranscode = canShowManualTranscode,
             onBack = {
                 controller.stop()
                 onBack()
@@ -1578,14 +1614,53 @@ fun FullPlayerScreen(
                 val switched = connectionManager?.switchToAlternate()
                 if (switched != null) {
                     loadErrorText = null
+                    diagnosticErrorText = null
                     loadErrorIsNetwork = false
                     retryTick++
                 } else {
                     showRouteConfig = true
                 }
             },
+            onManualTranscode = {
+                val activeSession = session ?: return@PlayerCenterStatusOverlay
+                val activeRepo = repository ?: return@PlayerCenterStatusOverlay
+                val info = activePlayInfo ?: return@PlayerCenterStatusOverlay
+                scope.launch {
+                    runtimeFallbackInProgress = true
+                    diagnosticErrorText = null
+                    loadErrorText = null
+                    statusText = "正在切换飞牛服务端转码..."
+                    val resumeSec = controller.currentPositionSec.takeIf { it > 0.5 } ?: info.resumeSec
+                    activeRepo.requestManualTranscodePlayInfo(activeSession, info, resumeSec)
+                        .onSuccess { tcInfo ->
+                            runtimeFallbackInProgress = false
+                            activePlayInfo = tcInfo
+                            activeTranscodePlayLink = tcInfo.transcodePlayLink
+                            statusText = null
+                            skipToast = tcInfo.fallbackNotice.ifBlank { "已切换飞牛服务端转码" }
+                            controller.prepareForSwitch()
+                            controller.load(
+                                PlaybackRequest(
+                                    url = tcInfo.streamUrl,
+                                    title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
+                                    startPositionSec = resumeSec,
+                                    headers = tcInfo.headers,
+                                    initialShader = state.shaderPreset,
+                                    mimeType = tcInfo.mimeType,
+                                ),
+                                deferStartSeek = true,
+                            )
+                        }
+                        .onFailure { err ->
+                            runtimeFallbackInProgress = false
+                            statusText = null
+                            diagnosticErrorText = "[transcode] ${err.message ?: "飞牛服务端转码不可用"}"
+                        }
+                }
+            },
             onRetry = {
                 loadErrorText = null
+                diagnosticErrorText = null
                 loadErrorIsNetwork = false
                 retryTick++
             },
@@ -2041,6 +2116,7 @@ fun FullPlayerScreen(
                                                 referer = customReferer,
                                                 initialShader = state.shaderPreset,
                                                 hdrHint = ver.hdr.takeIf { it.isNotBlank() },
+                                                mimeType = info.mimeType,
                                             ),
                                             deferStartSeek = true,
                                         )
@@ -2092,6 +2168,7 @@ fun FullPlayerScreen(
                                             userAgent = customUa,
                                             referer = customReferer,
                                             initialShader = state.shaderPreset,
+                                            mimeType = info.mimeType,
                                         )
                                     )
                                     skipToast = "已切换至原画"
@@ -2125,6 +2202,7 @@ fun FullPlayerScreen(
                                                 startPositionSec = resumePos,
                                                 headers = tc.headers,
                                                 initialShader = state.shaderPreset,
+                                                mimeType = com.anibox.core.network.FnStreamRoutingPolicy.MIME_HLS,
                                             )
                                         )
                                         skipToast = "已切换至 ${opt.label}"

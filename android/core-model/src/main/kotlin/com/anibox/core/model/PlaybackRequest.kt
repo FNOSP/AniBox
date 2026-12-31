@@ -19,4 +19,5 @@ data class PlaybackRequest(
     val hdrHint: String? = null,
     val isLive: Boolean = false,
     val preferDirectEngine: Boolean = false,
+    val mimeType: String? = null,
 )

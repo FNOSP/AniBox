@@ -313,12 +313,9 @@ class ExoPlayerEngine(
 
     private fun ensurePlayer(request: PlaybackRequest): ExoPlayer {
         // 每次根据当前请求的 headers 重建 httpDataSourceFactory，防止不同源的鉴权头互相污染；
-        // 外链无自定义 UA 时改用标准浏览器 UA，避免采集站 HLS CDN 拦截非浏览器客户端。
-        val defaultUa = if (request.headers.isEmpty()) {
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-        } else {
-            "AniBox-Mobile/1.0"
-        }
+        // 对齐 Zerk-Play：默认 UA 统一采用标准浏览器 UA，绝不用非浏览器 UA 覆盖网盘/STRM 签名身份。
+        val defaultUa =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
         val ua = request.userAgent?.takeIf { it.isNotBlank() } ?: defaultUa
         val httpProps = buildMap {
             request.headers.forEach { (k, v) ->
@@ -452,7 +449,10 @@ class ExoPlayerEngine(
             val p = ensurePlayer(request)
             val mediaItemBuilder = MediaItem.Builder()
                 .setUri(Uri.parse(request.url))
-            if (request.url.contains(".m3u8", ignoreCase = true)) {
+            val explicitMime = request.mimeType?.trim()?.takeIf { it.isNotEmpty() }
+            if (explicitMime != null) {
+                mediaItemBuilder.setMimeType(explicitMime)
+            } else if (request.url.contains(".m3u8", ignoreCase = true)) {
                 mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
             }
             val subConfigs = request.subtitlePaths.mapNotNull { path ->

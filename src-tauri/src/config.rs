@@ -813,8 +813,11 @@ fn skin_conf_value(_skin: &str) -> &'static str {
 
 /// [lc-2003] 写皮肤开关（幂等的单次覆盖写）。抽出来便于单测双向锚定。
 fn write_skin_conf(opts: &std::path::Path, want: &str) {
-    let _ = std::fs::write(opts.join("anibox_skin.conf"), format!("skin={want}
-"));
+    if let Err(e) = std::fs::write(opts.join("anibox_skin.conf"), format!("skin={want}\n")) {
+        crate::libmpv::trace(&format!(
+            "[lc-2003] 写入 anibox_skin.conf 失败（已由命令行 anibox_skin 兜底）: {e}"
+        ));
+    }
 }
 
 

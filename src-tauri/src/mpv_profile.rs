@@ -439,6 +439,28 @@ pub fn build_mpv_profile_args(tier: MpvRenderTier, glass_blur_enabled: bool) -> 
     args
 }
 
+/// 随包 mpv（clear 透明悬浮皮肤）核心交互与皮肤门控命令行兜底参数。
+///
+/// 原因：命令行 `--script-opts-append` 优先级（flags=8）高于 `script-opts/*.conf`（flags=4）：
+///   1) 下发 `anibox_skin=clear`：即使安装目录只读或 `anibox_skin.conf` 写入失败，`modernz` /
+///      `uosc` / `uosc_danmaku` / `anibox_subtitle` 仍能一致识别 `clear` 皮肤，杜绝双 UI 全灭；
+///   2) 强制锁定 `deadzonesize=0.0`、`windowcontrols_independent=no` 与顶/底栏可见项：
+///      彻底免疫老版本或商店版 `<AppData>/mpv-portable-config/script-opts/modernz.conf`
+///      残留 `deadzonesize=1.0` / `windowcontrols_independent=yes` 导致的「鼠标在画面晃动呼不出
+///      导航条、弹幕、返回和关闭 ✗」。
+pub fn build_modernz_guard_args() -> Vec<String> {
+    vec![
+        "--script-opts-append=anibox_skin=clear".into(),
+        "--script-opts-append=modernz-deadzonesize=0.0".into(),
+        "--script-opts-append=modernz-windowcontrols_independent=no".into(),
+        "--script-opts-append=modernz-window_top_bar=auto".into(),
+        "--script-opts-append=modernz-window_controls=yes".into(),
+        "--script-opts-append=modernz-showwindowed=yes".into(),
+        "--script-opts-append=modernz-showfullscreen=yes".into(),
+        "--script-opts-append=modernz-visibility=auto".into(),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,5 +563,15 @@ mod tests {
         assert!(args.contains(&"--script-opts-append=thumbz-storyboard=0".to_string()));
         assert!(args.contains(&"--script-opts-append=modernz-glass_blur=no".to_string()));
         assert!(args.contains(&"--script-opts-append=fntv_format_badge-crop_detect=no".to_string()));
+    }
+
+    #[test]
+    fn modernz_guard_args_override_legacy_deadzone_and_skin_gate() {
+        let args = build_modernz_guard_args();
+        assert!(args.contains(&"--script-opts-append=anibox_skin=clear".to_string()));
+        assert!(args.contains(&"--script-opts-append=modernz-deadzonesize=0.0".to_string()));
+        assert!(args.contains(&"--script-opts-append=modernz-windowcontrols_independent=no".to_string()));
+        assert!(args.contains(&"--script-opts-append=modernz-window_controls=yes".to_string()));
+        assert!(args.contains(&"--script-opts-append=modernz-visibility=auto".to_string()));
     }
 }

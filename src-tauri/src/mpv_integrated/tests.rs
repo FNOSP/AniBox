@@ -84,7 +84,30 @@ fn startup_args_use_16_9_geometry_and_keep_native_keepaspect() {
     assert!(!args.iter().any(|a| a.contains("no-keepaspect-window")));
     assert!(args.contains(&"--script-opts-append=anibox_integrated-enabled=yes".to_string()));
     assert!(args.contains(&"--geometry=1440x810+100+105".to_string()));
+    assert!(args.contains(&"--autofit-larger=94%x94%".to_string()));
     assert!(!args.iter().any(|a| a.contains("window-maximized")));
+}
+
+#[test]
+fn fit_within_area_scales_oversized_4k_and_portrait_proportionally() {
+    let wa = WinRect {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1040,
+    };
+    // 4K 16:9 在 1080p 工作区内等比收边，保证顶栏 ✗ 与底栏导航条不掉出屏幕
+    let (w4k, h4k) = WinRect::fit_within_area(3840, 2160, Some(wa));
+    assert!(w4k <= 1844 && h4k <= 999);
+    assert!((w4k as f64 / h4k as f64 - 16.0 / 9.0).abs() < 0.02);
+
+    // 9:16 竖屏（1080x1920）在 1080p 工作区内按高度等比收边
+    let (wv, hv) = WinRect::fit_within_area(1080, 1920, Some(wa));
+    assert!(wv <= 1844 && hv <= 999);
+    assert!((wv as f64 / hv as f64 - 9.0 / 16.0).abs() < 0.02);
+
+    // 正常尺寸不缩放
+    assert_eq!(WinRect::fit_within_area(1280, 720, Some(wa)), (1280, 720));
 }
 
 #[test]

@@ -419,7 +419,8 @@ pub async fn play_item(
         path.to_string_lossy().to_string()
     } else {
         let m3u8_path = std::env::temp_dir().join("anibox-play.m3u8");
-        let m3u8 = format!("#EXTM3U\n#EXTINF:-1,{}\n{}\n", display_title, direct_url);
+        let safe_title = display_title.replace(['\r', '\n'], " ");
+        let m3u8 = format!("#EXTM3U\n#EXTINF:-1,{}\n{}\n", safe_title, direct_url);
         std::fs::write(&m3u8_path, m3u8).map_err(|e| format!("写播放列表失败: {e}"))?;
         m3u8_path.to_string_lossy().to_string()
     };

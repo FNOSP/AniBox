@@ -71,6 +71,27 @@ impl WinRect {
         }
     }
 
+    /// 按工作区最大占比等比收边，保证 4K / 4:3 / 竖屏等片源绝不超出屏幕工作区
+    /// （防止顶栏右上角关闭 `✗` 或底栏导航条被撑到屏幕边缘外侧）。
+    pub fn fit_within_area(
+        width: i32,
+        height: i32,
+        clamp_area: Option<WinRect>,
+    ) -> (i32, i32) {
+        let mut w = width.max(200) as f64;
+        let mut h = height.max(160) as f64;
+        if let Some(area) = clamp_area.filter(|a| a.width() >= 200 && a.height() >= 160) {
+            let max_w = (area.width() as f64 * 0.96).max(200.0);
+            let max_h = (area.height() as f64 * 0.96).max(160.0);
+            if w > max_w || h > max_h {
+                let scale = (max_w / w).min(max_h / h);
+                w *= scale;
+                h *= scale;
+            }
+        }
+        ((w.round() as i32).max(200), (h.round() as i32).max(160))
+    }
+
     /// 转为 mpv `--geometry=WxH+X+Y` 字符串（正确处理副屏负坐标）。
     pub fn to_mpv_geometry(&self) -> String {
         let sx = if self.left >= 0 {
@@ -310,6 +331,9 @@ pub fn mpv_startup_args(snap: Option<WindowSnapshot>) -> Vec<String> {
         } else if s.rect.is_valid() {
             let play = compute_play_rect(s.rect, s.work_area);
             args.push(format!("--geometry={}", play.to_mpv_geometry()));
+            // 配合 keepaspect-window=yes：遇到 4K / 4:3 / 竖屏片源时限制自动适配不超过工作区 94%，
+            // 避免窗口被撑出屏幕导致右上角关闭 ✗ 与底栏导航条落出可见区。
+            args.push("--autofit-larger=94%x94%".to_string());
         }
     }
     args

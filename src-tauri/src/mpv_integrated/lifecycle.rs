@@ -288,13 +288,14 @@ pub(super) async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bo
                 win32::align_window_to_play_snapshot(mpv_hwnd, s, true);
                 win32::sync_round_corner(mpv_hwnd, true);
             } else {
-                // 取 mpv 此刻已被 keepaspect-window 贴合好的真实宽高，仅按主窗最新中心做对称居中
+                // 取 mpv 此刻已被 keepaspect-window 贴合好的真实宽高，超工作区时等比收边后按主窗最新中心居中
                 let live_mpv = win32::get_window_rect(mpv_hwnd).filter(|r| r.is_valid());
                 let fallback = compute_play_rect(s.rect, s.work_area);
-                let (w, h) = match live_mpv {
+                let (raw_w, raw_h) = match live_mpv {
                     Some(r) => (r.width(), r.height()),
                     None => (fallback.width(), fallback.height()),
                 };
+                let (w, h) = WinRect::fit_within_area(raw_w, raw_h, s.work_area);
                 let (cx, cy) = s.rect.center();
                 let target = WinRect::centered_at(cx, cy, w, h, s.work_area);
                 win32::place_normal_window(mpv_hwnd, target, true);

@@ -62,10 +62,17 @@ impl MpvSession {
 
         // 播放器皮肤已强制锁定为透明悬浮（clear），起播前同步写入 anibox_skin.conf 覆盖任何老残余
         crate::config::apply_player_skin(&app, crate::config::PLAYER_SKIN_LOCKED);
-        // [lc-2008/lc-2178] clear 属于 ModernGlass 家族：uosc 仍加载供 uosc_danmaku 菜单服务使用，
-        // 但全部可视元素禁用，由 modernz 以透明悬浮形态绘制控件。
+        // [lc-2008/lc-2178/lc-3170] 仅随包 mpv（含 MSIX 可写配置重定向）才禁用 uosc 可视元素并启用
+        // modernz 命令行护栏：外置 mpv-local 未必装有随包 modernz.lua，盲目传 uosc-disable_elements
+        // 会把用户外置 mpv 的导航条与顶栏关闭 ✗ 一起禁用成光秃秃无控件窗口。
         let cfg_now = app.state::<crate::AppState>().config.read().await.clone();
-        let modernz_skin = true;
+        let store_cfg_dir = crate::store_edition::mpv_config_dir_arg(&app);
+        let uses_bundled_mpv = store_cfg_dir.is_some()
+            || cfg_now.player_kind != "mpv-local"
+            || std::path::Path::new(mpv_path)
+                .parent()
+                .map(|p| p.join("portable_config").join("scripts").join("modernz.lua").is_file())
+                .unwrap_or(false);
         // [lc-2075] 玻璃模糊逃生开关：玻璃 shader 挂在 OUTPUT 上会引入全尺寸中间
         // pass，个别显卡/驱动呈现偏色（外部用户「画面发蓝」，uosc 皮肤不挂此
         // shader、无此现象，本机亦无法复现）。关掉即不挂载，渲染路径与 uosc 一致。
@@ -80,7 +87,7 @@ impl MpvSession {
         //   · tokio 的 child.id() 本来就能拿 PID，不需要 pwsh -PassThru。
         //   · 用 kill_on_drop(false)：mpv 要活过本次调用（会话常驻，播放/停止只切状态）。
         let log_path = std::env::temp_dir().join("anibox-mpv.log");
-        let args = [
+        let mut args = vec![
             format!("--input-ipc-server={}", path),
             "--idle=yes".to_string(),
             "--keep-open=yes".to_string(),
@@ -94,19 +101,19 @@ impl MpvSession {
             // 之前关掉是为了避免误拖，但用户反馈窗口无法移动，这里恢复默认行为。
             "--window-dragging=yes".to_string(),
             format!("--log-file={}", log_path.to_string_lossy()),
-            // [lc-2008/lc-2178] 玻璃/透明皮肤：uosc 只当菜单服务（全部可视元素禁用）
-            (if modernz_skin {
-                "--script-opts-append=uosc-disable_elements=top_bar,timeline,controls,volume,pause_indicator,buffering_indicator,window_border".to_string()
-            } else {
-                String::new()
-            }),
         ];
-        // [lc-1559] 启动即加载（可选）：命令行直接带 M3U8/URL ⇒ 无 idle 空窗，
-        // 不依赖 IPC（启动头几秒 IPC 命令会卡，见 lib.rs lc-1559 注释）。
-        let mut args = args.to_vec();
+        if uses_bundled_mpv {
+            // [lc-2008/lc-2178] 玻璃/透明皮肤：uosc 只当菜单服务（全部可视元素禁用）
+            args.push(
+                "--script-opts-append=uosc-disable_elements=top_bar,timeline,controls,volume,pause_indicator,buffering_indicator,window_border"
+                    .to_string(),
+            );
+            // [lc-3170] 命令行级皮肤门控 + modernz 核心热区/顶栏护栏（免疫旧 modernz.conf 残留与只读目录）
+            args.extend(crate::mpv_profile::build_modernz_guard_args());
+        }
         // [store/msix] MSIX 安装目录严格只读（C:\Program Files\WindowsApps\...），
         // 需显式将 mpv 配置目录指向可写的 <app_data_dir>/mpv-portable-config。
-        if let Some(cfg_dir) = crate::store_edition::mpv_config_dir_arg(&app) {
+        if let Some(cfg_dir) = store_cfg_dir {
             args.push(format!("--config-dir={}", cfg_dir.to_string_lossy()));
         }
         // [lc-2365] 续播存档固定放**应用数据目录**，不再用安装目录下的
@@ -135,6 +142,7 @@ impl MpvSession {
             args.extend(crate::mpv_integrated::mpv_startup_args(integrated_snap));
         } else if let Some(geo) = startup_geometry(&app, vertical) {
             args.push(geo);
+            args.push("--autofit-larger=94%x94%".to_string());
         }
         // [adaptive-profile] 硬件自适应渲染档位：按本机显卡/内存/CPU 及用户偏好生成覆盖参数
         // （命令行 flags=8 优先于 mpv.conf / mpv-user.conf 的 flags=4，确保低配机自动降级生效）。

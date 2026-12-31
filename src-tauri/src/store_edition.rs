@@ -192,10 +192,42 @@ fn copy_file_plain(src: &Path, dst: &Path) -> std::io::Result<u64> {
     std::io::copy(&mut reader, &mut writer)
 }
 
+/// 判断目标 `modernz.conf` 是否属于会阻断呼出底栏导航条与顶栏关闭 `✗` 的历史老配置
+/// （例如旧版 `deadzonesize=1.0` 仅贴底生效、`windowcontrols_independent=yes` 顶底分离）。
+fn is_legacy_blocking_modernz_conf(dst: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dst) else {
+        return false;
+    };
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            if key == "deadzonesize" && val.parse::<f64>().map(|n| n > 0.25).unwrap_or(false) {
+                return true;
+            }
+            if key == "windowcontrols_independent" && val.eq_ignore_ascii_case("yes") {
+                return true;
+            }
+            if (key == "window_controls" || key == "showwindowed" || key == "showfullscreen")
+                && val.eq_ignore_ascii_case("no")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// 递归同步随包 `portable_config` 到可写目录。
 ///
 /// 策略（兼顾升级更新与用户配置保留）：
-/// - `script-opts/` 下的 `.conf` 文件：**仅补缺失，不覆盖已有**（保留用户在设置面板写入的皮肤/RTX/弹幕/插帧选项）；
+/// - `script-opts/` 下的 `.conf` 文件：**默认仅补缺失，不覆盖已有**（保留用户 RTX/弹幕/插帧选项）；
+///   但 `modernz.conf` 若检测到历史阻塞性配置（如 `deadzonesize=1.0` / `windowcontrols_independent=yes`）
+///   或 `anibox_skin.conf` 偏离锁定皮肤，则自动迁移覆盖；
 /// - 其它随包资产（`mpv.conf`、`input.conf`、`scripts/`、`script-modules/`、`script-assets/`、`shaders/`、`fonts/`）：
 ///   **随版本覆盖更新**，确保 MSIX 升级后新版脚本与着色器立即生效。
 fn sync_tree(src: &Path, dst: &Path, preserve_existing: bool) -> Result<(), String> {
@@ -205,14 +237,20 @@ fn sync_tree(src: &Path, dst: &Path, preserve_existing: bool) -> Result<(), Stri
         .map_err(|e| format!("读取随包 mpv 配置目录失败（{}）: {e}", src.display()))?;
     for ent in rd.flatten() {
         let name = ent.file_name();
+        let name_str = name.to_string_lossy();
         let sp = ent.path();
         let dp = dst.join(&name);
-        let is_script_opts = name.to_string_lossy().eq_ignore_ascii_case("script-opts");
+        let is_script_opts = name_str.eq_ignore_ascii_case("script-opts");
         if sp.is_dir() {
             sync_tree(&sp, &dp, preserve_existing || is_script_opts)?;
         } else if sp.is_file() {
             if preserve_existing && dp.exists() {
-                continue;
+                let force_migrate = (name_str.eq_ignore_ascii_case("modernz.conf")
+                    && is_legacy_blocking_modernz_conf(&dp))
+                    || name_str.eq_ignore_ascii_case("anibox_skin.conf");
+                if !force_migrate {
+                    continue;
+                }
             }
             if let Some(parent) = dp.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -384,6 +422,48 @@ mod tests {
         assert!(is_writable_mpv_config_ready(&dst));
         assert_eq!(std::fs::read(&ro_file).unwrap(), b"font-bytes-v2");
         assert!(!std::fs::metadata(&ro_file).unwrap().permissions().readonly());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sync_migrates_legacy_blocking_modernz_conf_but_keeps_other_opts() {
+        let base = std::env::temp_dir().join(format!(
+            "anibox-store-sync-modernz-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("src");
+        let dst = base.join("dst");
+
+        std::fs::create_dir_all(src.join("script-opts")).unwrap();
+        std::fs::create_dir_all(dst.join("script-opts")).unwrap();
+        std::fs::write(src.join("mpv.conf"), "border=no\n").unwrap();
+        std::fs::write(
+            src.join("script-opts/modernz.conf"),
+            "deadzonesize=0.0\nwindowcontrols_independent=no\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("script-opts/fntv_rtx.conf"), "vsr=no\n").unwrap();
+
+        // 目标已有老版本阻塞配置 + 用户自定 RTX 配置
+        std::fs::write(dst.join("mpv.conf"), "border=no\n").unwrap();
+        std::fs::write(
+            dst.join("script-opts/modernz.conf"),
+            "deadzonesize=1.0\nwindowcontrols_independent=yes\n",
+        )
+        .unwrap();
+        std::fs::write(dst.join("script-opts/fntv_rtx.conf"), "vsr=yes\n").unwrap();
+
+        assert_eq!(sync_readonly_mpv_config(&src, &dst).unwrap(), true);
+        let migrated = std::fs::read_to_string(dst.join("script-opts/modernz.conf")).unwrap();
+        assert!(migrated.contains("deadzonesize=0.0"));
+        assert!(migrated.contains("windowcontrols_independent=no"));
+        // 其它用户 script-opts 原样保留
+        assert_eq!(
+            std::fs::read_to_string(dst.join("script-opts/fntv_rtx.conf")).unwrap(),
+            "vsr=yes\n"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -622,7 +622,8 @@ fun TvLoginScreen(
                             text = errorMsg.orEmpty(),
                             color = palette.danger,
                             fontSize = 12.sp,
-                            maxLines = 2,
+                            lineHeight = 16.sp,
+                            maxLines = 4,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }

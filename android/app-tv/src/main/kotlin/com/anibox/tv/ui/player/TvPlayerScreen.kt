@@ -692,6 +692,7 @@ fun TvPlayerScreen(
                 danmakuItems = partial.items
                 danmakuStatus = partial.statusText
             },
+            bypassCircuitBreaker = danmakuReloadTick > 0,
         )
         danmakuItems = outcome.items
         danmakuStatus = outcome.statusText

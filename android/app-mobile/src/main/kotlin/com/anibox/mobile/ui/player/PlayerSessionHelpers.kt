@@ -43,6 +43,21 @@ internal fun cleanSeriesQuery(raw: String): String {
         .trim()
 }
 
+internal fun extractEpisodeNumberFromTitle(raw: String): Int? {
+    val s = raw.trim()
+    if (s.isEmpty()) return null
+    val patterns = listOf(
+        Regex("第\\s*0*(\\d{1,4})\\s*[集话話]"),
+        Regex("S\\d{1,2}E0*(\\d{1,4})\\b", RegexOption.IGNORE_CASE),
+        Regex("\\bEP\\s*0*(\\d{1,4})\\b", RegexOption.IGNORE_CASE),
+    )
+    for (p in patterns) {
+        val num = p.find(s)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (num != null && num > 0) return num
+    }
+    return null
+}
+
 internal fun cleanEpisodeTitle(rawTitle: String, episodeNumber: Int): String {
     val clean = rawTitle.trim()
     if (clean.isBlank()) return ""

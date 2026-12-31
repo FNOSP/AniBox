@@ -168,11 +168,12 @@ internal fun BoxScope.AppOverlayHost(
                             seedItem = currentOverlay.seedItem,
                             refreshSignal = detailRefreshSignal,
                             onBack = { onRouteChange(currentOverlay.backTo) },
-                            onPlayGuid = { playGuid, epList, mediaGuid ->
+                            onPlayGuid = { playGuid, epList, mediaGuid, workTitle ->
                                 onRouteChange(
                                     AppRoute.Player(
                                         targetGuid = playGuid,
                                         episodes = epList,
+                                        initialSeriesTitle = workTitle,
                                         preferredMediaGuid = mediaGuid,
                                         backTo = currentOverlay,
                                     ),
@@ -273,6 +274,7 @@ internal fun BoxScope.AppOverlayHost(
                         repository = mediaRepository,
                         initialGuid = playerRoute.targetGuid,
                         initialEpisodes = playerRoute.episodes,
+                        initialSeriesTitle = playerRoute.initialSeriesTitle,
                         preferredMediaGuid = playerRoute.preferredMediaGuid,
                         fromStart = playerRoute.fromStart,
                         directRequest = playerRoute.directRequest,

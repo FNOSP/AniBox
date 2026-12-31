@@ -58,10 +58,12 @@ import com.anibox.core.network.DandanplayClient
 import com.anibox.core.network.DandanplayEpisodeCandidate
 import com.anibox.core.network.DandanplayMatchResult
 import com.anibox.mobile.ui.profile.DanmakuSourceStore
+import com.anibox.mobile.ui.profile.NasServiceStore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -104,7 +106,16 @@ fun PlayerDanmakuSheetContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val enabledCustomSources = remember(context) {
-        DanmakuSourceStore(context).load().customSources.filter { it.enabled && it.baseUrl.isNotBlank() }
+        buildList {
+            NasServiceStore(context).effectiveDanmakuSource()?.let { add(it) }
+            DanmakuSourceStore(context).load().customSources
+                .filter { it.enabled && it.baseUrl.isNotBlank() }
+                .forEach { src ->
+                    if (none { it.baseUrl.trimEnd('/').equals(src.baseUrl.trimEnd('/'), ignoreCase = true) }) {
+                        add(src)
+                    }
+                }
+        }
     }
     var queryText by remember(defaultQuery) { mutableStateOf(defaultQuery) }
     var searching by remember { mutableStateOf(false) }
@@ -123,21 +134,25 @@ fun PlayerDanmakuSheetContent(
                 val merged = coroutineScope {
                     val customJobs = enabledCustomSources.map { src ->
                         async {
-                            runCatching {
-                                DandanplayClient(
-                                    appId = "",
-                                    appSecret = "",
-                                    baseUrl = src.baseUrl,
-                                    token = src.token,
-                                    sourceName = src.name,
-                                ).searchAnimes(q)
-                            }.getOrDefault(emptyList())
+                            withTimeoutOrNull(8_000L) {
+                                runCatching {
+                                    DandanplayClient(
+                                        appId = "",
+                                        appSecret = "",
+                                        baseUrl = src.baseUrl,
+                                        token = src.token,
+                                        sourceName = src.name,
+                                    ).searchAnimes(q)
+                                }.getOrDefault(emptyList())
+                            }.orEmpty()
                         }
                     }
                     val mainJob = async {
-                        runCatching { dandanplayClient.searchAnimes(q) }.getOrDefault(emptyList())
+                        withTimeoutOrNull(8_000L) {
+                            runCatching { dandanplayClient.searchAnimes(q) }.getOrDefault(emptyList())
+                        }.orEmpty()
                     }
-                    customJobs.awaitAll().flatten() + mainJob.await()
+                    mainJob.await() + customJobs.awaitAll().flatten()
                 }
                 candidates = merged
                 if (merged.isEmpty()) {

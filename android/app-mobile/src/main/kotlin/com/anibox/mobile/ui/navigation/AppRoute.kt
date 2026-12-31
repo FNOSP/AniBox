@@ -43,6 +43,7 @@ internal sealed interface AppRoute {
     data class Player(
         val targetGuid: String?,
         val episodes: List<FnEpisode> = emptyList(),
+        val initialSeriesTitle: String = "",
         val preferredMediaGuid: String? = null,
         val fromStart: Boolean = false,
         val directRequest: PlaybackRequest? = null,

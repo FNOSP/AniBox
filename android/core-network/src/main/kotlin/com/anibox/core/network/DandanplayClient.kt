@@ -3,24 +3,23 @@ package com.anibox.core.network
 import com.anibox.core.model.DanmakuItem
 import com.anibox.core.model.DanmakuMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
 import java.net.URLEncoder
 import java.security.MessageDigest
-import java.security.SecureRandom
-import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLContext
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
+import kotlin.coroutines.resume
 
 data class DandanplayEpisodeCandidate(
     val episodeId: Long,
@@ -78,15 +77,28 @@ class DandanplayClient(
             normalizedBaseUrl.startsWith("http://", true) || normalizedBaseUrl.startsWith("https://", true)
         }
 
+    private sealed interface SignedGetResult {
+        data class Success(val root: JsonObject) : SignedGetResult
+        data class EmptyOrClientError(val code: Int) : SignedGetResult
+        data class TransportOrServerError(val reason: String) : SignedGetResult
+    }
+
     suspend fun fetchDanmakuForEpisode(
         seriesTitle: String,
         episodeNumber: Int,
         seasonNumber: Int = 1,
+        bypassCircuitBreaker: Boolean = false,
     ): DandanplayMatchResult = withContext(Dispatchers.IO) {
         if (!isConfigured) {
             return@withContext DandanplayMatchResult(statusNote = "弹幕凭据未配置")
         }
-        val queries = buildSearchQueries(seriesTitle, seasonNumber)
+        if (!bypassCircuitBreaker && !isOfficialDandanplay && DanmakuSourceHealthGuard.isInCooldown(normalizedBaseUrl)) {
+            val reason = DanmakuSourceHealthGuard.lastFailureReason(normalizedBaseUrl).orEmpty()
+            return@withContext DandanplayMatchResult(
+                statusNote = if (reason.isNotBlank()) "自建源暂不可用（$reason）" else "自建源暂不可用",
+            )
+        }
+        val queries = buildSearchQueries(seriesTitle, seasonNumber).take(MAX_AUTO_SEARCH_QUERIES)
         if (queries.isEmpty()) {
             return@withContext DandanplayMatchResult(statusNote = "缺少作品名")
         }
@@ -96,9 +108,36 @@ class DandanplayClient(
         var fetchAttempts = 0
 
         for (q in queries) {
-            val encoded = URLEncoder.encode(q, "UTF-8")
-            val root = signedGet("/api/v2/search/episodes", "anime=$encoded") ?: continue
-            val animes = root["animes"] as? JsonArray ?: continue
+            val cachedAnimes = if (!bypassCircuitBreaker) {
+                DanmakuMemoryCache.getSearchAnimes(normalizedBaseUrl, q)
+            } else {
+                null
+            }
+            val animes = if (cachedAnimes != null) {
+                cachedAnimes
+            } else {
+                val encoded = URLEncoder.encode(q, "UTF-8")
+                val searchRes = signedGetResult(
+                    path = "/api/v2/search/episodes",
+                    query = "anime=$encoded",
+                    readTimeoutSec = SEARCH_READ_TIMEOUT_SEC,
+                )
+                val root = when (searchRes) {
+                    is SignedGetResult.Success -> searchRes.root
+                    is SignedGetResult.EmptyOrClientError -> continue
+                    is SignedGetResult.TransportOrServerError -> {
+                        // 服务端 5xx（如 502）或连接/读取超时时立刻短路放弃剩余变体词，避免串行撞墙拖垮几十秒
+                        return@withContext DandanplayMatchResult(
+                            statusNote = "弹幕源响应超时或异常（${searchRes.reason}）",
+                        )
+                    }
+                }
+                val fetched = root["animes"] as? JsonArray ?: continue
+                if (fetched.isNotEmpty()) {
+                    DanmakuMemoryCache.putSearchAnimes(normalizedBaseUrl, q, fetched)
+                }
+                fetched
+            }
             if (animes.isEmpty()) continue
 
             val rankedCandidates = pickRankedEpisodes(
@@ -112,15 +151,42 @@ class DandanplayClient(
                 if (epId <= 0L || !triedEpisodeIds.add(epId)) continue
                 if (fallbackMatch == null) fallbackMatch = cand
 
+                if (!bypassCircuitBreaker) {
+                    val cachedItems = DanmakuMemoryCache.getEpisodeComments(normalizedBaseUrl, epId)
+                    if (!cachedItems.isNullOrEmpty()) {
+                        return@withContext DandanplayMatchResult(
+                            animeTitle = animeTitle,
+                            episodeTitle = epTitle,
+                            episodeId = epId,
+                            items = cachedItems,
+                            statusNote = "已匹配 ${cachedItems.size} 条弹幕",
+                        )
+                    }
+                }
+
                 fetchAttempts++
-                val commentRoot = signedGet(
+                val commentRes = signedGetResult(
                     path = "/api/v2/comment/$epId",
                     query = "withRelated=true",
+                    readTimeoutSec = COMMENT_READ_TIMEOUT_SEC,
                 )
+                val commentRoot = when (commentRes) {
+                    is SignedGetResult.Success -> commentRes.root
+                    is SignedGetResult.EmptyOrClientError -> null
+                    is SignedGetResult.TransportOrServerError -> {
+                        return@withContext DandanplayMatchResult(
+                            animeTitle = animeTitle,
+                            episodeTitle = epTitle,
+                            episodeId = epId,
+                            statusNote = "弹幕拉取超时（${commentRes.reason}）",
+                        )
+                    }
+                }
                 val comments = commentRoot?.get("comments") as? JsonArray
                 if (comments != null && comments.isNotEmpty()) {
                     val items = parseComments(comments)
                     if (items.isNotEmpty()) {
+                        DanmakuMemoryCache.putEpisodeComments(normalizedBaseUrl, epId, items)
                         return@withContext DandanplayMatchResult(
                             animeTitle = animeTitle,
                             episodeTitle = epTitle,
@@ -130,9 +196,9 @@ class DandanplayClient(
                         )
                     }
                 }
-                if (fetchAttempts >= 4) break
+                if (fetchAttempts >= MAX_COMMENT_ATTEMPTS) break
             }
-            if (fetchAttempts >= 4) break
+            if (fetchAttempts >= MAX_COMMENT_ATTEMPTS) break
         }
 
         val best = fallbackMatch ?: return@withContext DandanplayMatchResult(statusNote = "未匹配到弹幕源")
@@ -150,7 +216,8 @@ class DandanplayClient(
         val q = keyword.trim()
         if (!isConfigured || q.isEmpty()) return@withContext emptyList()
         val encoded = URLEncoder.encode(q, "UTF-8")
-        val root = signedGet("/api/v2/search/episodes", "anime=$encoded") ?: return@withContext emptyList()
+        val root = signedGet("/api/v2/search/episodes", "anime=$encoded", readTimeoutSec = SEARCH_READ_TIMEOUT_SEC)
+            ?: return@withContext emptyList()
         val animes = root["animes"] as? JsonArray ?: return@withContext emptyList()
         animes.mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
@@ -191,6 +258,7 @@ class DandanplayClient(
         val commentRoot = signedGet(
             path = "/api/v2/comment/$episodeId",
             query = "withRelated=true",
+            readTimeoutSec = COMMENT_READ_TIMEOUT_SEC,
         ) ?: return@withContext DandanplayMatchResult(
             animeTitle = animeTitle,
             episodeTitle = episodeTitle,
@@ -217,7 +285,8 @@ class DandanplayClient(
         videoUrl: String,
         animeTitle: String = "",
         episodeTitle: String = "",
-        readTimeoutSec: Long = 30L,
+        readTimeoutSec: Long = 15L,
+        bypassCircuitBreaker: Boolean = false,
     ): DandanplayMatchResult = withContext(Dispatchers.IO) {
         val cleanUrl = videoUrl.trim()
         if (!isConfigured || isOfficialDandanplay || cleanUrl.isEmpty()) {
@@ -225,6 +294,13 @@ class DandanplayClient(
                 animeTitle = animeTitle,
                 episodeTitle = episodeTitle,
                 statusNote = "当前源不支持链接直拉",
+            )
+        }
+        if (!bypassCircuitBreaker && DanmakuSourceHealthGuard.isInCooldown(normalizedBaseUrl)) {
+            return@withContext DandanplayMatchResult(
+                animeTitle = animeTitle,
+                episodeTitle = episodeTitle,
+                statusNote = "自建源暂不可用",
             )
         }
         val encoded = URLEncoder.encode(cleanUrl, "UTF-8")
@@ -250,7 +326,24 @@ class DandanplayClient(
         )
     }
 
-    private fun signedGet(path: String, query: String, readTimeoutSec: Long? = null): JsonObject? {
+    private suspend fun signedGet(path: String, query: String, readTimeoutSec: Long? = null): JsonObject? {
+        return when (val res = signedGetResult(path, query, readTimeoutSec)) {
+            is SignedGetResult.Success -> res.root
+            else -> null
+        }
+    }
+
+    /**
+     * 协程可取消的异步 HTTP GET：
+     * - 通过 `call.enqueue` + `invokeOnCancellation { call.cancel() }` 保证外层 `withTimeoutOrNull`
+     *   或切集取消时毫秒级中断底层 socket，绝不遗留僵尸阻塞线程；
+     * - 区分 HTTP 5xx / 网络异常与普通空结果，驱动自建源短时熔断与查询短路。
+     */
+    private suspend fun signedGetResult(
+        path: String,
+        query: String,
+        readTimeoutSec: Long? = null,
+    ): SignedGetResult {
         val cleanToken = token.trim().trim('/')
         val effectiveBase = if (
             !isOfficialDandanplay &&
@@ -278,23 +371,77 @@ class DandanplayClient(
         }
         val req = rb.build()
         val client = if (readTimeoutSec != null && readTimeoutSec > 0L) {
-            http.newBuilder().readTimeout(readTimeoutSec, TimeUnit.SECONDS).build()
+            http.newBuilder()
+                .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
+                .callTimeout(readTimeoutSec + 4L, TimeUnit.SECONDS)
+                .build()
         } else {
             http
         }
-        return runCatching {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string().orEmpty()
-                if (body.isBlank()) null else json.parseToJsonElement(body).jsonObject
-            }
-        }.getOrNull()
+        return suspendCancellableCoroutine { cont ->
+            val call = client.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!cont.isActive) return
+                    val reason = e.javaClass.simpleName.ifBlank { "网络错误" }
+                    if (!isOfficialDandanplay && !call.isCanceled()) {
+                        DanmakuSourceHealthGuard.markUnhealthy(normalizedBaseUrl, reason)
+                    }
+                    cont.resume(SignedGetResult.TransportOrServerError(reason))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val outcome = try {
+                        response.use { resp ->
+                            val code = resp.code
+                            if (code >= 500) {
+                                if (!isOfficialDandanplay) {
+                                    DanmakuSourceHealthGuard.markUnhealthy(normalizedBaseUrl, "HTTP $code")
+                                }
+                                SignedGetResult.TransportOrServerError("HTTP $code")
+                            } else if (!resp.isSuccessful) {
+                                if (!isOfficialDandanplay) {
+                                    DanmakuSourceHealthGuard.markHealthy(normalizedBaseUrl)
+                                }
+                                SignedGetResult.EmptyOrClientError(code)
+                            } else {
+                                if (!isOfficialDandanplay) {
+                                    DanmakuSourceHealthGuard.markHealthy(normalizedBaseUrl)
+                                }
+                                val body = resp.body?.string().orEmpty()
+                                val parsed = if (body.isBlank()) {
+                                    null
+                                } else {
+                                    runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                                }
+                                if (parsed != null) {
+                                    SignedGetResult.Success(parsed)
+                                } else {
+                                    SignedGetResult.EmptyOrClientError(code)
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        val reason = e.javaClass.simpleName.ifBlank { "读取异常" }
+                        if (!isOfficialDandanplay && !call.isCanceled()) {
+                            DanmakuSourceHealthGuard.markUnhealthy(normalizedBaseUrl, reason)
+                        }
+                        SignedGetResult.TransportOrServerError(reason)
+                    }
+                    if (cont.isActive) {
+                        cont.resume(outcome)
+                    }
+                }
+            })
+        }
     }
 
     private fun buildHttpClient(): OkHttpClient {
         return SharedHttpClient.newInsecureBuilder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .readTimeout(COMMENT_READ_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .callTimeout(COMMENT_READ_TIMEOUT_SEC + 4L, TimeUnit.SECONDS)
             .build()
     }
 
@@ -336,7 +483,7 @@ class DandanplayClient(
             .trim()
     }
 
-    private fun pickRankedEpisodes(
+    private suspend fun pickRankedEpisodes(
         animes: JsonArray,
         queryTitle: String,
         episodeNumber: Int,
@@ -372,13 +519,24 @@ class DandanplayClient(
         }.sortedByDescending { it.second }
 
         val results = mutableListOf<Triple<String, String, Long>>()
-        for ((anime, _) in scoredAnimes.take(6)) {
+        var bangumiFallbacks = 0
+        for ((anime, _) in scoredAnimes.take(5)) {
             val animeTitle = anime["animeTitle"]?.jsonPrimitive?.content.orEmpty()
             val animeId = anime["animeId"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
             var eps = anime["episodes"] as? JsonArray
-            // 自建源或部分条目在 search/episodes 中仅返回基础信息、无分集列表时，兜底拉取 /api/v2/bangumi/{animeId}
-            if ((eps == null || eps.isEmpty()) && animeId > 0L) {
-                val bangumiRoot = signedGet("/api/v2/bangumi/$animeId", "")
+            // 自建源或部分条目在 search/episodes 中仅返回基础信息、无分集列表时，最多兜底补查 2 部，避免 6 次串行请求放大
+            if ((eps == null || eps.isEmpty()) && animeId > 0L && bangumiFallbacks < MAX_BANGUMI_FALLBACKS) {
+                bangumiFallbacks++
+                val bangumiRes = signedGetResult(
+                    path = "/api/v2/bangumi/$animeId",
+                    query = "",
+                    readTimeoutSec = SEARCH_READ_TIMEOUT_SEC,
+                )
+                val bangumiRoot = when (bangumiRes) {
+                    is SignedGetResult.Success -> bangumiRes.root
+                    is SignedGetResult.TransportOrServerError -> break
+                    else -> null
+                }
                 val bangumiObj = bangumiRoot?.get("bangumi") as? JsonObject
                 eps = bangumiObj?.get("episodes") as? JsonArray
             }
@@ -455,5 +613,14 @@ class DandanplayClient(
         }
         list.sortBy { it.timeSec }
         return list
+    }
+
+    private companion object {
+        const val CONNECT_TIMEOUT_SEC = 5L
+        const val SEARCH_READ_TIMEOUT_SEC = 8L
+        const val COMMENT_READ_TIMEOUT_SEC = 12L
+        const val MAX_AUTO_SEARCH_QUERIES = 3
+        const val MAX_BANGUMI_FALLBACKS = 2
+        const val MAX_COMMENT_ATTEMPTS = 3
     }
 }

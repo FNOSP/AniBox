@@ -135,6 +135,7 @@ fun FullPlayerScreen(
     repository: FnMediaRepository? = null,
     initialGuid: String? = null,
     initialEpisodes: List<FnEpisode> = emptyList(),
+    initialSeriesTitle: String = "",
     preferredMediaGuid: String? = null,
     fromStart: Boolean = false,
     directRequest: PlaybackRequest? = null,
@@ -212,9 +213,25 @@ fun FullPlayerScreen(
             if (onlineEpisodesMapped.isNotEmpty()) onlineEpisodesMapped else initialEpisodes,
         )
     }
-    var seriesTitle by remember { mutableStateOf("") }
-    var activeSeasonNum by remember { mutableIntStateOf(1) }
-    var activeEpisodeNum by remember { mutableIntStateOf(1) }
+    var seriesTitle by remember(initialSeriesTitle, onlinePlayContext) {
+        mutableStateOf(
+            initialSeriesTitle.ifBlank { onlinePlayContext?.workTitle.orEmpty() },
+        )
+    }
+    var activeSeasonNum by remember(initialGuid, initialEpisodes) {
+        val hit = initialEpisodes.firstOrNull { it.guid == initialGuid }
+        mutableIntStateOf(hit?.seasonNumber?.coerceAtLeast(1) ?: 1)
+    }
+    var activeEpisodeNum by remember(initialGuid, initialEpisodes, onlinePlayContext) {
+        val initEp = when {
+            onlinePlayContext != null -> (onlinePlayContext.currentIndex + 1).coerceAtLeast(1)
+            initialEpisodes.isNotEmpty() ->
+                initialEpisodes.firstOrNull { it.guid == initialGuid }?.episodeNumber?.coerceAtLeast(1) ?: 0
+            initialGuid.isNullOrBlank() -> 1
+            else -> 0 // 飞牛直入续播先待元数据/playInfo 确定集号，防止抢跑误匹配第 1 集弹幕
+        }
+        mutableIntStateOf(initEp)
+    }
     var episodeTag by remember { mutableStateOf("") }
     var episodeTitle by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf<String?>(null) }
@@ -674,7 +691,9 @@ fun FullPlayerScreen(
             return@LaunchedEffect
         }
 
-        // 先从传入的 episodes 解析「第几季第几集 + 集标题」或个人文件夹视频序号
+        // 先从传入的 episodes 解析「第几季第几集 + 集标题」或个人文件夹视频序号；
+        // 若从首页直接续播进入（episodes 为空），将 fetchItemDetail/同季选集放进后台并发协程，
+        // 绝不阻塞后续 fetchPlayInfo 视频起播建连。
         val matchedEp = episodes.firstOrNull { it.guid == guid }
         if (matchedEp != null) {
             activeSeasonNum = matchedEp.seasonNumber.coerceAtLeast(1)
@@ -687,36 +706,39 @@ fun FullPlayerScreen(
                 episodeTitle = cleanEpisodeTitle(matchedEp.title, matchedEp.episodeNumber)
             }
         } else {
-            // 若从首页直接续播或个人视频直接进入，补查元数据 + 自动拉取同季选集或整个文件夹视频列表
-            runCatching { repository.fetchItemDetail(session, guid) }.getOrNull()?.let { item ->
-                if (item.title.isNotBlank()) seriesTitle = item.title
-                if (item.episodeNumber > 0) {
-                    activeSeasonNum = item.seasonNumber.coerceAtLeast(1)
-                    activeEpisodeNum = item.episodeNumber
-                    episodeTag = "第${activeSeasonNum}季 第${activeEpisodeNum}集"
-                } else {
-                    episodeTag = ""
-                }
-                episodeTitle = cleanEpisodeTitle(item.episodeTitle.ifBlank { item.title }, item.episodeNumber)
-                if (episodes.isEmpty() && item.parentGuid.isNotBlank()) {
-                    if (item.type == "Video") {
-                        // 个人类型视频：直接加载当前整个文件夹里的全部视频作为播放队列
-                        val folderVideos = runCatching { repository.fetchFolderVideos(session, item.parentGuid) }
-                            .getOrDefault(emptyList())
-                        if (folderVideos.isNotEmpty()) {
-                            episodes = folderVideos
-                            val idx = folderVideos.indexOfFirst { it.guid == guid }
-                            if (idx >= 0) {
-                                activeEpisodeNum = idx + 1
-                                episodeTag = if (folderVideos.size > 1) "${idx + 1}/${folderVideos.size}" else ""
-                                episodeTitle = folderVideos[idx].title.trim().ifBlank { episodeTitle }
+            activeEpisodeNum = 0
+            launch {
+                runCatching { repository.fetchItemDetail(session, guid) }.getOrNull()?.let { item ->
+                    if (currentGuid != guid) return@launch
+                    if (item.title.isNotBlank()) seriesTitle = cleanSeriesQuery(item.title)
+                    if (item.episodeNumber > 0) {
+                        activeSeasonNum = item.seasonNumber.coerceAtLeast(1)
+                        activeEpisodeNum = item.episodeNumber
+                        episodeTag = "第${activeSeasonNum}季 第${activeEpisodeNum}集"
+                    } else {
+                        if (activeEpisodeNum <= 0) activeEpisodeNum = 1
+                        episodeTag = ""
+                    }
+                    episodeTitle = cleanEpisodeTitle(item.episodeTitle.ifBlank { item.title }, item.episodeNumber)
+                    if (episodes.isEmpty() && item.parentGuid.isNotBlank()) {
+                        if (item.type == "Video") {
+                            val folderVideos = runCatching { repository.fetchFolderVideos(session, item.parentGuid) }
+                                .getOrDefault(emptyList())
+                            if (currentGuid == guid && folderVideos.isNotEmpty()) {
+                                episodes = folderVideos
+                                val idx = folderVideos.indexOfFirst { it.guid == guid }
+                                if (idx >= 0) {
+                                    activeEpisodeNum = idx + 1
+                                    episodeTag = if (folderVideos.size > 1) "${idx + 1}/${folderVideos.size}" else ""
+                                    episodeTitle = folderVideos[idx].title.trim().ifBlank { episodeTitle }
+                                }
                             }
-                        }
-                    } else if (item.type != "LiveChannel") {
-                        val siblingEps = runCatching { repository.fetchEpisodes(session, item.parentGuid) }
-                            .getOrDefault(emptyList())
-                        if (siblingEps.isNotEmpty()) {
-                            episodes = siblingEps
+                        } else if (item.type != "LiveChannel") {
+                            val siblingEps = runCatching { repository.fetchEpisodes(session, item.parentGuid) }
+                                .getOrDefault(emptyList())
+                            if (currentGuid == guid && siblingEps.isNotEmpty()) {
+                                episodes = siblingEps
+                            }
                         }
                     }
                 }
@@ -762,6 +784,9 @@ fun FullPlayerScreen(
                 }
                 if (seriesTitle.isBlank() && info.title.isNotBlank()) {
                     seriesTitle = cleanSeriesQuery(info.title)
+                }
+                if (activeEpisodeNum <= 0) {
+                    activeEpisodeNum = extractEpisodeNumberFromTitle(info.title) ?: 1
                 }
                 if (episodeTag.isBlank() && episodeTitle.isBlank()) {
                     episodeTitle = info.title
@@ -1043,7 +1068,7 @@ fun FullPlayerScreen(
         onlinePlayContext?.danmakuDirectUrlAt(activeOnlineIndex)
     }
 
-    // 真实弹幕自动匹配：委派给独立领域服务 DanmakuAutoMatcher（离线缓存 -> 记忆 -> 红果原生 -> 多源并发）
+    // 真实弹幕自动匹配：委派给独立领域服务 DanmakuAutoMatcher（离线缓存 -> 记忆 -> 红果原生 -> 多源并发秒现）
     LaunchedEffect(
         currentGuid,
         activeDirectRequest?.url,
@@ -1068,6 +1093,18 @@ fun FullPlayerScreen(
             danmakuMatchTitle = ""
             return@LaunchedEffect
         }
+        // 等真实集号解析就绪（红果原生直拉与本地离线缓存无需等集号）
+        val isLocalOffline = activeDirectRequest?.url?.let { it.startsWith("file://") || it.startsWith("/") } == true
+        if (activeEpisodeNum <= 0 && activeDirectDanmakuUrl.isNullOrBlank() && !isLocalOffline) {
+            danmakuItems = emptyList()
+            danmakuStatus = "正在匹配弹幕..."
+            danmakuMatchTitle = ""
+            return@LaunchedEffect
+        }
+        val queryTitle = cleanSeriesQuery(seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() })
+        if (queryTitle.isBlank() && activeDirectDanmakuUrl.isNullOrBlank() && !isLocalOffline) {
+            return@LaunchedEffect
+        }
         val outcome = com.anibox.mobile.player.DanmakuAutoMatcher.match(
             context = context,
             request = com.anibox.mobile.player.DanmakuAutoMatchRequest(
@@ -1075,11 +1112,11 @@ fun FullPlayerScreen(
                 directUrl = activeDirectRequest?.url.orEmpty(),
                 directTitle = activeDirectRequest?.title.orEmpty(),
                 directDanmakuUrl = activeDirectDanmakuUrl,
-                queryTitle = cleanSeriesQuery(seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() }),
+                queryTitle = queryTitle,
                 seriesTitle = seriesTitle,
                 episodeTag = episodeTag,
-                seasonNum = activeSeasonNum,
-                episodeNum = activeEpisodeNum,
+                seasonNum = activeSeasonNum.coerceAtLeast(1),
+                episodeNum = activeEpisodeNum.coerceAtLeast(1),
             ),
             dandanplayClient = dandanplayClient,
             matchMemoryStore = danmakuMatchMemoryStore,
@@ -1090,6 +1127,14 @@ fun FullPlayerScreen(
                 danmakuStatus = st
                 danmakuMatchTitle = title
             },
+            onPartial = { partial ->
+                if (manualMatchedKey == null || manualMatchedKey != activeKey) {
+                    danmakuItems = partial.items
+                    danmakuStatus = partial.statusText
+                    danmakuMatchTitle = partial.matchTitle
+                }
+            },
+            bypassCircuitBreaker = danmakuReloadTick > 0,
         ) ?: return@LaunchedEffect
 
         // 若在自动匹配请求期间用户已手动选定弹幕，放弃本次自动结果，绝不覆写

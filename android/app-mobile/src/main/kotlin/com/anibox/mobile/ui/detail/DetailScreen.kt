@@ -99,7 +99,7 @@ fun DetailScreen(
     seedItem: FnMediaItem? = null,
     refreshSignal: Int = 0,
     onBack: () -> Unit,
-    onPlayGuid: (String, List<FnEpisode>, String?) -> Unit,
+    onPlayGuid: (String, List<FnEpisode>, String?, String) -> Unit,
     onPlayDirect: (PlaybackRequest, OnlinePlayContext) -> Unit = { _, _ -> },
     onOpenPerson: (TmdbCastMember) -> Unit = {},
 ) {
@@ -555,7 +555,7 @@ fun DetailScreen(
                                             .background(if (primaryEnabledHero) Color.White else Color.White.copy(alpha = 0.24f))
                                             .clickable(enabled = primaryEnabledHero) {
                                                 if (hasLocalPlayableHero) {
-                                                    onPlayGuid(defaultPlayGuid, episodes, selectedMediaGuid)
+                                                    onPlayGuid(defaultPlayGuid, episodes, selectedMediaGuid, detail?.title.orEmpty())
                                                 } else {
                                                     onlineQuickPlay.playAction?.invoke()
                                                 }
@@ -652,7 +652,7 @@ fun DetailScreen(
                                     .background(if (primaryEnabled) playBg else actionBtnBg)
                                     .clickable(enabled = primaryEnabled) {
                                         if (hasLocalPlayable) {
-                                            onPlayGuid(defaultPlayGuid, episodes, selectedMediaGuid)
+                                            onPlayGuid(defaultPlayGuid, episodes, selectedMediaGuid, detail?.title.orEmpty())
                                         } else {
                                             onlineQuickPlay.playAction?.invoke()
                                         }
@@ -754,7 +754,7 @@ fun DetailScreen(
                             onSelectSeason = { selectedSeason = it },
                             onPlayEpisode = { ep ->
                                 val verGuid = if (ep.guid == defaultPlayGuid) selectedMediaGuid else null
-                                onPlayGuid(ep.guid, episodes, verGuid)
+                                onPlayGuid(ep.guid, episodes, verGuid, detail?.title.orEmpty())
                             },
                             onEpisodeMoreClick = if (!isDiscoverOnly) { ep ->
                                 episodeActionRequest = EpisodeActionRequest(

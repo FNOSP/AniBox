@@ -3,8 +3,10 @@ package com.anibox.mobile.ui.tvlink
 import android.os.Build
 import com.anibox.core.network.MirrorSigner
 import com.anibox.core.network.SharedHttpClient
+import com.anibox.core.network.TvLogReportPayload
 import com.anibox.core.network.TvPairApiResponse
 import com.anibox.core.network.TvPairCommitBody
+import com.anibox.core.network.TvPairPurpose
 import com.anibox.core.network.TvPairQrPayload
 import com.anibox.core.network.TvPairingProtocol
 import com.anibox.core.network.TvRelayCommitRequest
@@ -21,6 +23,7 @@ import java.util.concurrent.TimeUnit
 data class TvHandshakeResult(
     val tvDevice: String,
     val message: String,
+    val tvLogReport: TvLogReportPayload? = null,
 )
 
 /**
@@ -68,10 +71,29 @@ internal object TvLinkClient {
         ).fold(
             onSuccess = { resp ->
                 if (resp.ok) {
+                    val decodedLog = if (payload.parsedPurpose == TvPairPurpose.LOG_REPORT) {
+                        if (resp.tvCipher.isBlank() || resp.tvIv.isBlank()) {
+                            return@fold Result.failure(
+                                IllegalStateException("未获取到电视端加密日志载荷，请在电视端刷新二维码后重试"),
+                            )
+                        }
+                        TvPairingProtocol.decryptTvLogPayload(
+                            secretKeyB64 = payload.secretKey,
+                            cipherB64 = resp.tvCipher,
+                            ivB64 = resp.tvIv,
+                        ).getOrElse { err ->
+                            return@fold Result.failure(
+                                IllegalStateException("解密电视端日志失败：${err.message ?: "密钥校验不通过"}"),
+                            )
+                        }
+                    } else {
+                        null
+                    }
                     Result.success(
                         TvHandshakeResult(
                             tvDevice = resp.tvDevice.ifBlank { payload.tvDevice },
                             message = resp.msg.ifBlank { "已连接电视，请确认授权" },
+                            tvLogReport = decodedLog,
                         ),
                     )
                 } else {

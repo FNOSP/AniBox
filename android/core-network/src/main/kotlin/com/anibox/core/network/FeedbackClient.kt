@@ -65,6 +65,7 @@ class FeedbackClient(
         osDesc: String,
         arch: String,
         logText: String = "",
+        page: String = "mobile-profile",
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val payload = buildJsonObject {
@@ -75,7 +76,7 @@ class FeedbackClient(
                 put("v", JsonPrimitive(appVersion))
                 put("os", JsonPrimitive(osDesc))
                 put("arch", JsonPrimitive(arch))
-                put("page", JsonPrimitive("mobile-profile"))
+                put("page", JsonPrimitive(page.trim().ifBlank { "mobile-profile" }))
             }
             val root = callJson("POST", "/feedback", payload)
             root.str("id") ?: error("提交成功但未返回工单号")

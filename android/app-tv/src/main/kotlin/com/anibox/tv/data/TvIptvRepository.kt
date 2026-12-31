@@ -1,6 +1,7 @@
 package com.anibox.tv.data
 
 import android.content.Context
+import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.network.SharedHttpClient
 import com.anibox.tv.BuildConfig
 import kotlinx.coroutines.Dispatchers
@@ -95,6 +96,7 @@ class TvIptvRepository(
             },
             onFailure = { err ->
                 val msg = err.message.orEmpty().ifBlank { "同步直播源失败" }
+                AppErrorReporter.reportThrowable("TV直播同步", msg, err)
                 _state.update {
                     it.copy(
                         loading = false,

@@ -1,6 +1,7 @@
 package com.anibox.tv.data
 
 import android.content.Context
+import com.anibox.core.model.AppErrorReporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,9 +52,11 @@ class TvDuanjuRepository(
             )
             TvDuanjuProtocolParser.parseStatus(root.toString())
         }.getOrElse { err ->
+            val msg = err.message.orEmpty().ifBlank { "无法连接 Web 端红果短剧服务" }
+            AppErrorReporter.reportThrowable("TV短剧网络", msg, err)
             TvDuanjuStatusSnapshot(
                 state = TvDuanjuAccessState.ERROR,
-                message = err.message.orEmpty().ifBlank { "无法连接 Web 端红果短剧服务" },
+                message = msg,
             )
         }
         _status.value = snap

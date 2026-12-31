@@ -4,6 +4,7 @@ import android.os.Build
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.MirrorSigner
 import com.anibox.core.network.SharedHttpClient
+import com.anibox.core.network.TvLogReportPayload
 import com.anibox.core.network.TvPairCommitBody
 import com.anibox.core.network.TvPairPurpose
 import com.anibox.core.network.TvPairQrPayload
@@ -51,6 +52,8 @@ data class TvPairSessionState(
     val scannedDevice: String = "",
     val scannedUser: String = "",
     val errorMsg: String = "",
+    val ackTicketId: String = "",
+    val ackSummary: String = "",
 ) {
     fun remainingSec(nowMs: Long = System.currentTimeMillis()): Int =
         if (expiresAtMs <= 0L) 0 else ((expiresAtMs - nowMs).coerceAtLeast(0L) / 1000L).toInt()
@@ -96,6 +99,12 @@ sealed interface TvLanPushEvent {
 
     data class SearchPush(
         val keyword: String,
+        val fromDevice: String = "",
+    ) : TvLanPushEvent
+
+    data class LogReportAck(
+        val ticketId: String,
+        val ticketSummary: String = "",
         val fromDevice: String = "",
     ) : TvLanPushEvent
 }
@@ -167,6 +176,108 @@ class TvLanPushServer(
             runSessionWithAutoRenew(purpose, maxAutoRenewRounds = MAX_AUTO_RENEW_ROUNDS)
         }
         return 0
+    }
+
+    /**
+     * 发起「TV 端报错日志扫码联动发布工单」专用会话：
+     * - 本地先生成会话专属 AES-256 密钥，对脱敏诊断日志包 GZIP 压缩 + GCM 加密后再上传中继；
+     * - 二维码仅在 TV 屏幕与手机摄像头间传递密钥，手机一键提交官方工单后加密回传工单号，TV 即刻呈现完成状态。
+     */
+    fun createLogReportSession(
+        payload: TvLogReportPayload,
+        manual: Boolean = false,
+        owner: Any? = null,
+    ): Int {
+        if (owner != null) {
+            activeOwner = owner
+        }
+        val now = System.currentTimeMillis()
+        if (manual && lastCreateRequestMs > 0L) {
+            val elapsed = now - lastCreateRequestMs
+            if (elapsed < TvPairingProtocol.MANUAL_REFRESH_COOLDOWN_MS) {
+                return ((TvPairingProtocol.MANUAL_REFRESH_COOLDOWN_MS - elapsed + 999L) / 1000L).toInt().coerceAtLeast(1)
+            }
+        }
+        lastCreateRequestMs = now
+        sessionJob?.cancel()
+        _sessionState.value = TvPairSessionState(
+            purpose = TvPairPurpose.LOG_REPORT,
+            stage = TvPairStage.LOADING,
+        )
+        sessionJob = scope.launch {
+            runLogReportSession(payload)
+        }
+        return 0
+    }
+
+    private suspend fun runLogReportSession(payload: TvLogReportPayload) {
+        val deviceName = buildTvDeviceName()
+        val localAesKey = TvPairingProtocol.generateSecretKey()
+        val encryptedBlob = runCatching {
+            var candidate = payload
+            var blob = TvPairingProtocol.encryptTvLogPayload(localAesKey, candidate)
+            // 若压缩后密文仍逼近中继 128KB 上限，逐级温和收紧日志尾部，确保 100% 上传成功
+            var maxLogChars = 120_000
+            while (blob.cipher.length > MAX_TV_CIPHER_CHARS && maxLogChars >= 16_000) {
+                candidate = candidate.copy(
+                    logText = candidate.logText.take(maxLogChars) + "\n...(日志过长，已自动裁剪尾部)",
+                )
+                blob = TvPairingProtocol.encryptTvLogPayload(localAesKey, candidate)
+                maxLogChars /= 2
+            }
+            require(blob.cipher.length <= MAX_TV_CIPHER_CHARS) { "脱敏日志体积超出中继传输上限" }
+            blob
+        }.getOrElse { err ->
+            _sessionState.value = TvPairSessionState(
+                purpose = TvPairPurpose.LOG_REPORT,
+                stage = TvPairStage.ERROR,
+                errorMsg = err.message.orEmpty().ifBlank { "日志加密打包失败" },
+            )
+            return
+        }
+
+        val created = requestCreate(
+            purpose = TvPairPurpose.LOG_REPORT,
+            tvDevice = deviceName,
+            tvCipher = encryptedBlob.cipher,
+            tvIv = encryptedBlob.iv,
+        )
+        if (created.isFailure) {
+            val msg = created.exceptionOrNull()?.message.orEmpty().ifBlank { "上传加密日志失败" }
+            _sessionState.value = TvPairSessionState(
+                purpose = TvPairPurpose.LOG_REPORT,
+                stage = TvPairStage.ERROR,
+                errorMsg = msg,
+            )
+            return
+        }
+        val meta = created.getOrThrow()
+        val qrPayload = TvPairQrPayload(
+            pairId = meta.pairId,
+            purpose = TvPairPurpose.LOG_REPORT.wire,
+            secretKey = localAesKey,
+            expiresAtMs = meta.expiresAtMs,
+            tvDevice = meta.tvDevice.ifBlank { deviceName },
+        )
+        val qrContent = TvPairingProtocol.encodeQrContent(qrPayload)
+        _sessionState.value = TvPairSessionState(
+            pairId = meta.pairId,
+            purpose = TvPairPurpose.LOG_REPORT,
+            qrContent = qrContent,
+            expiresAtMs = meta.expiresAtMs,
+            stage = TvPairStage.WAITING,
+        )
+
+        val expiredNaturally = pollLoop(
+            pairId = meta.pairId,
+            tvToken = meta.tvToken,
+            purpose = TvPairPurpose.LOG_REPORT,
+            localAesKey = localAesKey,
+            expiresAtMs = meta.expiresAtMs,
+        )
+        if (expiredNaturally) {
+            updateIfSamePair(meta.pairId) { it.copy(stage = TvPairStage.EXPIRED) }
+        }
     }
 
     private suspend fun runSessionWithAutoRenew(purpose: TvPairPurpose, maxAutoRenewRounds: Int) {
@@ -310,6 +421,8 @@ class TvLanPushServer(
                                     it.copy(
                                         stage = TvPairStage.CONFIRMED,
                                         scannedDevice = resp.mobileDevice.ifBlank { it.scannedDevice },
+                                        ackTicketId = body.ticketId.trim().ifBlank { it.ackTicketId },
+                                        ackSummary = body.ticketSummary.trim().ifBlank { it.ackSummary },
                                     )
                                 }
                                 return false
@@ -386,16 +499,39 @@ class TvLanPushServer(
                     _events.tryEmit(TvLanPushEvent.SearchPush(keyword = kw, fromDevice = device))
                 }
             }
+
+            "log_report_ack" -> {
+                val tid = req.ticketId.trim()
+                if (tid.isNotBlank()) {
+                    _events.tryEmit(
+                        TvLanPushEvent.LogReportAck(
+                            ticketId = tid,
+                            ticketSummary = req.ticketSummary.trim(),
+                            fromDevice = device,
+                        ),
+                    )
+                }
+            }
         }
     }
 
-    private fun requestCreate(purpose: TvPairPurpose, tvDevice: String): Result<TvRelayCreateResponse> = runCatching {
+    private fun requestCreate(
+        purpose: TvPairPurpose,
+        tvDevice: String,
+        tvCipher: String = "",
+        tvIv: String = "",
+    ): Result<TvRelayCreateResponse> = runCatching {
         val fullUrl = "${TvPairingProtocol.DEFAULT_RELAY_BASE_URL}${TvPairingProtocol.PATH_CREATE}"
         if (MirrorSigner.isOwnServiceUrl(fullUrl) && bgmSecret.isBlank()) {
             error("当前为非官方构建，未启用官方跨网扫码中继服务")
         }
         val bodyStr = TvPairingProtocol.json.encodeToString(
-            TvRelayCreateRequest(purpose = purpose.wire, tvDevice = tvDevice),
+            TvRelayCreateRequest(
+                purpose = purpose.wire,
+                tvDevice = tvDevice,
+                tvCipher = tvCipher,
+                tvIv = tvIv,
+            ),
         )
         val rb = Request.Builder()
             .url(fullUrl)
@@ -482,6 +618,7 @@ class TvLanPushServer(
     companion object {
         private const val POLL_INTERVAL_MS = 2500L
         private const val MAX_AUTO_RENEW_ROUNDS = 2
+        private const val MAX_TV_CIPHER_CHARS = 128_000
         private const val TV_USER_AGENT = "AniBox-TV/1.0.0"
     }
 }

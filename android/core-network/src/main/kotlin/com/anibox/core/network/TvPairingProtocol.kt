@@ -18,6 +18,7 @@ enum class TvPairPurpose(val wire: String, val displayName: String) {
     LOGIN("login", "扫码授权登录"),
     CONFIG("config", "同步直播、短剧与服务配置"),
     SEARCH("search", "远程推送搜片词"),
+    LOG_REPORT("log_report", "扫码发布电视报错日志"),
     ;
 
     companion object {
@@ -55,7 +56,7 @@ data class TvPairQrPayload(
  */
 @Serializable
 data class TvPairCommitBody(
-    val mode: String, // "session" | "credentials" | "config" | "search"
+    val mode: String, // "session" | "credentials" | "config" | "search" | "log_report_ack"
     val session: FnSession? = null,
     val server: String = "",
     val username: String = "",
@@ -70,6 +71,8 @@ data class TvPairCommitBody(
     val tvboxVodSources: List<TvboxVodSource> = emptyList(),
     val tvboxLiveSources: List<TvboxLiveSource> = emptyList(),
     val keyword: String = "",
+    val ticketId: String = "",
+    val ticketSummary: String = "",
     val mobileDevice: String = "AniBox 手机端",
 )
 
@@ -82,6 +85,8 @@ data class TvEncryptedBlob(
 data class TvRelayCreateRequest(
     val purpose: String,
     val tvDevice: String,
+    val tvCipher: String = "",
+    val tvIv: String = "",
 )
 
 @Serializable
@@ -135,6 +140,8 @@ data class TvPairApiResponse(
     val purpose: String = "",
     val expiresAtMs: Long = 0L,
     val seq: Int = 0,
+    val tvCipher: String = "",
+    val tvIv: String = "",
 )
 
 /**
@@ -257,5 +264,56 @@ object TvPairingProtocol {
         cipher.updateAAD(aad)
         val plainBytes = cipher.doFinal(cipherBytes)
         json.decodeFromString<TvPairCommitBody>(plainBytes.toString(Charsets.UTF_8))
+    }
+
+    /**
+     * TV 端将脱敏诊断日志包先 GZIP 压缩，再使用会话本地随机 AES-256 密钥进行 GCM 加密后上传中继。
+     * 密钥仅流转于电视屏幕二维码与手机摄像头之间，中继服务器全程无法读取明文。
+     */
+    fun encryptTvLogPayload(
+        secretKeyB64: String,
+        payload: TvLogReportPayload,
+    ): TvEncryptedBlob {
+        val keyBytes = Base64.getUrlDecoder().decode(secretKeyB64)
+        require(keyBytes.size == AES_KEY_BYTES) { "无效的加密密钥" }
+        val iv = ByteArray(GCM_IV_BYTES)
+        random.nextBytes(iv)
+        val rawJson = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
+        val compressed = DiagnosticsGzip.compress(rawJson)
+        val aad = "ANIBOX_TV_LOG_V2|${TvPairPurpose.LOG_REPORT.wire}".toByteArray(Charsets.UTF_8)
+
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
+        cipher.updateAAD(aad)
+        val encrypted = cipher.doFinal(compressed)
+
+        val enc = Base64.getUrlEncoder().withoutPadding()
+        return TvEncryptedBlob(
+            cipher = enc.encodeToString(encrypted),
+            iv = enc.encodeToString(iv),
+        )
+    }
+
+    /**
+     * 手机端扫码握手取回 TV 加密日志后，使用二维码中的 AES-256 密钥本地解密并 GZIP 解压还原。
+     */
+    fun decryptTvLogPayload(
+        secretKeyB64: String,
+        cipherB64: String,
+        ivB64: String,
+    ): Result<TvLogReportPayload> = runCatching {
+        val dec = Base64.getUrlDecoder()
+        val keyBytes = dec.decode(secretKeyB64)
+        val cipherBytes = dec.decode(cipherB64)
+        val ivBytes = dec.decode(ivB64)
+        require(keyBytes.size == AES_KEY_BYTES && ivBytes.size == GCM_IV_BYTES) { "日志密文参数无效" }
+
+        val aad = "ANIBOX_TV_LOG_V2|${TvPairPurpose.LOG_REPORT.wire}".toByteArray(Charsets.UTF_8)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(GCM_TAG_BITS, ivBytes))
+        cipher.updateAAD(aad)
+        val compressed = cipher.doFinal(cipherBytes)
+        val plainBytes = DiagnosticsGzip.decompress(compressed)
+        json.decodeFromString<TvLogReportPayload>(plainBytes.toString(Charsets.UTF_8))
     }
 }

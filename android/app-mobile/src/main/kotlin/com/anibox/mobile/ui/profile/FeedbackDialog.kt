@@ -125,6 +125,15 @@ class FeedbackLocalStore(context: Context) {
         prefs.edit().putString("tickets_json", arr.toString()).apply()
     }
 
+    fun loadLastContact(): String = prefs.getString("last_contact", "").orEmpty()
+
+    fun saveLastContact(contact: String) {
+        val clean = contact.trim().take(80)
+        if (clean.isNotEmpty()) {
+            prefs.edit().putString("last_contact", clean).apply()
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "anibox_feedback_v1"
     }
@@ -151,7 +160,7 @@ fun FeedbackDialog(
 
     var tabIndex by remember { mutableIntStateOf(0) } // 0: 新建反馈, 1: 我的工单
     var message by remember { mutableStateOf("") }
-    var contact by remember { mutableStateOf("") }
+    var contact by remember { mutableStateOf(store.loadLastContact()) }
     var includeLog by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var tip by remember { mutableStateOf<String?>(null) }
@@ -423,6 +432,7 @@ fun FeedbackDialog(
                                         arch = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64",
                                         logText = logPayload,
                                     ).onSuccess { ticketId ->
+                                        store.saveLastContact(contact)
                                         store.prependTicket(ticketId, content)
                                         tickets = store.loadTickets()
                                         onTicketsChanged(tickets.size)

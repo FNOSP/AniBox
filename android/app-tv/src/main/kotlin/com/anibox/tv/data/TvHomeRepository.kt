@@ -1,6 +1,7 @@
 package com.anibox.tv.data
 
 import android.content.Context
+import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.model.FnHomeData
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
@@ -83,6 +84,8 @@ class TvHomeRepository(
             )
             cached = snap
             snap
+        }.onFailure { err ->
+            AppErrorReporter.reportThrowable("TV首页网络", err.message.orEmpty().ifBlank { "加载首页媒体库失败" }, err)
         }
     }
 

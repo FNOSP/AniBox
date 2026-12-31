@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.TvPairPurpose
 import com.anibox.tv.app.LocalTvContainer
@@ -184,7 +185,9 @@ fun TvLoginScreen(
                 }
                 .onFailure { err ->
                     busy = false
-                    errorMsg = err.message.orEmpty().ifBlank { "登录失败，请核对地址与账号密码" }
+                    val msg = err.message.orEmpty().ifBlank { "登录失败，请核对地址与账号密码" }
+                    AppErrorReporter.reportThrowable("TV登录", msg, err)
+                    errorMsg = msg
                 }
         }
     }

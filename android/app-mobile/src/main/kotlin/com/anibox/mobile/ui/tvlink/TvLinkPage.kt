@@ -54,12 +54,17 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.model.FnSession
+import com.anibox.core.network.FeedbackClient
+import com.anibox.core.network.TvLogReportPayload
 import com.anibox.core.network.TvPairCommitBody
 import com.anibox.core.network.TvPairPurpose
 import com.anibox.core.network.TvPairQrPayload
 import com.anibox.core.network.TvPairingProtocol
+import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.profile.DanmakuSourceStore
+import com.anibox.mobile.ui.profile.FeedbackLocalStore
 import com.anibox.mobile.ui.profile.LocalEmbeddedInSplitPane
 import com.anibox.mobile.ui.profile.NasServiceStore
 import com.anibox.mobile.ui.profile.ProfileSubPageScaffold
@@ -100,6 +105,8 @@ fun TvLinkPage(
     val nasConfig = remember(context) { NasServiceStore(context).load() }
     val danmakuSources = remember(context) { DanmakuSourceStore(context).load() }
     val tvboxState = remember(context) { TvboxSourceStore.load(context) }
+    val feedbackStore = remember(context) { FeedbackLocalStore(context) }
+    val feedbackClient = remember { FeedbackClient(bgmSecret = BuildConfig.FNTV_BGM_SECRET) }
     val enabledOnlineCount = remember(tvboxState) { tvboxState.vodSources.count { it.enabled } }
     val hasOnlineSources = remember(tvboxState) {
         tvboxState.panelEnabled || tvboxState.vodSources.isNotEmpty() || tvboxState.liveSources.isNotEmpty()
@@ -114,6 +121,13 @@ fun TvLinkPage(
     var busy by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var doneMessage by remember { mutableStateOf("") }
+    var doneSubMessage by remember { mutableStateOf("") }
+
+    // LOG_REPORT 模式状态
+    var receivedTvLogReport by remember { mutableStateOf<TvLogReportPayload?>(null) }
+    var logReportMessage by remember { mutableStateOf("") }
+    var logReportContact by remember(feedbackStore) { mutableStateOf(feedbackStore.loadLastContact()) }
+    var logReportIncludeLog by remember { mutableStateOf(true) }
 
     // LOGIN 模式状态
     var useCurrentSession by remember(session) { mutableStateOf(session != null) }
@@ -178,6 +192,19 @@ fun TvLinkPage(
                 mobileUser = session?.username.orEmpty(),
             ).onSuccess { res ->
                 connectedTvDevice = res.tvDevice
+                if (payload.parsedPurpose == TvPairPurpose.LOG_REPORT) {
+                    val report = res.tvLogReport
+                    if (report == null) {
+                        scanBanner = "电视端未返回诊断日志，请刷新电视二维码重试"
+                        phase = if (embedded) TvLinkPhase.HUB else TvLinkPhase.SCANNING
+                        return@onSuccess
+                    }
+                    receivedTvLogReport = report
+                    logReportMessage = report.buildDefaultTicketMessage()
+                    logReportIncludeLog = true
+                } else {
+                    receivedTvLogReport = null
+                }
                 phase = TvLinkPhase.AUTHORIZING
             }.onFailure { err ->
                 val msg = err.message ?: "无法连接到电视端"
@@ -202,6 +229,62 @@ fun TvLinkPage(
         val payload = activePayload ?: return
         if (busy) return
         actionError = null
+
+        if (payload.parsedPurpose == TvPairPurpose.LOG_REPORT) {
+            val report = receivedTvLogReport
+            if (report == null) {
+                actionError = "电视端日志数据缺失，请重新扫码"
+                return
+            }
+            val content = logReportMessage.trim().ifBlank { report.buildDefaultTicketMessage() }
+            if (content.length < 4) {
+                actionError = "请填写至少 4 个字的问题说明"
+                return
+            }
+            busy = true
+            scope.launch {
+                val uploadLog = if (logReportIncludeLog) {
+                    buildString {
+                        appendLine("[TV 日志扫码代发] 手机端：AniBox Mobile v${BuildConfig.VERSION_NAME} (${TvLinkClient.currentMobileDeviceName()})")
+                        append(report.logText)
+                    }
+                } else {
+                    ""
+                }
+                feedbackClient.submit(
+                    message = content,
+                    contact = logReportContact,
+                    aid = feedbackStore.getOrCreateAid(),
+                    appVersion = report.tvAppVersion.ifBlank { "1.0.0" },
+                    osDesc = report.tvOsDesc.ifBlank { "Android TV" },
+                    arch = report.tvArch.ifBlank { "arm64-v8a" },
+                    logText = uploadLog,
+                    page = "tv-qr-report",
+                ).onSuccess { ticketId ->
+                    feedbackStore.saveLastContact(logReportContact)
+                    feedbackStore.prependTicket(ticketId, content)
+                    // 尽力将工单号加密回传电视端（即便电视已关闭扫码弹窗也不影响工单发布成功）
+                    TvLinkClient.commit(
+                        payload = payload,
+                        commitBody = TvPairCommitBody(
+                            mode = "log_report_ack",
+                            ticketId = ticketId,
+                            ticketSummary = content.take(60),
+                        ),
+                    )
+                    busy = false
+                    doneMessage = "电视日志工单已发布（$ticketId）"
+                    doneSubMessage = "后续开发者回复可在「我的 → 问题反馈 → 我的工单」中查看并继续沟通"
+                    phase = TvLinkPhase.DONE
+                }.onFailure { err ->
+                    busy = false
+                    val msg = err.message ?: "发布电视日志工单失败"
+                    AppErrorReporter.reportThrowable("反馈", "TV扫码代发工单失败：$msg", err)
+                    actionError = msg
+                }
+            }
+            return
+        }
 
         val packedVodSources = tvboxState.vodSources
             .sortedByDescending { it.enabled }
@@ -284,6 +367,8 @@ fun TvLinkPage(
                 }
                 TvPairCommitBody(mode = "search", keyword = kw)
             }
+
+            TvPairPurpose.LOG_REPORT -> return
         }
 
         busy = true
@@ -298,6 +383,7 @@ fun TvLinkPage(
                         searchToast = resp.msg.ifBlank { "已推送搜索词：$kw" }
                     } else {
                         doneMessage = resp.msg.ifBlank { "已完成电视端授权" }
+                        doneSubMessage = ""
                         phase = TvLinkPhase.DONE
                     }
                 }
@@ -350,13 +436,13 @@ fun TvLinkPage(
                             )
                         }
                         Text(
-                            text = "扫码授权电视端登录与同步",
+                            text = "扫码授权电视端登录、同步与日志上报",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = palette.text0,
                         )
                         Text(
-                            text = "请先在电视打开 AniBox TV 的登录、搜索或直播配置页面，再使用本机扫描屏幕上的动态二维码",
+                            text = "请先在电视打开 AniBox TV 的登录、直播配置、问题诊断或报错页面，再使用本机扫描屏幕上的动态二维码",
                             fontSize = 13.sp,
                             color = palette.text2,
                         )
@@ -434,6 +520,7 @@ fun TvLinkPage(
                 TvPairPurpose.LOGIN -> "授权登录电视"
                 TvPairPurpose.CONFIG -> "同步配置到电视"
                 TvPairPurpose.SEARCH -> "向电视推送搜索"
+                TvPairPurpose.LOG_REPORT -> "一键发布电视日志"
             }
             ProfileSubPageScaffold(
                 title = pageTitle,
@@ -819,6 +906,22 @@ fun TvLinkPage(
                             }
                         }
                     }
+
+                    TvPairPurpose.LOG_REPORT -> {
+                        val report = receivedTvLogReport
+                        if (report != null) {
+                            TvLogReportConfirmSection(
+                                report = report,
+                                message = logReportMessage,
+                                onMessageChange = { logReportMessage = it },
+                                contact = logReportContact,
+                                onContactChange = { logReportContact = it },
+                                includeLog = logReportIncludeLog,
+                                onIncludeLogChange = { logReportIncludeLog = it },
+                                fieldColors = fieldColors,
+                            )
+                        }
+                    }
                 }
 
                 if (!actionError.isNullOrBlank()) {
@@ -834,6 +937,7 @@ fun TvLinkPage(
                     TvPairPurpose.LOGIN -> if (useCurrentSession && session != null) "确认授权登录电视" else "推送账号至电视登录"
                     TvPairPurpose.CONFIG -> "同步配置到电视"
                     TvPairPurpose.SEARCH -> "发送到电视搜索"
+                    TvPairPurpose.LOG_REPORT -> "一键发布电视日志工单"
                 }
 
                 Button(
@@ -897,6 +1001,13 @@ fun TvLinkPage(
                             fontSize = 13.sp,
                             color = palette.text2,
                         )
+                        if (doneSubMessage.isNotBlank()) {
+                            Text(
+                                text = doneSubMessage,
+                                fontSize = 13.sp,
+                                color = palette.text1,
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),

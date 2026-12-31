@@ -9,6 +9,7 @@ import androidx.core.content.FileProvider
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.MobilePlayTracer
 import com.anibox.core.model.ShaderPreset
+import com.anibox.core.network.DiagnosticsRedactor
 import com.anibox.mobile.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,20 +39,7 @@ data class DiagnosticsSnapshot(
 object MobileDiagnosticsCollector {
     private const val MAX_UPLOAD_CHARS = 240_000
 
-    private val sensitivePatterns: List<Pair<Regex, String>> = listOf(
-        Regex("""(?i)(authorization\s*[:=]\s*bearer\s+)[^\s,"'&]+""") to "$1[REDACTED]",
-        Regex("""(?i)("?(?:password|passwd|pwd|token|access_token|refresh_token|secret|appSecret|cookie|sessdata|x-signature)"?\s*[:=]\s*"?)([^"\s,&;]+)""") to "$1[REDACTED]",
-        Regex("""\b1[3-9]\d{9}\b""") to "[PHONE_REDACTED]",
-        Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""") to "[EMAIL_REDACTED]",
-    )
-
-    fun redact(raw: String): String {
-        var out = raw
-        sensitivePatterns.forEach { (regex, replacement) ->
-            out = regex.replace(out, replacement)
-        }
-        return out
-    }
+    fun redact(raw: String): String = DiagnosticsRedactor.redact(raw)
 
     fun buildEnvironmentRows(
         context: Context,

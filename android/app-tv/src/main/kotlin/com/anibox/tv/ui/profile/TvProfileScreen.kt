@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LiveTv
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +61,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.anibox.core.model.FnLibrary
 import com.anibox.core.model.FnSession
+import com.anibox.core.model.PlaybackRequest
+import com.anibox.tv.diagnostics.TvCrashHistoryStore
 import com.anibox.tv.ui.components.LocalTvLitePerformance
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvGlassLevel
@@ -81,6 +85,7 @@ enum class TvProfileSection(
     DANMAKU("弹幕体验", Icons.Rounded.ChatBubbleOutline),
     ONLINE_SOURCES("在线源", Icons.Rounded.Public),
     NAS_IPTV("直播与媒体库", Icons.Rounded.LiveTv),
+    DIAGNOSTICS("问题诊断", Icons.Rounded.BugReport),
     ABOUT("系统与更新", Icons.Rounded.Info),
 }
 
@@ -101,6 +106,8 @@ fun TvProfileScreen(
     onUpdateSession: (FnSession) -> Unit,
     onSignOut: () -> Unit,
     onPlayWatchRecord: (guid: String, title: String) -> Unit,
+    onLaunchDirectTestPlay: (PlaybackRequest) -> Unit = {},
+    onStartHomePerfSample: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = TvThemeTokens.palette
@@ -109,6 +116,7 @@ fun TvProfileScreen(
     var activeSection by remember(initialSection) { mutableStateOf(initialSection) }
     val latestActiveSection by rememberUpdatedState(activeSection)
     val sectionRequesters = remember { TvProfileSection.entries.associateWith { FocusRequester() } }
+    val unreadErrorCount by TvCrashHistoryStore.unreadCount.collectAsState()
 
     Row(
         modifier = modifier
@@ -116,13 +124,13 @@ fun TvProfileScreen(
             .padding(horizontal = TvMetrics.OverscanHorizontal),
         horizontalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        // 左侧 Apple TV 浅灰半透玻璃设置侧栏（独立保留顶/底安全距，确保 6 项在 540dp 一屏全显无裁切）
+        // 左侧 Apple TV 浅灰半透玻璃设置侧栏（紧凑排布，确保 7 项在 540dp 一屏全显无裁切）
         Column(
             modifier = Modifier
                 .width(308.dp)
                 .fillMaxHeight()
-                .padding(top = TvMetrics.TopBarClearance + 6.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(top = TvMetrics.TopBarClearance + 2.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // 顶部极简个人名片卡（浅灰半透玻璃）
             Row(
@@ -132,13 +140,13 @@ fun TvProfileScreen(
                         shape = RoundedCornerShape(TvMetrics.RadiusLg),
                         level = TvGlassLevel.PANEL,
                     )
-                    .padding(16.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
@@ -147,14 +155,14 @@ fun TvProfileScreen(
                         imageVector = Icons.Rounded.AccountCircle,
                         contentDescription = null,
                         tint = palette.textPrimary,
-                        modifier = Modifier.size(30.dp),
+                        modifier = Modifier.size(28.dp),
                     )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                     Text(
                         text = session?.username?.ifBlank { "飞牛用户" } ?: "游客模式",
                         color = palette.textPrimary,
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -177,7 +185,7 @@ fun TvProfileScreen(
                         enter = { sectionRequesters[latestActiveSection] ?: FocusRequester.Default }
                     }
                     .focusGroup(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 entries.forEachIndexed { index, sec ->
                     val selected = sec == activeSection
@@ -185,6 +193,7 @@ fun TvProfileScreen(
                         section = sec,
                         selected = selected,
                         isLast = index == entries.lastIndex,
+                        badgeCount = if (sec == TvProfileSection.DIAGNOSTICS) unreadErrorCount else 0,
                         itemRequester = sectionRequesters.getValue(sec),
                         contentFocusRequester = if (selected) contentFocusRequester else null,
                         onFocusSelect = {
@@ -250,6 +259,11 @@ fun TvProfileScreen(
                             TvProfileSection.DANMAKU -> TvProfileDanmakuPane()
                             TvProfileSection.ONLINE_SOURCES -> TvProfileOnlineSourcesPane()
                             TvProfileSection.NAS_IPTV -> TvProfileNasIptvPane(libraries = libraries)
+                            TvProfileSection.DIAGNOSTICS -> TvProfileDiagnosticsPane(
+                                session = session,
+                                onLaunchDirectTestPlay = onLaunchDirectTestPlay,
+                                onStartHomePerfSample = onStartHomePerfSample,
+                            )
                             TvProfileSection.ABOUT -> TvProfileAboutPane()
                         }
                     }
@@ -265,6 +279,7 @@ private fun TvProfileNavItem(
     section: TvProfileSection,
     selected: Boolean,
     isLast: Boolean,
+    badgeCount: Int = 0,
     itemRequester: FocusRequester,
     contentFocusRequester: FocusRequester?,
     onFocusSelect: () -> Unit,
@@ -334,22 +349,39 @@ private fun TvProfileNavItem(
                 }
             }
             .tvClickable(onClick = onEnterRightPane)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         TvAnimatedIcon(
             imageVector = section.icon,
             contentDescription = section.label,
             tint = fg,
             triggerKey = if (focused || selected) "${section.name}_${focused}_$selected" else null,
-            modifier = Modifier.size(23.dp),
+            modifier = Modifier.size(22.dp),
         )
         Text(
             text = section.label,
             color = fg,
-            fontSize = 18.sp,
+            fontSize = 17.sp,
             fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
+            modifier = Modifier.weight(1f),
         )
+        if (badgeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.danger)
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
     }
 }

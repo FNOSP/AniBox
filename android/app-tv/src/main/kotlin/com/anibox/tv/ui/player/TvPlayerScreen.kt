@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.model.DanmakuItem
 import com.anibox.core.model.FnEpisode
 import com.anibox.core.model.FnPlayInfo
@@ -68,9 +72,12 @@ import com.anibox.tv.data.TvDanmakuAutoMatcher
 import com.anibox.tv.data.TvPerformanceMode
 import com.anibox.tv.data.TvSmartSkipSegment
 import com.anibox.tv.data.TvWatchRecord
+import com.anibox.tv.diagnostics.TvPlayerCrashGuard
 import com.anibox.tv.player.TvDisplayRefreshController
 import com.anibox.tv.ui.components.TvActionPill
+import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.diagnostics.TvLogReportBus
 import com.anibox.tv.ui.navigation.TvOnlinePlayRoute
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.delay
@@ -185,11 +192,36 @@ fun TvPlayerScreen(
     val bottomRowFirstFocus = remember { FocusRequester() }
     val skipTipFocus = remember { FocusRequester() }
     val errorRetryFocus = remember { FocusRequester() }
+    val errorReportFocus = remember { FocusRequester() }
     val errorBackFocus = remember { FocusRequester() }
     val ownedGenRef = remember { AtomicLong(-1L) }
     val stoppedRef = remember { AtomicBoolean(false) }
 
+    val activeLogReportReq by TvLogReportBus.activeRequest.collectAsState()
     val hasPlaybackError = loadError != null || !playerState.error.isNullOrBlank()
+
+    // 播放或加载出错时自动记入 TV 报错日志仓库，供扫码一键发工单时自动置顶
+    LaunchedEffect(loadError, playerState.error) {
+        val errText = loadError?.takeIf { it.isNotBlank() } ?: playerState.error?.takeIf { it.isNotBlank() }
+        if (!errText.isNullOrBlank()) {
+            AppErrorReporter.report(
+                category = "TV播放",
+                summary = "${currentTitle.ifBlank { seriesTitle }}：$errText",
+                detail = "Engine=${playerState.activeEngine.key} Hwdec=${playerPrefs.hwdecMode} Shader=${playerPrefs.defaultShader.key} Online=${onlinePlay != null}",
+            )
+        }
+    }
+
+    // 每次进入/切换片源时同步落盘播放熔断标记，原生闪退后下次启动自动安全降级并引导扫码发日志
+    LaunchedEffect(currentGuid, playerPrefs.engineMode, playerPrefs.defaultShader, playerPrefs.hwdecMode) {
+        TvPlayerCrashGuard.markPlaybackEntered(
+            context = context,
+            engineMode = playerPrefs.engineMode,
+            shader = playerPrefs.defaultShader,
+            hwdecMode = playerPrefs.hwdecMode,
+            title = currentTitle.ifBlank { seriesTitle },
+        )
+    }
 
     val activeEpisodeGuid = remember(activePlayInfo?.itemGuid, currentGuid) {
         activePlayInfo?.itemGuid?.takeIf { it.isNotBlank() } ?: currentGuid
@@ -869,6 +901,7 @@ fun TvPlayerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            TvPlayerCrashGuard.markPlaybackExitedCleanly(context)
             stoppedRef.set(true)
             if (overlay.fastForwarding) {
                 controller.setSpeed(savedSpeedBeforeHold)
@@ -898,6 +931,7 @@ fun TvPlayerScreen(
     }
 
     fun exitPlayerImmediately() {
+        TvPlayerCrashGuard.markPlaybackExitedCleanly(context)
         if (stoppedRef.compareAndSet(false, true)) {
             if (overlay.fastForwarding) {
                 controller.setSpeed(savedSpeedBeforeHold)
@@ -972,7 +1006,7 @@ fun TvPlayerScreen(
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { ev ->
-                if (overlay.activeDialog != null) return@onPreviewKeyEvent false
+                if (activeLogReportReq != null || overlay.activeDialog != null) return@onPreviewKeyEvent false
 
                 val key = ev.key
                 val isDown = ev.type == KeyEventType.KeyDown
@@ -1314,7 +1348,7 @@ fun TvPlayerScreen(
                         modifier = Modifier
                             .focusRequester(errorRetryFocus)
                             .focusProperties {
-                                right = errorBackFocus
+                                right = errorReportFocus
                                 left = errorRetryFocus
                                 up = FocusRequester.Cancel
                                 down = FocusRequester.Cancel
@@ -1328,11 +1362,32 @@ fun TvPlayerScreen(
                         )
                     }
                     TvActionPill(
+                        onClick = {
+                            val errText = loadError ?: playerState.error.orEmpty()
+                            TvLogReportBus.open(
+                                triggerSource = "点播播放报错",
+                                errorSummary = "${currentTitle.ifBlank { seriesTitle }}：$errText",
+                                extraContext = "PlayTitle=${currentTitle.ifBlank { seriesTitle }}\nEngine=${playerState.activeEngine.key}\nHwdec=${playerPrefs.hwdecMode}\nShader=${playerPrefs.defaultShader.key}\nOnlineMode=${onlinePlay != null}\nError=$errText",
+                            )
+                        },
+                        modifier = Modifier
+                            .focusRequester(errorReportFocus)
+                            .focusProperties {
+                                left = errorRetryFocus
+                                right = errorBackFocus
+                                up = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            },
+                    ) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.QrCodeScanner, null, tint = fg, modifier = Modifier.size(18.dp))
+                        Text("扫码上报日志", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    }
+                    TvActionPill(
                         onClick = ::exitPlayerImmediately,
                         modifier = Modifier
                             .focusRequester(errorBackFocus)
                             .focusProperties {
-                                left = errorRetryFocus
+                                left = errorReportFocus
                                 right = errorBackFocus
                                 up = FocusRequester.Cancel
                                 down = FocusRequester.Cancel

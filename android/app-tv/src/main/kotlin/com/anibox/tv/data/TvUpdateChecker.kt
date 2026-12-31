@@ -3,6 +3,7 @@ package com.anibox.tv.data
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.anibox.core.model.AppErrorReporter
 import com.anibox.tv.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,6 +48,8 @@ object TvUpdateChecker {
                 ?: TvReleaseInfo()
             saveCache(context, found)
             found
+        }.onFailure { err ->
+            AppErrorReporter.reportThrowable("TV更新", err.message.orEmpty().ifBlank { "检查更新失败" }, err)
         }
     }
 

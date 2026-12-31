@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -64,6 +65,7 @@ import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.components.tvVerticalFadingEdge
 import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
+import com.anibox.tv.ui.diagnostics.TvLogReportBus
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 
@@ -164,6 +166,17 @@ fun TvHomeScreen(
                     TvActionPill(onClick = onOpenLogin) { _, fg ->
                         TvAnimatedIcon(Icons.Rounded.Login, null, tint = fg, modifier = Modifier.size(21.dp))
                         Text("切换服务器", color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    TvActionPill(
+                        onClick = {
+                            TvLogReportBus.open(
+                                triggerSource = "首页连接报错",
+                                errorSummary = errorMsg.orEmpty().ifBlank { "无法连接飞牛服务器" },
+                            )
+                        },
+                    ) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.QrCodeScanner, null, tint = fg, modifier = Modifier.size(20.dp))
+                        Text("扫码上报日志", color = fg, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }

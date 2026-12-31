@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.model.VideoAspectMode
@@ -65,6 +67,7 @@ import com.anibox.tv.data.TvIptvChannel
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvToastBus
+import com.anibox.tv.ui.diagnostics.TvLogReportBus
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
 import kotlinx.coroutines.delay
@@ -133,9 +136,11 @@ fun TvLivePlayerScreen(
     val errorRetryFocus = remember { FocusRequester() }
     val errorSwitchLineFocus = remember { FocusRequester() }
     val errorSwitchEngineFocus = remember { FocusRequester() }
+    val errorReportFocus = remember { FocusRequester() }
     val errorOpenDrawerFocus = remember { FocusRequester() }
     val ownedGenRef = remember { AtomicLong(-1L) }
     val stoppedRef = remember { AtomicBoolean(false) }
+    val activeLogReportReq by TvLogReportBus.activeRequest.collectAsState()
 
     val safeIndex = currentIndex.coerceIn(0, activePlaylist.lastIndex)
     val channel = activePlaylist[safeIndex]
@@ -202,7 +207,15 @@ fun TvLivePlayerScreen(
 
     // 单线路失败自动容灾：依次尝试本频道其他线路及同名跨分组备用源，避免一挂即黑屏
     LaunchedEffect(activeError, channel.id, safeLineIndex, effectiveLines.size) {
-        if (activeError == null || effectiveLines.size <= 1) return@LaunchedEffect
+        if (activeError == null) return@LaunchedEffect
+        if (effectiveLines.size <= 1) {
+            AppErrorReporter.report(
+                category = "TV直播",
+                summary = "${channel.name} 播放失败：$activeError",
+                detail = "Channel=${channel.name} Group=${channel.group} Line=${activeLine?.label.orEmpty()} Engine=${playerState.activeEngine.key}",
+            )
+            return@LaunchedEffect
+        }
         val updatedTried = autoTriedLines + safeLineIndex
         autoTriedLines = updatedTried
         val nextUntried = (1 until effectiveLines.size)
@@ -214,6 +227,12 @@ fun TvLivePlayerScreen(
             delay(280L)
             lineIndex = nextUntried
             bannerVisible = true
+        } else {
+            AppErrorReporter.report(
+                category = "TV直播",
+                summary = "${channel.name} 全部 ${effectiveLines.size} 条线路异常：$activeError",
+                detail = "Channel=${channel.name} Group=${channel.group} Engine=${playerState.activeEngine.key}",
+            )
         }
     }
 
@@ -253,6 +272,7 @@ fun TvLivePlayerScreen(
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { ev ->
+                if (activeLogReportReq != null) return@onPreviewKeyEvent false
                 if (ev.key == Key.Back || ev.key == Key.Escape) {
                     if (ev.type == KeyEventType.KeyUp) {
                         if (drawerOpen) {
@@ -405,11 +425,32 @@ fun TvLivePlayerScreen(
                             .focusRequester(errorSwitchEngineFocus)
                             .focusProperties {
                                 left = if (effectiveLines.size > 1) errorSwitchLineFocus else errorRetryFocus
-                                right = errorOpenDrawerFocus
+                                right = errorReportFocus
                             },
                     ) { _, fg ->
                         TvAnimatedIcon(Icons.Rounded.Tune, null, tint = fg, modifier = Modifier.size(18.dp))
                         Text("切内核重试", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+
+                    TvActionPill(
+                        onClick = {
+                            TvLogReportBus.open(
+                                triggerSource = "直播播放报错",
+                                errorSummary = "${channel.name}：$activeError",
+                                extraContext = "Channel=${channel.name}\nGroup=${channel.group}\nLine=${activeLine?.label.orEmpty()} (${safeLineIndex + 1}/${effectiveLines.size})\nEngine=${playerState.activeEngine.key}\nError=$activeError",
+                            )
+                        },
+                        horizontalPadding = 20.dp,
+                        verticalPadding = 11.dp,
+                        modifier = Modifier
+                            .focusRequester(errorReportFocus)
+                            .focusProperties {
+                                left = errorSwitchEngineFocus
+                                right = errorOpenDrawerFocus
+                            },
+                    ) { _, fg ->
+                        TvAnimatedIcon(Icons.Rounded.QrCodeScanner, null, tint = fg, modifier = Modifier.size(18.dp))
+                        Text("扫码上报日志", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     }
 
                     TvActionPill(
@@ -419,7 +460,7 @@ fun TvLivePlayerScreen(
                         modifier = Modifier
                             .focusRequester(errorOpenDrawerFocus)
                             .focusProperties {
-                                left = errorSwitchEngineFocus
+                                left = errorReportFocus
                                 right = FocusRequester.Cancel
                             },
                     ) { _, fg ->

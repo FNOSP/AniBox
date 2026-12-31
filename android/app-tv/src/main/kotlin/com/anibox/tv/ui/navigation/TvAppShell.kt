@@ -6,6 +6,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -21,22 +24,38 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.anibox.core.model.BgmCalendarItem
 import com.anibox.core.model.DiscoverMediaItem
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
+import com.anibox.core.model.PlaybackRequest
+import com.anibox.core.network.TvboxEpisode
+import com.anibox.core.network.TvboxSourceKind
+import com.anibox.core.network.TvboxVodSource
+import com.anibox.core.tvbox.OnlinePlayContext
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.app.TvImageCache
 import com.anibox.tv.data.TvConfigSyncApplier
 import com.anibox.tv.data.TvLanPushEvent
 import com.anibox.tv.data.TvPerformanceMode
+import com.anibox.tv.diagnostics.TvCrashHistoryStore
+import com.anibox.tv.diagnostics.TvPlayerCrashGuard
+import com.anibox.tv.diagnostics.TvUiPerformanceSampler
 import com.anibox.tv.ui.components.LocalTvLitePerformance
 import com.anibox.tv.ui.components.TvGlassAmbientCanvas
+import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.TvMainTab
 import com.anibox.tv.ui.components.TvOverlayToastHost
 import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.components.TvTopNavBar
+import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.detail.TvDetailScreen
+import com.anibox.tv.ui.diagnostics.TvCrashRecoveryModal
+import com.anibox.tv.ui.diagnostics.TvLogReportBus
+import com.anibox.tv.ui.diagnostics.TvLogReportQrModal
 import com.anibox.tv.ui.discover.TvDiscoverScreen
 import com.anibox.tv.ui.duanju.TvDuanjuDetailScreen
 import com.anibox.tv.ui.duanju.TvDuanjuPlayRouteBuilder
@@ -51,10 +70,13 @@ import com.anibox.tv.ui.player.TvPlayerScreen
 import com.anibox.tv.ui.profile.TvProfileScreen
 import com.anibox.tv.ui.profile.TvProfileSection
 import com.anibox.tv.ui.search.TvSearchScreen
+import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvMotion
 import com.anibox.tv.ui.theme.TvThemeTokens
 import com.anibox.tv.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * AniBox TV 全站主外壳：
@@ -91,22 +113,54 @@ fun TvAppShell(
     val scope = rememberCoroutineScope()
     val playerPrefs by container.prefStore.playerPrefs.collectAsState()
     val isLitePerf = playerPrefs.performanceMode == TvPerformanceMode.LITE
+    val activeLogReportReq by TvLogReportBus.activeRequest.collectAsState()
+    val perfSamplerState by TvUiPerformanceSampler.state.collectAsState()
+    var crashRecoveryPrompt by remember { mutableStateOf<Triple<String, String, String>?>(null) } // title, msg, errSummary
 
     LaunchedEffect(isLitePerf) {
         TvImageCache.setLiteMode(isLitePerf)
     }
 
-    // 全局监听手机扫码推送配置（在线源 / M3U / NAS / 弹幕源），立刻落盘并同步刷新
+    // 启动初始化：同步 Android 11+ 历史进程崩溃退出原因、加载性能采样记录、执行播放闪退熔断检测
+    LaunchedEffect(Unit) {
+        val recovery = withContext(Dispatchers.IO) {
+            TvCrashHistoryStore.syncSystemExitReasons(context)
+            TvUiPerformanceSampler.ensureLoaded(context)
+            TvPlayerCrashGuard.checkAndRecoverIfNeeded(context, container.prefStore)
+        }
+        if (recovery != null) {
+            crashRecoveryPrompt = Triple(recovery.title, recovery.message, recovery.errorSummary)
+        } else {
+            val fatal = withContext(Dispatchers.IO) {
+                TvCrashHistoryStore.consumeUnpromptedFatalCrash(context)
+            }
+            if (fatal != null) {
+                crashRecoveryPrompt = Triple(
+                    "检测到上次异常退出",
+                    "上次运行发生「${fatal.kind.label}」（${fatal.formattedTime()}），系统已自动保留脱敏现场日志，是否使用手机扫码一键上报？",
+                    "[${fatal.kind.label}] ${fatal.reason}",
+                )
+            }
+        }
+    }
+
+    // 全局监听手机扫码推送配置与日志工单回执
     LaunchedEffect(Unit) {
         container.lanPushServer.events.collect { ev ->
-            if (ev is TvLanPushEvent.ConfigPush) {
-                TvConfigSyncApplier.apply(
-                    container = container,
-                    bundle = ev.bundle,
-                    scope = scope,
-                    fromDevice = ev.fromDevice,
-                    showToast = true,
-                )
+            when (ev) {
+                is TvLanPushEvent.ConfigPush -> {
+                    TvConfigSyncApplier.apply(
+                        container = container,
+                        bundle = ev.bundle,
+                        scope = scope,
+                        fromDevice = ev.fromDevice,
+                        showToast = true,
+                    )
+                }
+                is TvLanPushEvent.LogReportAck -> {
+                    TvToastBus.show("已通过 ${ev.fromDevice.ifBlank { "手机端" }} 发布工单（${ev.ticketId}）")
+                }
+                else -> Unit
             }
         }
     }
@@ -369,6 +423,36 @@ fun TvAppShell(
                                         TvToastBus.show("请先连接飞牛服务器")
                                     }
                                 },
+                                onLaunchDirectTestPlay = { req ->
+                                    val testSource = TvboxVodSource(
+                                        id = "diag_test",
+                                        name = "格式基准测试",
+                                        kind = TvboxSourceKind.MACCMS,
+                                        api = "",
+                                    )
+                                    val testCtx = OnlinePlayContext(
+                                        workTitle = req.title.ifBlank { "格式基准测试" },
+                                        source = testSource,
+                                        roadName = "基准流",
+                                        episodes = listOf(TvboxEpisode(name = "测试流", url = req.url)),
+                                        currentIndex = 0,
+                                        directStreamMode = true,
+                                        preferDirectEngine = req.preferDirectEngine,
+                                    )
+                                    route = TvRoute.Player(
+                                        targetGuid = "online:0",
+                                        displayTitle = req.title.ifBlank { "格式基准测试" },
+                                        seriesTitle = req.title.ifBlank { "格式基准测试" },
+                                        onlinePlay = TvOnlinePlayRoute(
+                                            initialRequest = req,
+                                            context = testCtx,
+                                        ),
+                                        backTo = TvRoute.Main,
+                                    )
+                                },
+                                onStartHomePerfSample = {
+                                    currentTab = TvMainTab.HOME
+                                },
                             )
                         }
                     }
@@ -586,6 +670,49 @@ fun TvAppShell(
                     },
                 )
             }
+        }
+
+        // 性能采样进行中顶部轻量浮标
+        if (perfSamplerState.running) {
+            Text(
+                text = "流畅度采样中 剩余 ${perfSamplerState.remainingSec} 秒",
+                color = palette.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 84.dp, end = TvMetrics.OverscanHorizontal)
+                    .tvFrostedGlass(shape = RoundedCornerShape(TvMetrics.RadiusPill), level = TvGlassLevel.BAR)
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+            )
+        }
+
+        // 启动检测到上次播放闪退/崩溃时的恢复引导弹窗
+        val recoveryPrompt = crashRecoveryPrompt
+        if (recoveryPrompt != null && activeLogReportReq == null) {
+            TvCrashRecoveryModal(
+                title = recoveryPrompt.first,
+                message = recoveryPrompt.second,
+                onReportByQr = {
+                    val summary = recoveryPrompt.third
+                    crashRecoveryPrompt = null
+                    TvLogReportBus.open(
+                        triggerSource = "异常闪退恢复",
+                        errorSummary = summary,
+                    )
+                },
+                onDismiss = { crashRecoveryPrompt = null },
+            )
+        }
+
+        // 全局「手机扫码一键发布 TV 日志工单」毛玻璃弹窗（播放器 / 直播 / 诊断页 / 崩溃恢复共用）
+        val logReq = activeLogReportReq
+        if (logReq != null) {
+            TvLogReportQrModal(
+                request = logReq,
+                session = session,
+                onDismiss = { TvLogReportBus.dismiss() },
+            )
         }
 
         TvOverlayToastHost()

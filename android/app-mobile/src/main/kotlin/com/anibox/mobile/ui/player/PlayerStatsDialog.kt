@@ -207,6 +207,7 @@ fun PlayerStatsSheetContent(
             DetailInfoRow("音频", audioLine)
             DetailInfoRow("码率", bitrateLine)
             DetailInfoRow("缓冲", cacheLine)
+            DetailInfoRow("同步", String.format(Locale.US, "%+.0f ms", stats.avSyncSec * 1000.0))
             DetailInfoRow("掉帧", "VO ${stats.droppedFrames} / 解码 ${stats.decoderDroppedFrames}")
         }
     }

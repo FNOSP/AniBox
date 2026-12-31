@@ -95,6 +95,12 @@ class MpvPlayerController(
     @Volatile
     private var avSyncDriftStreak: Int = 0
     @Volatile
+    private var avSyncResyncCountForFile: Int = 0
+    @Volatile
+    private var avSyncTelemetryLoggedForFile: Boolean = false
+    @Volatile
+    private var avSyncHwFallbackTriedForFile: Boolean = false
+    @Volatile
     private var lastAvSyncResyncElapsedMs: Long = 0L
     @Volatile
     private var pausedBySurfaceDetach: Boolean = false
@@ -610,18 +616,25 @@ class MpvPlayerController(
         instance.setOptionString("opengl-pbo", "no")
         instance.setOptionString("hwdec", normalizeHwdecForGpuNext(preferredHwdec))
         instance.setOptionString("hwdec-codecs", "all")
-        // 显式优先 Android AudioTrack 硬件时钟（规避已弃用的 OpenSL ES 延迟上报失准）；
-        // 彻底禁用 autosync=30 与 0.5s 过大音频缓冲，并允许解码+渲染联合丢帧死保音画绝对同步。
-        instance.setOptionString("ao", "audiotrack,opensles")
-        instance.setOptionString("video-sync", "audio")
-        instance.setOptionString("initial-audio-sync", "yes")
-        instance.setOptionString("audio-stream-silence", "no")
-        instance.setOptionString("hr-seek-framedrop", "yes")
+        // 音频输出与时钟同步策略统一由 MpvSyncProfile 提供：
+        // - 优先 AudioTrack（失败回退 OpenSL ES），给予 0.5s 软缓冲避免起播首帧即触发 AudioTrack underrun 重启；
+        // - 启用 autosync=30 平滑吸收 Android AudioFlinger / 蓝牙 / HDMI 延迟上报抖动；
+        // - 采用官方推荐 framedrop=vo，禁用 decoder+vo 启发式丢解码帧破坏 PTS 连续性。
+        val initSync = MpvSyncProfile.resolve(
+            isLive = false,
+            isDuanju = false,
+            frameInterpolationEnabled = _state.value.frameInterpolationEnabled,
+        )
+        instance.setOptionString("ao", initSync.audioOutput)
+        instance.setOptionString("video-sync", initSync.videoSync)
+        instance.setOptionString("initial-audio-sync", initSync.initialAudioSync)
+        instance.setOptionString("audio-stream-silence", initSync.audioStreamSilence)
+        instance.setOptionString("hr-seek-framedrop", initSync.hrSeekFramedrop)
         // 自动多线程 FFmpeg 软解，保障 4K 杜比视界 / HDR10 / 10bit 软解流畅播放
         instance.setOptionString("vd-lavc-threads", "0")
-        instance.setOptionString("framedrop", "decoder+vo")
-        instance.setOptionString("audio-buffer", "0.2")
-        instance.setOptionString("autosync", "0")
+        instance.setOptionString("framedrop", initSync.framedrop)
+        instance.setOptionString("audio-buffer", initSync.audioBufferSec)
+        instance.setOptionString("autosync", initSync.autosync)
         instance.setOptionString("correct-downscaling", "no")
         instance.setOptionString("sigmoid-upscaling", "no")
         instance.setOptionString("keep-open", "yes")
@@ -717,8 +730,8 @@ class MpvPlayerController(
             pausedWaitingSurface = false
             pausedBySurfaceDetach = false
             if (needResync) {
-                // 横竖屏旋转或 Surface 重建后即时轻度重对齐音画时间戳，杜绝画面掉队
-                runCatching { instance.command(arrayOf("seek", "0", "relative")) }
+                // 横竖屏旋转或 Surface 重建后即时精准重对齐音画时间戳，使用 exact 避免关键帧回跳
+                runCatching { instance.command(arrayOf("seek", "0", "relative+exact")) }
             }
             runCatching { instance.setPropertyBoolean("pause", false) }
         }
@@ -966,25 +979,23 @@ class MpvPlayerController(
             ""
         }
         instance.setPropertyString("http-header-fields", headerValue)
-        // 直播流与点播流分离同步/缓冲策略：
-        // 统一关闭 autosync 缓拉，依赖 AudioTrack 真实硬件延迟 + decoder+vo 丢帧死保音画同步
+        // 直播流、短剧流与点播流统一由 MpvSyncProfile 输出稳健音频缓冲与时钟平滑参数，
+        // 兼顾充足 AudioTrack 缓冲余量防 underrun 重启与 autosync=30 抖动平滑吸收。
+        val syncProfile = MpvSyncProfile.resolve(
+            isLive = request.isLive,
+            isDuanju = duanjuStream,
+            frameInterpolationEnabled = _state.value.frameInterpolationEnabled,
+        )
+        instance.setPropertyString("audio-buffer", syncProfile.audioBufferSec)
+        instance.setPropertyString("autosync", syncProfile.autosync)
+        instance.setPropertyString("initial-audio-sync", syncProfile.initialAudioSync)
+        instance.setPropertyString("video-sync", syncProfile.videoSync)
+        instance.setPropertyString("framedrop", syncProfile.framedrop)
         if (request.isLive) {
-            instance.setPropertyString("audio-buffer", "0.15")
-            instance.setPropertyString("autosync", "0")
-            instance.setPropertyString("initial-audio-sync", "yes")
-            instance.setPropertyString("video-sync", "audio")
-            instance.setPropertyString("framedrop", "decoder+vo")
             instance.setPropertyString("demuxer-readahead-secs", "4")
             instance.setPropertyString("cache-pause-wait", "0.2")
             instance.setPropertyString("demuxer-lavf-o", "http_persistent=0")
         } else if (duanjuStream) {
-            // 红果短剧采用高压缩 16 帧深度 B 帧金字塔 HEVC（ctts 重排达 633ms）+ 音视频双 elst：
-            // 紧致 AudioTrack 缓冲（0.12s）+ 严格音频主时钟，避免累积延迟引发口型错位。
-            instance.setPropertyString("audio-buffer", "0.12")
-            instance.setPropertyString("autosync", "0")
-            instance.setPropertyString("initial-audio-sync", "yes")
-            instance.setPropertyString("video-sync", "audio")
-            instance.setPropertyString("framedrop", "decoder+vo")
             instance.setPropertyString("demuxer-readahead-secs", "20")
             instance.setPropertyString("cache-pause-wait", "0.25")
             instance.setPropertyString("demuxer-lavf-o", "")
@@ -993,13 +1004,6 @@ class MpvPlayerController(
                 context = appContext,
                 isSoftwareDecode = preferredHwdec.equals("no", ignoreCase = true),
             )
-            instance.setPropertyString("audio-buffer", "0.2")
-            instance.setPropertyString("autosync", "0")
-            instance.setPropertyString("initial-audio-sync", "yes")
-            if (!_state.value.frameInterpolationEnabled) {
-                instance.setPropertyString("video-sync", "audio")
-            }
-            instance.setPropertyString("framedrop", "decoder+vo")
             instance.setPropertyString("demuxer-readahead-secs", budget.readaheadSecs.toString())
             instance.setPropertyString("cache-pause-wait", "0.4")
             instance.setPropertyString("demuxer-lavf-o", "")
@@ -1009,15 +1013,24 @@ class MpvPlayerController(
             "fbo-format",
             if (preHint.isDolbyVision || preHint.isHdrOr10Bit) "rgba16f" else "rgba8",
         )
-        pendingResumeSec = if (request.isLive) 0.0 else request.startPositionSec.coerceAtLeast(0.0)
-        // 通过 mpv 的 start 属性直达目标时间点；若为 TLS 断连后的自动重试，则先从 0 建连成功后再在 FILE_LOADED 里 seek
+        val resumeSec = if (request.isLive) 0.0 else request.startPositionSec.coerceAtLeast(0.0)
+        // 仅当 deferStartSeek=true（start=none）时才由 FILE_LOADED 补发 seek；
+        // 已设置 start=<sec> 时清零 pendingResumeSec，彻底消除起播双重 seek 打断初始音画对齐。
+        pendingResumeSec = MpvSyncProfile.resolvePendingFileLoadedSeekSec(
+            isLive = request.isLive,
+            deferStartSeek = deferStartSeek,
+            startPositionSec = resumeSec,
+        )
         instance.setPropertyString(
             "start",
-            if (!deferStartSeek && pendingResumeSec > 0.5) pendingResumeSec.toString() else "none",
+            if (!deferStartSeek && resumeSec > 0.5) resumeSec.toString() else "none",
         )
         loadedCurrentFile = false
         stopRequested = false
         awaitingNewStartFile = true
+        avSyncResyncCountForFile = 0
+        avSyncTelemetryLoggedForFile = false
+        avSyncHwFallbackTriedForFile = false
         clearErrorLogs()
         cancelPendingAssScaleRechecks()
         userLockedHwdecForCurrentFile = false
@@ -1053,7 +1066,7 @@ class MpvPlayerController(
             isLoading = true,
             isBuffering = false,
             eofReached = false,
-            positionSec = pendingResumeSec,
+            positionSec = resumeSec,
             durationSec = 0.0,
             audioTracks = emptyList(),
             subtitleTracks = emptyList(),
@@ -1065,7 +1078,7 @@ class MpvPlayerController(
         )
         MobilePlayTracer.log(
             "MPV",
-            "loadfile url=${MobilePlayTracer.briefUrl(request.url)} ua=${request.userAgent?.take(28).orEmpty()} ref=${request.referer.orEmpty()} hdrKeys=${safeHeaders.map { it.first }} start=$pendingResumeSec surface=${currentSurface != null}",
+            "loadfile url=${MobilePlayTracer.briefUrl(request.url)} ua=${request.userAgent?.take(28).orEmpty()} ref=${request.referer.orEmpty()} hdrKeys=${safeHeaders.map { it.first }} start=$resumeSec deferSeek=$deferStartSeek sync=${syncProfile.audioBufferSec}/${syncProfile.autosync}/${syncProfile.framedrop} surface=${currentSurface != null}",
         )
         instance.command(arrayOf("loadfile", request.url, "replace"))
         // loadfile 之后再次显式解除暂停，避免上一集处于 keep-open 片尾时前置 pause=false 被弹回
@@ -1686,7 +1699,7 @@ class MpvPlayerController(
                 instance.setPropertyString("fbo-format", "rgba16f")
                 instance.setPropertyString("hwdec", "no")
                 instance.setPropertyString("vd-lavc-fast", "yes")
-                instance.setPropertyString("framedrop", "decoder+vo")
+                instance.setPropertyString("framedrop", MpvSyncProfile.RECOMMENDED_FRAMEDROP)
                 val softBudget = PlaybackBudget.resolve(appContext, isSoftwareDecode = true)
                 instance.setPropertyString("demuxer-max-bytes", softBudget.maxBytes.toString())
                 instance.setPropertyString("demuxer-max-back-bytes", softBudget.maxBackBytes.toString())
@@ -1718,14 +1731,22 @@ class MpvPlayerController(
     }
 
     /**
-     * 轻量音画同步自愈守护：
-     * - 普通片源每 4s 采样一次，连续 2 次 |avsync| > 0.35s 触发无感校准；
-     * - 红果短剧每 2.5s 采样一次，连续 2 次 |avsync| > 0.14s 立即重锁音频主时钟，保障口型严丝合缝。
+     * 轻量音画同步自愈守护与基线遥测：
+     * - 稳定播放后采样一次基线指标（ao/hwdec/avsync/drops）供诊断核验；
+     * - 普通片源每 3s 采样，连续 2 次 |avsync| > 0.18s 触发 `seek 0 relative+exact` 精准重锁；
+     * - 短剧片源每 2.5s 采样，连续 2 次 |avsync| > 0.14s 立即精准重锁；
+     * - 若在未锁定硬解的 `mediacodec` 模式下连续 2 次重锁仍反复失步，自动平滑降级 FFmpeg 多线程软解保同步。
      */
     private fun scheduleAvSyncWatchdog(expectedGen: Long) {
         cancelAvSyncWatchdog()
-        val pollMs = if (isCurrentDuanjuStream) 2_500L else 4_000L
-        val thresholdSec = if (isCurrentDuanjuStream) 0.14 else 0.35
+        val profile = MpvSyncProfile.resolve(
+            isLive = currentRequest?.isLive == true,
+            isDuanju = isCurrentDuanjuStream,
+            frameInterpolationEnabled = _state.value.frameInterpolationEnabled,
+        )
+        val pollMs = profile.watchdogPollMs
+        val thresholdSec = profile.watchdogDriftThresholdSec
+        val cooldownMs = profile.watchdogCooldownMs
         val runnable = object : Runnable {
             override fun run() {
                 if (playbackGen.get() != expectedGen || !playerActive || stopRequested || activeEngine != PlaybackEngineMode.MPV) {
@@ -1735,15 +1756,48 @@ class MpvPlayerController(
                 val st = _state.value
                 if (st.isPlaying && !st.isLoading && !st.isBuffering && !st.eofReached && currentPositionSec > 1.0) {
                     val avsync = runCatching { instance.getPropertyDouble("avsync") }.getOrNull() ?: 0.0
+                    if (!avSyncTelemetryLoggedForFile) {
+                        avSyncTelemetryLoggedForFile = true
+                        val aoCur = runCatching { instance.getPropertyString("current-ao") }.getOrNull().orEmpty()
+                        val hwCur = runCatching { instance.getPropertyString("hwdec-current") }.getOrNull().orEmpty()
+                        val voDrops = runCatching { instance.getPropertyInt("frame-drop-count") }.getOrNull() ?: 0
+                        val decDrops = runCatching { instance.getPropertyInt("decoder-frame-drop-count") }.getOrNull() ?: 0
+                        val summary = "baseline ao=$aoCur hwdec=${hwCur.ifBlank { "no" }} avsync=${String.format(java.util.Locale.US, "%.3f", avsync)}s drops=$voDrops/$decDrops buf=${profile.audioBufferSec} autosync=${profile.autosync}"
+                        Log.i(TAG, "[MPV-SYNC] $summary")
+                        MobilePlayTracer.log("MPV-SYNC", summary)
+                    }
                     if (kotlin.math.abs(avsync) > thresholdSec) {
                         avSyncDriftStreak++
                         val now = android.os.SystemClock.elapsedRealtime()
-                        if (avSyncDriftStreak >= 2 && now - lastAvSyncResyncElapsedMs > 8_000L) {
+                        if (avSyncDriftStreak >= 2 && now - lastAvSyncResyncElapsedMs > cooldownMs) {
                             avSyncDriftStreak = 0
                             lastAvSyncResyncElapsedMs = now
-                            Log.w(TAG, "A/V drift detected (avsync=${String.format(java.util.Locale.US, "%.3f", avsync)}s), forcing instant resync")
-                            MobilePlayTracer.log("MPV-SYNC", "auto resync avsync=${String.format(java.util.Locale.US, "%.3f", avsync)}s")
-                            runCatching { instance.command(arrayOf("seek", "0", "relative")) }
+                            avSyncResyncCountForFile++
+                            val curHw = runCatching { instance.getPropertyString("hwdec-current") }.getOrNull().orEmpty()
+                            if (MpvSyncProfile.shouldFallbackHwdecToSoftware(
+                                    currentHwdec = curHw,
+                                    userLockedHwdec = userLockedHwdecForCurrentFile,
+                                    alreadyFellBack = avSyncHwFallbackTriedForFile,
+                                    resyncCount = avSyncResyncCountForFile,
+                                )
+                            ) {
+                                avSyncHwFallbackTriedForFile = true
+                                autoSoftForColorSpace = true
+                                Log.w(TAG, "Persistent A/V drift on $curHw (avsync=${String.format(java.util.Locale.US, "%.3f", avsync)}s), switching hwdec -> no")
+                                MobilePlayTracer.log("MPV-SYNC", "hwdec fallback -> no avsync=${String.format(java.util.Locale.US, "%.3f", avsync)}s")
+                                runCatching {
+                                    instance.setPropertyString("hwdec", "no")
+                                    instance.command(arrayOf("seek", "0", "relative+exact"))
+                                }
+                                _state.value = _state.value.copy(
+                                    hwdecCurrent = runCatching { instance.getPropertyString("hwdec-current") }.getOrNull().orEmpty(),
+                                )
+                                emitFallbackNotice("检测到硬解音画偏移，已自动切换软解同步播放")
+                            } else {
+                                Log.w(TAG, "A/V drift detected (avsync=${String.format(java.util.Locale.US, "%.3f", avsync)}s), forcing exact resync #$avSyncResyncCountForFile")
+                                MobilePlayTracer.log("MPV-SYNC", "auto resync #$avSyncResyncCountForFile avsync=${String.format(java.util.Locale.US, "%.3f", avsync)}s")
+                                runCatching { instance.command(arrayOf("seek", "0", "relative+exact")) }
+                            }
                         }
                     } else {
                         avSyncDriftStreak = 0
@@ -1864,20 +1918,28 @@ class MpvPlayerController(
     /** 智能补帧（对齐竞品稳健方案：轻量 oversample + display-resample + framedrop=vo 保音画同步） */
     fun setFrameInterpolation(enabled: Boolean) {
         val instance = mpv
+        val syncProfile = MpvSyncProfile.resolve(
+            isLive = currentRequest?.isLive == true,
+            isDuanju = isCurrentDuanjuStream,
+            frameInterpolationEnabled = enabled,
+        )
         if (enabled) {
-            instance?.setPropertyString("framedrop", "vo")
-            instance?.setPropertyString("video-sync", "display-resample")
+            instance?.setPropertyString("framedrop", syncProfile.framedrop)
+            instance?.setPropertyString("autosync", syncProfile.autosync)
+            instance?.setPropertyString("video-sync", syncProfile.videoSync)
             instance?.setPropertyString("tscale", "oversample")
             instance?.setPropertyBoolean("interpolation", true)
-            Log.i(TAG, "frameInterpolation=ON video-sync=display-resample tscale=oversample")
+            Log.i(TAG, "frameInterpolation=ON video-sync=${syncProfile.videoSync} autosync=${syncProfile.autosync} tscale=oversample")
         } else {
             instance?.setPropertyBoolean("interpolation", false)
-            instance?.setPropertyString("video-sync", "audio")
-            Log.i(TAG, "frameInterpolation=OFF video-sync=audio")
+            instance?.setPropertyString("video-sync", syncProfile.videoSync)
+            instance?.setPropertyString("autosync", syncProfile.autosync)
+            instance?.setPropertyString("framedrop", syncProfile.framedrop)
+            Log.i(TAG, "frameInterpolation=OFF video-sync=${syncProfile.videoSync} autosync=${syncProfile.autosync}")
         }
-        // 切换同步模式后在当前位置轻度校准时钟，防止瞬时音画漂移
-        if (instance != null && loadedCurrentFile && _state.value.positionSec > 0.5) {
-            runCatching { instance.command(arrayOf("seek", "0", "relative")) }
+        // 切换同步模式后在当前位置精准校准时钟，防止瞬时音画漂移
+        if (instance != null && loadedCurrentFile && currentPositionSec > 0.5) {
+            runCatching { instance.command(arrayOf("seek", "0", "relative+exact")) }
         }
         _state.value = _state.value.copy(frameInterpolationEnabled = enabled)
         emitFallbackNotice(if (enabled) "已开启智能补帧" else "已关闭智能补帧")

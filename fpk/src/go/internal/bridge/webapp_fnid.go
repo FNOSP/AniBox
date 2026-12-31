@@ -25,7 +25,6 @@ const (
 	oauthCtxCookieName = "anibox_oauth_ctx"
 	fnConnectAPIURL    = "https://5ddd.com/api/v1/fn/con"
 	fnConnectAPIPath   = "/api/v1/fn/con"
-	fnConnectPrefix    = "<REDACTED_FN_AUTHX_KEY>"
 	fnConnectAPIKey    = "zIGtkc3dqZnJpd29qZXJqa2w7c"
 )
 
@@ -140,8 +139,12 @@ func (b *Bridge) resolveFnIdViaOfficialAPI(ctx context.Context, fnId string) (st
 	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	nonce := randomSixDigitNonce()
 
+	authxPrefix, _ := effectiveAuthx()
+	if authxPrefix == "" {
+		return "", fmt.Errorf("missing FNTV_AUTHX_KEY build secret for FN Connect API")
+	}
 	authxRaw := strings.Join([]string{
-		fnConnectPrefix,
+		authxPrefix,
 		fnConnectAPIPath,
 		nonce,
 		ts,

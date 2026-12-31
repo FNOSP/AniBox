@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -14,10 +15,29 @@ import (
 	"proxy/pkg/logger"
 )
 
-const (
-	apiKey    = "<REDACTED_FN_AUTHX_KEY>"
-	apiSecret = "<REDACTED_FN_AUTHX_SECRET>"
+// Authx 签名材料不再硬编码进源码，由构建期 `-ldflags -X` 或运行时环境变量注入。
+var (
+	apiKey    = ""
+	apiSecret = ""
 )
+
+func effectiveFnAuthx() (string, string) {
+	k := strings.TrimSpace(os.Getenv("ANIBOX_FN_AUTHX_KEY"))
+	if k == "" {
+		k = strings.TrimSpace(os.Getenv("FNTV_AUTHX_KEY"))
+	}
+	if k == "" {
+		k = apiKey
+	}
+	s := strings.TrimSpace(os.Getenv("ANIBOX_FN_AUTHX_SECRET"))
+	if s == "" {
+		s = strings.TrimSpace(os.Getenv("FNTV_AUTHX_SECRET"))
+	}
+	if s == "" {
+		s = apiSecret
+	}
+	return k, s
+}
 
 // ApiResponse API响应
 type ApiResponse[T any] struct {
@@ -69,13 +89,14 @@ func GenFnAuthx(url string, data interface{}) string {
 	}
 	dataJsonMd5 := GetMd5(dataJson)
 
+	k, s := effectiveFnAuthx()
 	signArray := []string{
-		apiKey,
+		k,
 		url,
 		nonce,
 		strconv.FormatInt(timestamp, 10),
 		dataJsonMd5,
-		apiSecret,
+		s,
 	}
 	signStr := strings.Join(signArray, "_")
 	finalSign := GetMd5(signStr)

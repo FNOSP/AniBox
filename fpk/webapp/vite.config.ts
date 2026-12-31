@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 // fpk 网页端自建 SPA。
 //   base = /app/anibox/web/ —— 生产态由 Go 后端 go:embed 托管在该前缀下（计划书 §4）；
 //   dev 态通过 vite proxy 把 fnOS 反代路径与 bridge 端点转发到真机 fpk 服务
-//   （FPK_DEV_TARGET，默认 http://192.168.1.10:22350，桌面记忆里的 NAS 真机地址）。
+//   （FPK_DEV_TARGET，默认 http://192.168.1.10:22350，可通过环境变量覆盖）。
 const fpkTarget = process.env.FPK_DEV_TARGET || "http://192.168.1.10:22350";
 
 // dev 与 prod 的 base 分离（真机验收实测：dev 下 base=/app/anibox/web/ 会让

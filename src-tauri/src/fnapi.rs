@@ -383,6 +383,24 @@ fn retry_backoff_with_jitter(base_ms: u64) -> u64 {
     base_ms + rand::rng().random_range(0..150u64)
 }
 
+/// 从单跳 HTTP 响应的 `Set-Cookie` 头中提取 `Trim-MC-token`（忽略空值与 Max-Age=0）。
+fn extract_set_cookie_token(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    for value in headers.get_all(reqwest::header::SET_COOKIE).iter() {
+        let Ok(raw) = value.to_str() else { continue };
+        if raw.to_ascii_lowercase().contains("max-age=0") {
+            continue;
+        }
+        let first = raw.split(';').next().unwrap_or("").trim();
+        let Some(eq) = first.find('=') else { continue };
+        let name = first[..eq].trim();
+        let val = first[eq + 1..].trim().trim_matches('"');
+        if name.eq_ignore_ascii_case("Trim-MC-token") && !val.is_empty() {
+            return Some(val.to_string());
+        }
+    }
+    None
+}
+
 impl FnClient {
     pub async fn call(
         &self,
@@ -460,30 +478,35 @@ impl FnClient {
 
     /// 跟随 3xx 探测最终基址：fnOS 80 端口会把 /v/api/v1/* 302 到实际端口（实测 :17777）。
     /// 重定向跨 host 时 reqwest/浏览器都会剥鉴权头，因此必须在登录/会话检查时把最终基址固化下来。
+    /// 若公网端口映射场景下 3xx 指向内网私有地址或未映射端口导致建连失败，保留最后一个可达地址。
     pub async fn resolve_final_base(&self, base: &str, token: &str) -> String {
-        let mut current = normalize_server(base);
+        let mut last_reachable = normalize_server(base);
+        let mut current = last_reachable.clone();
+        let path = "/v/api/v1/user/info";
         for _ in 0..4 {
-            let url = format!("{}/v/api/v1/user/info", current);
+            let url = format!("{}{}", current, path);
             let mut cookie = format!("mode=relay; Trim-MC-token={}", token);
             let gateway = gateway_cookies(&url);
             if !gateway.is_empty() {
                 cookie.push_str("; ");
                 cookie.push_str(&gateway);
             }
-            let resp = self
+            let mut req = self
                 .http
                 .get(&url)
                 .header("Authorization", token)
-                .header("Cookie", cookie)
-                .send()
-                .await;
+                .header("Cookie", cookie);
+            if let Some(a) = crate::authx::authx(path, None) {
+                req = req.header("Authx", a);
+            }
+            let resp = req.send().await;
             let resp = match resp {
                 Ok(r) => r,
-                Err(_) => return current,
+                Err(_) => return last_reachable,
             };
             capture_cookies(&url, resp.headers());
             let st = resp.status().as_u16();
-            if matches!(st, 301 | 302 | 307 | 308) {
+            if matches!(st, 301 | 302 | 303 | 307 | 308) {
                 let loc = resp
                     .headers()
                     .get("location")
@@ -494,12 +517,18 @@ impl FnClient {
                     return current;
                 }
                 let (nb, _np) = split_redirect(&current, &loc);
+                if nb.eq_ignore_ascii_case(&current) {
+                    return current;
+                }
+                last_reachable = current;
                 current = nb;
-            } else {
+            } else if st < 500 {
                 return current;
+            } else {
+                return last_reachable;
             }
         }
-        current
+        last_reachable
     }
 
     fn call_inner<'a>(
@@ -595,9 +624,10 @@ impl FnClient {
         })?;
         // 先记录 Set-Cookie（访问码网关授权 / 会话 Cookie），再处理状态与重定向
         capture_cookies(&url, resp.headers());
+        let cookie_token = extract_set_cookie_token(resp.headers());
         let status = resp.status().as_u16();
 
-        if matches!(status, 301 | 302 | 307 | 308) {
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
             let loc = resp
                 .headers()
                 .get("location")
@@ -619,11 +649,17 @@ impl FnClient {
             .unwrap_or("")
             .to_lowercase();
         let text = resp.text().await.unwrap_or_default();
-        // [lc-1993] 401 = 未授权（会话失效的 HTTP 形态），归一为同一条用户可读提示。
+        // [lc-1993] 401 = 未授权（会话失效的 HTTP 形态），归一为同一条用户可读提示；
+        // 但若登录接口误连 AniBox Web 端（fpk）端口，显式提示改填飞牛影视原生端口。
         if status == 401 {
             crate::libmpv::trace(&format!(
                 "[lc-1993] 会话失效 HTTP 401: {method} {path} body={text}"
             ));
+            if path.starts_with("/v/api/v1/login") && text.contains("尚未登录飞牛影视") {
+                return Err(
+                    "当前地址指向 AniBox Web 端端口而非飞牛影视原生端口，请改填飞牛 NAS 原生端口（如 5666 / 5667 / 8005）后重试".to_string(),
+                );
+            }
             return Err(ERR_AUTH_EXPIRED.to_string());
         }
         if matches!(status, 502 | 503 | 504) {
@@ -657,6 +693,7 @@ impl FnClient {
             let msg = v
                 .get("msg")
                 .or_else(|| v.get("message"))
+                .or_else(|| v.get("error"))
                 .and_then(|m| m.as_str())
                 .unwrap_or("未知业务错误")
                 .to_string();
@@ -674,7 +711,47 @@ impl FnClient {
             }
             return Err(format!("HTTP {} code={}: {}", status, code, msg));
         }
-        Ok(v.get("data").cloned().unwrap_or(Value::Null))
+        let mut data = v.get("data").cloned().unwrap_or(Value::Null);
+        // 兼容部分版本/网关在 `/v/api/v1/login` 与 `/v/api/v1/auth` 仅通过 Set-Cookie 下发 Trim-MC-token 或 data 直接为字符串
+        if path.starts_with("/v/api/v1/login") || path.starts_with("/v/api/v1/auth") {
+            let has_body_token = data
+                .get("token")
+                .and_then(|t| t.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if !has_body_token {
+                let fallback_token = data
+                    .as_str()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        data.get("access_token")
+                            .or_else(|| data.get("accessToken"))
+                            .or_else(|| data.get("jwt"))
+                            .and_then(|t| t.as_str())
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                    })
+                    .or_else(|| {
+                        v.get("token")
+                            .and_then(|t| t.as_str())
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                    })
+                    .or(cookie_token);
+                if let Some(tok) = fallback_token {
+                    match &mut data {
+                        Value::Object(map) => {
+                            map.insert("token".into(), Value::String(tok));
+                        }
+                        _ => {
+                            data = json!({ "token": tok });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(data)
         })
     }
 }
@@ -821,5 +898,21 @@ mod lc1993_tests {
         // 非 JSON / 门户 HTML 维持原可重试口径
         assert!(is_retryable_call_error("GET", "/v/api/v1/play/list", "HTTP 200 返回非 JSON 数据"));
         assert!(is_retryable_call_error("GET", "/v/api/v1/play/list", "HTTP 200 接口返回了网页(HTML)而非 JSON"));
+    }
+
+    #[test]
+    fn extract_set_cookie_token_parses_and_ignores_expired() {
+        let mut hdrs = reqwest::header::HeaderMap::new();
+        hdrs.append(
+            reqwest::header::SET_COOKIE,
+            "Trim-MC-token=expired; Path=/; Max-Age=0".parse().unwrap(),
+        );
+        assert_eq!(extract_set_cookie_token(&hdrs), None);
+
+        hdrs.append(
+            reqwest::header::SET_COOKIE,
+            "Trim-MC-token=tok_abc_123; Path=/; HttpOnly".parse().unwrap(),
+        );
+        assert_eq!(extract_set_cookie_token(&hdrs).as_deref(), Some("tok_abc_123"));
     }
 }

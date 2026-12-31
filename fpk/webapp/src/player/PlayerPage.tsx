@@ -984,6 +984,19 @@ export function PlayerPage({
     setRetryKey((k) => k + 1);
   }, []);
 
+  const handleManualTranscode = useCallback(() => {
+    const mgr = mgrRef.current;
+    if (!mgr?.canManualTranscode) return;
+    setError("");
+    setBooting(true);
+    setBuffering(true);
+    void mgr.triggerManualTranscode().catch((e) => {
+      setBooting(false);
+      setBuffering(false);
+      setError(String(e?.message ?? e ?? "服务端转码失败"));
+    });
+  }, []);
+
   // 快捷键与 evafast 接线
   usePlayerHotkeys(
     {
@@ -1435,6 +1448,7 @@ export function PlayerPage({
           error={error}
           onUnmute={handleUnmute}
           onRetry={handleRetry}
+          onManualTranscode={!liveUrl && !isDirectMode && mgrRef.current?.canManualTranscode ? handleManualTranscode : undefined}
           onBack={handleBack}
         />
 

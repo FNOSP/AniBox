@@ -140,17 +140,21 @@ func probeFpkQuarkMeta(ctx context.Context, client *http.Client, targetURL strin
 			req.Header.Set(k, v)
 		}
 	}
-	req.Header.Set("Range", "bytes=0-0")
+	req.Header.Set("Range", "bytes=0-15")
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := client.Do(req)
 	if err != nil {
 		return fpkQuarkMeta{}, 0, err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64))
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
 
 	if resp.StatusCode != http.StatusPartialContent {
 		return fpkQuarkMeta{}, resp.StatusCode, fmt.Errorf("probe status %d", resp.StatusCode)
+	}
+	if len(head) >= 4 && !looksLikeFpkMediaHead(head) {
+		return fpkQuarkMeta{}, resp.StatusCode, fmt.Errorf("non-media container head: %s",
+			formatFpkHeadDiagnostic("cdn+proxy", "container head mismatch", resp.StatusCode, resp.Header.Get("Content-Type"), head))
 	}
 	total := parseFpkContentRangeTotal(resp.Header.Get("Content-Range"))
 	if total <= 0 {

@@ -19,11 +19,6 @@ import (
 
 /* ───────────────────────── STRM / 云盘直链缓存与无转码直连 ───────────────────────── */
 
-const (
-	fnCloudTypeQuark = 4
-	fnCloudTypeSTRM  = 9001
-)
-
 type directLinkVariant struct {
 	URL        string
 	Resolution string
@@ -31,15 +26,18 @@ type directLinkVariant struct {
 }
 
 type directLinkEntry struct {
-	URL       string
-	UserAgent string
-	Cookie    string
-	Referer   string
-	Origin    string
-	IsM3u8    bool
-	CloudType int
-	Variants  []directLinkVariant
-	ExpiresAt time.Time
+	URL           string
+	UserAgent     string
+	Cookie        string
+	Referer       string
+	Origin        string
+	IsM3u8        bool
+	CloudType     int
+	ChosenIndex   int
+	RawHeaderJSON string
+	RawHeaders    map[string]string
+	Variants      []directLinkVariant
+	ExpiresAt     time.Time
 }
 
 var (
@@ -109,24 +107,32 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 		}
 	}
 	dlList, _ := st["direct_link_qualities"].([]any)
-	validDL := make([]map[string]any, 0, len(dlList))
-	for _, it := range dlList {
+	type indexedDL struct {
+		idx int
+		m   map[string]any
+	}
+	validDL := make([]indexedDL, 0, len(dlList))
+	for i, it := range dlList {
 		if m, ok := it.(map[string]any); ok && strings.TrimSpace(strAt(m, "url")) != "" {
-			validDL = append(validDL, m)
+			validDL = append(validDL, indexedDL{idx: i, m: m})
 		}
 	}
 	var chosen map[string]any
+	chosenIdx := 0
 	if len(validDL) > 0 {
-		chosen = validDL[0]
-		// 夸克非 VIP：跳过被限速至 ~50KB/s 的原画下载直链（dl-pc-*），优先选用在线播放流（video-play-*）
+		chosen = validDL[0].m
+		chosenIdx = validDL[0].idx
+		// 夸克非 VIP：跳过被限速至 ~50KB/s 的原画下载直链（dl-pc-*），优先选用在线播放流（video-play-*），同步记录真实索引
 		if cloudType == fnCloudTypeQuark && !cloudIsVIP && len(validDL) > 1 {
-			for _, m := range validDL {
+			for _, item := range validDL {
+				m := item.m
 				res := strings.TrimSpace(strAt(m, "resolution"))
 				rawU := strings.ToLower(strings.TrimSpace(strAt(m, "url")))
 				isThrottledOrig := res == "原画" || strings.EqualFold(res, "original") ||
 					strings.Contains(rawU, "://dl-pc-") || strings.Contains(rawU, "://dl-")
 				if !isThrottledOrig {
 					chosen = m
+					chosenIdx = item.idx
 					break
 				}
 			}
@@ -140,6 +146,7 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 					raw := strings.TrimSpace(strAt(m, "url"))
 					if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
 						chosen = m
+						chosenIdx = 0
 						break
 					}
 				}
@@ -149,7 +156,10 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 	if chosen == nil {
 		return
 	}
-	rawURL := strings.TrimSpace(strAt(chosen, "url"))
+	rawURL := strings.TrimPrefix(strings.TrimSpace(strAt(chosen, "url")), "\uFEFF")
+	if strings.Contains(rawURL, " ") {
+		rawURL = strings.ReplaceAll(rawURL, " ", "%20")
+	}
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return
@@ -158,26 +168,48 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 	if !isM3u8 && strings.Contains(strings.ToLower(u.Path), ".m3u8") {
 		isM3u8 = true
 	}
-	var ua, cookie, referer, origin string
+	var ua, cookie, referer, origin, rawHeaderJSON string
+	rawHeaders := map[string]string{}
 	if hdr, ok := st["header"].(map[string]any); ok {
+		rawHeaderJSON = serializeWpHeaderJSON(hdr)
 		ua = firstNonEmptyStrSlice(hdr["User-Agent"])
 		cookie = joinCookieSlice(hdr["Cookie"])
 		referer = firstNonEmptyStrSlice(hdr["Referer"])
 		origin = firstNonEmptyStrSlice(hdr["Origin"])
+		for k, v := range hdr {
+			name := strings.TrimSpace(k)
+			lk := strings.ToLower(name)
+			if name == "" || lk == "authorization" || lk == "authx" || lk == "signx" || lk == "host" ||
+				strings.HasPrefix(lk, "x-trim-") || strings.HasPrefix(lk, "x-fn-") || strings.HasPrefix(lk, "x-nas-") {
+				continue
+			}
+			val := ""
+			if lk == "cookie" {
+				val = joinCookieSlice(v)
+			} else {
+				val = firstNonEmptyStrSlice(v)
+			}
+			if val != "" {
+				rawHeaders[name] = val
+			}
+		}
 	}
 	isQuark := cloudType == fnCloudTypeQuark ||
 		strings.Contains(strings.ToLower(u.Hostname()), "quark.cn") ||
 		strings.Contains(strings.ToLower(u.Hostname()), "uc.cn")
 	if isQuark {
 		if ua == "" || strings.EqualFold(ua, "trim_player") {
-			ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch"
+			ua = fnWebBrowserUA
 		}
 		if referer == "" {
 			referer = "https://pan.quark.cn/"
 		}
+	} else if ua == "" || strings.EqualFold(ua, "trim_player") {
+		ua = fnWebBrowserUA
 	}
 	variants := make([]directLinkVariant, 0, len(validDL))
-	for _, m := range validDL {
+	for _, item := range validDL {
+		m := item.m
 		uStr := strings.TrimSpace(strAt(m, "url"))
 		if uStr == "" {
 			continue
@@ -214,15 +246,18 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 		}
 	}
 	directLinkStore[directLinkCacheKey(scope, mediaGUID)] = directLinkEntry{
-		URL:       rawURL,
-		UserAgent: ua,
-		Cookie:    cookie,
-		Referer:   referer,
-		Origin:    origin,
-		IsM3u8:    isM3u8,
-		CloudType: cloudType,
-		Variants:  variants,
-		ExpiresAt: now.Add(15 * time.Minute),
+		URL:           rawURL,
+		UserAgent:     ua,
+		Cookie:        cookie,
+		Referer:       referer,
+		Origin:        origin,
+		IsM3u8:        isM3u8,
+		CloudType:     cloudType,
+		ChosenIndex:   chosenIdx,
+		RawHeaderJSON: rawHeaderJSON,
+		RawHeaders:    rawHeaders,
+		Variants:      variants,
+		ExpiresAt:     now.Add(15 * time.Minute),
 	}
 }
 
@@ -285,6 +320,11 @@ type extHlsSession struct {
 	cookie          string
 	referer         string
 	origin          string
+	wpHeaderJSON    string
+	nasMode         bool
+	nasToken        string
+	nasCookie       string
+	nasHost         string
 	scope           string
 	at              time.Time
 }
@@ -423,7 +463,7 @@ func rewriteExtHlsToProxy(content string, base *url.URL, sid string) string {
 	return strings.Join(lines, "\n")
 }
 
-// handleStreamDirectHls 零转码播放 STRM/网盘 m3u8 直链。
+// handleStreamDirectHls 零转码播放 STRM/网盘 m3u8 直链、115 wp/m3u8 与飞牛 media/range 隐式 HLS。
 func (b *Bridge) handleStreamDirectHls(w http.ResponseWriter, r *http.Request, guid string) {
 	if !gateway.SafePathToken(guid) {
 		writeErr(w, http.StatusBadRequest, "非法 guid")
@@ -441,6 +481,38 @@ func (b *Bridge) handleStreamDirectHls(w http.ResponseWriter, r *http.Request, g
 	}
 	scope := gateway.FromContext(r.Context()).ScopeKey()
 	entry, ok := b.resolveDirectLinkForMedia(r, creds, scope, mediaGUID)
+	upstreamBase := strings.TrimRight(b.effectiveUpstream(), "/")
+	forceNasProxy := r.URL.Query().Get("nasProxy") == "1"
+
+	if forceNasProxy {
+		qIdx := -1
+		if ok && entry.CloudType != 0 {
+			qIdx = entry.ChosenIndex
+			if qIdx < 0 {
+				qIdx = 0
+			}
+		}
+		if idxStr := strings.TrimSpace(r.URL.Query().Get("directLinkQualityIndex")); idxStr != "" {
+			if idx := atoiSafe(idxStr); idx >= 0 {
+				qIdx = idx
+			}
+		}
+		target := buildFnMediaRangeURL(upstreamBase, mediaGUID, qIdx)
+		sess := extHlsSession{
+			targetURL:    target,
+			ua:           fnWebBrowserUA,
+			wpHeaderJSON: entry.RawHeaderJSON,
+			nasMode:      true,
+			nasToken:     creds.Token,
+			nasCookie:    creds.Cookie,
+			nasHost:      creds.Host,
+			scope:        scope,
+		}
+		sid := putExtHlsSession(sess)
+		b.proxyExtHlsTargetWithSession(w, r, target, sess, sid)
+		return
+	}
+
 	if ok && len(entry.Variants) > 0 {
 		if idxStr := strings.TrimSpace(r.URL.Query().Get("directLinkQualityIndex")); idxStr != "" {
 			if idx := atoiSafe(idxStr); idx >= 0 && idx < len(entry.Variants) {
@@ -456,15 +528,38 @@ func (b *Bridge) handleStreamDirectHls(w http.ResponseWriter, r *http.Request, g
 		writeErr(w, http.StatusNotFound, "未找到可用的 STRM/网盘直链")
 		return
 	}
-	sid := putExtHlsSession(extHlsSession{
+
+	// 115 m3u8：对齐 Zerk-Play，经飞牛 /v/api/v1/wp/m3u8?originalUrl=<encoded> 代理重写分片
+	if entry.CloudType == fnCloudType115 && entry.IsM3u8 {
+		wpURL := buildFnWpM3U8URL(upstreamBase, entry.URL)
+		sess := extHlsSession{
+			targetURL:    wpURL,
+			ua:           entry.UserAgent,
+			cookie:       entry.Cookie,
+			referer:      entry.Referer,
+			origin:       entry.Origin,
+			wpHeaderJSON: entry.RawHeaderJSON,
+			nasMode:      true,
+			nasToken:     creds.Token,
+			nasCookie:    creds.Cookie,
+			nasHost:      creds.Host,
+			scope:        scope,
+		}
+		sid := putExtHlsSession(sess)
+		b.proxyExtHlsTargetWithSession(w, r, wpURL, sess, sid)
+		return
+	}
+
+	sess := extHlsSession{
 		targetURL: entry.URL,
 		ua:        entry.UserAgent,
 		cookie:    entry.Cookie,
 		referer:   entry.Referer,
 		origin:    entry.Origin,
 		scope:     scope,
-	})
-	b.proxyExtHlsTarget(w, r, entry.URL, entry.UserAgent, entry.Cookie, entry.Referer, entry.Origin, sid)
+	}
+	sid := putExtHlsSession(sess)
+	b.proxyExtHlsTargetWithSession(w, r, entry.URL, sess, sid)
 }
 
 func (b *Bridge) handleStreamExtHls(w http.ResponseWriter, r *http.Request) {
@@ -487,40 +582,69 @@ func (b *Bridge) handleStreamExtHls(w http.ResponseWriter, r *http.Request) {
 	}
 	targetHost := parsed.Hostname()
 	// SSRF 防护：若会话原始直链为公网（网盘/云源），禁止经 u= 探测任何内网地址；
-	// 若原始 STRM 本身就是局域网内网源，仅允许拉取与原始直链同主机的切片。
+	// 若原始 STRM/NAS 本身就是局域网内网源，仅允许拉取与原始直链同主机的切片。
 	if httpclient.IsPrivateHost(targetHost) {
 		if !sess.origAllowPriv || !strings.EqualFold(targetHost, sess.origHost) {
 			writeErr(w, http.StatusForbidden, "禁止跨主机访问内网 HLS 地址")
 			return
 		}
 	}
-	// Cookie 仅对与原始直链同根域的主机发送，避免查询参数 u= 指向第三方域名盗取网盘高权限 Cookie
-	cookieToSend := ""
-	if sess.cookie != "" && httpclient.SameSiteDomain(sess.origHost, targetHost) {
-		cookieToSend = sess.cookie
-	}
-	b.proxyExtHlsTarget(w, r, target, sess.ua, cookieToSend, sess.referer, sess.origin, sid)
+	b.proxyExtHlsTargetWithSession(w, r, target, sess, sid)
 }
 
-func (b *Bridge) proxyExtHlsTarget(w http.ResponseWriter, r *http.Request, targetURL, ua, cookie, referer, origin, sid string) {
+func (b *Bridge) proxyExtHlsTargetWithSession(w http.ResponseWriter, r *http.Request, targetURL string, sess extHlsSession, sid string) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if ua != "" {
+	targetHost := ""
+	if parsed, perr := url.Parse(targetURL); perr == nil {
+		targetHost = parsed.Hostname()
+	}
+	sameAsOrig := targetHost != "" && strings.EqualFold(targetHost, sess.origHost)
+
+	if sess.nasMode && sameAsOrig {
+		if sess.nasToken != "" {
+			req.Header.Set("Authorization", sess.nasToken)
+		}
+		ua := sess.ua
+		if ua == "" {
+			ua = fnWebBrowserUA
+		}
 		req.Header.Set("User-Agent", ua)
+		cookie := strings.TrimRight(sess.nasCookie, "; ")
+		if cookie != "" {
+			req.Header.Set("Cookie", cookie+"; mode=relay")
+		} else {
+			req.Header.Set("Cookie", "mode=relay")
+		}
+		if u, perr := url.Parse(targetURL); perr == nil {
+			if authx := genAuthx(u.Path, ""); authx != "" {
+				req.Header.Set("Authx", authx)
+			}
+		}
+		if sess.wpHeaderJSON != "" {
+			req.Header.Set("X-Wp-Header", sess.wpHeaderJSON)
+		}
+		if sess.nasHost != "" {
+			req.Host = sess.nasHost
+		}
 	} else {
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-	}
-	if cookie != "" {
-		req.Header.Set("Cookie", cookie)
-	}
-	if referer != "" {
-		req.Header.Set("Referer", referer)
-	}
-	if origin != "" {
-		req.Header.Set("Origin", origin)
+		if sess.ua != "" {
+			req.Header.Set("User-Agent", sess.ua)
+		} else {
+			req.Header.Set("User-Agent", fnWebBrowserUA)
+		}
+		if sess.cookie != "" && httpclient.SameSiteDomain(sess.origHost, targetHost) {
+			req.Header.Set("Cookie", sess.cookie)
+		}
+		if sess.referer != "" {
+			req.Header.Set("Referer", sess.referer)
+		}
+		if sess.origin != "" {
+			req.Header.Set("Origin", sess.origin)
+		}
 	}
 	if rg := r.Header.Get("Range"); rg != "" {
 		req.Header.Set("Range", rg)
@@ -537,7 +661,34 @@ func (b *Bridge) proxyExtHlsTarget(w http.ResponseWriter, r *http.Request, targe
 	isM3u8 := strings.HasSuffix(lowPath, ".m3u8") ||
 		strings.Contains(ct, "mpegurl") ||
 		strings.Contains(ct, "x-mpegurl")
-	if isM3u8 && resp.StatusCode == http.StatusOK {
+
+	if !isM3u8 && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		// 64 字节轻嗅探：兼容飞牛 media/range 与 wp/m3u8 无 .m3u8 后缀直接返回 #EXTM3U 的场景
+		probe, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
+		if sniffFpkHlsPrefix(probe) {
+			rest, rerr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+			if rerr != nil {
+				writeErr(w, http.StatusBadGateway, "读取播放列表失败: "+rerr.Error())
+				return
+			}
+			full := append(probe, rest...)
+			rewritten := rewriteExtHlsToProxy(string(full), resp.Request.URL, sid)
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(rewritten))
+			return
+		}
+		copyHeader(w.Header(), resp.Header)
+		w.WriteHeader(resp.StatusCode)
+		if len(probe) > 0 {
+			_, _ = w.Write(probe)
+		}
+		_, _ = io.Copy(w, resp.Body)
+		return
+	}
+
+	if isM3u8 && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, "读取直链播放列表失败: "+err.Error())

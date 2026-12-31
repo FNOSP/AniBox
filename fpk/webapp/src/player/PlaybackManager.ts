@@ -49,6 +49,11 @@ import {
   type QualityTier,
 } from "./quality";
 import { ProgressReporter } from "./progress";
+import {
+  buildNasProxyDirectUrl,
+  buildNasProxyHlsUrl,
+  probeWebStreamDiagnose,
+} from "./streamFallbackHelper";
 import type { PlayTarget } from "../types";
 
 export type PlayBadge =
@@ -169,6 +174,11 @@ export class PlaybackManager {
   private playbackStableForReport = false;
   private pendingResumeTargetSec = 0;
   private directFallbackFn: ((err: Error) => Promise<void>) | null = null;
+  private nasFallbackUsed = false;
+  private manualTranscodeFn: (() => Promise<void>) | null = null;
+  private activeItemGuid = "";
+  private activeMediaGuid = "";
+  private activeTransportMode: "direct" | "nas" = "direct";
   private transcodeSafeRetryUsed = false;
   private transcodeSafeRetryFn: ((err: Error) => Promise<void>) | null = null;
   private transcodeNetRetryCount = 0;
@@ -210,6 +220,11 @@ export class PlaybackManager {
     this.playbackStableForReport = false;
     this.pendingResumeTargetSec = 0;
     this.directFallbackFn = null;
+    this.nasFallbackUsed = false;
+    this.manualTranscodeFn = null;
+    this.activeItemGuid = target.guid;
+    this.activeMediaGuid = target.mediaGuid || "";
+    this.activeTransportMode = "direct";
     this.transcodeSafeRetryUsed = false;
     this.transcodeSafeRetryFn = null;
     this.transcodeNetRetryCount = 0;
@@ -272,6 +287,22 @@ export class PlaybackManager {
       return true;
     };
 
+    const reportFinalError = (err: Error) => {
+      if (this.destroyed) return;
+      const baseMsg = String(err?.message ?? err ?? "播放失败");
+      if (!this.isLive && this.activeItemGuid && this.activeMediaGuid && !baseMsg.includes("http=")) {
+        void probeWebStreamDiagnose(this.activeItemGuid, this.activeMediaGuid, this.activeTransportMode).then(
+          (diag) => {
+            if (this.destroyed) return;
+            const full = diag?.diagnostic ? `${baseMsg}\n${diag.diagnostic}` : baseMsg;
+            events.onError?.(new Error(full));
+          },
+        );
+        return;
+      }
+      events.onError?.(err);
+    };
+
     const triggerDirectFallback = (err: Error) => {
       if (
         this.destroyed ||
@@ -286,16 +317,16 @@ export class PlaybackManager {
       this.clearDirectWatchdog();
       this.directFallbackArmed = false;
       this.directFallbackUsed = true;
-      console.warn("[playback] 原画直连起播受限，自动无缝切换飞牛原画高码率转码:", err);
+      console.warn("[playback] 当前直连通道起播受限，执行下一级回退:", err);
       void this.directFallbackFn(err).catch((fallbackErr) => {
         if (!this.destroyed) {
-          events.onError?.(fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr)));
+          reportFinalError(fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr)));
         }
       });
       return true;
     };
 
-    // 包装引擎事件：原画直连起播阶段一旦出现解码/解封装不兼容或超时，立即自动无感切换飞牛原画最高码率转码
+    // 包装引擎事件：直连起播阶段先回退 NAS media/range(X-Wp-Header) 零转码中转，仍不行再回退 play/play 兜底并输出头诊断
     const wrappedEvents: MediaEngineEvents = {
       ...events,
       onCanPlay: () => {
@@ -320,7 +351,7 @@ export class PlaybackManager {
         if (triggerDirectFallback(err)) return;
         if (triggerTranscodeNetRecover(err)) return;
         if (triggerTranscodeSafeFallback(err)) return;
-        events.onError?.(err);
+        reportFinalError(err);
       },
     };
 
@@ -630,9 +661,65 @@ export class PlaybackManager {
       await startOriginalTranscode(dropSub ? "已恢复播放" : "正在重连转码", pos, { dropSub });
     };
 
-    // 0) 网盘/STRM 直链为 HLS m3u8 且无需 HDR→SDR 服务端映射时直接走同源外部 HLS 代理，零转码
+    this.activeItemGuid = itemGuid;
+    this.activeMediaGuid = mediaGuid;
+    this.manualTranscodeFn = async () => {
+      if (this.destroyed) return;
+      this.clearDirectWatchdog();
+      this.directFallbackArmed = false;
+      this.canDirectOriginal = false;
+      const curPos = this.engine?.position || resumeSec;
+      await startOriginalTranscode("手动服务端转码", curPos);
+    };
+
+    // 统一二阶回退（对齐 Zerk-Play）：直连失败时先尝试飞牛 NAS media/range?direct_link_quality_index + X-Wp-Header
+    // （并嗅探是否隐式返回 #EXTM3U 走零转码 HLS），仍不可播才进入第三阶 play/play 极端兜底。
+    const startNasProxyThenTranscodeFallback = async (reasonForTranscode: string) => {
+      if (this.destroyed) return;
+      if (this.hasDirectLink && !this.nasFallbackUsed) {
+        this.nasFallbackUsed = true;
+        this.activeTransportMode = "nas";
+        const probe = await probeWebStreamDiagnose(itemGuid, mediaGuid, "nas", 5000);
+        if (this.destroyed) return;
+        if (probe?.ok) {
+          this.directStable = false;
+          this.directFallbackUsed = false;
+          this.directFallbackArmed = true;
+          this.directFallbackFn = async () => {
+            this.canDirectOriginal = false;
+            await startOriginalTranscode(reasonForTranscode, resumeSec);
+          };
+          if (probe.isHls) {
+            const nasHls = buildNasProxyHlsUrl(itemGuid, mediaGuid);
+            this.badge = { state: "direct-proxy", reason: "飞牛中转 HLS" };
+            this.currentLink = nasHls;
+            this.isTranscode = false;
+            this.emitSnapshot();
+            await this.engine!.openHls(nasHls, { startSec: resumeSec });
+          } else {
+            const nasDirect = buildNasProxyDirectUrl(itemGuid, mediaGuid, ext || wrapper);
+            this.badge = { state: "native", reason: "飞牛中转直连" };
+            this.currentLink = nasDirect;
+            this.isTranscode = false;
+            this.emitSnapshot();
+            await this.engine!.openDirect(nasDirect, { startSec: resumeSec });
+          }
+          this.armDirectWatchdog(() => {
+            triggerDirectFallback(new Error("飞牛中转起播超时（6s 未就绪）"));
+          }, 6000);
+          this.engine?.play();
+          return;
+        }
+      }
+      this.canDirectOriginal = false;
+      this.activeTransportMode = "nas";
+      await startOriginalTranscode(reasonForTranscode, resumeSec);
+    };
+
+    // 0) 网盘/STRM 直链为 HLS m3u8 且无需 HDR→SDR 服务端映射时直接走同源外部 HLS 代理（115 自动走 wp/m3u8），零转码
     if (allowDirectLinkM3u8) {
       const url = directHlsUrl(itemGuid, mediaGuid);
+      this.activeTransportMode = "direct";
       this.badge = { state: "direct-proxy", reason: this.isStrm ? "STRM 直连" : "网盘直连" };
       this.currentLink = url;
       this.isTranscode = false;
@@ -642,14 +729,13 @@ export class PlaybackManager {
       this.directStable = false;
       this.directFallbackArmed = true;
       this.directFallbackFn = async () => {
-        this.canDirectOriginal = false;
         this.directLinkIsM3u8 = false;
-        await startOriginalTranscode("自动兼容转码", resumeSec);
+        await startNasProxyThenTranscodeFallback("自动兼容转码");
       };
       await this.engine!.openHls(url, { startSec: resumeSec });
       this.armDirectWatchdog(() => {
-        triggerDirectFallback(new Error("STRM 直连起播超时（5s 未就绪）"));
-      }, 5000);
+        triggerDirectFallback(new Error("STRM 直连起播超时（6s 未就绪）"));
+      }, 6000);
       this.startReporting(itemGuid, resumeSec);
       this.emitSnapshot();
       this.ev.onEngineReady?.(this.engine!);
@@ -658,9 +744,10 @@ export class PlaybackManager {
     }
 
     if (directProbe.supported) {
-      // ① 原画无损直连（所有网盘直链：夸克/115/阿里/STRM 一律默认走网盘直连播放，对齐飞牛推荐与桌面端；挂载自动转码回退）
+      // ① 原画无损直连（所有网盘直链：夸克/115/阿里/STRM 一律默认走网盘直连播放；失败先回退 NAS media/range，再极端兜底 play/play）
       const url = directUrl(itemGuid, mediaGuid, ext || wrapper, this.hasDirectLink);
-      this.badge = { state: "native", reason: this.hasDirectLink ? "网盘直连" : "" };
+      this.activeTransportMode = this.hasDirectLink ? "direct" : "nas";
+      this.badge = { state: "native", reason: this.isStrm ? "STRM 直连" : this.hasDirectLink ? "网盘直连" : "" };
       this.currentLink = url;
       this.isTranscode = false;
       this.forcedSdrActive = false;
@@ -669,16 +756,15 @@ export class PlaybackManager {
       this.directStable = false;
       this.directFallbackArmed = true;
       this.directFallbackFn = async () => {
-        this.canDirectOriginal = false;
-        await startOriginalTranscode("自动兼容转码", resumeSec);
+        await startNasProxyThenTranscodeFallback("自动兼容转码");
       };
       await this.engine!.openDirect(url, { startSec: resumeSec });
-      // STRM/原画直连超时快速回退转码（4s/5s），避免浏览器对不兼容封装/高码率流死等十几秒黑屏
+      // STRM/原画直连超时快速回退（先 NAS 中转再转码兜底），避免死等黑屏
       this.armDirectWatchdog(
         () => {
-          triggerDirectFallback(new Error(this.isStrm ? "STRM 直连起播超时（4s 未就绪）" : "原画直连起播超时（5s 未就绪）"));
+          triggerDirectFallback(new Error(this.isStrm ? "STRM 直连起播超时（5s 未就绪）" : "原画直连起播超时（6s 未就绪）"));
         },
-        this.isStrm ? 4000 : 5000,
+        this.isStrm ? 5000 : 6000,
       );
       this.startReporting(itemGuid, resumeSec);
       this.emitSnapshot();
@@ -1695,6 +1781,18 @@ export class PlaybackManager {
     this.reporter.destroy();
     this.engine?.destroy();
     this.engine = null;
+  }
+
+  /** 极端场景手动触发飞牛服务端转码（play/play）兜底。 */
+  async triggerManualTranscode(): Promise<void> {
+    if (!this.manualTranscodeFn) {
+      throw new Error("当前会话不支持手动切换服务端转码");
+    }
+    await this.manualTranscodeFn();
+  }
+
+  get canManualTranscode(): boolean {
+    return !!this.manualTranscodeFn && !this.isLive;
   }
 
   get engineRef(): MediaEngine | null {

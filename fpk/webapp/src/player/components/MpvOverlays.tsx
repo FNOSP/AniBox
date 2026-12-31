@@ -75,6 +75,7 @@ export const MpvOverlays = memo(function MpvOverlays({
   error,
   onUnmute,
   onRetry,
+  onManualTranscode,
   onBack,
 }: {
   seekFeedback: SeekFeedbackState | null;
@@ -93,6 +94,7 @@ export const MpvOverlays = memo(function MpvOverlays({
   error: string;
   onUnmute: () => void;
   onRetry: () => void;
+  onManualTranscode?: () => void;
   onBack: () => void;
 }) {
   const showSpinner = !error && (booting || buffering);
@@ -211,11 +213,18 @@ export const MpvOverlays = memo(function MpvOverlays({
       {error && (
         <div className="mpv-error-card" onClick={(e) => e.stopPropagation()}>
           <div className="mpv-error-title">播放失败</div>
-          <div className="mpv-error-msg">{error}</div>
+          <div className="mpv-error-msg" style={{ whiteSpace: "pre-line", wordBreak: "break-word" }}>
+            {error}
+          </div>
           <div className="mpv-error-actions">
             <button type="button" className="mpv-action-btn primary" onClick={onRetry}>
               重试
             </button>
+            {onManualTranscode && (
+              <button type="button" className="mpv-action-btn" onClick={onManualTranscode}>
+                服务端转码
+              </button>
+            )}
             <button type="button" className="mpv-action-btn" onClick={onBack}>
               返回
             </button>

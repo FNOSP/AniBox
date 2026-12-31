@@ -1068,25 +1068,44 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 	}
 
 	// STRM（cloud_storage_type=9001）与显式 directLink=1：优先代理飞牛 stream 返回的真实直链，
-	// 零转码、无 Mixed Content / CORS 拦截；未命中直链或直链被网盘拒绝时自动回退 /v/api/v1/media/range/{mediaGuid}。
+	// 零转码、无 Mixed Content / CORS 拦截；未命中直链或直链被网盘拒绝时自动回退
+	// /v/api/v1/media/range/{mediaGuid}?direct_link_quality_index=<idx> + X-Wp-Header（对齐 Zerk-Play）。
 	nasFallbackURL := curURL
 	sameUpstream := true
 	extUA := ""
 	extCookie := ""
 	extReferer := ""
 	extOrigin := ""
+	var extRawHeaders map[string]string
+	wpHeaderJSON := ""
 	reqScope := gateway.FromContext(r.Context()).ScopeKey()
 	wantDirectLink := r.URL.Query().Get("directLink") == "1"
 	forceNasProxy := r.URL.Query().Get("nasProxy") == "1"
 	var dlEntry directLinkEntry
 	var hasDL bool
-	if !forceNasProxy {
-		if wantDirectLink {
+	if wantDirectLink {
+		dlEntry, hasDL = b.resolveDirectLinkForMedia(r, creds, reqScope, mediaGUID)
+	} else {
+		// 即使 nasProxy=1 也要查缓存，以便携带 direct_link_quality_index 与 X-Wp-Header 供飞牛 NAS 中转
+		dlEntry, hasDL = lookupDirectLink(reqScope, mediaGUID)
+		if !hasDL && forceNasProxy {
 			dlEntry, hasDL = b.resolveDirectLinkForMedia(r, creds, reqScope, mediaGUID)
-		} else {
-			// 默认命中任意已缓存的网盘直链（含夸克/115/阿里/STRM），不再仅限 STRM，对齐飞牛推荐「网盘直连播放」与桌面端逻辑
-			dlEntry, hasDL = lookupDirectLink(reqScope, mediaGUID)
 		}
+	}
+	if hasDL {
+		wpHeaderJSON = dlEntry.RawHeaderJSON
+		if strings.TrimSpace(r.URL.Query().Get("directLinkQualityIndex")) == "" && dlEntry.CloudType != 0 {
+			qIdx := dlEntry.ChosenIndex
+			if qIdx < 0 {
+				qIdx = 0
+			}
+			nasFallbackURL = buildFnMediaRangeURL(upstreamBase, mediaGUID, qIdx)
+			if forceNasProxy {
+				curURL = nasFallbackURL
+			}
+		}
+	}
+	if !forceNasProxy {
 		// 若前端显式指定 directLinkQualityIndex（例如浏览器无法直连原画 MKV/HDR/DTS，改选夸克云端预转码在线流），
 		// 精确切换到对应变体 URL。
 		if hasDL && len(dlEntry.Variants) > 0 {
@@ -1101,9 +1120,9 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 			}
 		}
 	}
-	if hasDL && dlEntry.URL != "" && !dlEntry.IsM3u8 {
-		// 夸克网盘直链（含 88VIP / SVIP）优先走 10MiB 分片 + 3 并发滑窗，避免单次大 Range 被夸克限速；
-		// 探活失败则自动回落下方重签与 NAS 中转流程。
+	if !forceNasProxy && hasDL && dlEntry.URL != "" && !dlEntry.IsM3u8 {
+		// 夸克网盘直链（含 88VIP / SVIP）优先走 10MiB 分片 + 3 并发滑窗（含前 16 字节容器魔数自检）；
+		// 探活失败则自动回落下方重签与 NAS(X-Wp-Header) 中转流程。
 		if dlEntry.CloudType == fnCloudTypeQuark || looksLikeQuarkHost(dlEntry.URL) {
 			if b.tryServeQuarkChunkedDirect(w, r, dlEntry, r.URL.Query().Get("ext")) {
 				return
@@ -1119,6 +1138,7 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 		extCookie = dlEntry.Cookie
 		extReferer = dlEntry.Referer
 		extOrigin = dlEntry.Origin
+		extRawHeaders = dlEntry.RawHeaders
 	}
 
 	origURL := curURL
@@ -1154,7 +1174,7 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 			if sameUpstream {
 				if creds.Token != "" {
 					req.Header.Set("Authorization", creds.Token)
-					req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+					req.Header.Set("User-Agent", fnWebBrowserUA)
 				}
 				req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
 				if u, perr := url.Parse(curURL); perr == nil {
@@ -1162,14 +1182,22 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 						req.Header.Set("Authx", authx)
 					}
 				}
+				if wpHeaderJSON != "" {
+					req.Header.Set("X-Wp-Header", wpHeaderJSON)
+				}
 				if creds.Host != "" {
 					req.Host = creds.Host
 				}
 			} else {
+				for k, v := range extRawHeaders {
+					if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
+						req.Header.Set(k, v)
+					}
+				}
 				if extUA != "" {
 					req.Header.Set("User-Agent", extUA)
 				} else {
-					req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+					req.Header.Set("User-Agent", fnWebBrowserUA)
 				}
 				// 云盘直链（尤其是夸克 __puus Cookie 与 Referer）在 302 跨域跳转和缓存命中后仍需持续携带
 				if extCookie != "" {
@@ -1262,6 +1290,8 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 						extCookie = fresh.Cookie
 						extReferer = fresh.Referer
 						extOrigin = fresh.Origin
+						extRawHeaders = fresh.RawHeaders
+						wpHeaderJSON = fresh.RawHeaderJSON
 						if parsedDL, perr := url.Parse(curURL); perr == nil && upstreamParsed != nil {
 							sameUpstream = strings.EqualFold(parsedDL.Host, upstreamParsed.Host)
 						} else {
@@ -1302,6 +1332,20 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 	defer resp.Body.Close()
 	copyHeader(w.Header(), resp.Header)
 	ct := strings.ToLower(w.Header().Get("Content-Type"))
+	// 64 字节轻嗅探：检测飞牛 media/range 隐式返回的 #EXTM3U 播放列表（对齐 Zerk-Play _sniffMime）
+	var bodyReader io.Reader = resp.Body
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && r.Method != http.MethodHead &&
+		(ct == "" || strings.Contains(ct, "octet-stream") || strings.Contains(ct, "text/") || strings.Contains(ct, "mpegurl")) {
+		probe, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
+		if len(probe) > 0 {
+			if sniffFpkHlsPrefix(probe) {
+				w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+				w.Header().Set("X-AniBox-Sniffed-Hls", "1")
+				ct = "application/vnd.apple.mpegurl"
+			}
+			bodyReader = io.MultiReader(strings.NewReader(string(probe)), resp.Body)
+		}
+	}
 	if ct == "" || strings.Contains(ct, "octet-stream") {
 		if m := mimeForVideoExt(r.URL.Query().Get("ext")); m != "" {
 			w.Header().Set("Content-Type", m)
@@ -1310,7 +1354,7 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 	w.WriteHeader(resp.StatusCode)
 	bufPtr := streamCopyBufPool.Get().(*[]byte)
 	defer streamCopyBufPool.Put(bufPtr)
-	_, _ = io.CopyBuffer(w, resp.Body, *bufPtr)
+	_, _ = io.CopyBuffer(w, bodyReader, *bufPtr)
 }
 
 type resolvedDirectURL struct {
@@ -1611,6 +1655,14 @@ func (b *Bridge) MountWebappStream(mux *http.ServeMux) {
 			return
 		}
 		b.handleStreamDirect(w, r, guid)
+	})
+	mux.HandleFunc(prefix+"diagnose/", func(w http.ResponseWriter, r *http.Request) {
+		guid := strings.Trim(strings.TrimPrefix(r.URL.Path, prefix+"diagnose/"), "/")
+		if guid == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 guid")
+			return
+		}
+		b.handleStreamDiagnose(w, r, guid)
 	})
 	mux.HandleFunc(prefix+"subtitle/", func(w http.ResponseWriter, r *http.Request) {
 		guid := strings.Trim(strings.TrimPrefix(r.URL.Path, prefix+"subtitle/"), "/")

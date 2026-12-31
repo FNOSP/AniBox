@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -37,6 +37,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +49,7 @@ import com.anibox.core.model.FnSession
 import com.anibox.tv.app.LocalTvContainer
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
+import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
 import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.components.tvVerticalFadingEdge
@@ -91,14 +93,18 @@ fun TvLibraryScreen(
     var loadedPage by remember(levelKey) { mutableIntStateOf(0) }
     var total by remember(levelKey) { mutableIntStateOf(0) }
     var hasMore by remember(levelKey) { mutableStateOf(true) }
-    var loading by remember(levelKey) { mutableStateOf(false) }
+    var loading by remember(levelKey) { mutableStateOf(true) }
     var loadError by remember(levelKey) { mutableStateOf<String?>(null) }
     var reloadTick by remember(levelKey) { mutableIntStateOf(0) }
     var requestEpoch by remember(levelKey) { mutableIntStateOf(0) }
     var initialFocusGranted by remember(levelKey) { mutableStateOf(false) }
 
-    val gridState = rememberLazyGridState()
+    // 每次切换子目录或手动刷新时新建 LazyGridState 自然回到顶部第 0 项，
+    // 彻底杜绝在 LazyVerticalGrid 尚未挂载前调用 gridState.scrollToItem(0) 触发 waitForFirstLayout() 永久死锁！
+    val gridState = remember(levelKey, reloadTick) { LazyGridState() }
     val firstCardFocus = remember(levelKey) { FocusRequester() }
+    val refreshFocus = remember(levelKey) { FocusRequester() }
+    val retryFocus = remember(levelKey) { FocusRequester() }
     var focusedGridIndex by remember(levelKey) { mutableIntStateOf(-1) }
 
     BackHandler {
@@ -163,17 +169,22 @@ fun TvLibraryScreen(
         }
     }
 
-    // 进入媒体库、切换子目录或手动刷新时加载第 1 页并重置滚动位置
+    // 进入媒体库、切换子目录或手动刷新时立即拉取第 1 页（切勿在此前调用未挂载 gridState.scrollToItem 引发死锁）
     LaunchedEffect(levelKey, reloadTick) {
-        runCatching { gridState.scrollToItem(0) }
         fetchNextPage(reset = true)
     }
 
-    // 首批内容就绪后将初始焦点交给第一张卡片，遥控器无需从顶部返回钮摸索下来
-    LaunchedEffect(levelKey, items.isNotEmpty()) {
+    // 首批内容就绪后将初始焦点交给第一张卡片；空库或报错时把焦点交给重试/刷新按钮，防止遥控器失焦
+    LaunchedEffect(levelKey, items.isNotEmpty(), loading, loadError) {
         if (items.isNotEmpty() && !initialFocusGranted) {
             initialFocusGranted = true
             runCatching { firstCardFocus.requestFocus() }
+        } else if (!loading && items.isEmpty()) {
+            if (loadError != null) {
+                runCatching { retryFocus.requestFocus() }
+            } else {
+                runCatching { refreshFocus.requestFocus() }
+            }
         }
     }
 
@@ -253,9 +264,13 @@ fun TvLibraryScreen(
             }
 
             TvActionPill(
-                onClick = { reloadTick++ },
+                onClick = {
+                    TvToastBus.show("正在刷新 ${currentFolder?.title ?: library.name}")
+                    reloadTick++
+                },
                 horizontalPadding = 20.dp,
                 verticalPadding = 11.dp,
+                modifier = Modifier.focusRequester(refreshFocus),
             ) { _, fg ->
                 TvAnimatedIcon(Icons.Rounded.Refresh, "刷新", tint = fg, modifier = Modifier.size(21.dp))
                 Text("刷新", color = fg, fontSize = 17.sp, fontWeight = FontWeight.Medium)
@@ -276,6 +291,7 @@ fun TvLibraryScreen(
                     TvActionPill(
                         onClick = { fetchNextPage(reset = true) },
                         primary = true,
+                        modifier = Modifier.focusRequester(retryFocus),
                     ) { _, fg ->
                         TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(20.dp))
                         Text("重新加载", color = fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.anibox.tv.ui.components.TvAnimatedIcon
+import kotlinx.coroutines.delay
 
 /** 对标客厅 3 米 10-Foot 观影尺度的 TV 播放器视觉度量与色彩常量。 */
 internal object TvPlayerMetrics {
@@ -439,6 +442,7 @@ internal fun TvPlayerGlassDialog(
     subtitle: String = "",
     widthFraction: Float = 0.54f,
     maxWidth: Dp = 540.dp,
+    entryFocusRequester: FocusRequester? = null,
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
@@ -451,6 +455,18 @@ internal fun TvPlayerGlassDialog(
             dismissOnClickOutside = true,
         ),
     ) {
+        var panelHasFocus by remember { mutableStateOf(false) }
+
+        // 在独立 Dialog 窗口内异步等待首帧附着后再稳健聚焦，杜绝外层提前 requestFocus 静默失败
+        LaunchedEffect(title, entryFocusRequester) {
+            val target = entryFocusRequester ?: return@LaunchedEffect
+            for (attempt in 0 until 8) {
+                delay(if (attempt == 0) 32L else 55L)
+                if (panelHasFocus) break
+                runCatching { target.requestFocus() }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -471,7 +487,9 @@ internal fun TvPlayerGlassDialog(
                 modifier = Modifier
                     .fillMaxWidth(widthFraction)
                     .widthIn(min = 420.dp, max = maxWidth)
-                    .heightIn(max = 580.dp),
+                    .heightIn(max = 580.dp)
+                    .onFocusChanged { panelHasFocus = it.hasFocus }
+                    .focusGroup(),
                 shape = RoundedCornerShape(TvPlayerMetrics.GlassPanelCorner),
                 color = TvPlayerMetrics.GlassPanelColor,
                 contentColor = Color.White,

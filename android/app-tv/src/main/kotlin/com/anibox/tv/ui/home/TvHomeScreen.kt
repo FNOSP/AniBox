@@ -58,6 +58,7 @@ import com.anibox.core.model.FnLibrary
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.tv.app.LocalTvContainer
+import com.anibox.tv.data.applyOverridesToContinueWatching
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvGlassLevel
@@ -78,6 +79,7 @@ fun TvHomeScreen(
     session: FnSession?,
     refreshSignal: Int,
     splashFinished: Boolean = true,
+    hasBlockingModal: Boolean = false,
     contentFocusRequester: FocusRequester,
     topNavFocusRequester: FocusRequester? = null,
     topNavHasFocus: Boolean = false,
@@ -95,12 +97,14 @@ fun TvHomeScreen(
     val container = LocalTvContainer.current
     val palette = TvThemeTokens.palette
     val nasIptvPrefs by container.prefStore.nasIptvPrefs.collectAsState()
+    val progressOverrides by container.playbackSyncBus.progressOverrides.collectAsState()
+    val playbackSyncTick by container.playbackSyncBus.syncTick.collectAsState()
     var snapshot by remember(session?.accountCacheKey) { mutableStateOf(container.homeRepository.peek(session)) }
     var loading by remember(session?.accountCacheKey) { mutableStateOf(session != null && snapshot == null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var retryTick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(session?.server, session?.token, refreshSignal, retryTick) {
+    LaunchedEffect(session?.server, session?.token, refreshSignal, playbackSyncTick, retryTick) {
         if (session == null) {
             container.homeRepository.clear()
             snapshot = null
@@ -192,8 +196,11 @@ fun TvHomeScreen(
     val nonEmptyShelfLibs = remember(visibleLibs, data.itemsByLibrary) {
         visibleLibs.filter { lib -> data.itemsByLibrary[lib.guid].orEmpty().isNotEmpty() }
     }
-    val validContinue = remember(data.continueWatching) {
-        data.continueWatching.filterNot { it.type == "LiveChannel" }
+    val validContinue = remember(data.continueWatching, progressOverrides) {
+        applyOverridesToContinueWatching(
+            continueWatching = data.continueWatching.filterNot { it.type == "LiveChannel" },
+            overrides = progressOverrides,
+        )
     }
     val hasHero = data.heroItems.isNotEmpty()
     val hasContinue = validContinue.isNotEmpty()
@@ -276,13 +283,13 @@ fun TvHomeScreen(
     }
 
     // 首次加载完首页数据时自动把焦点可靠交到全屏 Hero「继续播放」按钮（最多重试 8 帧直到真实回执命中），
-    // 让冷启动后直接处于全屏沉浸且「继续播放」聚焦态，按 1 次 Down 即可一步进入「继续观看」。
-    LaunchedEffect(hasHero, initialHeroFocused) {
-        if (hasHero && !initialHeroFocused) {
+    // 若当前顶层存在模态弹窗（如安全保护恢复 / 扫码上报日志）则暂缓抢焦，等弹窗关闭后再恢复落焦。
+    LaunchedEffect(hasHero, initialHeroFocused, hasBlockingModal) {
+        if (hasHero && !initialHeroFocused && !hasBlockingModal) {
             initialHeroFocused = true
             for (attempt in 0 until 8) {
                 kotlinx.coroutines.delay(if (attempt == 0) 120L else 90L)
-                if (heroControlFocused || continueRowFocused || focusCoordinator.isScrolledBelowTop()) {
+                if (hasBlockingModal || heroControlFocused || continueRowFocused || focusCoordinator.isScrolledBelowTop()) {
                     return@LaunchedEffect
                 }
                 runCatching { contentFocusRequester.requestFocus() }
@@ -297,10 +304,11 @@ fun TvHomeScreen(
         listState.firstVisibleItemIndex,
         homeContentHasFocus,
         topNavHasFocus,
+        hasBlockingModal,
     ) {
-        if (!listState.isScrollInProgress && !homeContentHasFocus && !topNavHasFocus) {
+        if (!hasBlockingModal && !listState.isScrollInProgress && !homeContentHasFocus && !topNavHasFocus) {
             kotlinx.coroutines.delay(90L)
-            if (!listState.isScrollInProgress && !homeContentHasFocus && !topNavHasFocus) {
+            if (!hasBlockingModal && !listState.isScrollInProgress && !homeContentHasFocus && !topNavHasFocus) {
                 focusCoordinator.focusCurrentVisibleRow()
             }
         }

@@ -76,9 +76,11 @@ import kotlinx.coroutines.delay
 /**
  * Apple TV 风格全屏直播左侧悬浮液态毛玻璃双栏选台抽屉：
  * - 外框采用同心圆圆角（24dp 外框 / 12~14dp 内部胶囊）+ 浅灰半透渐变玻璃面板，四周保留呼吸边距；
- * - 未聚焦分组与频道项零厚重描边（彻底告别砖块胶囊堆砌），仅当前选中分组/在播频道以温和半透底与微光指示点区分；
- * - 聚焦态切换高对比纯白圆角胶囊（深色文字、零超界放大裁切、零底部阴影脏边）；
- * - 顶部栏：「收藏 / 已收藏」+「线路 n/m」，列表首项按上键或遥控器菜单键均可稳定直达。
+ * - 未聚焦分组与频道项零厚重描边，仅当前选中分组/在播频道以温和半透底与微光指示点区分；
+ * - 极简零门槛收藏交互：
+ *   1) 每个频道行尾内置独立可聚焦心形收藏钮：聚焦任意台轻按 1 下右键即落心形钮，按确定一键收藏/取消收藏；
+ *   2) 频道行内支持长按确认键（OK）或按菜单/收藏键直接一键切换收藏，无需离开列表；
+ *   3) 顶部栏「收藏当前台」固定作用于正在播放的频道，绝不因上滑经过第 1 台而被误改目标。
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -122,10 +124,11 @@ internal fun TvLiveChannelDrawer(
         if (hit >= 0) hit else 0
     }
     var focusedChannelId by remember(currentChannel.id) { mutableStateOf(currentChannel.id) }
-    val targetFavChannel = remember(focusedChannelId, displayedChannels, currentChannel) {
+    val focusedChannel = remember(focusedChannelId, displayedChannels, currentChannel) {
         displayedChannels.firstOrNull { it.id == focusedChannelId } ?: currentChannel
     }
-    val isFav = targetFavChannel.id in favoriteIds
+    // 顶部收藏按钮固定对应当前正在播放的频道，避免上滑经过第 1 台时目标被篡改
+    val isCurrentFav = currentChannel.id in favoriteIds
     val lineCount = totalLineCount.coerceAtLeast(1)
     val lineLabel = if (lineCount > 1) {
         "线路 ${(currentLineIndex % lineCount) + 1}/$lineCount"
@@ -158,8 +161,20 @@ internal fun TvLiveChannelDrawer(
         }
     }
 
+    // 在「收藏」分组下取消了最后一个收藏频道导致右栏变空时，安全把焦点归还左栏分组或顶部操作栏
+    LaunchedEffect(selectedGroup, displayedChannels.isEmpty()) {
+        if (selectedGroup == "收藏" && displayedChannels.isEmpty()) {
+            delay(40L)
+            if (hasMultiGroups) {
+                runCatching { activeGroupFocus.requestFocus() }
+            } else {
+                runCatching { favoriteFocus.requestFocus() }
+            }
+        }
+    }
+
     val bringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 40.dp, bottomMargin = 68.dp)
-    val drawerWidth = if (hasMultiGroups) 540.dp else 432.dp
+    val drawerWidth = if (hasMultiGroups) 588.dp else 468.dp
     val drawerShape = RoundedCornerShape(24.dp)
 
     Box(
@@ -185,8 +200,9 @@ internal fun TvLiveChannelDrawer(
                 shape = drawerShape,
             )
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && ev.key == Key.Menu) {
-                    runCatching { favoriteFocus.requestFocus() }
+                if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Menu || ev.key == Key.Bookmark)) {
+                    // 菜单键 / 收藏键：直接一键切换当前高亮频道的收藏状态，零路径跳转
+                    onToggleFavorite(focusedChannel)
                     true
                 } else {
                     false
@@ -224,8 +240,8 @@ internal fun TvLiveChannelDrawer(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TvActionPill(
-                        onClick = { onToggleFavorite(targetFavChannel) },
-                        selected = isFav,
+                        onClick = { onToggleFavorite(currentChannel) },
+                        selected = isCurrentFav,
                         horizontalPadding = 16.dp,
                         verticalPadding = 9.dp,
                         modifier = Modifier
@@ -237,13 +253,14 @@ internal fun TvLiveChannelDrawer(
                             },
                     ) { _, fg ->
                         TvAnimatedIcon(
-                            imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = if (isFav) "已收藏" else "收藏",
-                            tint = if (isFav) palette.danger else fg,
+                            imageVector = if (isCurrentFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = if (isCurrentFav) "已收藏当前台" else "收藏当前台",
+                            tint = if (isCurrentFav) palette.danger else fg,
+                            triggerKey = isCurrentFav,
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = if (isFav) "已收藏" else "收藏",
+                            text = if (isCurrentFav) "已收藏当前" else "收藏当前",
                             color = fg,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -391,22 +408,31 @@ internal fun TvLiveChannelDrawer(
                                     active = active,
                                     favorite = chFav,
                                     showGroupHint = !hasMultiGroups,
+                                    isFirstRow = idx == 0,
+                                    hasMultiGroups = hasMultiGroups,
+                                    activeGroupFocus = activeGroupFocus,
+                                    topFavFocus = favoriteFocus,
+                                    topLineFocus = switchLineFocus,
+                                    entryFocusRequester = if (idx == activeChannelIdx) activeChannelFocus else null,
                                     onClick = { onPickChannel(displayedChannels, ch) },
+                                    onToggleFavorite = { onToggleFavorite(ch) },
                                     onFocused = { focusedChannelId = ch.id },
                                     onDismiss = onDismiss,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .then(if (idx == activeChannelIdx) Modifier.focusRequester(activeChannelFocus) else Modifier)
-                                        .focusProperties {
-                                            if (idx == 0) up = favoriteFocus
-                                            left = if (hasMultiGroups) activeGroupFocus else FocusRequester.Cancel
-                                        },
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                         }
                     }
                 }
             }
+
+            // 底栏极简一键操作微提示（12sp 淡灰，不占主视觉）
+            Text(
+                text = "按右键或长按确认键快速收藏频道",
+                color = palette.textMuted.copy(alpha = 0.80f),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
     }
 }
@@ -530,9 +556,9 @@ private fun DrawerGroupCapsuleRow(
 }
 
 /**
- * Apple TV 侧栏频道列表轻盈胶囊行：
- * - 未聚焦零描边，消除整墙密集框线；当前在播频道以温和半透胶囊底 + 微光脉冲点醒目标识；
- * - 聚焦态切换纯白高对比液态胶囊，序号等宽对齐，频道名与红心/线路数完整显示。
+ * Apple TV 侧栏频道列表轻盈胶囊行（频道主体 + 行尾独立心形快捷收藏钮）：
+ * - 频道主体：按确定立即切台、长按确定一键收藏/取消收藏、按右键直达本行心形收藏钮、按左键回分组列；
+ * - 行尾心形钮：按确定一键收藏/取消收藏（支持上下连续批量收藏）、按左键回频道名、再按右键关闭抽屉。
  */
 @Composable
 private fun DrawerChannelCapsuleRow(
@@ -541,19 +567,32 @@ private fun DrawerChannelCapsuleRow(
     active: Boolean,
     favorite: Boolean,
     showGroupHint: Boolean,
+    isFirstRow: Boolean,
+    hasMultiGroups: Boolean,
+    activeGroupFocus: FocusRequester,
+    topFavFocus: FocusRequester,
+    topLineFocus: FocusRequester,
+    entryFocusRequester: FocusRequester?,
     onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onFocused: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = TvThemeTokens.palette
     val lite = LocalTvLitePerformance.current
-    var focused by remember { mutableStateOf(false) }
+    val mainFocus = remember { FocusRequester() }
+    val favFocus = remember { FocusRequester() }
+    var mainFocused by remember { mutableStateOf(false) }
+    var favFocused by remember { mutableStateOf(false) }
+    val rowHighlighted = mainFocused || favFocused
     val shape = RoundedCornerShape(14.dp)
+    val favShape = RoundedCornerShape(12.dp)
 
     val containerBg by animateColorAsState(
         targetValue = when {
-            focused -> Color.White.copy(alpha = 0.95f)
+            mainFocused -> Color.White.copy(alpha = 0.95f)
+            favFocused -> Color.White.copy(alpha = 0.16f)
             active -> Color.White.copy(alpha = 0.13f)
             else -> Color.Transparent
         },
@@ -562,118 +601,196 @@ private fun DrawerChannelCapsuleRow(
     )
     val mainFg by animateColorAsState(
         targetValue = when {
-            focused -> Color(0xFF141820)
-            active -> Color.White
+            mainFocused -> Color(0xFF141820)
+            active || favFocused -> Color.White
             else -> palette.textPrimary.copy(alpha = 0.90f)
         },
         animationSpec = tween(durationMillis = 150),
         label = "drawer_ch_fg",
     )
     val subFg = when {
-        focused -> Color(0xFF4B5565)
-        active -> Color.White.copy(alpha = 0.72f)
+        mainFocused -> Color(0xFF4B5565)
+        active || favFocused -> Color.White.copy(alpha = 0.76f)
         else -> palette.textMuted
     }
 
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(shape = shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = containerBg,
-            focusedContainerColor = Color.White.copy(alpha = 0.95f),
-            pressedContainerColor = Color.White.copy(alpha = 0.88f),
-            contentColor = mainFg,
-            focusedContentColor = Color(0xFF141820),
-        ),
-        scale = ClickableSurfaceDefaults.scale(
-            focusedScale = 1.0f,
-            pressedScale = 0.99f,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(BorderStroke(1.dp, Color.White), shape = shape),
-            pressedBorder = Border.None,
-        ),
-        glow = ClickableSurfaceDefaults.glow(
-            glow = Glow.None,
-            focusedGlow = if (lite) Glow.None else Glow(Color.White.copy(alpha = 0.24f), 9.dp),
-            pressedGlow = Glow.None,
-        ),
-        modifier = modifier
-            .onFocusChanged { st ->
-                focused = st.isFocused
-                if (st.isFocused) onFocused()
-            }
-            .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight) {
-                    onDismiss()
-                    true
-                } else {
-                    false
-                }
-            },
+    val favBg by animateColorAsState(
+        targetValue = when {
+            favFocused -> Color.White.copy(alpha = 0.96f)
+            favorite -> palette.danger.copy(alpha = 0.16f)
+            mainFocused -> Color.White.copy(alpha = 0.10f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 150),
+        label = "drawer_ch_fav_bg",
+    )
+    val favTint by animateColorAsState(
+        targetValue = when {
+            favorite -> palette.danger
+            favFocused -> Color(0xFF141820)
+            mainFocused -> Color.White.copy(alpha = 0.78f)
+            else -> Color.White.copy(alpha = 0.34f)
+        },
+        animationSpec = tween(durationMillis = 150),
+        label = "drawer_ch_fav_tint",
+    )
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
+        Surface(
+            onClick = onClick,
+            onLongClick = onToggleFavorite,
+            shape = ClickableSurfaceDefaults.shape(shape = shape),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = containerBg,
+                focusedContainerColor = Color.White.copy(alpha = 0.95f),
+                pressedContainerColor = Color.White.copy(alpha = 0.88f),
+                contentColor = mainFg,
+                focusedContentColor = Color(0xFF141820),
+            ),
+            scale = ClickableSurfaceDefaults.scale(
+                focusedScale = 1.0f,
+                pressedScale = 0.99f,
+            ),
+            border = ClickableSurfaceDefaults.border(
+                border = Border.None,
+                focusedBorder = Border(BorderStroke(1.dp, Color.White), shape = shape),
+                pressedBorder = Border.None,
+            ),
+            glow = ClickableSurfaceDefaults.glow(
+                glow = Glow.None,
+                focusedGlow = if (lite) Glow.None else Glow(Color.White.copy(alpha = 0.24f), 9.dp),
+                pressedGlow = Glow.None,
+            ),
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .weight(1f)
+                .focusRequester(mainFocus)
+                .then(if (entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
+                .focusProperties {
+                    if (isFirstRow) up = topFavFocus
+                    left = if (hasMultiGroups) activeGroupFocus else FocusRequester.Cancel
+                    right = favFocus
+                }
+                .onFocusChanged { st ->
+                    mainFocused = st.isFocused
+                    if (st.isFocused) onFocused()
+                },
         ) {
-            if (active) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (focused) palette.accent else Color(0xFF34D399)),
-                )
-            } else {
-                Spacer(modifier = Modifier.width(7.dp))
-            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (active) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (mainFocused) palette.accent else Color(0xFF34D399)),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(7.dp))
+                }
 
-            Text(
-                text = "$indexNumber",
-                color = subFg,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                modifier = Modifier.widthIn(min = 24.dp),
-            )
-
-            Text(
-                text = channel.name,
-                color = mainFg,
-                fontSize = 16.sp,
-                fontWeight = if (active || focused) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-
-            if (favorite) {
-                TvAnimatedIcon(
-                    imageVector = Icons.Rounded.Favorite,
-                    contentDescription = "已收藏",
-                    tint = palette.danger,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-
-            if (showGroupHint) {
                 Text(
-                    text = channel.group,
+                    text = "$indexNumber",
                     color = subFg,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                )
-            } else if (channel.sources.size > 1) {
-                Text(
-                    text = "${channel.sources.size}线",
-                    color = subFg,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.End,
                     maxLines = 1,
+                    modifier = Modifier.widthIn(min = 24.dp),
+                )
+
+                Text(
+                    text = channel.name,
+                    color = mainFg,
+                    fontSize = 16.sp,
+                    fontWeight = if (active || rowHighlighted) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+
+                if (showGroupHint) {
+                    Text(
+                        text = channel.group,
+                        color = subFg,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                    )
+                } else if (channel.sources.size > 1) {
+                    Text(
+                        text = "${channel.sources.size}线",
+                        color = subFg,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // 行尾独立心形收藏钮：轻按 1 下右键直达，再按右键收起抽屉
+        Surface(
+            onClick = onToggleFavorite,
+            shape = ClickableSurfaceDefaults.shape(shape = favShape),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = favBg,
+                focusedContainerColor = Color.White.copy(alpha = 0.96f),
+                pressedContainerColor = Color.White.copy(alpha = 0.88f),
+                contentColor = favTint,
+                focusedContentColor = if (favorite) palette.danger else Color(0xFF141820),
+            ),
+            scale = ClickableSurfaceDefaults.scale(
+                focusedScale = 1.04f,
+                pressedScale = 0.96f,
+            ),
+            border = ClickableSurfaceDefaults.border(
+                border = Border.None,
+                focusedBorder = Border(BorderStroke(1.2.dp, Color.White), shape = favShape),
+                pressedBorder = Border.None,
+            ),
+            glow = ClickableSurfaceDefaults.glow(
+                glow = Glow.None,
+                focusedGlow = if (lite) Glow.None else Glow(Color.White.copy(alpha = 0.24f), 8.dp),
+                pressedGlow = Glow.None,
+            ),
+            modifier = Modifier
+                .size(44.dp)
+                .focusRequester(favFocus)
+                .focusProperties {
+                    if (isFirstRow) up = topLineFocus
+                    left = mainFocus
+                }
+                .onFocusChanged { st ->
+                    favFocused = st.isFocused
+                    if (st.isFocused) onFocused()
+                }
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight) {
+                        onDismiss()
+                        true
+                    } else {
+                        false
+                    }
+                },
+        ) {
+            Box(
+                modifier = Modifier.size(44.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                TvAnimatedIcon(
+                    imageVector = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (favorite) "取消收藏 ${channel.name}" else "收藏 ${channel.name}",
+                    tint = favTint,
+                    triggerKey = favorite,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

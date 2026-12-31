@@ -3,6 +3,7 @@ package com.anibox.tv.ui.diagnostics
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -45,6 +47,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.TvLogReportPayload
 import com.anibox.core.network.TvPairPurpose
@@ -89,9 +93,6 @@ fun TvLogReportQrModal(
     var prepareError by remember(request.id) { mutableStateOf<String?>(null) }
     var remainingSec by remember(request.id) { mutableIntStateOf(600) }
 
-    val refreshFocus = remember { FocusRequester() }
-    val closeFocus = remember { FocusRequester() }
-
     fun collectAndStartSession(manual: Boolean) {
         preparing = true
         prepareError = null
@@ -131,11 +132,6 @@ fun TvLogReportQrModal(
         }
     }
 
-    LaunchedEffect(Unit) {
-        delay(80L)
-        runCatching { closeFocus.requestFocus() }
-    }
-
     LaunchedEffect(activePair?.pairId, activePair?.stage) {
         val cur = activePair ?: return@LaunchedEffect
         while (cur.stage == TvPairStage.WAITING || cur.stage == TvPairStage.SCANNED) {
@@ -148,8 +144,6 @@ fun TvLogReportQrModal(
             delay(1000L)
         }
     }
-
-    BackHandler(onBack = onDismiss)
 
     val stage = activePair?.stage
     val logSizeKb = remember(preparedPayload) {
@@ -175,24 +169,48 @@ fun TvLogReportQrModal(
         )
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xDE090C12))
-            .padding(horizontal = 56.dp, vertical = 32.dp),
-        contentAlignment = Alignment.Center,
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+        ),
     ) {
-        Row(
+        val refreshFocus = remember { FocusRequester() }
+        val closeFocus = remember { FocusRequester() }
+        var modalHasFocus by remember { mutableStateOf(false) }
+
+        LaunchedEffect(request.id) {
+            for (attempt in 0 until 8) {
+                delay(if (attempt == 0) 40L else 60L)
+                if (modalHasFocus) break
+                runCatching { closeFocus.requestFocus() }
+            }
+        }
+
+        BackHandler(onBack = onDismiss)
+
+        Box(
             modifier = Modifier
-                .widthIn(max = 940.dp)
-                .fillMaxWidth()
-                .clip(modalShape)
-                .background(modalBgBrush)
-                .border(1.2.dp, modalBorderBrush, modalShape)
-                .padding(34.dp),
-            horizontalArrangement = Arrangement.spacedBy(32.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .background(Color(0xDE090C12))
+                .padding(horizontal = 56.dp, vertical = 32.dp),
+            contentAlignment = Alignment.Center,
         ) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 940.dp)
+                    .fillMaxWidth()
+                    .clip(modalShape)
+                    .background(modalBgBrush)
+                    .border(1.2.dp, modalBorderBrush, modalShape)
+                    .onFocusChanged { modalHasFocus = it.hasFocus }
+                    .focusGroup()
+                    .padding(34.dp),
+                horizontalArrangement = Arrangement.spacedBy(32.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
             // 左栏：高清二维码或成功/异常状态块
             Column(
                 modifier = Modifier.widthIn(min = 264.dp, max = 284.dp),
@@ -463,6 +481,7 @@ fun TvLogReportQrModal(
                         )
                     }
                 }
+            }
             }
         }
     }

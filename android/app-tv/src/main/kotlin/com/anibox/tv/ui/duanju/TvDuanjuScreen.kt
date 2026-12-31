@@ -300,7 +300,9 @@ fun TvDuanjuScreen(
         if (mode != TvDuanjuFeedMode.FAV && mode != TvDuanjuFeedMode.RECENT) {
             loadFeed(append = false)
         }
-        gridState.scrollToItem(0)
+        if (gridState.layoutInfo.totalItemsCount > 0) {
+            runCatching { gridState.scrollToItem(0) }
+        }
     }
 
     LaunchedEffect(genre, status?.state, nasPrefs.nasBaseUrl) {

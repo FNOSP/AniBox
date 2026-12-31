@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -50,6 +51,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +70,7 @@ import com.anibox.tv.ui.components.TvFocusCard
 import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.TvPosterImage
 import com.anibox.tv.ui.components.TvQrCodeImage
+import com.anibox.tv.ui.components.TvToastBus
 import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
 import com.anibox.tv.ui.components.tvDpadEdgeScroll
 import com.anibox.tv.ui.components.tvFrostedGlass
@@ -227,7 +234,11 @@ fun TvIptvScreen(
             }
         } else if (filteredChannels.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("当前分组暂无频道", color = palette.textSecondary, fontSize = 18.sp)
+                Text(
+                    text = if (selectedGroup == "收藏") "暂无收藏频道，在任意频道卡片上长按确认键即可收藏" else "当前分组暂无频道",
+                    color = palette.textSecondary,
+                    fontSize = 18.sp,
+                )
             }
         } else {
             val gridState = rememberLazyGridState()
@@ -259,13 +270,27 @@ fun TvIptvScreen(
                 ) {
                 itemsIndexed(filteredChannels, key = { _, ch -> "ch_${ch.id}" }) { idx, ch ->
                     val isFav = ch.id in iptvState.favoriteIds
+                    val toggleFavorite = {
+                        val added = container.iptvRepository.toggleFavorite(ch.id)
+                        TvToastBus.show(if (added) "已收藏 ${ch.name}" else "已取消收藏 ${ch.name}")
+                    }
                     TvFocusCard(
                         onClick = { onOpenLivePlayer(filteredChannels, idx) },
+                        onLongClick = toggleFavorite,
                         shape = RoundedCornerShape(TvMetrics.RadiusMd),
                         focusedScale = 1.045f,
                         onFocusChange = { focused -> if (focused) focusedGridIdx = idx },
-                        modifier = Modifier.height(108.dp),
-                    ) {
+                        modifier = Modifier
+                            .height(108.dp)
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Menu || ev.key == Key.Bookmark)) {
+                                    toggleFavorite()
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                    ) { focused ->
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -311,17 +336,22 @@ fun TvIptvScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${ch.group}  ${ch.sources.size} 条线路",
+                                    text = if (focused) {
+                                        if (isFav) "长按取消收藏" else "长按收藏频道"
+                                    } else {
+                                        "${ch.group}  ${ch.sources.size} 条线路"
+                                    },
                                     color = palette.textSecondary,
                                     fontSize = 14.sp,
                                     maxLines = 1,
                                 )
                             }
-                            if (isFav) {
+                            if (isFav || focused) {
                                 TvAnimatedIcon(
-                                    Icons.Rounded.Favorite,
-                                    null,
-                                    tint = palette.danger,
+                                    imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = if (isFav) "已收藏" else "长按收藏",
+                                    tint = if (isFav) palette.danger else palette.textMuted,
+                                    triggerKey = isFav,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }

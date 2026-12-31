@@ -23,8 +23,13 @@ import com.anibox.tv.data.TvIptvRepository
 import com.anibox.tv.data.TvLanPushServer
 import com.anibox.tv.data.TvNasServiceClient
 import com.anibox.tv.data.TvOnlineSourceStore
+import com.anibox.tv.data.TvPlaybackSyncBus
 import com.anibox.tv.data.TvPrefStore
 import com.anibox.tv.data.TvSessionStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 /**
  * TV 端应用级依赖容器（Composition Root）：
@@ -32,6 +37,11 @@ import com.anibox.tv.data.TvSessionStore
  */
 class TvAppContainer(context: Context) {
     private val appContext = context.applicationContext
+
+    /** 应用级独立 IO 协程域：用于播放退出进度上报等绝不可随界面销毁而取消的后台任务。 */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val playbackSyncBus = TvPlaybackSyncBus()
 
     val sessionStore = TvSessionStore(appContext)
     val prefStore = TvPrefStore(appContext)
@@ -112,6 +122,7 @@ class TvAppContainer(context: Context) {
         usageStatsReporter.stop()
         lanPushServer.stop()
         playerController.destroy()
+        appScope.cancel()
     }
 }
 

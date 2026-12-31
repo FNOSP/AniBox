@@ -7,6 +7,7 @@ import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -54,6 +56,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.model.DanmakuItem
 import com.anibox.core.model.FnEpisode
@@ -193,9 +197,6 @@ fun TvPlayerScreen(
     val progressFocus = remember { FocusRequester() }
     val bottomRowFirstFocus = remember { FocusRequester() }
     val skipTipFocus = remember { FocusRequester() }
-    val errorRetryFocus = remember { FocusRequester() }
-    val errorReportFocus = remember { FocusRequester() }
-    val errorBackFocus = remember { FocusRequester() }
     val ownedGenRef = remember { AtomicLong(-1L) }
     val stoppedRef = remember { AtomicBoolean(false) }
 
@@ -337,6 +338,54 @@ fun TvPlayerScreen(
         }
     }
 
+    fun persistAndReportProgressSnapshot(
+        infoSnapshot: FnPlayInfo?,
+        pos: Double,
+        dur: Double,
+        guidSnapshot: String,
+    ) {
+        if (pos <= 1.0 || dur <= 5.0) return
+        val onlineCb = onlinePlay?.context?.onProgressUpdate
+        if (onlineCb != null) {
+            val idx = guidSnapshot.removePrefix("online:").toIntOrNull()
+                ?: onlinePlay.context.currentIndex
+            runCatching { onlineCb(idx, pos, dur) }
+            return
+        }
+        if (infoSnapshot == null || infoSnapshot.isLive || onlinePlay != null || session == null) return
+        val epHit = resolvedEpisodes.firstOrNull { it.guid == infoSnapshot.itemGuid || it.guid == guidSnapshot }
+        val seasonNum = epHit?.seasonNumber?.takeIf { it > 0 } ?: resolvedSeasonNum
+        val epNum = epHit?.episodeNumber?.takeIf { it > 0 } ?: resolvedEpisodeNum
+        val epTitle = epHit?.title?.takeIf { it.isNotBlank() } ?: resolvedEpisodeTitle
+        val seriesName = effectiveSeriesTitle.ifBlank { seriesTitle }
+
+        // 1) 同步 0ms 写入跨页进度总线 + 本地最近观看记录，确保退回详情页/首页首帧即为最新进度
+        container.playbackSyncBus.recordLocalProgress(
+            itemGuid = infoSnapshot.itemGuid,
+            seriesTitle = seriesName,
+            seasonNumber = seasonNum,
+            episodeNumber = epNum,
+            episodeTitle = epTitle,
+            positionSec = pos,
+            durationSec = dur,
+        )
+        container.prefStore.recordWatch(
+            TvWatchRecord(
+                guid = infoSnapshot.itemGuid,
+                title = currentTitle.ifBlank { infoSnapshot.title },
+                subtitle = formatClock(pos),
+                positionSec = pos,
+                durationSec = dur,
+            ),
+        )
+        // 2) 通过应用级 appScope 后台上报飞牛服务器（绝不随 TvPlayerScreen 销毁而被 cancel），
+        //    上报落库成功后触发全站 syncTick 通知详情页与首页拉取飞牛权威进度。
+        container.appScope.launch {
+            container.mediaRepository.reportPlayProgress(session, infoSnapshot, pos, dur)
+                .onSuccess { container.playbackSyncBus.notifyServerSynced() }
+        }
+    }
+
     fun triggerSkipIntro() {
         if (effectiveIntroEnd <= 1.0) return
         introSkippedForGuid = currentGuid
@@ -350,6 +399,13 @@ fun TvPlayerScreen(
             overlay.hideAll()
             return
         }
+        // 切集前立即落盘并上报当前集最终进度，避免最后不足 8 秒的播放记录丢失
+        persistAndReportProgressSnapshot(
+            infoSnapshot = activePlayInfo,
+            pos = controller.currentPositionSec,
+            dur = controller.state.value.durationSec,
+            guidSnapshot = currentGuid,
+        )
         overlay.resetForNewEpisode()
         overlay.hideAll()
         currentGuid = ep.guid
@@ -500,10 +556,12 @@ fun TvPlayerScreen(
             return@LaunchedEffect
         }
 
+        // 仅首集允许透传详情页选中的 preferredMediaGuid，切集/自动连播绝不沿用上一集的 mediaGuid
+        val effectivePreferredMediaGuid = if (currentGuid == initialTargetGuid) preferredMediaGuid else null
         val playRes = container.mediaRepository.fetchPlayInfo(
             session = activeSession,
             targetGuid = currentGuid,
-            preferredMediaGuid = preferredMediaGuid,
+            preferredMediaGuid = effectivePreferredMediaGuid,
         )
         playRes.onFailure { err ->
             loadError = err.message.orEmpty().ifBlank { "获取播放地址失败" }
@@ -719,23 +777,12 @@ fun TvPlayerScreen(
             val pos = controller.currentPositionSec
             val dur = controller.state.value.durationSec
             if (pos > 2.0 && dur > 5.0) {
-                val onlineCb = onlinePlay?.context?.onProgressUpdate
-                if (onlineCb != null) {
-                    val idx = currentGuid.removePrefix("online:").toIntOrNull()
-                        ?: onlinePlay.context.currentIndex
-                    runCatching { onlineCb(idx, pos, dur) }
-                } else if (onlinePlay == null && session != null && dur > 10.0) {
-                    runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
-                    container.prefStore.recordWatch(
-                        TvWatchRecord(
-                            guid = info.itemGuid,
-                            title = currentTitle.ifBlank { info.title },
-                            subtitle = formatClock(pos),
-                            positionSec = pos,
-                            durationSec = dur,
-                        ),
-                    )
-                }
+                persistAndReportProgressSnapshot(
+                    infoSnapshot = info,
+                    pos = pos,
+                    dur = dur,
+                    guidSnapshot = currentGuid,
+                )
             }
         }
     }
@@ -860,13 +907,20 @@ fun TvPlayerScreen(
         }
     }
 
-    // 8. 统一焦点调度器（报错弹窗抢占首焦、弹窗关闭归还、层切换落点、纯视频态跳过片头/片尾焦点改派）
-    LaunchedEffect(hasPlaybackError, overlay.layer, overlay.focusRequestTick, overlay.dialogDismissTick, showAnySkipTip) {
+    // 8. 统一焦点调度器（报错弹窗独立 Dialog 隔离、全局日志弹窗关闭归还、层切换落点、纯视频态跳过片头/片尾焦点改派）
+    LaunchedEffect(
+        hasPlaybackError,
+        activeLogReportReq != null,
+        overlay.layer,
+        overlay.focusRequestTick,
+        overlay.dialogDismissTick,
+        showAnySkipTip,
+    ) {
+        if (activeLogReportReq != null) return@LaunchedEffect
         if (hasPlaybackError) {
             if (overlay.layer != TvPlayerLayer.HIDDEN || overlay.activeDialog != null) {
                 overlay.hideAll()
             }
-            runCatching { errorRetryFocus.requestFocus() }
             return@LaunchedEffect
         }
         if (overlay.activeDialog != null) return@LaunchedEffect
@@ -908,23 +962,18 @@ fun TvPlayerScreen(
     DisposableEffect(Unit) {
         onDispose {
             TvPlayerCrashGuard.markPlaybackExitedCleanly(context)
-            stoppedRef.set(true)
+            val needFinalPersist = stoppedRef.compareAndSet(false, true)
             if (overlay.fastForwarding) {
                 controller.setSpeed(savedSpeedBeforeHold)
             }
             afrController.restore()
-            val info = activePlayInfo
-            val pos = controller.currentPositionSec
-            val dur = controller.state.value.durationSec
-            val onlineCb = onlinePlay?.context?.onProgressUpdate
-            if (onlineCb != null && pos > 2.0 && dur > 5.0) {
-                val idx = currentGuid.removePrefix("online:").toIntOrNull()
-                    ?: onlinePlay.context.currentIndex
-                runCatching { onlineCb(idx, pos, dur) }
-            } else if (info != null && pos > 3.0 && dur > 10.0 && onlinePlay == null && session != null) {
-                scope.launch {
-                    runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
-                }
+            if (needFinalPersist) {
+                persistAndReportProgressSnapshot(
+                    infoSnapshot = activePlayInfo,
+                    pos = controller.currentPositionSec,
+                    dur = controller.state.value.durationSec,
+                    guidSnapshot = currentGuid,
+                )
             }
             val owned = ownedGenRef.get()
             if (owned < 0L) {
@@ -943,19 +992,13 @@ fun TvPlayerScreen(
                 controller.setSpeed(savedSpeedBeforeHold)
             }
             afrController.restore()
-            val info = activePlayInfo
-            val pos = controller.currentPositionSec
-            val dur = controller.state.value.durationSec
-            val onlineCb = onlinePlay?.context?.onProgressUpdate
-            if (onlineCb != null && pos > 2.0 && dur > 5.0) {
-                val idx = currentGuid.removePrefix("online:").toIntOrNull()
-                    ?: onlinePlay.context.currentIndex
-                runCatching { onlineCb(idx, pos, dur) }
-            } else if (info != null && pos > 3.0 && dur > 10.0 && onlinePlay == null && session != null) {
-                scope.launch {
-                    runCatching { container.mediaRepository.reportPlayProgress(session, info, pos, dur) }
-                }
-            }
+            // 必须在 controller.stop() 清零播放位置之前快照进度并提交至应用级协程上报
+            persistAndReportProgressSnapshot(
+                infoSnapshot = activePlayInfo,
+                pos = controller.currentPositionSec,
+                dur = controller.state.value.durationSec,
+                guidSnapshot = currentGuid,
+            )
             controller.stop()
             controller.detachSurface()
         }
@@ -1321,99 +1364,130 @@ fun TvPlayerScreen(
             )
         }
 
-        // 4. 加载/缓冲指示（中央有快进反馈时暂隐避让）或一键切核重试错误卡
-        if (hasPlaybackError) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(TvPlayerMetrics.GlassPanelColor)
-                    .border(0.8.dp, TvPlayerMetrics.GlassPanelBorder, RoundedCornerShape(22.dp))
-                    .padding(horizontal = 36.dp, vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+        // 4. 加载/缓冲指示（中央有快进反馈时暂隐避让）或独立窗口一键切核重试错误弹窗
+        if (hasPlaybackError && activeLogReportReq == null) {
+            val isParseError = loadError != null && activePlayInfo == null
+            val canSwitchEngine = !isParseError && PlayerEngineCapabilities.isLibmpvSupported
+            val errDisplayText = loadError ?: playerState.error.orEmpty()
+            Dialog(
+                onDismissRequest = ::exitPlayerImmediately,
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    dismissOnBackPress = true,
+                    dismissOnClickOutside = false,
+                ),
             ) {
-                Text(
-                    text = loadError ?: playerState.error.orEmpty(),
-                    color = palette.danger,
-                    fontSize = 17.sp,
-                    lineHeight = 24.sp,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    val isParseError = loadError != null && activePlayInfo == null
-                    val canSwitchEngine = !isParseError && PlayerEngineCapabilities.isLibmpvSupported
-                    TvActionPill(
-                        onClick = {
-                            if (!canSwitchEngine) {
-                                loadError = null
-                                reloadAttempt++
-                                TvToastBus.show(if (isParseError) "正在重新获取播放地址" else "正在重新加载播放")
-                            } else {
-                                val alt = if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER) {
-                                    PlaybackEngineMode.MPV
-                                } else {
-                                    PlaybackEngineMode.EXOPLAYER
-                                }
-                                loadError = null
-                                controller.switchEngine(alt)
-                                ownedGenRef.set(controller.currentGeneration())
-                                TvToastBus.show("已切换至 ${alt.displayName} 重试")
-                            }
-                        },
-                        primary = true,
+                val errorRetryFocus = remember { FocusRequester() }
+                val errorReportFocus = remember { FocusRequester() }
+                val errorBackFocus = remember { FocusRequester() }
+                var dialogHasFocus by remember { mutableStateOf(false) }
+
+                LaunchedEffect(errDisplayText) {
+                    for (attempt in 0 until 8) {
+                        delay(if (attempt == 0) 36L else 55L)
+                        if (dialogHasFocus) break
+                        runCatching { errorRetryFocus.requestFocus() }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .padding(horizontal = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
                         modifier = Modifier
-                            .focusRequester(errorRetryFocus)
-                            .focusProperties {
-                                right = errorReportFocus
-                                left = errorRetryFocus
-                                up = FocusRequester.Cancel
-                                down = FocusRequester.Cancel
-                            },
-                    ) { _, fg ->
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(TvPlayerMetrics.GlassPanelColor)
+                            .border(0.8.dp, TvPlayerMetrics.GlassPanelBorder, RoundedCornerShape(22.dp))
+                            .onFocusChanged { dialogHasFocus = it.hasFocus }
+                            .focusGroup()
+                            .padding(horizontal = 36.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
                         Text(
-                            text = if (canSwitchEngine) "切换内核重试" else "重新加载",
-                            color = fg,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            text = errDisplayText,
+                            color = palette.danger,
+                            fontSize = 17.sp,
+                            lineHeight = 24.sp,
                         )
-                    }
-                    TvActionPill(
-                        onClick = {
-                            val errText = loadError ?: playerState.error.orEmpty()
-                            TvLogReportBus.open(
-                                triggerSource = "点播播放报错",
-                                errorSummary = "${currentTitle.ifBlank { seriesTitle }}：$errText",
-                                extraContext = "PlayTitle=${currentTitle.ifBlank { seriesTitle }}\nEngine=${playerState.activeEngine.key}\nHwdec=${playerPrefs.hwdecMode}\nShader=${playerPrefs.defaultShader.key}\nOnlineMode=${onlinePlay != null}\nError=$errText",
-                            )
-                        },
-                        modifier = Modifier
-                            .focusRequester(errorReportFocus)
-                            .focusProperties {
-                                left = errorRetryFocus
-                                right = errorBackFocus
-                                up = FocusRequester.Cancel
-                                down = FocusRequester.Cancel
-                            },
-                    ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.QrCodeScanner, null, tint = fg, modifier = Modifier.size(18.dp))
-                        Text("扫码上报日志", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    }
-                    TvActionPill(
-                        onClick = ::exitPlayerImmediately,
-                        modifier = Modifier
-                            .focusRequester(errorBackFocus)
-                            .focusProperties {
-                                left = errorReportFocus
-                                right = errorBackFocus
-                                up = FocusRequester.Cancel
-                                down = FocusRequester.Cancel
-                            },
-                    ) { _, fg ->
-                        Text("返回", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            TvActionPill(
+                                onClick = {
+                                    if (!canSwitchEngine) {
+                                        loadError = null
+                                        reloadAttempt++
+                                        TvToastBus.show(if (isParseError) "正在重新获取播放地址" else "正在重新加载播放")
+                                    } else {
+                                        val alt = if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER) {
+                                            PlaybackEngineMode.MPV
+                                        } else {
+                                            PlaybackEngineMode.EXOPLAYER
+                                        }
+                                        loadError = null
+                                        controller.switchEngine(alt)
+                                        ownedGenRef.set(controller.currentGeneration())
+                                        TvToastBus.show("已切换至 ${alt.displayName} 重试")
+                                    }
+                                },
+                                primary = true,
+                                modifier = Modifier
+                                    .focusRequester(errorRetryFocus)
+                                    .focusProperties {
+                                        right = errorReportFocus
+                                        left = FocusRequester.Cancel
+                                        up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
+                                    },
+                            ) { _, fg ->
+                                Text(
+                                    text = if (canSwitchEngine) "切换内核重试" else "重新加载",
+                                    color = fg,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            TvActionPill(
+                                onClick = {
+                                    TvLogReportBus.open(
+                                        triggerSource = "点播播放报错",
+                                        errorSummary = "${currentTitle.ifBlank { seriesTitle }}：$errDisplayText",
+                                        extraContext = "PlayTitle=${currentTitle.ifBlank { seriesTitle }}\nEngine=${playerState.activeEngine.key}\nHwdec=${playerPrefs.hwdecMode}\nShader=${playerPrefs.defaultShader.key}\nOnlineMode=${onlinePlay != null}\nError=$errDisplayText",
+                                    )
+                                },
+                                modifier = Modifier
+                                    .focusRequester(errorReportFocus)
+                                    .focusProperties {
+                                        left = errorRetryFocus
+                                        right = errorBackFocus
+                                        up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
+                                    },
+                            ) { _, fg ->
+                                TvAnimatedIcon(Icons.Rounded.QrCodeScanner, null, tint = fg, modifier = Modifier.size(18.dp))
+                                Text("扫码上报日志", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            }
+                            TvActionPill(
+                                onClick = ::exitPlayerImmediately,
+                                modifier = Modifier
+                                    .focusRequester(errorBackFocus)
+                                    .focusProperties {
+                                        left = errorReportFocus
+                                        right = FocusRequester.Cancel
+                                        up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
+                                    },
+                            ) { _, fg ->
+                                Text("返回", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
                     }
                 }
             }
-        } else if (playerState.isLoading || playerState.isBuffering) {
+        } else if (!hasPlaybackError && (playerState.isLoading || playerState.isBuffering)) {
             CircularProgressIndicator(
                 color = Color.White,
                 strokeWidth = 2.5.dp,

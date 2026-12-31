@@ -14,11 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import com.anibox.tv.ui.components.rememberTvVerticalBringIntoViewSpec
 import androidx.compose.ui.Alignment
@@ -79,10 +79,6 @@ internal fun TvPlayerCenterDialogHost(
     val entryFocus = remember(dialog) { FocusRequester() }
     val dialogBringSpec = rememberTvVerticalBringIntoViewSpec(topMargin = 32.dp, bottomMargin = 48.dp)
 
-    LaunchedEffect(dialog) {
-        runCatching { entryFocus.requestFocus() }
-    }
-
     CompositionLocalProvider(LocalBringIntoViewSpec provides dialogBringSpec) {
     when (dialog) {
         TvPlayerDialog.SUBTITLE -> {
@@ -90,6 +86,7 @@ internal fun TvPlayerCenterDialogHost(
                 title = "字幕",
                 widthFraction = 0.72f,
                 maxWidth = 700.dp,
+                entryFocusRequester = entryFocus,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
@@ -166,6 +163,7 @@ internal fun TvPlayerCenterDialogHost(
         TvPlayerDialog.AUDIO -> {
             TvPlayerGlassDialog(
                 title = "音轨与音频输出",
+                entryFocusRequester = entryFocus,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
@@ -213,13 +211,19 @@ internal fun TvPlayerCenterDialogHost(
 
         TvPlayerDialog.SPEED -> {
             val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0)
+            val activeSpeedIdx = speeds.indexOfFirst { abs(it - playerState.speed) < 0.04 }
+                .takeIf { it >= 0 }
+                ?: speeds.indexOf(1.0).coerceAtLeast(0)
             TvPlayerGlassDialog(
                 title = "播放倍速",
                 maxWidth = 480.dp,
+                entryFocusRequester = entryFocus,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
+                val speedListState = rememberLazyListState(initialFirstVisibleItemIndex = activeSpeedIdx)
                 LazyColumn(
+                    state = speedListState,
                     contentPadding = PaddingValues(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -231,6 +235,7 @@ internal fun TvPlayerCenterDialogHost(
                                 String.format(Locale.US, "%.2fx", spd)
                             else -> String.format(Locale.US, "%.1fx", spd)
                         }
+                        val isEntry = speeds.indexOf(spd) == activeSpeedIdx
                         TvGlassOptionRow(
                             title = spdLabel,
                             selected = active,
@@ -238,11 +243,7 @@ internal fun TvPlayerCenterDialogHost(
                                 onSelectSpeed(spd)
                                 onDismiss()
                             },
-                            modifier = if (active || (spd == 1.0 && speeds.none { abs(it - playerState.speed) < 0.04 })) {
-                                Modifier.focusRequester(entryFocus)
-                            } else {
-                                Modifier
-                            },
+                            modifier = if (isEntry) Modifier.focusRequester(entryFocus) else Modifier,
                         )
                     }
                 }
@@ -250,13 +251,17 @@ internal fun TvPlayerCenterDialogHost(
         }
 
         TvPlayerDialog.ASPECT -> {
+            val activeAspectIdx = VideoAspectMode.entries.indexOf(playerState.aspectMode).coerceAtLeast(0)
             TvPlayerGlassDialog(
                 title = "画面比例",
                 maxWidth = 480.dp,
+                entryFocusRequester = entryFocus,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
+                val aspectListState = rememberLazyListState(initialFirstVisibleItemIndex = activeAspectIdx)
                 LazyColumn(
+                    state = aspectListState,
                     contentPadding = PaddingValues(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -281,6 +286,7 @@ internal fun TvPlayerCenterDialogHost(
                 title = "内核与画质",
                 widthFraction = 0.78f,
                 maxWidth = 780.dp,
+                entryFocusRequester = entryFocus,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {
@@ -365,6 +371,7 @@ internal fun TvPlayerCenterDialogHost(
                 title = "弹幕设置",
                 widthFraction = 0.70f,
                 maxWidth = 700.dp,
+                entryFocusRequester = entryFocus,
                 onDismiss = onDismiss,
                 onTogglePlayPause = onTogglePlayPause,
             ) {

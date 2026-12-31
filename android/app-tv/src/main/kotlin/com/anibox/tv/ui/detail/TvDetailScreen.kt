@@ -73,6 +73,9 @@ import com.anibox.core.network.BgmWorkSummary
 import com.anibox.core.network.MultiRatingItem
 import com.anibox.core.tvbox.OnlinePlayContext
 import com.anibox.tv.app.LocalTvContainer
+import com.anibox.tv.data.applyOverridesToEpisodes
+import com.anibox.tv.data.resolveDetailResumeEpisode
+import com.anibox.tv.data.resolvePreferredMediaGuidForTarget
 import com.anibox.tv.ui.components.TvActionPill
 import com.anibox.tv.ui.components.TvAnimatedIcon
 import com.anibox.tv.ui.components.TvPosterImage
@@ -139,6 +142,7 @@ fun TvDetailScreen(
     var episodes by remember(itemGuid) { mutableStateOf(cachedBundle?.initialEpisodes.orEmpty()) }
     var episodesLoading by remember(itemGuid) { mutableStateOf(false) }
     var streamInfo by remember(itemGuid) { mutableStateOf<FnStreamInfo?>(cachedBundle?.streamInfo) }
+    var streamOwnerGuid by remember(itemGuid) { mutableStateOf(cachedBundle?.streamOwnerGuid.orEmpty()) }
     var selectedMediaGuid by remember(itemGuid) {
         mutableStateOf(cachedBundle?.streamInfo?.mediaVersions?.firstOrNull()?.mediaGuid)
     }
@@ -150,11 +154,13 @@ fun TvDetailScreen(
     var isFavorite by remember(itemGuid) { mutableStateOf((cachedBundle?.item ?: seedItem)?.isFavorite == true) }
     var isWatched by remember(itemGuid) { mutableStateOf((cachedBundle?.item ?: seedItem)?.watched == true) }
     val onlineState by container.onlineSourceStore.state.collectAsState()
+    val progressOverrides by container.playbackSyncBus.progressOverrides.collectAsState()
+    val playbackSyncTick by container.playbackSyncBus.syncTick.collectAsState()
     var onlineQuickPlay by remember(itemGuid) { mutableStateOf(TvOnlineQuickPlayState()) }
 
     BackHandler(onBack = onBack)
 
-    LaunchedEffect(itemGuid, session?.accountCacheKey) {
+    LaunchedEffect(itemGuid, session?.accountCacheKey, playbackSyncTick) {
         if (currentItem == null) loadingBase = true
         container.detailRepository.loadProgressive(
             session = session,
@@ -181,13 +187,24 @@ fun TvDetailScreen(
             },
             onSeasonsAndEpisodesReady = { loadedSeasons, loadedEpisodes ->
                 seasons = loadedSeasons
-                if (selectedSeasonGuid.isBlank() || loadedSeasons.none { it.guid == selectedSeasonGuid }) {
-                    selectedSeasonGuid = loadedSeasons.firstOrNull()?.guid.orEmpty()
+                val keepSeason = selectedSeasonGuid.takeIf { sel ->
+                    sel.isNotBlank() && loadedSeasons.any { it.guid == sel }
                 }
-                episodes = loadedEpisodes
+                if (keepSeason == null) {
+                    selectedSeasonGuid = loadedSeasons.firstOrNull()?.guid.orEmpty()
+                    episodes = loadedEpisodes
+                } else if (keepSeason == loadedSeasons.firstOrNull()?.guid) {
+                    episodes = loadedEpisodes
+                } else if (session != null) {
+                    // 用户此前切到了非首季（如第 2 季），同步刷新时继续拉当前所选季的分集，避免跳回第 1 季
+                    scope.launch {
+                        episodes = container.detailRepository.loadEpisodes(session, keepSeason)
+                    }
+                }
             },
-            onStreamInfoReady = { info ->
+            onStreamInfoReady = { info, ownerGuid ->
                 streamInfo = info
+                if (ownerGuid.isNotBlank()) streamOwnerGuid = ownerGuid
                 if (selectedMediaGuid == null) {
                     selectedMediaGuid = info?.mediaVersions?.firstOrNull()?.mediaGuid
                 }
@@ -252,11 +269,16 @@ fun TvDetailScreen(
     }
 
     val isMovie = item.type.equals("Movie", ignoreCase = true)
-    val resumeEpisode = remember(episodes) {
-        episodes.firstOrNull { !it.watched && it.watchedSec > 10.0 }
-            ?: episodes.firstOrNull { !it.watched }
-            ?: episodes.firstOrNull()
+    val effectiveEpisodes = remember(episodes, progressOverrides) {
+        applyOverridesToEpisodes(episodes, progressOverrides)
     }
+    val resumeEpisode = remember(effectiveEpisodes, progressOverrides) {
+        resolveDetailResumeEpisode(effectiveEpisodes, progressOverrides)
+    }
+    val effectiveItemWatchedSec = remember(item.guid, item.watchedSec, progressOverrides) {
+        progressOverrides[item.guid]?.positionSec ?: item.watchedSec
+    }
+    val effectiveVersionCount = streamInfo?.mediaVersions?.size ?: 0
     // 优先使用 TMDB 中文题材名，并过滤飞牛原始数字题材 ID（避免出现“3 / 30 / 4”等无意义数字标签）
     val displayGenres = remember(tmdbExtras?.genres, item.genres) {
         val fromTmdb = tmdbExtras?.genres.orEmpty().filter { it.isNotBlank() }
@@ -285,12 +307,18 @@ fun TvDetailScreen(
         val epLabel = resumeEpisode?.let {
             if (it.episodeNumber > 0) "${item.title} 第 ${it.episodeNumber} 集" else "${item.title} ${it.title}"
         } ?: item.title
+        val resolvedPreferredMediaGuid = resolvePreferredMediaGuidForTarget(
+            targetGuid = target,
+            streamOwnerGuid = streamOwnerGuid,
+            selectedMediaGuid = selectedMediaGuid,
+            availableVersionCount = effectiveVersionCount,
+        )
         onPlay(
             target,
             epLabel,
             item.title,
-            episodes,
-            selectedMediaGuid,
+            effectiveEpisodes,
+            resolvedPreferredMediaGuid,
             fromStart,
             logoUrl,
             item.backdropPath ?: item.posterPath,
@@ -481,11 +509,11 @@ fun TvDetailScreen(
                                 (discoverOnly || session == null) && onlineQuickPlay.available && onlineQuickPlay.label.isNotBlank() ->
                                     onlineQuickPlay.label
                                 discoverOnly || session == null -> "暂未入库"
-                                resumeEpisode != null && resumeEpisode.watchedSec > 10.0 ->
+                                resumeEpisode != null && resumeEpisode.watchedSec > 1.0 && !resumeEpisode.watched ->
                                     "继续播放 第 ${resumeEpisode.episodeNumber} 集"
                                 resumeEpisode != null && resumeEpisode.episodeNumber > 0 ->
                                     "播放 第 ${resumeEpisode.episodeNumber} 集"
-                                item.watchedSec > 10.0 -> "继续播放"
+                                effectiveItemWatchedSec > 1.0 -> "继续播放"
                                 else -> "立即播放"
                             }
                             TvActionPill(
@@ -583,12 +611,12 @@ fun TvDetailScreen(
             }
 
             // 选季与分集横排（加载中仅局部提示，绝不阻塞整页显示）
-            if (seasons.isNotEmpty() || episodes.isNotEmpty()) {
+            if (seasons.isNotEmpty() || effectiveEpisodes.isNotEmpty()) {
                 item(key = "detail_episodes") {
                     TvDetailEpisodeRail(
                         seasons = seasons,
                         selectedSeasonGuid = selectedSeasonGuid,
-                        episodes = episodes,
+                        episodes = effectiveEpisodes,
                         fallbackBackdrop = item.backdropPath ?: item.posterPath,
                         repository = container.mediaRepository,
                         session = session,
@@ -609,12 +637,18 @@ fun TvDetailScreen(
                             } else {
                                 "${item.title} ${ep.title}"
                             }
+                            val resolvedPreferredMediaGuid = resolvePreferredMediaGuidForTarget(
+                                targetGuid = ep.guid,
+                                streamOwnerGuid = streamOwnerGuid,
+                                selectedMediaGuid = selectedMediaGuid,
+                                availableVersionCount = effectiveVersionCount,
+                            )
                             onPlay(
                                 ep.guid,
                                 label,
                                 item.title,
-                                episodes,
-                                selectedMediaGuid,
+                                effectiveEpisodes,
+                                resolvedPreferredMediaGuid,
                                 false,
                                 logoUrl,
                                 item.backdropPath ?: item.posterPath,

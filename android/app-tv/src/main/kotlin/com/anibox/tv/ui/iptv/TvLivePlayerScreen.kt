@@ -10,6 +10,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -57,6 +59,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
@@ -134,11 +138,6 @@ fun TvLivePlayerScreen(
     var drawerOpen by remember { mutableStateOf(false) }
     var bannerVisible by remember { mutableStateOf(true) }
     val rootFocus = remember { FocusRequester() }
-    val errorRetryFocus = remember { FocusRequester() }
-    val errorSwitchLineFocus = remember { FocusRequester() }
-    val errorSwitchEngineFocus = remember { FocusRequester() }
-    val errorReportFocus = remember { FocusRequester() }
-    val errorOpenDrawerFocus = remember { FocusRequester() }
     val ownedGenRef = remember { AtomicLong(-1L) }
     val stoppedRef = remember { AtomicBoolean(false) }
     val activeLogReportReq by TvLogReportBus.activeRequest.collectAsState()
@@ -243,10 +242,11 @@ fun TvLivePlayerScreen(
         bannerVisible = false
     }
 
-    LaunchedEffect(drawerOpen, activeError != null) {
+    LaunchedEffect(drawerOpen, activeError != null, activeLogReportReq != null) {
         when {
+            activeLogReportReq != null -> Unit
             drawerOpen -> Unit
-            activeError != null -> runCatching { errorRetryFocus.requestFocus() }
+            activeError != null -> Unit
             else -> runCatching { rootFocus.requestFocus() }
         }
     }
@@ -325,6 +325,11 @@ fun TvLivePlayerScreen(
                         switchLine()
                         true
                     }
+                    Key.Bookmark -> {
+                        val added = container.iptvRepository.toggleFavorite(channel.id)
+                        TvToastBus.show(if (added) "已收藏 ${channel.name}" else "已取消收藏 ${channel.name}")
+                        true
+                    }
                     else -> false
                 }
             },
@@ -343,140 +348,191 @@ fun TvLivePlayerScreen(
                 strokeWidth = 2.5.dp,
                 modifier = Modifier.align(Alignment.Center),
             )
-        } else if (activeError != null && !drawerOpen) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xDE2C323E))
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
-                    .padding(horizontal = 36.dp, vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+        } else if (activeError != null && !drawerOpen && activeLogReportReq == null) {
+            val libmpvSupported = PlayerEngineCapabilities.isLibmpvSupported
+            Dialog(
+                onDismissRequest = ::exitLivePlayer,
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    dismissOnBackPress = true,
+                    dismissOnClickOutside = false,
+                ),
             ) {
-                Text(
-                    text = "${channel.name} 暂时无法播放",
-                    color = palette.textPrimary,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = activeError,
-                    color = palette.textSecondary,
-                    fontSize = 15.sp,
-                    textAlign = TextAlign.Center,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val libmpvSupported = PlayerEngineCapabilities.isLibmpvSupported
-                    TvActionPill(
-                        onClick = {
-                            autoTriedLines = emptySet()
-                            retryTick++
-                            TvToastBus.show("正在重新连接 ${channel.name}")
-                        },
-                        primary = true,
-                        horizontalPadding = 20.dp,
-                        verticalPadding = 11.dp,
-                        modifier = Modifier
-                            .focusRequester(errorRetryFocus)
-                            .focusProperties {
-                                right = when {
-                                    effectiveLines.size > 1 -> errorSwitchLineFocus
-                                    libmpvSupported -> errorSwitchEngineFocus
-                                    else -> errorReportFocus
+                val errorRetryFocus = remember { FocusRequester() }
+                val errorSwitchLineFocus = remember { FocusRequester() }
+                val errorSwitchEngineFocus = remember { FocusRequester() }
+                val errorReportFocus = remember { FocusRequester() }
+                val errorOpenDrawerFocus = remember { FocusRequester() }
+                var dialogHasFocus by remember { mutableStateOf(false) }
+
+                LaunchedEffect(channel.id, activeError) {
+                    for (attempt in 0 until 8) {
+                        delay(if (attempt == 0) 36L else 55L)
+                        if (dialogHasFocus) break
+                        runCatching { errorRetryFocus.requestFocus() }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .padding(horizontal = 40.dp)
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (ev.key) {
+                                Key.DirectionUp, Key.ChannelUp -> {
+                                    switchChannel(-1)
+                                    true
                                 }
-                                left = FocusRequester.Cancel
-                            },
-                    ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(18.dp))
-                        Text("重试", color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    if (effectiveLines.size > 1) {
-                        TvActionPill(
-                            onClick = ::switchLine,
-                            horizontalPadding = 20.dp,
-                            verticalPadding = 11.dp,
-                            modifier = Modifier
-                                .focusRequester(errorSwitchLineFocus)
-                                .focusProperties {
-                                    left = errorRetryFocus
-                                    right = if (libmpvSupported) errorSwitchEngineFocus else errorReportFocus
-                                },
-                        ) { _, fg ->
-                            TvAnimatedIcon(Icons.Rounded.SwapHoriz, null, tint = fg, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = "切换线路 (${safeLineIndex + 1}/${effectiveLines.size})",
-                                color = fg,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-                    }
-
-                    if (libmpvSupported) {
-                        val altEngine = if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER) {
-                            PlaybackEngineMode.MPV
-                        } else {
-                            PlaybackEngineMode.EXOPLAYER
-                        }
-                        TvActionPill(
-                            onClick = {
-                                controller.switchEngine(altEngine)
-                                ownedGenRef.set(controller.currentGeneration())
-                                TvToastBus.show("已切换至 ${altEngine.displayName} 重试")
-                            },
-                            horizontalPadding = 20.dp,
-                            verticalPadding = 11.dp,
-                            modifier = Modifier
-                                .focusRequester(errorSwitchEngineFocus)
-                                .focusProperties {
-                                    left = if (effectiveLines.size > 1) errorSwitchLineFocus else errorRetryFocus
-                                    right = errorReportFocus
-                                },
-                        ) { _, fg ->
-                            TvAnimatedIcon(Icons.Rounded.Tune, null, tint = fg, modifier = Modifier.size(18.dp))
-                            Text("切内核重试", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        }
-                    }
-
-                    TvActionPill(
-                        onClick = {
-                            TvLogReportBus.open(
-                                triggerSource = "直播播放报错",
-                                errorSummary = "${channel.name}：$activeError",
-                                extraContext = "Channel=${channel.name}\nGroup=${channel.group}\nLine=${activeLine?.label.orEmpty()} (${safeLineIndex + 1}/${effectiveLines.size})\nEngine=${playerState.activeEngine.key}\nError=$activeError",
-                            )
-                        },
-                        horizontalPadding = 20.dp,
-                        verticalPadding = 11.dp,
-                        modifier = Modifier
-                            .focusRequester(errorReportFocus)
-                            .focusProperties {
-                                left = when {
-                                    libmpvSupported -> errorSwitchEngineFocus
-                                    effectiveLines.size > 1 -> errorSwitchLineFocus
-                                    else -> errorRetryFocus
+                                Key.DirectionDown, Key.ChannelDown -> {
+                                    switchChannel(1)
+                                    true
                                 }
-                                right = errorOpenDrawerFocus
-                            },
-                    ) { _, fg ->
-                        TvAnimatedIcon(Icons.Rounded.QrCodeScanner, null, tint = fg, modifier = Modifier.size(18.dp))
-                        Text("扫码上报日志", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    }
-
-                    TvActionPill(
-                        onClick = { drawerOpen = true },
-                        horizontalPadding = 20.dp,
-                        verticalPadding = 11.dp,
+                                Key.Menu -> {
+                                    drawerOpen = true
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
                         modifier = Modifier
-                            .focusRequester(errorOpenDrawerFocus)
-                            .focusProperties {
-                                left = errorReportFocus
-                                right = FocusRequester.Cancel
-                            },
-                    ) { _, fg ->
-                        Text("频道列表", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xDE2C323E))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+                            .onFocusChanged { dialogHasFocus = it.hasFocus }
+                            .focusGroup()
+                            .padding(horizontal = 36.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Text(
+                            text = "${channel.name} 暂时无法播放",
+                            color = palette.textPrimary,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = activeError,
+                            color = palette.textSecondary,
+                            fontSize = 15.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TvActionPill(
+                                onClick = {
+                                    autoTriedLines = emptySet()
+                                    retryTick++
+                                    TvToastBus.show("正在重新连接 ${channel.name}")
+                                },
+                                primary = true,
+                                horizontalPadding = 20.dp,
+                                verticalPadding = 11.dp,
+                                modifier = Modifier
+                                    .focusRequester(errorRetryFocus)
+                                    .focusProperties {
+                                        right = when {
+                                            effectiveLines.size > 1 -> errorSwitchLineFocus
+                                            libmpvSupported -> errorSwitchEngineFocus
+                                            else -> errorReportFocus
+                                        }
+                                        left = FocusRequester.Cancel
+                                    },
+                            ) { _, fg ->
+                                TvAnimatedIcon(Icons.Rounded.Refresh, null, tint = fg, modifier = Modifier.size(18.dp))
+                                Text("重试", color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            }
+
+                            if (effectiveLines.size > 1) {
+                                TvActionPill(
+                                    onClick = ::switchLine,
+                                    horizontalPadding = 20.dp,
+                                    verticalPadding = 11.dp,
+                                    modifier = Modifier
+                                        .focusRequester(errorSwitchLineFocus)
+                                        .focusProperties {
+                                            left = errorRetryFocus
+                                            right = if (libmpvSupported) errorSwitchEngineFocus else errorReportFocus
+                                        },
+                                ) { _, fg ->
+                                    TvAnimatedIcon(Icons.Rounded.SwapHoriz, null, tint = fg, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "切换线路 (${safeLineIndex + 1}/${effectiveLines.size})",
+                                        color = fg,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+
+                            if (libmpvSupported) {
+                                val altEngine = if (playerState.activeEngine == PlaybackEngineMode.EXOPLAYER) {
+                                    PlaybackEngineMode.MPV
+                                } else {
+                                    PlaybackEngineMode.EXOPLAYER
+                                }
+                                TvActionPill(
+                                    onClick = {
+                                        controller.switchEngine(altEngine)
+                                        ownedGenRef.set(controller.currentGeneration())
+                                        TvToastBus.show("已切换至 ${altEngine.displayName} 重试")
+                                    },
+                                    horizontalPadding = 20.dp,
+                                    verticalPadding = 11.dp,
+                                    modifier = Modifier
+                                        .focusRequester(errorSwitchEngineFocus)
+                                        .focusProperties {
+                                            left = if (effectiveLines.size > 1) errorSwitchLineFocus else errorRetryFocus
+                                            right = errorReportFocus
+                                        },
+                                ) { _, fg ->
+                                    TvAnimatedIcon(Icons.Rounded.Tune, null, tint = fg, modifier = Modifier.size(18.dp))
+                                    Text("切内核重试", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+
+                            TvActionPill(
+                                onClick = {
+                                    TvLogReportBus.open(
+                                        triggerSource = "直播播放报错",
+                                        errorSummary = "${channel.name}：$activeError",
+                                        extraContext = "Channel=${channel.name}\nGroup=${channel.group}\nLine=${activeLine?.label.orEmpty()} (${safeLineIndex + 1}/${effectiveLines.size})\nEngine=${playerState.activeEngine.key}\nError=$activeError",
+                                    )
+                                },
+                                horizontalPadding = 20.dp,
+                                verticalPadding = 11.dp,
+                                modifier = Modifier
+                                    .focusRequester(errorReportFocus)
+                                    .focusProperties {
+                                        left = when {
+                                            libmpvSupported -> errorSwitchEngineFocus
+                                            effectiveLines.size > 1 -> errorSwitchLineFocus
+                                            else -> errorRetryFocus
+                                        }
+                                        right = errorOpenDrawerFocus
+                                    },
+                            ) { _, fg ->
+                                TvAnimatedIcon(Icons.Rounded.QrCodeScanner, null, tint = fg, modifier = Modifier.size(18.dp))
+                                Text("扫码上报日志", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            }
+
+                            TvActionPill(
+                                onClick = { drawerOpen = true },
+                                horizontalPadding = 20.dp,
+                                verticalPadding = 11.dp,
+                                modifier = Modifier
+                                    .focusRequester(errorOpenDrawerFocus)
+                                    .focusProperties {
+                                        left = errorReportFocus
+                                        right = FocusRequester.Cancel
+                                    },
+                            ) { _, fg ->
+                                Text("频道列表", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
                     }
                 }
             }
@@ -510,7 +566,7 @@ fun TvLivePlayerScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "${channel.group}  ${activeLine?.label.orEmpty()}  上下键换台  右键换源  确认键打开频道菜单",
+                        text = "${channel.group}  ${activeLine?.label.orEmpty()}  上下换台  右键换源  确认键打开频道与收藏",
                         color = palette.textSecondary,
                         fontSize = 16.sp,
                     )

@@ -116,6 +116,8 @@ fun TvAppShell(
     val activeLogReportReq by TvLogReportBus.activeRequest.collectAsState()
     val perfSamplerState by TvUiPerformanceSampler.state.collectAsState()
     var crashRecoveryPrompt by remember { mutableStateOf<Triple<String, String, String>?>(null) } // title, msg, errSummary
+    val hasBlockingModal = crashRecoveryPrompt != null || activeLogReportReq != null
+    var hadBlockingModal by remember { mutableStateOf(false) }
 
     LaunchedEffect(isLitePerf) {
         TvImageCache.setLiteMode(isLitePerf)
@@ -165,11 +167,20 @@ fun TvAppShell(
         }
     }
 
-    // 首次进入或从二级页切回主页时把默认焦点交给内容舞台（不覆写 topNavHasFocus，避免加载态失败后破坏顶栏焦点状态）
+    // 首次进入或从二级页切回主页时把默认焦点交给内容舞台（有顶层模态弹窗时不抢焦）
     LaunchedEffect(route) {
-        if (route is TvRoute.Main) {
+        if (route is TvRoute.Main && !hasBlockingModal) {
             runCatching { contentFocus.requestFocus() }
         }
+    }
+
+    // 顶层模态弹窗关闭后，若位于主页则温和把焦点还给当前主页内容区，防止焦点悬空
+    LaunchedEffect(hasBlockingModal) {
+        if (hadBlockingModal && !hasBlockingModal && route is TvRoute.Main) {
+            kotlinx.coroutines.delay(40L)
+            runCatching { contentFocus.requestFocus() }
+        }
+        hadBlockingModal = hasBlockingModal
     }
 
     // 非顶栏触发的切页（如首页“浏览发现页”、直播“前往设置”等）才自动聚焦到新页面内容区；
@@ -266,6 +277,7 @@ fun TvAppShell(
                                 session = session,
                                 refreshSignal = homeRefreshTick,
                                 splashFinished = splashFinished,
+                                hasBlockingModal = hasBlockingModal,
                                 contentFocusRequester = contentFocus,
                                 topNavFocusRequester = topNavFocus,
                                 topNavHasFocus = topNavHasFocus,
@@ -409,6 +421,7 @@ fun TvAppShell(
                                 onSignOut = {
                                     onClearSession()
                                     container.homeRepository.clear()
+                                    container.playbackSyncBus.clear()
                                     TvToastBus.show("已退出飞牛账号")
                                 },
                                 onPlayWatchRecord = { guid, title ->

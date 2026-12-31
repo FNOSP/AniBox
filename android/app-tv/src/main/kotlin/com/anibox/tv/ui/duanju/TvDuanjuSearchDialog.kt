@@ -2,6 +2,7 @@ package com.anibox.tv.ui.duanju
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -54,6 +56,7 @@ import com.anibox.tv.ui.components.TvGlassLevel
 import com.anibox.tv.ui.components.tvFrostedGlass
 import com.anibox.tv.ui.theme.TvMetrics
 import com.anibox.tv.ui.theme.TvThemeTokens
+import kotlinx.coroutines.delay
 
 /**
  * TV 端短剧内嵌大屏搜索弹窗（浅灰半透玻璃 + 遥控器完整 A-Z / 0-9 键盘 + 外接/语音输入兼容）。
@@ -74,18 +77,26 @@ internal fun TvDuanjuSearchDialog(
         ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").map { it.toString() }.chunked(9)
     }
 
-    LaunchedEffect(Unit) {
-        runCatching { firstKeyFocus.requestFocus() }
-    }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        var dialogHasFocus by remember { mutableStateOf(false) }
+
+        LaunchedEffect(Unit) {
+            for (attempt in 0 until 8) {
+                delay(if (attempt == 0) 36L else 55L)
+                if (dialogHasFocus) break
+                runCatching { firstKeyFocus.requestFocus() }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .width(740.dp)
                 .tvFrostedGlass(shape = RoundedCornerShape(TvMetrics.RadiusXl), level = TvGlassLevel.PANEL)
+                .onFocusChanged { dialogHasFocus = it.hasFocus }
+                .focusGroup()
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {

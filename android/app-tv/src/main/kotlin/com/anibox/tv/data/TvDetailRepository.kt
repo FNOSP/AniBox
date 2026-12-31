@@ -26,6 +26,7 @@ data class TvDetailBundle(
     val seasons: List<FnSeason> = emptyList(),
     val initialEpisodes: List<FnEpisode> = emptyList(),
     val streamInfo: FnStreamInfo? = null,
+    val streamOwnerGuid: String = "",
     val tmdbExtras: TmdbDetailExtras? = null,
     val bgmSummary: BgmWorkSummary? = null,
     val multiRatings: List<MultiRatingItem> = emptyList(),
@@ -94,7 +95,7 @@ class TvDetailRepository(
         onItemUpdated: (FnMediaItem) -> Unit,
         onEpisodesLoading: (Boolean) -> Unit,
         onSeasonsAndEpisodesReady: (seasons: List<FnSeason>, episodes: List<FnEpisode>) -> Unit,
-        onStreamInfoReady: (FnStreamInfo?) -> Unit,
+        onStreamInfoReady: (info: FnStreamInfo?, ownerGuid: String) -> Unit,
         onTmdbExtrasReady: (extras: TmdbDetailExtras?, logoUrl: String?) -> Unit,
         onBgmSummaryReady: (BgmWorkSummary?) -> Unit,
         onMultiRatingsReady: (List<MultiRatingItem>) -> Unit,
@@ -107,6 +108,7 @@ class TvDetailRepository(
         var latestSeasons: List<FnSeason> = cached?.seasons.orEmpty()
         var latestEpisodes: List<FnEpisode> = cached?.initialEpisodes.orEmpty()
         var latestStream: FnStreamInfo? = cached?.streamInfo
+        var latestStreamOwnerGuid: String = cached?.streamOwnerGuid.orEmpty()
         var latestTmdb: TmdbDetailExtras? = cached?.tmdbExtras
         var latestBgm: BgmWorkSummary? = cached?.bgmSummary
         var latestRatings: List<MultiRatingItem> = cached?.multiRatings.orEmpty()
@@ -214,7 +216,7 @@ class TvDetailRepository(
                         onEpisodesLoading(false)
                     }
 
-                    // 拿到首集后后台静默补全分辨率与多版本卡，绝不阻塞剧集展示
+                    // 拿到首集后后台静默补全分辨率与多版本卡，绝不阻塞剧集展示（并精确记录该流所属的集 guid）
                     val streamTarget = latestEpisodes.firstOrNull()?.guid
                     if (!streamTarget.isNullOrBlank() && latestStream == null) {
                         val stream = withTimeoutOrNull(FN_LOCAL_TIMEOUT_MS) {
@@ -222,7 +224,8 @@ class TvDetailRepository(
                         }
                         if (stream != null) {
                             latestStream = stream
-                            onStreamInfoReady(stream)
+                            latestStreamOwnerGuid = streamTarget
+                            onStreamInfoReady(stream, streamTarget)
                         }
                     }
                 }
@@ -236,7 +239,8 @@ class TvDetailRepository(
                     }
                     if (stream != null) {
                         latestStream = stream
-                        onStreamInfoReady(stream)
+                        latestStreamOwnerGuid = effectiveBase.guid
+                        onStreamInfoReady(stream, effectiveBase.guid)
                     }
                 }
             }
@@ -323,6 +327,7 @@ class TvDetailRepository(
                     seasons = latestSeasons,
                     initialEpisodes = latestEpisodes,
                     streamInfo = latestStream,
+                    streamOwnerGuid = latestStreamOwnerGuid,
                     tmdbExtras = latestTmdb,
                     bgmSummary = latestBgm,
                     multiRatings = latestRatings,

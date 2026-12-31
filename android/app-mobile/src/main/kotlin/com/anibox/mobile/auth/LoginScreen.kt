@@ -3,6 +3,7 @@ package com.anibox.mobile.auth
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -64,8 +66,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -340,31 +345,78 @@ fun LoginScreen(
                         }
                     }
 
-                    // 简明登录说明条
+                    // 账号体系醒目区分标语：直连填飞牛影视账号，FN ID 远程才填飞牛 NAS 系统账号
+                    val isDirectTab = tab == LoginTab.DIRECT
+                    val bannerAccent = if (isDirectTab) palette.warning else palette.primary
+                    val bannerTitleColor = if (isDirectTab) {
+                        if (palette.isDark) Color(0xFFFFCF70) else Color(0xFF9A5B00)
+                    } else {
+                        if (palette.isDark) Color(0xFF9DB8FF) else palette.primary
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.primary.copy(alpha = if (palette.isDark) 0.16f else 0.08f))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(bannerAccent.copy(alpha = if (palette.isDark) 0.16f else 0.10f))
+                            .border(
+                                width = 1.dp,
+                                color = bannerAccent.copy(alpha = if (palette.isDark) 0.42f else 0.34f),
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        verticalAlignment = Alignment.Top,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Info,
+                            imageVector = if (isDirectTab) Icons.Rounded.WarningAmber else Icons.Rounded.Info,
                             contentDescription = null,
-                            tint = palette.primary,
-                            modifier = Modifier.size(14.dp),
+                            tint = bannerTitleColor,
+                            modifier = Modifier
+                                .padding(top = 1.dp)
+                                .size(17.dp),
                         )
-                        Text(
-                            text = when (tab) {
-                                LoginTab.DIRECT -> "选择 http/https 并填写 IP 或域名，端口不填默认 5666"
-                                LoginTab.FN_ID -> "输入 6–30 位 FN ID，通过飞牛官方安全页远程授权"
-                            },
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
-                            color = palette.text1,
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = if (isDirectTab) {
+                                    buildAnnotatedString {
+                                        append("此处请登录「")
+                                        withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold)) {
+                                            append("飞牛影视")
+                                        }
+                                        append("」账号，不是「")
+                                        withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold)) {
+                                            append("飞牛 NAS")
+                                        }
+                                        append("」系统账号")
+                                    }
+                                } else {
+                                    buildAnnotatedString {
+                                        append("此处授权请登录「")
+                                        withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold)) {
+                                            append("飞牛 NAS")
+                                        }
+                                        append("」系统账号")
+                                    }
+                                },
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = bannerTitleColor,
+                            )
+                            Text(
+                                text = if (isDirectTab) {
+                                    "使用飞牛 NAS 账号请切换右侧「FN ID 远程」，直连端口留空默认 5666"
+                                } else {
+                                    "输入 6–30 位 FN ID 前往官方安全页授权，飞牛影视独立账号请切换「地址直连」"
+                                },
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = palette.text1,
+                            )
+                        }
                     }
 
                     when (tab) {
@@ -393,7 +445,7 @@ fun LoginScreen(
                                 value = username,
                                 onValueChange = { username = it },
                                 icon = Icons.Rounded.Person,
-                                placeholder = "飞牛影视账号",
+                                placeholder = "飞牛影视账号（非飞牛 NAS 账号）",
                             )
                             CompactGlassInput(
                                 value = password,

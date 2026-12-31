@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,8 +57,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -564,6 +568,40 @@ fun TvLoginScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.warning.copy(alpha = 0.16f))
+                            .border(
+                                width = 1.dp,
+                                color = palette.warning.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                            .padding(horizontal = 12.dp, vertical = if (compact) 7.dp else 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvAnimatedIcon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = palette.warning,
+                            modifier = Modifier.size(if (compact) 18.dp else 20.dp),
+                        )
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = palette.warning, fontWeight = FontWeight.Bold)) {
+                                    append("此处请登录「飞牛影视」账号，不是「飞牛 NAS」系统账号。")
+                                }
+                                withStyle(SpanStyle(color = palette.textSecondary)) {
+                                    append("使用 NAS 账号请在手机端「FN ID 远程」登录后扫码同步。")
+                                }
+                            },
+                            fontSize = if (compact) 12.5.sp else 14.sp,
+                            lineHeight = if (compact) 17.sp else 20.sp,
+                        )
+                    }
+
                     TvCompactTextField(
                         label = "服务器地址",
                         value = server,
@@ -583,10 +621,10 @@ fun TvLoginScreen(
                     )
 
                     TvCompactTextField(
-                        label = "飞牛用户名",
+                        label = "飞牛影视账号",
                         value = username,
                         onValueChange = { username = it },
-                        placeholder = "输入飞牛账号",
+                        placeholder = "输入飞牛影视账号（非飞牛 NAS 账号）",
                         fieldHeight = fieldHeight,
                         inputModifier = formChain.itemModifier(
                             rowKey = "username",
